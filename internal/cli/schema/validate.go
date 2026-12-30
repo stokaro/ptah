@@ -138,31 +138,22 @@ func runSchemaValidate(cmd *cobra.Command, opts schemaValidateOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
 
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: runtime, PlainHTTP: opts.plainHTTP,
+	})
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	loadOpts.SQLTypeNames = opts.sqlTypeNames
 	var problems []schemavalidate.Problem
 	for _, dialect := range dialects {
 		// Loaded once per dialect on purpose: loading is dialect-aware, so a
 		// source that parses for one target can fail for another, and that
 		// failure is itself a problem this verb owes an answer about.
-		database, err := schemaload.LoadContext(cmd.Context(), schemaload.Options{
-			RootDirs:        opts.rootDirs,
-			Owners:          runtime,
-			SchemaFiles:     opts.schemaFiles,
-			SQLTypeNames:    opts.sqlTypeNames,
-			ProjectEnv:      schemaSourceEnv,
-			EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-			Dialect:         dialect,
-			PlainHTTP:       opts.plainHTTP,
-			Vars:            declaredVars,
-		})
+		loadOpts.Dialect = dialect
+		database, err := schemaload.LoadContext(cmd.Context(), loadOpts)
 		if err != nil {
 			if cmd.Context().Err() != nil {
 				return cmdutil.Fail(cmd, cmd.Context().Err())

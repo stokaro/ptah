@@ -125,11 +125,6 @@ func generateCommand(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return err
-	}
-
 	// The render dialect also hints SQL parsing for both schema files and command
 	// output, so the two SQL sources are treated consistently. The runtime
 	// loads and renders, so a provider --dialect selected supplies both its
@@ -138,16 +133,16 @@ func generateCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	result, err := schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		RootDirs:    opts.rootDirs,
-		Owners:      runtime,
-		SchemaFiles: opts.schemaFiles,
-		Commands:    commands,
-		Dialect:     opts.dialect,
-		PlainHTTP:   opts.plainHTTP,
-		Vars:        declaredVars,
-		Logf:        func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: runtime, PlainHTTP: opts.plainHTTP, Commands: commands,
 	})
+	if err != nil {
+		return err
+	}
+	loadOpts.Dialect = opts.dialect
+	loadOpts.Logf = func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) }
+	result, err := schemaload.LoadContext(cmd.Context(), loadOpts)
 	if err != nil {
 		return err
 	}

@@ -211,20 +211,14 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	}
 	ctx := selection.ReadContext(cmd.Context(), runtime.Selections())
 
-	declaredVars, err := dbcli.DeclaredVars(cmd)
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: runtime, PlainHTTP: opts.plainHTTP, Commands: commands,
+	})
 	if err != nil {
 		return err
 	}
-
-	loadOpts := schemaload.Options{
-		RootDirs:    opts.rootDirs,
-		Owners:      runtime,
-		SchemaFiles: opts.schemaFiles,
-		Commands:    commands,
-		Dialect:     dialect,
-		PlainHTTP:   opts.plainHTTP,
-		Vars:        declaredVars,
-	}
+	loadOpts.Dialect = dialect
 
 	fmt.Fprintf(out, "Comparing schema from %s with database %s\n", loadOpts.Sources(), dburldisplay.Format(dbURL))
 	fmt.Fprintln(out, "=== SCHEMA COMPARISON ===")

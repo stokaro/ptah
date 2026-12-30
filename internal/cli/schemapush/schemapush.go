@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -78,6 +79,7 @@ with the same digest.`,
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
 
 	flags := cmd.Flags()
+	dbcli.RegisterProjectVarFlag(flags)
 	flags.StringArrayVar(&opts.rootDirs, "root-dir", nil, "Root directory to scan for Go entities (repeatable; defaults to ./)")
 	flags.StringArrayVar(&opts.schemaFiles, "schema-file", nil, "SQL, YAML, HCL, or DBML desired-schema file (repeatable)")
 	flags.StringVar(&opts.dialect, "dialect", "", "Dialect hint used when parsing SQL schema files")
@@ -103,22 +105,19 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 	if err != nil {
 		return err
 	}
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return err
-	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return err
 	}
-	db, err := schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		RootDirs:    opts.rootDirs,
-		Owners:      owners,
-		SchemaFiles: opts.schemaFiles,
-		Dialect:     opts.dialect,
-		PlainHTTP:   opts.plainHTTP,
-		Vars:        declaredVars,
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectconfig.Config{}, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: owners, PlainHTTP: opts.plainHTTP,
 	})
+	if err != nil {
+		return err
+	}
+	loadOpts.Dialect = opts.dialect
+	db, err := schemaload.LoadContext(cmd.Context(), loadOpts)
 	if err != nil {
 		return err
 	}

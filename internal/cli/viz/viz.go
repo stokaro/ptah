@@ -108,33 +108,24 @@ func run(cmd *cobra.Command, opts options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
 	// One loader, the same one every other desired-schema verb uses, so a
 	// diagram is reachable from every source a plan or an export is. --dialect
 	// is passed as the SQL parsing hint too, which keeps a `.sql` source and
 	// the security rules read over it on one engine.
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	db, err := schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		RootDirs:        opts.rootDirs,
-		Owners:          owners,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		Dialect:         opts.dialect,
-		DialectAssumed:  !cmd.Flags().Changed(dialectFlag),
-		PlainHTTP:       opts.plainHTTP,
-		Vars:            declaredVars,
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: owners, PlainHTTP: opts.plainHTTP,
 	})
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	loadOpts.Dialect = opts.dialect
+	loadOpts.DialectAssumed = !cmd.Flags().Changed(dialectFlag)
+	db, err := schemaload.LoadContext(cmd.Context(), loadOpts)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

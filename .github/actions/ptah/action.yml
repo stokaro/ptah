@@ -49,14 +49,19 @@ inputs:
     required: false
     default: ""
   db-url:
-    description: Target database URL used to read the current schema.
-    required: true
+    description: Inspect this database for the current schema. Supply either db-url or dev-url.
+    required: false
+    default: ""
+  dev-url:
+    description: Replay migration-dir on this disposable database for the plan, safety check and generation. Ptah resets it after each replay.
+    required: false
+    default: ""
   dialect:
     description: Dialect passed to migrations lint. Empty runs every lint rule.
     required: false
     default: ""
   migration-dir:
-    description: Migration directory passed to migrations lint.
+    description: Migration directory used for lint, replay and generation.
     required: false
     default: migrations
   schemas:
@@ -228,6 +233,7 @@ runs:
         INPUT_SCHEMA_CMD: ${{ inputs.schema-cmd }}
         INPUT_SCHEMA_FORMAT: ${{ inputs.schema-format }}
         INPUT_DB_URL: ${{ inputs.db-url }}
+        INPUT_DEV_URL: ${{ inputs.dev-url }}
         INPUT_DIALECT: ${{ inputs.dialect }}
         INPUT_MIGRATION_DIR: ${{ inputs.migration-dir }}
         INPUT_SCHEMAS: ${{ inputs.schemas }}

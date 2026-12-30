@@ -14,6 +14,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/schemaops"
+	"ptah.run/internal/schemaload"
 )
 
 func selectedRuntime(c *qt.C) *engine.Runtime {
@@ -51,7 +52,7 @@ func TestCompareUsesSelectedRuntimeAndReturnsNoPartialResult(t *testing.T) {
 	failure := errors.New("selected comparison failed")
 	runtime := &comparisonRuntime{Runtime: selectedRuntime(c), failure: failure}
 	result, err := schemaops.Compare(t.Context(), schemaops.CompareOptions{
-		Runtime: runtime, DatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(dir, "live.db")), SchemaFiles: []string{schemaFile},
+		Runtime: runtime, DatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(dir, "live.db")), Source: schemaload.Options{SchemaFiles: []string{schemaFile}},
 	})
 	c.Assert(err, qt.ErrorIs, failure)
 	c.Assert(result, qt.IsNil)

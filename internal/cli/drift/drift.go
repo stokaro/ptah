@@ -235,10 +235,6 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
-	if err != nil {
-		return fail(cmd, opts.format, err)
-	}
 	commands, err := dbcli.ResolveExternalSchemaCommands(
 		cmd,
 		opts.schemaCmd,
@@ -272,11 +268,6 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		return fail(cmd, opts.format, err)
 	}
 
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return fail(cmd, opts.format, err)
-	}
-
 	runtime, err := engineruntime.Resolve(cmd.Context(), engineruntime.DatabaseURL(dbURL))
 	if err != nil {
 		return fail(cmd, opts.format, err)
@@ -293,26 +284,26 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
+	source, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles, Commands: commands,
+		Owners: runtime, PlainHTTP: opts.plainHTTP,
+	})
+	if err != nil {
+		return fail(cmd, opts.format, err)
+	}
 	result, err := schemaops.Compare(cmd.Context(), schemaops.CompareOptions{
-		Runtime:         runtime,
-		RootDirs:        opts.rootDirs,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		Commands:        commands,
-		DatabaseURL:     dbURL,
-		ConnectTimeout:  connectTimeout,
-		IgnoredTables:   ignoredTables,
-		Schemas:         schemas,
-		Include:         include,
-		IncludeSource:   includeSource,
-		Exclude:         exclude,
-		ExcludeSources:  excludeSources,
-		HistoryTables:   historyTables,
-		Diagnostics:     cmd.ErrOrStderr(),
-		PlainHTTP:       opts.plainHTTP,
-		Vars:            declaredVars,
-		ManagedData:     true,
+		Runtime: runtime, Source: source,
+		DatabaseURL:    dbURL,
+		ConnectTimeout: connectTimeout,
+		IgnoredTables:  ignoredTables,
+		Schemas:        schemas,
+		Include:        include,
+		IncludeSource:  includeSource,
+		Exclude:        exclude,
+		ExcludeSources: excludeSources,
+		HistoryTables:  historyTables,
+		Diagnostics:    cmd.ErrOrStderr(),
+		ManagedData:    true,
 		IgnoredExtensions: dbcli.CompareOptionsIgnoringExtensions(
 			cmd, opts.ignoreExtensions, projectCfg, nil,
 		).IgnoredExtensions,

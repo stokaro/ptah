@@ -553,11 +553,14 @@ func applySchema(
 		return "", err
 	}
 	opts.keepLog = projectCfg.SchemaApply.LogEnabled() && !opts.dryRun
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
+	loadOptions, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: opts.runtime, PlainHTTP: opts.plainHTTP,
+	})
 	if err != nil {
 		return "", err
 	}
-	opts.rowRoots = schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles)
+	opts.rowRoots = loadOptions.ProjectEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles)
 	opts.dbURL = dbcli.EffectiveString(
 		cmd,
 		applyDBURLFlag,
@@ -644,21 +647,6 @@ func applySchema(
 	}
 
 	var desired *schemamodel.Database
-	loadOptions := schemaload.Options{
-		RootDirs:        opts.rootDirs,
-		Owners:          opts.runtime,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		PlainHTTP:       opts.plainHTTP,
-	}
-	if len(opts.rootDirs) > 0 || len(opts.schemaFiles) > 0 {
-		declaredVars, varsErr := dbcli.DeclaredVars(cmd)
-		if varsErr != nil {
-			return "", varsErr
-		}
-		loadOptions.Vars = declaredVars
-	}
 	// What an artifact needs of its reader is decided before the target is
 	// opened. A layer this build does not know refuses the whole artifact, and
 	// a refusal after connecting has already opened the database with whatever

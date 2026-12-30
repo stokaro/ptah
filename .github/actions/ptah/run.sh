@@ -68,7 +68,18 @@ if [[ "$schemas" != "$schemas_unset" && -z "${schemas//[[:space:],]/}" ]]; then
 	exit 2
 fi
 
-common_args=(migrations plan "${source_args[@]}" --db-url "${INPUT_DB_URL:?db-url input is required}")
+migration_dir="${INPUT_MIGRATION_DIR:-migrations}"
+if [[ -n "${INPUT_DEV_URL:-}" && -z "${INPUT_DB_URL:-}" ]]; then
+	database_args=(--replay --dev-url "$INPUT_DEV_URL" --migrations-dir "$migration_dir")
+	generate_database_args=("${database_args[@]}")
+elif [[ -n "${INPUT_DB_URL:-}" && -z "${INPUT_DEV_URL:-}" ]]; then
+	database_args=(--db-url "$INPUT_DB_URL")
+	generate_database_args=("${database_args[@]}" --migrations-dir "$migration_dir")
+else
+	echo "Set exactly one of db-url and dev-url." >&2
+	exit 2
+fi
+common_args=(migrations plan "${source_args[@]}" "${database_args[@]}")
 if [[ "$schemas" != "$schemas_unset" ]]; then
 	common_args+=(--schemas "$schemas")
 fi
@@ -103,7 +114,6 @@ directory_flag() {
 lint_dir_flag=""
 validate_dir_flag=""
 hash_dir_flag=""
-migration_dir="${INPUT_MIGRATION_DIR:-migrations}"
 if [[ "${INPUT_LINT:-true}" == "true" ]]; then
 	lint_dir_flag="$(directory_flag lint)"
 fi
@@ -136,8 +146,7 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 	before="$(mktemp)"
 	after="$(mktemp)"
 	find "$migration_dir" -type f -name '*.sql' | LC_ALL=C sort >"$before"
-	generate_args=(migrations generate "${source_args[@]}" \
-		--db-url "$INPUT_DB_URL" --migrations-dir "$migration_dir")
+	generate_args=(migrations generate "${source_args[@]}" "${generate_database_args[@]}")
 	if [[ -n "${INPUT_GENERATE_NAME:-}" ]]; then
 		generate_args+=(--name "$INPUT_GENERATE_NAME")
 	fi

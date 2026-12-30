@@ -112,7 +112,7 @@ rather than a person.
 | `ptah migrations lint` | Lints migration files; the dev database it names is cleaned and replayed into | — |
 | `ptah migrations log` | Reads the target's record of past migration operations and prints it, changing nothing | — |
 | `ptah migrations ls` | Lists the migration files in a directory, reading nothing but the directory | — |
-| `ptah migrations plan` | Reads the target and prints the migration SQL the difference implies, writing nothing | — |
+| `ptah migrations plan` | Prints SQL and safety findings against the target or replayed migration history | — |
 | `ptah migrations pull` | Downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk | — |
 | `ptah migrations push` | Uploads a migration directory from disk to an OCI registry | — |
 | `ptah migrations rebase` | Re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied | — |
@@ -590,6 +590,12 @@ On Oracle, a `UNIQUE` constraint written with `USING INDEX` and an index of
 another name leaves that index in the comparison. A desired schema
 that leaves the index out plans `DROP INDEX`, which Oracle refuses with
 `ORA-02429`; exclude the index as well.
+
+Use `ptah migrations plan --replay --dev-url sqlite://dev.db --migrations-dir migrations --schema-file schema.sql`
+to preview a change against migration history without connecting to a target.
+The command checks the directory and replays its contents on the disposable
+database. Ptah resets that database after the comparison. Omit `--db-url`.
+Use the same inputs with `migrations generate` to write the files.
 
 `ptah migrations plan` and `ptah migrations generate` take `--exclude` and
 `--include` with the same meaning, the include applied after the exclusion. The

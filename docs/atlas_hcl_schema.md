@@ -1010,5 +1010,8 @@ the schema file `--schema-file` names, so both evaluators read the same
 resolution rather than each carrying its own. Every native command that
 registers `--var` and reads a schema file honors it, among them `ptah schema
 render`, `ptah schema inspect`, `ptah schema diff`, `ptah schema plan`,
-`ptah viz` and `ptah migrations generate`. The native commands also read
+`ptah viz`, `ptah schema push` and `ptah migrations generate`. To read the
+selected project's source with `schema compare`, `schema render` or either
+migration command, pass `--env NAME --schema-file env://src`.
+The native commands also read
 `PTAH_VAR` when you omit `--var`.

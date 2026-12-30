@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemadoc"
+	"ptah.run/internal/schemaload"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -246,8 +247,7 @@ func (s *server) page(ctx context.Context, w http.ResponseWriter, r *http.Reques
 func (s *server) observe(ctx context.Context) observation {
 	result, err := schemaops.Compare(readscope.LeaveOutWithSetting(ctx, dbcli.ProjectFile), schemaops.CompareOptions{
 		Runtime:           s.opts.Runtime,
-		RootDirs:          s.opts.RootDirs,
-		SchemaFiles:       s.opts.SchemaFiles,
+		Source:            schemaload.Options{RootDirs: s.opts.RootDirs, SchemaFiles: s.opts.SchemaFiles},
 		DatabaseURL:       s.opts.DatabaseURL,
 		Schemas:           s.opts.Schemas,
 		Include:           s.opts.Include,
