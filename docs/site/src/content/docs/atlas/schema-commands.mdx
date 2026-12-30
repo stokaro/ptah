@@ -629,6 +629,16 @@ $ ptah-compat schema inspect --url "$PG_URL" --exclude public.users.name
 # table "users" is rendered without its "name" column
 ```
 
+The `--schema` selection in `migrate diff` and `schema test` follows the
+same rules as `schema diff` and `schema apply`. If a selected table has a
+foreign key to an unselected table in the source, include the referenced
+schema too. The command refuses to omit the key.
+
+An untyped wildcard matches one part of a name. For example,
+`public.*_log` excludes `public.app_log` and keeps the `audit_log` column
+of `public.users`. Use `public.*.*_log` to exclude those columns.
+Excluding a view or materialized view by type also excludes its grants.
+
 A row-level security policy is a child of its table, as an index is, because
 PostgreSQL makes a policy name unique only on its table.
 `notes.notes_owner[type=policy]` names the policy `notes_owner` on `notes` in

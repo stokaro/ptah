@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/internal/featureselect"
-	"ptah.run/internal/schemascope"
+	"ptah.run/internal/schemaselection"
 )
 
 // Scope is the positive selection applied to Atlas schema apply and diff.
@@ -167,7 +167,7 @@ func (s Scope) fold() identifier.Fold {
 // with only Exclude patterns is not positive: callers keep the plain
 // exclusion path for it.
 func (s Scope) Positive() bool {
-	if len(schemascope.UniqueNames(s.Schemas)) > 0 {
+	if len(schemaselection.UniqueNames(s.Schemas)) > 0 {
 		return true
 	}
 	for _, value := range s.Include {
@@ -912,7 +912,11 @@ func (s *scopeSelection) emptySelectionError(scope Scope) error {
 
 func newScopeSelection(scope Scope, selectors []resourcePattern) *scopeSelection {
 	allowed := make(map[string]struct{})
-	for _, schema := range schemascope.UniqueNames(scope.Schemas) {
+	// These names are decoded. A quoted whitespace-only identifier is a schema too.
+	for _, schema := range scope.Schemas {
+		if schema == "" {
+			continue
+		}
 		allowed[schema] = struct{}{}
 	}
 	return &scopeSelection{

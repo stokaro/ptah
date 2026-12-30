@@ -814,3 +814,35 @@ func TestExcludingReservedStorageRetainsItsOccupiedName(t *testing.T) {
 	got.ReservedNames[0].Purpose = "changed"
 	c.Assert(schema.ReservedNames[0].Purpose, qt.Equals, "history")
 }
+
+func TestExclude_TableGlobKeepsMatchingColumns(t *testing.T) {
+	for _, test := range []struct {
+		pattern         string
+		realm           bool
+		tables, columns int
+	}{
+		{"public.*_log", true, 1, 2},
+		{"*_log", false, 1, 2},
+		{"public.*.*_log", true, 2, 1},
+		{"public.*_log[type=column]", true, 2, 1},
+	} {
+		t.Run(test.pattern, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{Selections: ownerSelections(), DefaultSchema: "public", RealmRelativePatterns: test.realm, Exclude: []string{test.pattern}}
+			live, err := atlasfilter.ScopeDatabase(&catalog.Database{Tables: []catalog.Table{
+				{Schema: "public", Name: "users", Columns: []catalog.Column{{Name: "id"}, {Name: "audit_log"}}},
+				{Schema: "public", Name: "app_log"},
+			}}, scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(live.Tables, qt.HasLen, test.tables)
+			c.Assert(live.Tables[0].Columns, qt.HasLen, test.columns)
+			desired, err := atlasfilter.ScopeGenerated(&schemamodel.Database{
+				Tables: []schemamodel.Table{{Schema: "public", Name: "users", StructName: "U"}, {Schema: "public", Name: "app_log", StructName: "A"}},
+				Fields: []schemamodel.Field{{StructName: "U", Name: "id"}, {StructName: "U", Name: "audit_log"}},
+			}, scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(desired.Tables, qt.HasLen, test.tables)
+			c.Assert(desired.Fields, qt.HasLen, test.columns)
+		})
+	}
+}

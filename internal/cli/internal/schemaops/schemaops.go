@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
@@ -280,8 +281,7 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 		return nil, err
 	}
 	if len(opts.IgnoredTables) > 0 {
-		desired = FilterGeneratedTables(desired, opts.IgnoredTables)
-		dbSchema = FilterDatabaseTables(dbSchema, opts.IgnoredTables)
+		desired, dbSchema = filterIgnoredTables(desired, dbSchema, opts.IgnoredTables)
 	}
 
 	if err := schemascope.RefuseOutsideTargetDatabase(info, desired); err != nil {
@@ -371,6 +371,32 @@ func compareManagedData(
 	return summary, nil
 }
 
+// Only drop a shared enum if both sides agree it belongs exclusively to
+// ignored tables. A table present on one side alone cannot remove the
+// enum from the other side of a comparison.
+func filterIgnoredTables(desired *schemamodel.Database, live *catalog.Database, names []string) (*schemamodel.Database, *catalog.Database) {
+	declared, read := FilterGeneratedTables(desired, names), FilterDatabaseTables(live, names)
+	if len(declared.Enums) == len(desired.Enums) && len(read.Enums) == len(live.Enums) {
+		return declared, read
+	}
+	kept := make(map[pgtypename.Declaration]bool)
+	for _, e := range declared.Enums {
+		kept[declaredenum.Declaration(e.Schema, e.Name)] = true
+	}
+	for _, e := range read.Enums {
+		kept[declaredenum.Declaration(e.Schema, e.Name)] = true
+	}
+	declared.Enums = declaredenum.Keep(desired.Enums, func(i int) bool {
+		e := desired.Enums[i]
+		return kept[declaredenum.Declaration(e.Schema, e.Name)]
+	})
+	read.Enums = declaredenum.Keep(live.Enums, func(i int) bool {
+		e := live.Enums[i]
+		return kept[declaredenum.Declaration(e.Schema, e.Name)]
+	})
+	return declared, read
+}
+
 // FilterGeneratedTables returns a shallow copy of db without ignored tables and
 // their table-scoped schema objects.
 func FilterGeneratedTables(db *schemamodel.Database, ignoredTables []string) *schemamodel.Database {
@@ -421,6 +447,10 @@ func FilterGeneratedTables(db *schemamodel.Database, ignoredTables []string) *sc
 		_, ignore := ignoredStructs[field.StructName]
 		return !ignore
 	})
+	filtered.Triggers = keep(db.Triggers, func(trigger schemamodel.Trigger) bool {
+		_, ignoredOwner := ignoredStructs[trigger.StructName]
+		return !ignoredOwner && !isIgnoredTable(ignored, trigger.Table)
+	})
 	filtered.RLSPolicies = keep(db.RLSPolicies, func(policy schemamodel.RLSPolicy) bool {
 		return !isIgnoredTable(ignored, policy.Table)
 	})
@@ -470,6 +500,9 @@ func FilterDatabaseTables(db *catalog.Database, ignoredTables []string) *catalog
 	})
 	filtered.Constraints = keep(db.Constraints, func(constraint catalog.Constraint) bool {
 		return !isIgnoredTable(ignored, constraint.QualifiedTableName(), constraint.TableName)
+	})
+	filtered.Triggers = keep(db.Triggers, func(trigger catalog.Trigger) bool {
+		return !isIgnoredTable(ignored, catalog.QualifyTableName(trigger.Schema, trigger.Table), trigger.Table)
 	})
 	filtered.RLSPolicies = keep(db.RLSPolicies, func(policy catalog.RLSPolicy) bool {
 		return !isIgnoredTable(ignored, policy.Table)

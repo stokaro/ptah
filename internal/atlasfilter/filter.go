@@ -1095,16 +1095,32 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 		if p.folded {
 			name = mysqlname.Lowered(name)
 		}
-		if globMatch(p.glob, name) {
+		if p.globMatch(name) {
 			return true
 		}
 	}
 	return false
 }
 
-func globMatch(pattern, name string) bool {
-	ok, err := path.Match(pattern, name)
-	return err == nil && ok
+// A typed selector such as public.*[type=policy] reaches every table.
+// Without a type each wildcard stays within its own name component.
+func (p resourcePattern) globMatch(name string) bool {
+	pattern := p.glob
+	if len(p.types) > 0 || pattern == "*" || !strings.ContainsAny(pattern, "*?[") {
+		ok, _ := path.Match(pattern, name)
+		return ok
+	}
+	for {
+		part, rest, more := strings.Cut(pattern, ".")
+		component, tail, next := strings.Cut(name, ".")
+		if ok, _ := path.Match(part, component); !ok || more != next {
+			return false
+		}
+		if !more {
+			return true
+		}
+		pattern, name = rest, tail
+	}
 }
 
 func selectorLikeSuffix(raw string) (selector string, ok bool) {

@@ -19,12 +19,12 @@ func TestFilterScopesRoutineGrantsOnBothSidesTheSameWay(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{
 		Grants: []schemamodel.Grant{
-			{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "app.purge", RoutineArguments: "uuid"},
-			{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "other.purge", RoutineArguments: "uuid"},
+			{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "app.purge", RoutineKind: "FUNCTION", RoutineArguments: "uuid"},
+			{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "other.purge", RoutineKind: "FUNCTION", RoutineArguments: "uuid"},
 		},
 		RevokedGrants: []schemamodel.Grant{
-			{Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "app.purge", RoutineArguments: "uuid"},
-			{Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "other.purge", RoutineArguments: "uuid"},
+			{Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "app.purge", RoutineKind: "FUNCTION", RoutineArguments: "uuid"},
+			{Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "other.purge", RoutineKind: "FUNCTION", RoutineArguments: "uuid"},
 		},
 	}
 	database := &catalog.Database{Grants: []catalog.Grant{

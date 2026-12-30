@@ -469,6 +469,9 @@ func TestClosure_ReadsWhatAPLpgSQLRoutineOfTheStateDeclares(t *testing.T) {
 		want []devseed.Object
 	}{
 		{name: "a declared row type", body: "DECLARE r auth.accounts%ROWTYPE; BEGIN RETURN NULL; END", want: addsAuthAccounts},
+		{name: "a cursor query", body: "DECLARE c CURSOR FOR SELECT id FROM auth.accounts; BEGIN RETURN NULL; END"},
+		{name: "a cursor with an argument", body: "DECLARE c CURSOR (n int) IS SELECT id FROM auth.accounts; BEGIN RETURN NULL; END"},
+		{name: "a cursor argument needs its type", body: "DECLARE c CURSOR (n auth.accounts%ROWTYPE) FOR SELECT 1; BEGIN RETURN NULL; END", want: addsAuthAccounts},
 		{name: "a call", body: "BEGIN RETURN auth.uid(); END"},
 		{name: "a call in a default", body: "DECLARE v uuid := auth.uid(); BEGIN RETURN v; END"},
 	}
