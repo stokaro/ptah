@@ -24,7 +24,7 @@ import (
 // schema of its scope, and a plan creates and drops schemas through the
 // provider.
 func (t *target) carriesNamespaces() bool {
-	return t.offers(provider.CommonNamespacesFeature) && t.commonKinds()[protocol.CommonObjectSupport_SCHEMA]
+	return t.negotiated(provider.CommonNamespacesFeature) && t.commonKinds()[protocol.CommonObjectSupport_SCHEMA]
 }
 
 // namespaceRemoval stands for the removal of a schema a plan reverses the

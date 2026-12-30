@@ -66,10 +66,7 @@ func (s modelDeclarationPlanner) declarationRequest(request featureplan.Declarat
 	if err := request.Capabilities.Validate(); err != nil {
 		return nil, err
 	}
-	remote := &protocol.PlanDeclarationsRequest{Engine: request.Target, DeclarationId: s.declaration.GetId(), Identifiers: identifiers, Capabilities: make(map[string]bool), Types: planningTypes(request.Types)}
-	for name, value := range request.Capabilities.All() {
-		remote.Capabilities[string(name)] = value
-	}
+	remote := &protocol.PlanDeclarationsRequest{Engine: request.Target, DeclarationId: s.declaration.GetId(), Identifiers: identifiers, Capabilities: capabilityFlags(request.Capabilities), Types: planningTypes(request.Types)}
 	capture := planningCapture{
 		comparisonCapture: comparisonCapture{target: s.target, request: &protocol.CompareModelsRequest{Engine: request.Target, TargetFeatures: featureSet(s.target.engine.GetFeatures())}},
 		identifiers:       request.Identifiers,

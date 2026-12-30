@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/embedstore"
 	"ptah.run/internal/embedverify"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 )
 
 // verificationPage bounds the rows one page of the verification walk carries.
@@ -138,6 +139,10 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 			})
 			if err != nil {
 				yield(embedverify.Pair{}, fmt.Errorf("read generation %s for verification on %s: %w", spec.Identity().Short(), b.engineName(), err))
+				return
+			}
+			if !page.GetComplete() && (len(page.GetRows()) == 0 || page.GetNextPageToken() == token) {
+				yield(embedverify.Pair{}, fmt.Errorf("%w: unfinished verification page must contain rows and advance its token", provider.ErrProtocol))
 				return
 			}
 			for _, row := range page.GetRows() {

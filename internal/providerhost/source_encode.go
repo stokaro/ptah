@@ -19,7 +19,7 @@ import (
 // EncodeSource, which the host calls only where the provider and the engine
 // list provider.EncodeSourceFeature.
 func (t *target) encodes() bool {
-	return slices.Contains(t.host.description.GetFeatures(), provider.EncodeSourceFeature) && slices.Contains(t.engine.GetFeatures(), provider.EncodeSourceFeature)
+	return t.negotiated(provider.EncodeSourceFeature)
 }
 
 // encodeBatch builds one EncodeSource request for an engine: the document's

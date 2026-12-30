@@ -456,3 +456,13 @@ func TestValidateRenderRefusesARowWriteRefusal(t *testing.T) {
 	result.Refusal = &protocol.RenderRefusal{ChangeId: "one", Reason: protocol.RenderRefusal_UNSUPPORTED_MODE, Message: "no"}
 	c.Assert(provider.ValidateRender(request, result), qt.ErrorIs, provider.ErrProtocol)
 }
+
+func TestRowPageMakesProgress_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	req, page := readRowsExchange()
+	req.PageToken = page.NextPageToken
+	c.Assert(provider.ValidateRowPage(req, page), qt.ErrorIs, provider.ErrProtocol)
+	req.PageToken = ""
+	page.Rows = nil
+	c.Assert(provider.ValidateRowPage(req, page), qt.ErrorIs, provider.ErrProtocol)
+}

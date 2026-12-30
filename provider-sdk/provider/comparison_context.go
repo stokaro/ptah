@@ -68,6 +68,9 @@ func validateComparisonDefinitions(request *protocol.CompareModelsRequest, servi
 			return fmt.Errorf("%w: comparison column requires a name and type", ErrProtocol)
 		}
 	}
+	if column := repeatedColumn(request.GetDeclaredColumns()); column != nil {
+		return fmt.Errorf("%w: declared column %q of table %q is named twice", ErrProtocol, column.GetName(), column.GetTable().GetName().GetSource())
+	}
 	for _, constraints := range [][]*protocol.ComparisonConstraint{request.GetDesiredConstraints(), request.GetCurrentConstraints()} {
 		for _, constraint := range constraints {
 			if err := ValidateComparisonIdentity(constraint.GetSubject()); err != nil {

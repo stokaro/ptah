@@ -3,6 +3,7 @@ package provider
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -48,11 +49,6 @@ func validateViewQueryColumns(description *protocol.Description, request *protoc
 	if !viewQueryContext(description, request) {
 		return viewQueryError("declared columns need " + ViewQueryContextFeature + " on both sides")
 	}
-	type tableColumn struct {
-		table *protocol.ComparisonIdentity
-		name  string
-	}
-	seen := make([]tableColumn, 0, len(columns))
 	for _, column := range columns {
 		if err := ValidateComparisonIdentity(column.GetTable()); err != nil {
 			return err
@@ -63,12 +59,28 @@ func validateViewQueryColumns(description *protocol.Description, request *protoc
 		if column.GetName() == "" || column.GetType() == "" {
 			return viewQueryError("a declared column requires a name and a type")
 		}
-		if slices.ContainsFunc(seen, func(other tableColumn) bool {
-			return other.name == column.GetName() && CompareIdentities(other.table, column.GetTable()) == 0
-		}) {
-			return viewQueryError(fmt.Sprintf("declared column %q of table %q is named twice", column.GetName(), column.GetTable().GetName().GetSource()))
+	}
+	if column := repeatedColumn(columns); column != nil {
+		return viewQueryError(fmt.Sprintf("declared column %q of table %q is named twice", column.GetName(), column.GetTable().GetName().GetSource()))
+	}
+	return nil
+}
+
+// Sort a copy so both comparison services use normalized table identities
+// without changing the order the provider receives.
+func repeatedColumn(columns []*protocol.ComparisonColumn) *protocol.ComparisonColumn {
+	ordered := slices.Clone(columns)
+	compare := func(left, right *protocol.ComparisonColumn) int {
+		if diff := CompareIdentities(left.GetTable(), right.GetTable()); diff != 0 {
+			return diff
 		}
-		seen = append(seen, tableColumn{table: column.GetTable(), name: column.GetName()})
+		return strings.Compare(left.GetName(), right.GetName())
+	}
+	slices.SortStableFunc(ordered, compare)
+	for i := 1; i < len(ordered); i++ {
+		if compare(ordered[i-1], ordered[i]) == 0 {
+			return ordered[i]
+		}
 	}
 	return nil
 }

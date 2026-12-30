@@ -86,17 +86,28 @@ func compareCoverageSubjects(left, right *protocol.ModelSubjectCoverage) int {
 // compareReferences compares already-normalized identity components. Display
 // spelling is excluded. It neither folds names nor flattens paths into strings.
 func compareReferences(left, right *protocol.Reference) int {
-	for _, compared := range []int{
-		strings.Compare(left.GetEngine(), right.GetEngine()), strings.Compare(left.GetDatabase(), right.GetDatabase()),
-		strings.Compare(left.GetCatalog(), right.GetCatalog()), strings.Compare(left.GetSchema(), right.GetSchema()),
-		slices.Compare(left.GetPath(), right.GetPath()), strings.Compare(left.GetKind(), right.GetKind()),
-		strings.Compare(left.GetName(), right.GetName()), slices.Compare(left.GetOverload(), right.GetOverload()),
-	} {
-		if compared != 0 {
-			return compared
-		}
+	if diff := strings.Compare(left.GetEngine(), right.GetEngine()); diff != 0 {
+		return diff
 	}
-	return 0
+	if diff := strings.Compare(left.GetDatabase(), right.GetDatabase()); diff != 0 {
+		return diff
+	}
+	if diff := strings.Compare(left.GetCatalog(), right.GetCatalog()); diff != 0 {
+		return diff
+	}
+	if diff := strings.Compare(left.GetSchema(), right.GetSchema()); diff != 0 {
+		return diff
+	}
+	if diff := slices.Compare(left.GetPath(), right.GetPath()); diff != 0 {
+		return diff
+	}
+	if diff := strings.Compare(left.GetKind(), right.GetKind()); diff != 0 {
+		return diff
+	}
+	if diff := strings.Compare(left.GetName(), right.GetName()); diff != 0 {
+		return diff
+	}
+	return slices.Compare(left.GetOverload(), right.GetOverload())
 }
 
 func validateCoverageSubjects(engine string, coverage *protocol.ModelCoverage, kinds map[string]bool) error {

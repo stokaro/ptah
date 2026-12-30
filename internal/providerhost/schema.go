@@ -83,16 +83,16 @@ func (t *target) registration() engine.Target {
 		Planner: func(options planext.Options) planext.Planner {
 			return commonPlanner{selections: t.host.selections, options: options, transactions: t.supportsTransactions(), target: t.engine.GetId(),
 				commonTables: t.supportsCommonTables(), commonObjects: len(t.commonKinds()) > 0, comments: t.commonKinds()[protocol.CommonObjectSupport_COMMENT],
-				indexes: t.offers(provider.ObservedIndexesFeature), renames: t.offers(provider.IndexRenamesFeature),
-				observedKeys: t.offers(provider.ObservedPrimaryKeysFeature), keys: t.offers(provider.PrimaryKeyChangesFeature),
-				observedConstraints: t.offers(provider.ObservedConstraintsFeature), constraints: t.offers(provider.ConstraintChangesFeature),
-				observedUnique: t.offers(provider.ObservedUniqueConstraintsFeature), namespaces: t.carriesNamespaces(), assessParents: t.assessesParents()}
+				indexes: t.negotiated(provider.ObservedIndexesFeature), renames: t.negotiated(provider.IndexRenamesFeature),
+				observedKeys: t.negotiated(provider.ObservedPrimaryKeysFeature), keys: t.negotiated(provider.PrimaryKeyChangesFeature),
+				observedConstraints: t.negotiated(provider.ObservedConstraintsFeature), constraints: t.negotiated(provider.ConstraintChangesFeature),
+				observedUnique: t.negotiated(provider.ObservedUniqueConstraintsFeature), namespaces: t.carriesNamespaces(), assessParents: t.assessesParents()}
 		},
 	}
 	if t.splitsStatements() {
 		result.Splitter = t
 	}
-	if t.offers(provider.DatabaseContextFeature) {
+	if t.negotiated(provider.DatabaseContextFeature) {
 		result.DatabaseContext = t
 	}
 	if t.supportsCommonTables() {
@@ -115,25 +115,25 @@ func (t *target) registration() engine.Target {
 		result.Comparison.ColumnService = columnService{target: t}
 		// The engine answers the collation apart from the type; see
 		// columnAspects.
-		result.Comparison.ColumnCollations = t.offers(provider.ColumnCollationsFeature)
+		result.Comparison.ColumnCollations = t.negotiated(provider.ColumnCollationsFeature)
 	}
-	if t.offers(provider.CheckEquivalenceFeature) {
+	if t.negotiated(provider.CheckEquivalenceFeature) {
 		result.Comparison.Checks = checkService{target: t}
 	}
-	if t.offers(provider.ViewQueryEquivalenceFeature) {
+	if t.negotiated(provider.ViewQueryEquivalenceFeature) {
 		result.Comparison.ViewQueries = viewQueryService{target: t}
 	}
-	result.Comparison.SequenceStartIsNextValue = t.offers(sequenceStartIsNextValueFeature)
-	if t.offers(provider.ObservedConstraintsFeature) {
+	result.Comparison.SequenceStartIsNextValue = t.negotiated(provider.SequenceStartIsNextValueFeature)
+	if t.negotiated(provider.ObservedConstraintsFeature) {
 		result.Constraints = constraintProjection{}
 	}
 	result.Comparison.Namespaces = t.carriesNamespaces()
-	if t.offers(provider.ObservedIndexesFeature) {
-		result.Comparison.Indexes = observedIndexRules{methods: t.offers(provider.IndexMethodsFeature), facets: t.offers(provider.ObservedIndexFacetsFeature),
-			nulls: t.offers(provider.IndexNullsOrderFeature), storage: t.offers(provider.IndexStorageParametersFeature)}
+	if t.negotiated(provider.ObservedIndexesFeature) {
+		result.Comparison.Indexes = observedIndexRules{methods: t.negotiated(provider.IndexMethodsFeature), facets: t.negotiated(provider.ObservedIndexFacetsFeature),
+			nulls: t.negotiated(provider.IndexNullsOrderFeature), storage: t.negotiated(provider.IndexStorageParametersFeature)}
 	}
-	result.Lowering = providerLowering{target: t, uniqueIndexes: t.offers(provider.ObservedIndexesFeature)}
-	if t.offers(provider.IndexMethodsFeature) {
+	result.Lowering = providerLowering{target: t, uniqueIndexes: t.negotiated(provider.ObservedIndexesFeature)}
+	if t.negotiated(provider.IndexMethodsFeature) {
 		result.ReadBack = indexKindReadBack{}
 	}
 	if t.supportsLint() {

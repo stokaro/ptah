@@ -40,7 +40,7 @@ func (t *target) ResolveDatabaseContext(ctx context.Context, request schemaext.D
 }
 
 func (t *target) registerContextBindings(result *engine.Provider) {
-	if !t.offers(provider.ValueContextFeature) {
+	if !t.negotiated(provider.ValueContextFeature) {
 		return
 	}
 	var kinds []schemaext.Kind

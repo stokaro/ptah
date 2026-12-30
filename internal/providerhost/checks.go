@@ -34,13 +34,14 @@ func (s checkService) EquivalentChecks(ctx context.Context, request schemacompar
 	remote := &protocol.CompareChecksRequest{Engine: profile.Engine, Identifiers: profile.Identifiers, Capabilities: profile.Capabilities,
 		TargetFeatures: featureSet(s.target.engine.GetFeatures())}
 	builder := objectidentity.NewBuilder(request.Identifiers)
+	held := indexCheckTables(request.Current, request.Identifiers)
 	tables := make(map[objectidentity.Key]int)
 	positions := make([]checkPosition, len(request.Pairs))
 	for i, pair := range request.Pairs {
 		subject := builder.TableParts(pair.Held.Schema, pair.Held.TableName)
 		index, found := tables[subject.Key()]
 		if !found {
-			current, err := heldCheckTable(request.Current, pair.Held, request.Identifiers)
+			current, err := held.observed(pair.Held, request.Identifiers)
 			if err != nil {
 				return nil, err
 			}
@@ -63,34 +64,54 @@ func (s checkService) EquivalentChecks(ctx context.Context, request schemacompar
 	return answers, nil
 }
 
-// heldCheckTable is the table that holds a CHECK, as the provider receives it:
-// the table's name, its columns and every constraint the database reports on
-// it, without captured features.
-func heldCheckTable(current *catalog.Database, held catalog.Constraint, semantics identifier.Semantics) (*protocol.ObservedTable, error) {
-	key := semantics.QualifiedTableIdentityKey(held.QualifiedTableName())
-	for _, table := range current.Tables {
-		if semantics.QualifiedTableIdentityKey(table.QualifiedName()) != key {
-			continue
+// Index by the same qualified name for tables, constraints and CHECKs.
+// Preserve catalog order and convert only tables requested by a pair.
+type checkTable struct {
+	table       *catalog.Table
+	constraints []*catalog.Constraint
+}
+
+type checkTables map[string]*checkTable
+
+func indexCheckTables(current *catalog.Database, semantics identifier.Semantics) checkTables {
+	held := make(checkTables, len(current.Tables))
+	for i := range current.Tables {
+		table := &current.Tables[i]
+		key := semantics.QualifiedTableIdentityKey(table.QualifiedName())
+		if held[key] == nil {
+			held[key] = &checkTable{table: table}
 		}
-		result := &protocol.ObservedTable{Name: table.Name, Schema: table.Schema}
-		for _, column := range table.Columns {
-			observed, err := observedPlanningColumn(column)
-			if err != nil {
-				return nil, err
-			}
-			result.Columns = append(result.Columns, observed)
-		}
-		for _, constraint := range current.Constraints {
-			if semantics.QualifiedTableIdentityKey(constraint.QualifiedTableName()) != key {
-				continue
-			}
-			observed, err := observedPlanningConstraint(constraint)
-			if err != nil {
-				return nil, err
-			}
-			result.Constraints = append(result.Constraints, observed)
-		}
-		return result, nil
 	}
-	return nil, fmt.Errorf("provider CHECK comparison names table %s, which the held database does not hold", held.QualifiedTableName())
+	for i := range current.Constraints {
+		constraint := &current.Constraints[i]
+		key := semantics.QualifiedTableIdentityKey(constraint.QualifiedTableName())
+		if entry := held[key]; entry != nil {
+			entry.constraints = append(entry.constraints, constraint)
+		}
+	}
+	return held
+}
+
+func (tables checkTables) observed(held catalog.Constraint, semantics identifier.Semantics) (*protocol.ObservedTable, error) {
+	entry := tables[semantics.QualifiedTableIdentityKey(held.QualifiedTableName())]
+	if entry == nil {
+		return nil, fmt.Errorf("provider CHECK comparison names table %s, which the held database does not hold", held.QualifiedTableName())
+	}
+	table := entry.table
+	result := &protocol.ObservedTable{Name: table.Name, Schema: table.Schema}
+	for _, column := range table.Columns {
+		observed, err := observedPlanningColumn(column)
+		if err != nil {
+			return nil, err
+		}
+		result.Columns = append(result.Columns, observed)
+	}
+	for _, constraint := range entry.constraints {
+		observed, err := observedPlanningConstraint(*constraint)
+		if err != nil {
+			return nil, err
+		}
+		result.Constraints = append(result.Constraints, observed)
+	}
+	return result, nil
 }

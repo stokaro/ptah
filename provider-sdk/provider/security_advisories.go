@@ -12,6 +12,9 @@ import (
 const (
 	// VulnerabilityScanFeature says an engine can assess server advisories.
 	VulnerabilityScanFeature = "security.vulnerability-scan"
+	// VulnerabilityScanNotApplicableFeature marks an engine without a
+	// server to assess. Both provider and engine must list it.
+	VulnerabilityScanNotApplicableFeature = "security.vulnerability-scan-not-applicable"
 	// SecurityAdvisorySnapshotFeature carries the engine's reviewed, offline
 	// server advisory snapshot in Engine.advisory_snapshot_json.
 	SecurityAdvisorySnapshotFeature = "security.advisory-snapshot"

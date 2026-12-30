@@ -29,7 +29,7 @@ func (t *target) enumColumns(desired *schemamodel.Database) (*schemamodel.Databa
 		return nil, nil
 	}
 	columns := t.engine.GetEnumColumns()
-	active := columns != nil && t.offers(provider.EnumColumnsFeature)
+	active := columns != nil && t.negotiated(provider.EnumColumnsFeature)
 	var form schemaprep.EnumForm
 	if active {
 		switch columns.GetForm() {

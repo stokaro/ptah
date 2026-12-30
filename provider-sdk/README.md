@@ -1463,6 +1463,15 @@ topic, is not a relation and is never listed: the comparison's state carries
 the objects of its own models, and [declared objects](#declared-objects)
 those of a model another comparison owns.
 
+Use `provider.TableKind` and `provider.ViewKind` in both declarations and
+references. For a materialized view, declared relations use the host's
+comparison kind `provider.DeclaredMaterializedViewKind` (`materialized view`).
+References and view facets use `provider.MaterializedViewKind`
+(`materialized_view`). These spellings preserve the contracts of existing
+providers. Translate the kind before calling `CompareIdentities` across
+those fields. Both model and view comparisons reject repeated declared
+columns of the same table.
+
 The provider and each engine whose comparisons read the list declare this
 two-way feature, and the engine needs a model comparison.
 `ValidateComparisonRequest` refuses a table without the feature and any other
@@ -2162,7 +2171,8 @@ get. A missing table is a complete page with `exists=false`; an empty table is a
 complete page with `exists=true` and no rows. A read that cannot finish is an
 error and no page. The SDK refuses a page of another table, more rows than the
 bound, an unset value, a value of the wrong kind, and a completion that
-disagrees with the next page token.
+disagrees with the next page token. Every unfinished page must return rows
+and a token different from the one in the request.
 
 `RenderRowWrites` is offline. The host sends `RowWrite` operations with a mode
 (`INSERT`, `UPSERT`, `UPDATE_BY_KEY`, `DELETE_BY_KEY`), the table, the columns
@@ -2663,7 +2673,8 @@ has the shape a generation creates. `DropEmbeddingGeneration` checks ownership
 before it drops anything, so a refusal drops nothing.
 
 **Reads.** `ScanEmbeddingSource` and `ReadEmbeddingVerification` page at most
-10,000 rows. A verification page keeps a key's rows together and never splits
+10,000 rows. An unfinished verification page must return rows and advance
+the token. A verification page keeps a key's rows together and never splits
 them across pages. A host must check each key against the page size it
 will request before embedding. Ptah requests 1,000 rows and refuses a
 larger set during input preparation. The stored side carries the width of a vector, never the
@@ -2722,8 +2733,8 @@ validates, spells and renders:
   engine carries has exactly one `CommonObjectCoverage`, `COMPLETE` or
   `UNINSPECTED` with a reason, and an object appears only for a kind the read
   covered completely. `roles_out_of_scope` names the roles the server holds
-  that the read does not describe. An engine whose observed sequence start is
-  the counter's next value lists `schema.sequence-start-is-next-value`. The
+  that the read does not describe. If the observed sequence start is the
+  counter's next value, both the provider and the engine list `schema.sequence-start-is-next-value`. The
   host then treats a declared start the counter has reached as unchanged.
 - **`PrepareCommonObjects`** is offline. It returns the declaration in the
   engine's spelling, such as a view body as the server stores it or a
@@ -3783,7 +3794,13 @@ CHECK comparison's held table.
 
 ## Provider-owned server advisories
 
-An engine that lists `security.vulnerability-scan` can also list
+For an engine without a server to assess, list
+`security.vulnerability-scan-not-applicable` on both the provider and the
+engine. Ptah then reports `not_applicable`. Without a declaration it reports
+`unassessed`.
+
+For a server that supports assessment, list `security.vulnerability-scan`
+on both the provider and the engine. You can also list
 `security.advisory-snapshot` at both provider and engine scope. It then puts a
 reviewed, offline JSON snapshot in `Engine.advisory_snapshot_json`. The snapshot
 uses schema version 2 and names the engine ID as its product. An advisory's

@@ -91,16 +91,13 @@ func (s modelPlanner) planningRequest(request featureplan.Request) (*protocol.Pl
 		Engine:          request.Target,
 		PlanningId:      s.declaration.GetId(),
 		Identifiers:     identifiers,
-		Capabilities:    make(map[string]bool),
+		Capabilities:    capabilityFlags(request.Capabilities),
 		ParentKinds:     comparisonKinds(request.ParentKinds),
 		ContextKinds:    comparisonKinds(request.ContextKinds),
 		ChangedSubjects: comparisonIdentities(request.Objects.ChangedSubjects),
 		DatabasePath:    request.DatabasePath,
 		DesiredTypes:    planningTypes(request.Types.Desired),
 		CurrentTypes:    planningTypes(request.Types.Current),
-	}
-	for name, value := range request.Capabilities.All() {
-		remote.Capabilities[string(name)] = value
 	}
 	capture := planningCapture{
 		comparisonCapture: comparisonCapture{target: s.target, request: &protocol.CompareModelsRequest{Engine: request.Target, TargetFeatures: featureSet(s.target.engine.GetFeatures())}},
