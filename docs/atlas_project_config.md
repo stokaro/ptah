@@ -620,9 +620,11 @@ a global `lint` or `diff` block, a top-level attribute, or a `locals` value
 references them. Dependencies between locals and data sources are evaluated
 first. A declared but unreferenced recognized source is not opened or executed.
 This lazy behavior also applies to `hcl_schema`, `external_schema`,
-`remote_dir`, `remote_schema`, `aws_rds_token`, `gcp_cloudsql_token` and
-`azure_db_token`; a referenced token source mints a short-lived password from
-the cloud identity the command runs as. An unknown source type fails during
+`remote_dir`, `remote_schema`, `aws_rds_token`, `gcp_cloudsql_token`,
+`databricks_lakebase_token` and `azure_db_token`. A token source mints a
+short-lived password. Lakebase requires the Databricks CLI, an `endpoint`
+and optionally a `profile`. Native Ptah needs `--allow-config-exec` to
+run the CLI. Strict compatibility refuses the Lakebase declaration. An unknown source type fails during
 structural validation even when unreferenced.
 
 The default mode accepts an unused `data "cloud_databases"` block. A

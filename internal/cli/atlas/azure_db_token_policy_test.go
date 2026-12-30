@@ -1,6 +1,7 @@
 package atlas_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,6 +58,22 @@ func TestSchemaInspectAzureDBToken_DefaultPolicyLoadsTheProject(t *testing.T) {
 	stdout, _, err := runCompatWithPolicy(atlascompatpolicy.Full(),
 		"schema", "inspect", "--config", "file://"+config, "--env", "dev")
 
+	c.Assert(err, qt.IsNil)
+	c.Assert(stdout, qt.Contains, "accounts")
+}
+
+func TestSchemaInspectLakebaseToken_StrictPolicyRefusesUnusedBlock(t *testing.T) {
+	c := qt.New(t)
+	config := writeAzureDBTokenProject(t)
+	source, err := os.ReadFile(config)
+	c.Assert(err, qt.IsNil)
+	source = bytes.Replace(source, []byte(`"azure_db_token" "db" {}`), []byte(`"databricks_lakebase_token" "db" { endpoint = "projects/shop/branches/main/endpoints/primary" }`), 1)
+	c.Assert(os.WriteFile(config, source, 0o600), qt.IsNil)
+	args := []string{"schema", "inspect", "--config", "file://" + config, "--env", "dev"}
+	stdout, _, err := runCompatWithPolicy(atlascompatpolicy.StrictCE(), args...)
+	c.Assert(err, qt.ErrorMatches, `.*missing data source handler for "databricks_lakebase_token".*`)
+	c.Assert(stdout, qt.Equals, "")
+	stdout, _, err = runCompatWithPolicy(atlascompatpolicy.Full(), args...)
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "accounts")
 }

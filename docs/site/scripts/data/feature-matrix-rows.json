@@ -225,6 +225,15 @@
     "evidence": "internal/cloudtoken AzureDBToken and config/projectconfig azureDBTokenDataSource (stokaro/ptah#6337). The token comes from azidentity's DefaultAzureCredential, which was already in the module graph; the default scope is https://ossrdbms-aad.database.windows.net/.default. TestAzureDBToken_AsksForTheDatabaseResource drives the real default chain offline through the App Service managed identity protocol served by httptest, and asserts the resource each scope asks for; TestParseAtlas_ResolvesAnAzureDBTokenIntoTheURL resolves the token into a URL through urluserinfo. The pinned community binary v1.4.0 answers `missing data source handler for \"azure_db_token\"` for a project that declares the block, referenced or not, measured with `schema inspect`; RejectAzureDBToken reproduces it under the strict policy. Not measured against a live Azure database: no Azure account is available to CI. The atlas_pro column follows Atlas's public documentation of the data source, not a run."
   },
   {
+    "area": "Project config",
+    "feature": "Databricks Lakebase token project data source (data \"databricks_lakebase_token\")",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "The Databricks CLI issues a token for the selected endpoint and optional profile. Native Ptah requires --allow-config-exec. Strict mode refuses the block.",
+    "evidence": "config/projectconfig TestParseAtlas_LakebaseToken uses a substitute CLI for the credential response and redaction. TestSchemaInspectLakebaseToken_StrictPolicyRefusesUnusedBlock covers the policy. Atlas edition support follows the Lakebase project example in stokaro/ptah#9406. No live Lakebase account was used."
+  },
+  {
     "area": "Go embedding",
     "feature": "Reusable Go packages (embedder API)",
     "ptah": "yes",

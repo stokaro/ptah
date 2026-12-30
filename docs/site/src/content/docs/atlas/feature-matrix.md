@@ -107,16 +107,16 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 236 capabilities below:
+Across the 237 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 217 |
+| Ptah supports it fully | 218 |
 | Ptah supports it with a stated limitation | 8 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 74 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 75 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
 | An Atlas column is ❔ — not established by this page's evidence | 22 |
@@ -336,6 +336,7 @@ seven of them as open capabilities regardless.
 | AWS RDS token project data source (data "aws_rds_token") | ✅ | ✅ | ✅ | Resolves to a SigV4 `rds-db` connect token, matching the pinned community binary parameter for parameter. `endpoint` and `username` required; `region` and `profile` optional. |
 | Azure database token project data source (data "azure_db_token") | ✅ | ❌ | ✅ | Mints a Microsoft Entra token from the Azure default credential chain; tenant_id and scope are optional. PTAH_ATLAS_STRICT_COMPAT=1 refuses it, as the community binary does. |
 | data "hcl_schema" reference | ✅ | ✅ | ✅ | Takes path, paths and vars, and exports .url. `vars` is scoped to the files that data source selects and `--var` does not cross that boundary, as on CE. A bad path or scheme names its rule. |
+| Databricks Lakebase token project data source (data "databricks_lakebase_token") | ✅ | ❌ | ✅ | The Databricks CLI issues a token for the selected endpoint and optional profile. Native Ptah requires --allow-config-exec. Strict mode refuses the block. |
 | Docker dev databases (`docker://` `--dev-url`) | ✅ | ✅ | ✅ | The default profile adds clickhouse, sqlserver, crdb and ysql. The last two need local Docker. Plans can build a file or published starting state in a temporary container. |
 | Docker dev databases from a named image (`docker+<driver>://` `--dev-url`) | ✅ | ✅ | ✅ | Starts the named image on PostgreSQL, MySQL, MariaDB, ClickHouse and SQL Server. Creates the requested database after readiness. |
 | env:// desired-state references | ✅ | ✅ | ✅ | Resolves on `--to`/`--from`/`--url`, on `--schema-file` and on `schema test`'s `-u` when a run selects an env. Refusing on `--exclude`/`--include` is deliberate. |

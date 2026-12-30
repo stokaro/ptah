@@ -61,6 +61,8 @@ func (p atlasParser) resolveAtlasDataSource(block *hclsyntax.Block) (cty.Value, 
 		return p.awsRDSTokenDataSource(block)
 	case "azure_db_token":
 		return p.azureDBTokenDataSource(block)
+	case "databricks_lakebase_token":
+		return p.lakebaseTokenDataSource(block)
 	case "composite_schema":
 		return p.compositeSchemaDataSource(block)
 	case "gcp_cloudsql_token":
@@ -703,6 +705,8 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 		return validateAWSRDSTokenShape(block)
 	case "azure_db_token":
 		return validateAzureDBTokenShape(block)
+	case "databricks_lakebase_token":
+		return validateRequiredAtlasDataSourceAttrs(block, []string{"endpoint"}, "endpoint", "profile")
 	case "composite_schema":
 		return validateCompositeSchemaShape(block)
 	case "gcp_cloudsql_token":
@@ -1089,4 +1093,24 @@ func (p atlasParser) programTimeout(attr *hclsyntax.Attribute) (time.Duration, e
 		return 0, p.invalidValue("timeout", attr, err)
 	}
 	return duration, nil
+}
+
+func (p atlasParser) lakebaseTokenDataSource(block *hclsyntax.Block) (cty.Value, error) {
+	if err := validateAtlasDataSourceShape(block); err != nil {
+		return cty.NilVal, err
+	}
+	endpoint, err := p.requiredDataSourceString(block, "endpoint")
+	if err != nil {
+		return cty.NilVal, err
+	}
+	profile, err := p.optionalAtlasDataSourceString(block, "profile")
+	if err != nil {
+		return cty.NilVal, err
+	}
+	token, err := cloudtoken.LakebaseToken(p.runContext, endpoint, profile)
+	if err != nil {
+		return cty.NilVal, p.dataSourceError(block, "minting token", err)
+	}
+	p.recordSensitiveValue(token)
+	return cty.StringVal(token), nil
 }
