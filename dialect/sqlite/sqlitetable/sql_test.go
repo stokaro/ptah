@@ -27,8 +27,8 @@ func parseSQLite(sql string) (*ast.StatementList, error) {
 	return parser.NewParser(sql, parser.WithDialect(platform.SQLite), parser.WithSQL(sqliteOwners())).Parse()
 }
 
-// A virtual table's name and module are carried as written, parts joined by
-// the dots that touch them, quotes and brackets kept, and its arguments
+// A virtual table's name retains its quoting. Its module is stored as a
+// single identifier without the SQL delimiters. Keep its arguments
 // verbatim between the outer parentheses, without the space around them. The
 // statement is lexed as SQLite lexes it, where a backslash escapes nothing,
 // so the parenthesis in "b)" is inside the string.
@@ -40,7 +40,7 @@ func TestSQL_ReadsNamesAsWritten(t *testing.T) {
 		wantArguments string
 	}{
 		{sql: `CREATE VIRTUAL TABLE main.docs USING fts5(a);`, wantTable: "main.docs", wantModule: "fts5", wantArguments: "a"},
-		{sql: `CREATE VIRTUAL TABLE "main"."my docs" USING "my module"(a);`, wantTable: `"main"."my docs"`, wantModule: `"my module"`,
+		{sql: `CREATE VIRTUAL TABLE "main"."my docs" USING "my module"(a);`, wantTable: `"main"."my docs"`, wantModule: "my module",
 			wantArguments: "a"},
 		{sql: `create virtual table [my]]docs] using fts5;`, wantTable: "[my]]docs]", wantModule: "fts5"},
 		{sql: `CREATE VIRTUAL TABLE [a;b--c] USING fts5(body);`, wantTable: "[a;b--c]", wantModule: "fts5", wantArguments: "body"},

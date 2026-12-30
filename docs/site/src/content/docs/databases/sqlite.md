@@ -69,7 +69,13 @@ The SQLite renderer and planner support:
   value, an empty one included, is refused. A table declared without them has
   neither. SQLite has no
   statement that turns either on or off for a table that exists, so a changed
-  option rebuilds the table, as below.
+  option rebuilds the table, as below. SQLite assigns an automatic index to
+  each `UNIQUE` constraint. Ptah matches the constraint name by its column
+  list, including an inline `UNIQUE` on one column.
+- The SQLite and Oracle renderers refuse a `CREATE TABLE` node that
+  combines column definitions with a `SELECT` body. On SQLite a drop
+  of several tables produces one `DROP TABLE` per table. In a trigger body,
+  the statement terminator stays outside any trailing line comment.
 - Enum annotations as `TEXT` columns plus a generated
   `CHECK ("column" IN (...))` constraint. Quotes distinguish `"Null"` from `NULL`.
 - `CREATE INDEX`, including unique, descending, expression and partial
@@ -158,7 +164,8 @@ what they say. SQLite ignores the pragma inside a transaction, so Ptah suspends
 enforcement on its connection instead, runs the transaction, and runs
 `PRAGMA foreign_key_check` before it commits. A row that the transaction left
 without its parent refuses the transaction and rolls it back. A row that had no
-parent before the transaction does not. Declared rows in the same plan go inside
+parent before the transaction appears in a warning and does not block the
+commit. Declared rows in the same plan go inside
 the pair, ahead of the enabling pragma.
 
 `ptah schema apply`, `ptah migrations up`, `ptah seed` and their `ptah-compat`
@@ -404,9 +411,10 @@ readable back by the tool that wrote it; and `schema diff` accepts a **database
 URL** as its desired side, read by the same reader that produced it. Go
 annotations, HCL and YAML have no syntax for one.
 
-The module arguments are preserved verbatim — the text between the module's
-parentheses, quotes and embedded commas included — because SQLite stores and
-compares them as written. The SQLite owner reads the statement in a document
+Ptah keeps the text between the module's parentheses, including quotes
+and embedded commas. Comparison ignores quotes around the module name
+and whitespace at the outer edges of the argument list. A space inside
+the list or a quoted value still matters. The SQLite owner reads the statement in a document
 of the `sqlite` target and in one that names no target; a document of another
 target refuses it as a CREATE target it does not know.
 
@@ -549,13 +557,23 @@ a plan drops.
   deliberately. Go annotations, HCL and YAML have no virtual-table syntax, so a
   schema in them leaves a live virtual table in place.
 - A changed declaration is refused rather than converged. Recreating a virtual
-  table destroys its contents, and Ptah compares module arguments as written
-  rather than normalizing them, so it cannot tell an equivalent declaration from
-  a changed one — `fts5(title, body)` and `fts5( title , body )` are two
+  table destroys its contents. Ptah preserves whitespace inside the
+  argument list, so `fts5(title, body)` and `fts5( title , body )` are two
   declarations here. Planning a recreate is tracked in
   [#1028](https://github.com/stokaro/ptah/issues/1028).
 
 ## Rebuild-required changes
+
+When a rebuild moves an index or trigger to another table, Ptah releases
+its name before creating the replacement. A view and a table also share
+one name. A plan that replaces one with the other drops the old object
+first. A generated rollback restores the original `STRICT` and
+`WITHOUT ROWID` options.
+
+Ptah tries `new_<table>` for the copy, then numbered alternatives. A
+table, view or index can hold the name even if a selector excludes it or
+the plan drops it later. A view's output alias does not count as a read
+of a column the rebuild drops.
 
 Where Ptah cannot prove that a rebuild is safe, it reports a rebuild-required
 error instead of writing unsafe or partial SQL. These changes report it:
@@ -567,7 +585,7 @@ error instead of writing unsafe or partial SQL. These changes report it:
 - Adding a `NOT NULL` column without a default as part of a rebuild: the copy
   step leaves the column out of the `INSERT`, so the first row would violate it.
 - Rebuilding a table whose retained triggers use syntax Ptah cannot round-trip,
-  or whose rebuild scaffolding name `new_<table>` is already taken.
+  or one for which all candidate copy names are taken.
 - A constraint change the diff cannot attribute to a table, so there is no
   table to rebuild.
 

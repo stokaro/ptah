@@ -126,7 +126,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
-	var result []ast.Node
+	result, pending := freeRebuildNames(diff, rebuilds)
+	diff = &pending
 	addedTables, err := p.addTables(diff, semantics)
 	if err != nil {
 		return nil, err
@@ -137,14 +138,23 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	result = append(result, modifiedTables...)
-	result = append(result, p.addViews(diff, semantics)...)
+	deferViews := tablesBecomingViews(diff, semantics)
+	var late []ast.Node
+	addOrDefer := func(nodes []ast.Node) {
+		if deferViews {
+			late = append(late, nodes...)
+		} else {
+			result = append(result, nodes...)
+		}
+	}
+	addOrDefer(p.addViews(diff, semantics))
 	modifiedViews, err := p.modifyViews(diff, semantics)
 	if err != nil {
 		return nil, err
 	}
 	result = append(result, modifiedViews...)
 	addedTriggers, movedTriggers := p.addTriggers(diff, rebuilds, semantics)
-	result = append(result, addedTriggers...)
+	addOrDefer(addedTriggers)
 	result = append(result, p.modifyTriggers(diff, rebuilds, semantics)...)
 	addedIndexes, err := p.addIndexes(diff, rebuilds)
 	if err != nil {
@@ -153,13 +163,14 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, addedIndexes...)
 	result = append(result, p.removeIndexes(diff, rebuilds)...)
 	result = append(result, p.removeTriggers(diff, semantics)...)
-	result = append(result, movedTriggers...)
+	addOrDefer(movedTriggers)
 	result = append(result, p.removeViews(diff)...)
 	removed, err := p.removeTables(diff, semantics)
 	if err != nil {
 		return nil, err
 	}
 	result = append(result, removed...)
+	result = append(result, late...)
 	result = withRebuildForeignKeySession(result, rebuilds)
 	if p.statements == planext.StatementStyleExact {
 		// A raw statement here is a pragma, a copy of a table's rows or a rename
@@ -807,42 +818,21 @@ func availableRebuildTableName(
 	diff *difftypes.SchemaDiff,
 ) (string, error) {
 	base := "new_" + table.Name
+	semantics := diff.EffectiveIdentifierSemantics(DialectName)
+	taken := rebuildNames(diff, semantics)
 	for attempt := range rebuildTableNameAttempts {
 		candidate := base
 		if attempt > 0 {
 			candidate = base + "_" + strconv.Itoa(attempt)
 		}
-		if tableNameCollides(diff.DeclaredTables, table, candidate) {
-			continue
+		if !taken[semantics.QualifiedTableIdentityKey(qualifyLikeTable(table, candidate))] {
+			return candidate, nil
 		}
-		if removedTableNameCollides(diff.TablesRemoved.Names(), table, candidate) {
-			continue
-		}
-		return candidate, nil
 	}
 	return "", unsupportedFeaturef(
 		"rebuilding table %s found no free scratch table name: %s and %d numbered variants are all taken. "+
 			"Rename or drop one of them in a separate migration first",
 		table.QualifiedName(), base, rebuildTableNameAttempts-1)
-}
-
-func tableNameCollides(tables []schemamodel.Table, target schemamodel.Table, name string) bool {
-	for _, table := range tables {
-		if table.Schema == target.Schema && table.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func removedTableNameCollides(removed []string, target schemamodel.Table, name string) bool {
-	qualified := qualifyLikeTable(target, name)
-	for _, tableName := range removed {
-		if tableName == name || tableName == qualified {
-			return true
-		}
-	}
-	return false
 }
 
 func qualifyLikeTable(table schemamodel.Table, name string) string {
@@ -1237,10 +1227,10 @@ func (p *Planner) modifyViews(
 	var result []ast.Node
 	changed := make(map[string]bool, len(diff.TriggersAdded)+len(diff.TriggersModified))
 	for _, trigger := range diff.TriggersAdded {
-		changed[triggerNameKey(trigger.TriggerName, trigger.TableName, semantics)] = true
+		changed[objectNameKey(trigger.TriggerName, trigger.TableName, semantics)] = true
 	}
 	for _, trigger := range diff.TriggersModified {
-		changed[triggerNameKey(trigger.TriggerName, trigger.TableName, semantics)] = true
+		changed[objectNameKey(trigger.TriggerName, trigger.TableName, semantics)] = true
 	}
 	// The view this change leaves behind travels WITH it, in the direction
 	// being planned: the declaration going up, the database's own view coming
@@ -1273,7 +1263,7 @@ func restoreViewTriggers(view string, diff *difftypes.SchemaDiff, changed map[st
 	}
 	var declared []schemamodel.Trigger
 	for _, trigger := range diff.DeclaredTriggers {
-		if semantics.QualifiedTableIdentityKey(trigger.Table) != key || changed[triggerNameKey(trigger.Name, trigger.Table, semantics)] {
+		if semantics.QualifiedTableIdentityKey(trigger.Table) != key || changed[objectNameKey(trigger.Name, trigger.Table, semantics)] {
 			continue
 		}
 		// In a rollback a captured trigger can also appear in the prior
@@ -1326,7 +1316,7 @@ func (p *Planner) addTriggers(
 		// The definition travels WITH the entry (stokaro/ptah#2315).
 		switch {
 		case ref.Desired.Name == "":
-		case freed[triggerNameKey(ref.TriggerName, ref.TableName, semantics)]:
+		case freed[objectNameKey(ref.TriggerName, ref.TableName, semantics)]:
 			moved = append(moved, modelast.FromTrigger(ref.Desired))
 		default:
 			added = append(added, modelast.FromTrigger(ref.Desired))
@@ -1353,18 +1343,18 @@ func (p *Planner) modifyTriggers(
 }
 
 // freedTriggerNames is the set of trigger names the diff's removals free, keyed
-// by [triggerNameKey].
+// by [objectNameKey].
 func freedTriggerNames(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[string]bool {
 	freed := make(map[string]bool, len(diff.TriggersRemoved))
 	for _, ref := range diff.TriggersRemoved {
-		freed[triggerNameKey(ref.TriggerName, ref.TableName, semantics)] = true
+		freed[objectNameKey(ref.TriggerName, ref.TableName, semantics)] = true
 	}
 	return freed
 }
 
-// triggerNameKey is the key of the trigger name on table, in the schema of
+// objectNameKey is the key of the trigger name on table, in the schema of
 // its table, compared as SQLite compares names: in either ASCII letter case.
-func triggerNameKey(name, table string, semantics identifier.Semantics) string {
+func objectNameKey(name, table string, semantics identifier.Semantics) string {
 	ref, _ := tableref.Parse(table)
 	return semantics.QualifiedTableIdentityKey(tableref.CanonicalExact(ref.Schema, name))
 }
