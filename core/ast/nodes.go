@@ -96,6 +96,8 @@ func (n *EnumNode) Accept(visitor Visitor) error { return visitor.VisitNode(n) }
 // constraints, dialect-specific options, and optional comments. It supports
 // a fluent API for easy construction.
 type CreateTableNode struct {
+	// Projections holds the stored queries declared in the table body.
+	Projections []schemaext.TableProjection `json:",omitempty"`
 	// OwnedObjects captures the named child objects created with this table.
 	OwnedObjects schemaext.Objects
 	// OwnedConstraints are source declarations awaiting shared naming and folding.
@@ -257,6 +259,8 @@ func (n *CreateTableNode) SetSelectBody(body string) *CreateTableNode {
 // recording indexes into growing slices. Owned elements name their objects
 // by stable identities in CreateTableNode.OwnedObjects.
 type TableElement struct {
+	// Projection is the query declared at this position in the table body.
+	Projection *schemaext.TableProjection `json:",omitempty"`
 	// Column is the element, when it was a column definition.
 	Column *ColumnNode
 	// Constraint is the element, when it was a table-level constraint.

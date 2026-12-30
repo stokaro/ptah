@@ -1461,9 +1461,41 @@ the sorting and primary keys. For example, `id::UInt64` agrees with
 A SQL schema file states the engine's parameters in its `ENGINE` clause, as
 `SHOW CREATE TABLE` prints them: `ENGINE = ReplacingMergeTree(ver)`. An empty
 list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the server
-prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
-refused by name: Ptah models no declared projection, so leave it out of the file.
-A plan leaves the projections a table holds as they are.
+prints it back.
+
+SQL accepts `PROJECTION p (SELECT ...)` inside the column list. In HCL,
+write a named `projection` block with an `as` query. You can combine it with
+Atlas storage settings.
+
+```hcl
+table "events" {
+  engine   = MergeTree
+  ttl      = "day + toIntervalMonth(3)"
+  settings = { index_granularity = 4096 }
+  column "id"  { type = UInt64 }
+  column "day" { type = Date }
+  primary_key { columns = [column.id] }
+  sort {
+    on { expr = "id" }
+    on { expr = "day" }
+  }
+  partition { columns = [column.day] }
+  projection "totals" { as = "SELECT day, count() GROUP BY day" }
+}
+```
+
+Both `sort` and `partition` take a `columns` list or ordered `on` blocks.
+A column can use `default_kind = MATERIALIZED` with `default = sql("...")`.
+HCL refuses an unsupported `assume`, view `definer`, materialized view
+`to`, schema `engine`, `resource` or `workload` by name on this target.
+
+A table with no projection declaration keeps its projections. The comparison
+reports them as unmanaged. Declaring at least one projection manages the set,
+so Ptah drops a projection omitted from that set. Write `projections = []` in
+HCL to remove every projection. Ptah drops and adds a changed projection.
+On an existing table, each addition has a separate `MATERIALIZE PROJECTION`
+step. This mutation builds the projection on existing parts and can take
+time on large tables.
 
 A `Replicated*MergeTree` engine written without its Keeper path and replica
 name, such as `ENGINE = ReplicatedMergeTree` or
@@ -2053,10 +2085,10 @@ from the table during the copy would come back; the table's own merges can remov
 rows when its engine merges rows or it has a `TTL`, so that half is left out for
 such a table. Either way the table is as it was.
 
-The new table keeps what no declaration can state, and Ptah reads from the table:
-every projection and every `ASSUME` constraint. They are added to the new table
-before the rows, and a check that the new table reports the same projections as the
-table stops the plan before the copy otherwise. The plan names them in a comment.
+The new table keeps every `ASSUME` constraint and takes the declared
+projections. If you leave projections unmanaged, the copy keeps the
+projections of the source. A check compares the projections before copying
+rows. For a changed set, it checks both tables against the planned names.
 
 The new table takes each column's codec and TTL from the declaration, as `CREATE
 TABLE` writes them. A codec a SQL file leaves out is not on the new table, and the
@@ -2337,7 +2369,8 @@ Apply warns when a schema supplies a partial-index predicate and compares the
 data-skipping index as ClickHouse stores it.
 
 A data-skipping index declares its type and granularity as ClickHouse settings
-of the index. SQL uses `TYPE` and `GRANULARITY`; YAML and HCL use the index's
+of the index. SQL uses `TYPE` and `GRANULARITY`. HCL accepts `type` and
+`granularity` directly on the index. Both YAML and HCL also accept the index's
 `platform` group for `clickhouse`. Go annotations use
 `platform.clickhouse.type` and `platform.clickhouse.granularity`.
 On ClickHouse the common `type` attribute names the

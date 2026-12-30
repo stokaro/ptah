@@ -69,6 +69,10 @@ current schema IR:
   and MariaDB primary keys support `type = HASH`. A temporal key may write
   `type = GIST`, the index it is always built on; `type = GIST` without
   `without_overlaps` is refused
+- ClickHouse tables accept `sort` and `partition` blocks with `columns` or
+  `on`, a `ttl` expression, a `settings` object and named `projection`
+  blocks. A table without a projection declaration leaves the set unmanaged.
+  Write `projections = []` to remove every projection.
 - `index` blocks with `columns`, `on { column = ..., prefix = ... }`,
   `on { expr = "..." }`, `desc`, `unique`, `type`, `where`, and `comment`;
   an `on` block also accepts `nulls_first` or `nulls_last` (not both) for a key
@@ -76,7 +80,7 @@ current schema IR:
   `NULLS LAST` for ascending and `NULLS FIRST` for descending;
   PostgreSQL indexes also support `include`, BRIN `page_per_range`, and
   `nulls_distinct`, a ClickHouse data-skipping index takes its `type` and
-  `granularity` in a nested `platform "clickhouse"` block, and the Ptah `ops`
+  `granularity` directly or in a nested `platform "clickhouse"` block, and the Ptah `ops`
   parity extension preserves the Go annotation operator class. An `on` block
   has no attribute for the collation of a key, nor for a YugabyteDB key's `HASH`
   or `ASC`, so `expr` holds the text of such a key: `expr = "\"name\" COLLATE

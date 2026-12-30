@@ -2304,6 +2304,10 @@ func (d *SchemaDiff) hasConstraintChanges() bool {
 // The column lists carry each column's definition rather than its name; see
 // [ColumnChanges] for why the definition travels on both directions.
 type TableDiff struct {
+	// ProjectionsRemoved lists the queries to remove before changing columns.
+	ProjectionsRemoved []schemaext.TableProjection `json:"projections_removed,omitempty"`
+	// ProjectionsAdded lists new or changed queries to build on the final columns.
+	ProjectionsAdded []schemaext.TableProjection `json:"projections_added,omitempty"`
 	// TableName is the name of the table being modified
 	TableName string `json:"table_name"`
 
@@ -2458,7 +2462,7 @@ func (d *TableDiff) HasChanges() bool {
 	return d != nil && (len(d.ColumnsAdded) > 0 || len(d.ColumnsRemoved) > 0 ||
 		len(d.ColumnsModified) > 0 ||
 		len(d.ConstraintsAdded) > 0 || len(d.ConstraintsRemoved) > 0 ||
-		d.CommentChange != nil || d.CollationChange != nil ||
+		d.CommentChange != nil || d.CollationChange != nil || len(d.ProjectionsAdded) > 0 || len(d.ProjectionsRemoved) > 0 ||
 		len(d.FeatureChanges) > 0)
 }
 

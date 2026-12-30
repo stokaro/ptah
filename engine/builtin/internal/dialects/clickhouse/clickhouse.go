@@ -796,6 +796,12 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		}
 		lines = append(lines, checkConstraintLine(name, c.Expression))
 	}
+	for _, projection := range node.Projections {
+		if err := chcolumn.ProjectionQuery(projection.Definition); err != nil {
+			return nil, fmt.Errorf("projection %s: %w", projection.Name, err)
+		}
+		lines = append(lines, "PROJECTION "+quoteName(projection.Name)+" "+projection.Definition)
+	}
 	return lines, nil
 }
 

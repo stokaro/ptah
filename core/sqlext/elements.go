@@ -19,7 +19,7 @@ func checkElementValue(extension Extension, claim Claim, value Value) error {
 	}
 	var problem string
 	switch {
-	case claim.Site == TableElement && value.Constraint == nil && (value.Index == nil) == (len(value.Objects) == 0):
+	case claim.Site == TableElement && value.Projection == nil && value.Constraint == nil && (value.Index == nil) == (len(value.Objects) == 0):
 		problem = "neither an index nor objects, or both"
 	case claim.Site == TableElement && value.Operation != nil:
 		problem = "an operation at a table element"

@@ -971,6 +971,14 @@ func (r *renderer) renderTable(
 	for _, constraint := range constraints {
 		r.renderConstraint(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Name: constraint.Name}, constraint.Facets), constraint)
 	}
+	if table.ProjectionsStated && len(table.Projections) == 0 {
+		r.rawAttr(1, "projections", "[]")
+	}
+	for _, projection := range table.Projections {
+		r.linef("  projection %s {", quote(projection.Name))
+		r.stringAttr(2, "as", strings.TrimSuffix(strings.TrimPrefix(projection.Definition, "("), ")"))
+		r.line("  }")
+	}
 	for _, index := range indexes {
 		slot := hclext.Slot{Kind: hclext.SlotIndex, Table: owner, Name: index.Name}
 		if written, whole := r.ownerIndexes[slot]; whole {

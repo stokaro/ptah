@@ -135,6 +135,9 @@ const (
 // internal/atlashcl and internal/atlashclrender read it. Every name uses the
 // alphabet of [Dialect.Name], and a list names each once.
 type AtlasHCL struct {
+	// MergeTreeStorage maps sort, partition, settings, TTL and skip-index granularity
+	// to the same storage properties as a platform block.
+	MergeTreeStorage bool `json:"merge_tree_storage,omitempty"`
 	// CheckEnforcement maps a check block's enforced attribute to SQL
 	// CHECK enforcement. Targets that model disabled constraints use Disabled.
 	CheckEnforcement bool `json:"check_enforcement,omitempty"`

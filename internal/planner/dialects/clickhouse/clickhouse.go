@@ -184,7 +184,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = reportUnsupportedObjectsBeforeTables(result, diff)
 	result = append(result, handovers.beforeTables...)
 	result = p.addNewTables(result, diff)
-	before := result
+	projectionDrops, projectionAdds, err := planProjections(diff, rebuilds)
+	if err != nil {
+		return nil, err
+	}
+	before := append(result, projectionDrops...)
 	checks := p.planCheckChanges(ctx, diff, rebuilds)
 	altered, err := p.modifyExistingTables(nil, diff, rebuilds)
 	if err != nil {
@@ -206,7 +210,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	indexes = p.removeIndexes(indexes, diff, rebuilds)
 	last := p.removeTables(nil, diff, handovers)
 
-	nodes, err := p.scheduleStorage(ctx, runtime, diff, storagePhases{before: before, drops: replacementDrops, columns: columns, rebuilds: rebuilds, after: after, indexes: indexes, last: last})
+	nodes, err := p.scheduleStorage(ctx, runtime, diff, storagePhases{before: before, drops: replacementDrops, columns: columns, rebuilds: rebuilds, after: slices.Concat(projectionAdds, after), indexes: indexes, last: last})
 	if err != nil {
 		return nil, err
 	}

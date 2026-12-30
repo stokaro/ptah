@@ -754,6 +754,10 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 //	    RoleID int64
 //	}
 type Table struct {
+	// Projections lists the stored queries declared on this table.
+	Projections []schemaext.TableProjection `json:",omitempty"`
+	// ProjectionsStated distinguishes an explicitly empty set from no declaration.
+	ProjectionsStated bool `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Unique key that joins this table to Field.StructName and EmbeddedField.StructName.

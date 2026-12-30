@@ -312,6 +312,9 @@ func convertTablesAndFields(
 			// other (stokaro/ptah#1027).
 			Overrides: tableStorageOverrides(dbTable),
 		}
+		for _, projection := range dbTable.Projections {
+			table.Projections = append(table.Projections, schemaext.TableProjection(projection))
+		}
 		database.Tables = append(database.Tables, table)
 
 		// Convert columns to fields
