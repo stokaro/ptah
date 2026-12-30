@@ -393,3 +393,24 @@ func TestRollback_ARebuildKeepsItsWords_HappyPath(t *testing.T) {
 		`drop column "d" from table: "t"`,
 	})
 }
+
+func TestForward_MySQLAlterTable(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		for _, row := range []struct {
+			name string
+			op   ast.AlterOperation
+			want string
+		}{
+			{"table comment", &ast.SetCommentOperation{}, `modify "t" table`},
+			{"column rename", &ast.RenameColumnOperation{OldName: "a", NewName: "b"}, `modify "t" table`},
+			{"index rename", &ast.RenameIndexOperation{From: "a", To: "b"}, `modify "t" table`},
+			{"table rename", &ast.RenameTableOperation{NewName: "u"}, `rename a table from "t" to "u"`},
+		} {
+			t.Run(dialect+"/"+row.name, func(t *testing.T) {
+				c := qt.New(t)
+				node := &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{row.op}}
+				c.Assert(atlaschange.For(dialect).Forward([]ast.Node{node}), qt.DeepEquals, []string{row.want})
+			})
+		}
+	}
+}

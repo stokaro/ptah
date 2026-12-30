@@ -241,6 +241,7 @@ func (s *Session) validateSchema(ctx context.Context, req ValidateSchemaRequest)
 		Dialect:       dialect,
 		Notice:        UntrustedContentNotice,
 		Valid:         len(found) == 0,
+		Problems:      make([]Problem, 0, len(found)),
 	}
 	for _, problem := range found {
 		response.Problems = append(response.Problems, Problem{

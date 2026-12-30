@@ -2,6 +2,7 @@ package agentapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,6 +101,9 @@ func TestValidateSchema_ReportsSoundnessRatherThanSilence(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(response.Valid, qt.IsTrue)
 	c.Assert(response.Problems, qt.HasLen, 0)
+	encoded, err := json.Marshal(response)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(encoded), qt.Contains, `"problems":[]`)
 	c.Assert(response.Dialect, qt.Equals, "postgres")
 }
 
