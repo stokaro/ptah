@@ -146,7 +146,9 @@ On MySQL and MariaDB, `fields="email(10)"` requests a prefix of length 10.
 To index a call with a single integer argument, write `fields="(f(10))"`.
 Use `schema validate` to check each target. Rendering rejects undeclared
 index columns. Introspection writes expressions in parentheses so they
-read back as expressions.
+read back as expressions. For a literal column named `lower(email)`,
+write `fields="\"lower(email)\""`. The inner quotes keep the column
+name distinct from a function call.
 
 ### Add an INCLUDE covering index
 

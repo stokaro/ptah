@@ -90,7 +90,11 @@ func annotationPart(list string, tokens []lexer.Token) (schemamodel.IndexPart, b
 // an expression such as f(10) from a column with a prefix length.
 func FormatAnnotation(index schemamodel.Index) string {
 	if len(index.Parts) == 0 {
-		return strings.Join(index.Fields, ",")
+		terms := make([]string, len(index.Fields))
+		for i, name := range index.Fields {
+			terms[i] = annotationColumn(name)
+		}
+		return strings.Join(terms, ",")
 	}
 	terms := make([]string, 0, len(index.Parts))
 	for _, part := range index.Parts {
@@ -98,9 +102,7 @@ func FormatAnnotation(index schemamodel.Index) string {
 		if part.Expr != "" {
 			term = "(" + part.Expr + ")"
 		} else {
-			if strings.ContainsAny(term, " ,()\\\"") {
-				term = "\"" + strings.ReplaceAll(term, "\"", "\"\"") + "\""
-			}
+			term = annotationColumn(term)
 			if part.Prefix != "" {
 				term += "(" + part.Prefix + ")"
 			}
@@ -111,4 +113,16 @@ func FormatAnnotation(index schemamodel.Index) string {
 		terms = append(terms, term)
 	}
 	return strings.Join(terms, ",")
+}
+
+// Compact and structured indexes share the same column grammar. Bare
+// punctuation can turn a literal name into a prefix, call or sort direction.
+func annotationColumn(name string) string {
+	for i, r := range name {
+		if r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9' {
+			continue
+		}
+		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	}
+	return name
 }

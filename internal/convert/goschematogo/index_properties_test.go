@@ -137,3 +137,34 @@ type User struct {
 	c.Assert(err, qt.IsNil)
 	c.Assert(parsed.Indexes[0].Parts, qt.DeepEquals, want)
 }
+
+func TestLiteralIndexTermsRoundTrip(t *testing.T) {
+	c := qt.New(t)
+	db, err := goschema.ParseSource(builtintest.Annotations(), "input.go", `package models
+//ptah:schema:table name="users"
+type User struct {
+ //ptah:schema:field name="x" type="TEXT"
+ X string
+ //ptah:schema:field name="x DESC" type="TEXT"
+ Direction string
+ //ptah:schema:field name="lower(x)" type="TEXT"
+ Lower string
+ //ptah:schema:field name="line-id" type="TEXT"
+ Line string
+ //ptah:schema:index name="i" fields="\"x DESC\",\"lower(x)\",\"line-id\""
+ _ int
+}
+`)
+	c.Assert(err, qt.IsNil)
+	want := []string{"x DESC", "lower(x)", "line-id"}
+	c.Assert(db.Indexes, qt.HasLen, 1)
+	c.Assert(db.Indexes[0].Fields, qt.DeepEquals, want)
+	files, err := goschematogo.Render(t.Context(), &db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true})
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	got, err := goschema.ParseSource(builtintest.Annotations(), files[0].Name, files[0].Data)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Indexes, qt.HasLen, 1)
+	c.Assert(got.Indexes[0].Fields, qt.DeepEquals, want)
+	c.Assert(got.Indexes[0].Parts, qt.HasLen, 0)
+}
