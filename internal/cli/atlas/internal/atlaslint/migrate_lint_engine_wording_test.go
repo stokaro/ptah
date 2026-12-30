@@ -171,3 +171,18 @@ func TestMySQLImplicitFill(t *testing.T) {
 		c.Assert(text, qt.Not(qt.Contains), "#MY101")
 	}
 }
+
+func TestMariaDBImplicitFill(t *testing.T) {
+	for _, tc := range []struct{ definition, value string }{
+		{"date", "'0000-00-00'"}, {"datetime", "'0000-00-00 00:00:00'"}, {"point", "an empty spatial value"},
+		{"text", "''"}, {"blob", "''"}, {"json", "''"},
+	} {
+		t.Run(tc.definition, func(t *testing.T) {
+			c := qt.New(t)
+			text := compatLintText(c, compatLintAnalysis(c, "mariadb", "ALTER TABLE t ADD COLUMN d "+tc.definition+" NOT NULL;"))
+			c.Assert(text, qt.Contains, "#MY101")
+			c.Assert(strings.Join(strings.Fields(text), " "), qt.Contains, tc.value)
+			c.Assert(text, qt.Not(qt.Contains), "#MF103")
+		})
+	}
+}

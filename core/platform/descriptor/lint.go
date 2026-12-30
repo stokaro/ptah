@@ -23,6 +23,10 @@ type Lint struct {
 	// rule for that change reports. Empty means the rule does not run on the
 	// dialect.
 	NotNullConsequence string `json:"not_null_consequence,omitempty"`
+	// ExtendedImplicitFill reports that adding a required column without a
+	// default also fills text, binary large object, JSON, date, datetime and
+	// spatial columns on engines using the mytype grammar.
+	ExtendedImplicitFill bool `json:"extended_implicit_fill,omitempty"`
 	// NotNullByType reports that a column is made NOT NULL by a type that
 	// drops its Nullable wrapper rather than by a NOT NULL clause.
 	NotNullByType bool `json:"not_null_by_type,omitempty"`

@@ -1620,11 +1620,16 @@ func rlsForceRemovedRule() Rule {
 // dataDependentRules covers changes whose safety depends on existing row data.
 const notNullWithoutDefaultAdvice = "fails or blocks on populated tables; add it nullable, backfill, then enforce NOT NULL in a later migration"
 
+func fillsRequiredColumns(policy descriptor.Lint) bool {
+	return policy.TypeRestatements == "mytype"
+}
+
 func dataDependentRules() []Rule {
 	return []Rule{
 		{
 			Name: "data-dependent/implicit-fill", Title: "implicit values assigned to existing rows", Severity: SeverityWarning,
-			Dialects: []string{"mysql", "mariadb"}, CheckFile: func(file *File) []Finding { return addedRequiredColumns(file, "data-dependent/implicit-fill") },
+			Dialects:  lintDialects(fillsRequiredColumns),
+			CheckFile: func(file *File) []Finding { return addedRequiredColumns(file, "data-dependent/implicit-fill") },
 		},
 		{
 			Name:     "data-dependent/add-not-null-column",
@@ -1681,8 +1686,8 @@ func addedRequiredColumns(file *File, rule string) []Finding {
 		for _, subject := range subjects {
 			var value string
 			var skip bool
-			if lintOf(file.dialect).TypeRestatements == "mytype" {
-				value, skip = mytype.ImplicitFill(file.dialect, stmt.Words, stmt.sourceWords, subject.Name)
+			if target := lintOf(file.dialect); fillsRequiredColumns(target) {
+				value, skip = mytype.ImplicitFill(target, stmt.Words, stmt.sourceWords, subject.Name)
 			}
 			if skip || implicit != (value != "") {
 				continue

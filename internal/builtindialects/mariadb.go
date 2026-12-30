@@ -137,9 +137,10 @@ func mariaDB() descriptor.Dialect {
 			NotNullConsequence: "a row holding NULL fails the rebuild under the strict SQL mode MariaDB defaults to (Data truncated for column), " +
 				"and is silently rewritten to the type's implicit default (0, '', or the zero date) when strict mode is off; " +
 				"a DEFAULT in the same clause applies to new rows only. The rebuild itself runs in place with writes allowed (ALGORITHM=INPLACE, LOCK=NONE)",
-			OnlineMeasured:   true,
-			TypeRestatements: "mytype",
-			AtlasAnalyzer:    "MY",
+			OnlineMeasured:       true,
+			TypeRestatements:     "mytype",
+			ExtendedImplicitFill: true,
+			AtlasAnalyzer:        "MY",
 			// Measured on MariaDB 11.8: ALTER ONLINE TABLE, ALTER IGNORE
 			// TABLE, ALTER ONLINE IGNORE TABLE, and WAIT 10 or NOWAIT after
 			// the table each run the DROP COLUMN that follows.
