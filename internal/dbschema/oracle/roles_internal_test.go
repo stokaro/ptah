@@ -104,6 +104,7 @@ func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 		{Name: "APP_READER", Inherit: true, PasswordState: catalog.RolePasswordAbsent},
 		{Name: "APP_SECRET", Inherit: true, PasswordState: catalog.RolePasswordPresent},
 	})
+	c.Assert(schema.RoleMemberships, qt.DeepEquals, []catalog.RoleMembership{{Role: "APP_READER", Member: "APP_SECRET", AdminOption: true}})
 	c.Assert(schema.Grants, qt.DeepEquals, []catalog.Grant{
 		{
 			Role: "APP_READER", Privilege: "SELECT", ObjectType: "TABLE",
@@ -352,6 +353,8 @@ func roleCatalogAnswerWith(query string, args []driver.NamedValue, roleErr, sysE
 			Columns: []string{"GRANTEE", "PRIVILEGE"},
 			Rows:    [][]driver.Value{{"APP_READER", "SELECT ANY TABLE"}, {"PUBLIC", "READ ANY TABLE"}},
 		}, sysErr
+	case strings.Contains(folded, "from dba_role_privs"):
+		return dbtest.QueryResult{Columns: []string{"GRANTED_ROLE", "GRANTEE", "ADMIN_OPTION"}, Rows: [][]driver.Value{{"APP_READER", "APP_SECRET", "YES"}}}, nil
 	case strings.Contains(folded, "from dba_roles"):
 		return roleRows(), roleErr
 	case strings.Contains(folded, "from all_tab_privs"):

@@ -697,19 +697,20 @@ func convertRoles(database *schemamodel.Database, dbRoles []catalog.Role, member
 	}
 	for _, dbRole := range dbRoles {
 		role := schemamodel.Role{
-			Facets:      dbRole.Facets,
-			StructName:  "", // Roles are not associated with specific structs in DB schema
-			Name:        dbRole.Name,
-			Login:       dbRole.Login,
-			Password:    "", // Not available in current Role for security
-			Superuser:   dbRole.Superuser,
-			CreateDB:    dbRole.CreateDB,
-			CreateRole:  dbRole.CreateRole,
-			Inherit:     dbRole.Inherit,
-			Replication: dbRole.Replication,
-			Comment:     dbRole.Comment,
-			Group:       dbRole.Group,
-			MemberOf:    memberOf[dbRole.Name],
+			Facets:       dbRole.Facets,
+			StructName:   "", // Roles are not associated with specific structs in DB schema
+			Name:         dbRole.Name,
+			Login:        dbRole.Login,
+			Password:     "", // Not available in current Role for security
+			Superuser:    dbRole.Superuser,
+			CreateDB:     dbRole.CreateDB,
+			CreateRole:   dbRole.CreateRole,
+			Inherit:      dbRole.Inherit,
+			Replication:  dbRole.Replication,
+			Comment:      dbRole.Comment,
+			Group:        dbRole.Group,
+			DatabaseUser: dbRole.DatabaseUser, LoginName: dbRole.LoginName,
+			MemberOf: memberOf[dbRole.Name],
 
 			MemberOptions: memberOptions[dbRole.Name],
 		}

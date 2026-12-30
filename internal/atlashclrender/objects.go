@@ -107,6 +107,14 @@ func (r *renderer) renderRoles() {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	for _, role := range roles {
+		if role.DatabaseUser {
+			r.linef("user %s {", quote(role.Name))
+			r.stringAttr(1, "login_name", role.LoginName)
+			r.roleMemberships(role)
+			r.line("}")
+			r.line("")
+			continue
+		}
 		r.linef(`role %s {`, quote(role.Name))
 		if role.Login {
 			r.trueAttr(1, "login")
@@ -945,6 +953,11 @@ func (r *renderer) roleTarget(value string) string {
 	}
 	if value == "" || !r.documentDeclaresRole(value) {
 		return quote(value)
+	}
+	for _, role := range r.db.Roles {
+		if role.Name == value && role.DatabaseUser {
+			return "user" + objectRefPart(value)
+		}
 	}
 	return "role" + objectRefPart(value)
 }

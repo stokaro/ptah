@@ -1055,6 +1055,7 @@ func toDBRoles(roles []schemamodel.Role) []catalog.Role {
 			PasswordState: passwordState,
 			Comment:       role.Comment,
 			Group:         role.Group,
+			DatabaseUser:  role.DatabaseUser, LoginName: role.LoginName,
 		})
 	}
 	return out

@@ -278,6 +278,12 @@ func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.
 	}
 
 	// Compare login capability
+	if desired.DatabaseUser != database.DatabaseUser {
+		roleDiff.Changes["database_user"] = fmt.Sprintf("%t -> %t", database.DatabaseUser, desired.DatabaseUser)
+	}
+	if desired.LoginName != database.LoginName {
+		roleDiff.Changes["login_name"] = fmt.Sprintf("%q -> %q", database.LoginName, desired.LoginName)
+	}
 	if desired.Login != database.Login {
 		roleDiff.Changes["login"] = fmt.Sprintf("%t -> %t", database.Login, desired.Login)
 	}

@@ -814,6 +814,10 @@ type StatementForms struct {
 	// does and its grantees after TO, and a SQL schema file declares a denied
 	// privilege with it. Without it DENY is refused.
 	Deny bool `json:"deny,omitempty"`
+	// AlterRoleMember selects ALTER ROLE ... ADD MEMBER instead of GRANT role TO member.
+	AlterRoleMember bool `json:"alter_role_member,omitempty"`
+	// DatabaseUsers accepts CREATE USER for an existing login or WITHOUT LOGIN.
+	DatabaseUsers bool `json:"database_users,omitempty"`
 	// ManagedOwners states the kinds of OwnerTo whose owner a desired schema
 	// declares and Ptah reconciles: the engine changes the owner with that
 	// statement, a read reports it, and an object the engine creates belongs

@@ -2388,6 +2388,29 @@ What SQL Server itself refuses is refused as well: `IF NOT EXISTS`,
 event written twice, and `WITH APPEND`, which SQL Server 2025 answers with
 `Msg 195`.
 
+## Database users and role membership
+
+Declare a database user with `CREATE USER [app] FOR LOGIN [service];` or
+`CREATE USER [app] WITHOUT LOGIN;`. The login must exist on the server.
+In HCL, omit `login_name` for a user without a login.
+
+```hcl
+role "readers" {}
+user "app" {
+  login_name = "service"
+  member_of  = [role.readers]
+}
+```
+
+Ptah reads SQL users without a login and users mapped to an existing SQL
+login. A missing or hidden login produces a warning. Ptah does not create
+server logins, change login mappings or manage contained passwords.
+
+Declare the member and role, then write `ALTER ROLE readers ADD MEMBER app`.
+In HCL, set `member_of = [role.readers]` on `app`. An explicit empty list
+removes memberships in declared roles with `ALTER ROLE ... DROP MEMBER`.
+SQL Server has no admin option on a membership. Ptah refuses that option.
+
 ## Granting and revoking every permission
 
 `GRANT ALL ON t TO r` grants `DELETE`, `INSERT`, `REFERENCES`, `SELECT` and

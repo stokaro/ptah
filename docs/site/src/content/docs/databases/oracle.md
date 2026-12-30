@@ -1156,6 +1156,14 @@ warning: 2 objects were left out: compound trigger "ORDERS_COMP" in the database
 A trigger whose body does not compile fails the apply, as a routine does; see
 [Functions and procedures](#functions-and-procedures).
 
+## Role memberships
+
+Declare both roles, then add `GRANT readers TO app` or `GRANT readers TO app
+WITH ADMIN OPTION`. In HCL, use `member_of = [role.readers]` in the `app`
+role. Ptah reads direct grants between user-defined roles from
+`DBA_ROLE_PRIVS`. To remove the admin option, the plan revokes the role
+and grants it back. The member loses access between these statements.
+
 ## Revokes on a table
 
 Ptah reads column grants from `ALL_COL_PRIVS`. Use `GRANT UPDATE (salary)
@@ -1205,7 +1213,7 @@ A grant to `PUBLIC` on the table keeps the privilege the same way. Measured on
 reads `t48`. Ptah refuses a declared revoke on a table that `PUBLIC` holds the
 privilege on, and names the grant: revoke `SELECT ON t48` from `PUBLIC`
 instead. A role the user holds keeps it too, and Ptah does not see that one,
-since the Oracle read leaves out the roles granted to a role or a user: the
+since the Oracle read leaves out the roles granted to users: the
 revoke is planned, and the role's grant stays.
 
 The revoke's table and role are compared with what the read found as Oracle

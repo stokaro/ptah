@@ -729,6 +729,11 @@ func (p *Parser) parseCreateSchemaObject(target string) (ast.Node, error) {
 	switch target {
 	case "SEQUENCE":
 		return p.parseCreateSequence()
+	case "USER":
+		if p.target.grammar.Forms.DatabaseUsers {
+			return p.parseCreateDatabaseUser()
+		}
+		return nil, p.refuseHead(p.current.Start, "CREATE", target, "unsupported CREATE target: %s")
 	case "ROLE":
 		return p.parseCreateRole()
 	case "MATERIALIZED":
@@ -8073,6 +8078,11 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 
 	target := strings.ToUpper(p.current.Value)
 	switch target {
+	case "ROLE":
+		if p.target.grammar.Forms.AlterRoleMember {
+			return p.parseAlterRoleMember()
+		}
+		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	case "TABLE":
 		return p.parseAlterTable()
 	case "DATABASE":

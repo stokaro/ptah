@@ -1087,6 +1087,14 @@ func (r *Renderer) renderCreateRole(node *ast.CreateRoleNode) error {
 	// render looks like it kept the text and the database has none of it. Only
 	// the PostgreSQL family has COMMENT ON ROLE.
 	r.sink.RecordLostComment(renderdiag.RoleKind, node.Name, node.Comment)
+	if node.DatabaseUser {
+		login := "WITHOUT LOGIN"
+		if node.LoginName != "" {
+			login = "FOR LOGIN " + escapeIdentifier(node.LoginName)
+		}
+		r.w.WriteLinef("CREATE USER %s %s;", escapeIdentifier(node.Name), login)
+		return nil
+	}
 	r.w.WriteLinef("CREATE ROLE %s;", escapeIdentifier(node.Name))
 	return nil
 }
@@ -1128,6 +1136,9 @@ func (r *Renderer) renderDropRole(node *ast.DropRoleNode) error {
 		return nil
 	}
 	parts := []string{"DROP ROLE"}
+	if node.DatabaseUser {
+		parts[0] = "DROP USER"
+	}
 	if node.IfExists {
 		parts = append(parts, "IF EXISTS")
 	}

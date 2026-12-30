@@ -2329,6 +2329,10 @@ type RLSPolicy struct {
 
 // Role represents a PostgreSQL role read from the database
 type Role struct {
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool `json:"database_user,omitempty"`
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string `json:"login_name,omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets        schemaext.Facets  `json:"facets,omitzero"`
 	Name          string            `json:"name"`           // Role name

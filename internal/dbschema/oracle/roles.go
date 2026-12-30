@@ -149,15 +149,13 @@ ORDER BY 1, 3, 2, 7`
 
 // readGrants reads the object privileges held on this schema's objects.
 //
-// Three kinds of row are deliberately not read, and each would be planned as
-// something to take away.
+// The object grant list excludes these rows because including them would
+// plan a revoke for privileges outside the declared schema.
 //
 //   - A SYSTEM privilege (DBA_SYS_PRIVS): `GRANT CREATE SESSION TO r` names no
 //     object, and schemamodel.Grant has no shape without one -- its target is a
 //     table, a schema or a sequence. Reported, it would match no declaration
 //     and be planned as a REVOKE of a privilege nobody could have declared.
-//   - A role granted to a role (DBA_ROLE_PRIVS), for the same reason: Ptah
-//     models privileges held by a role, not membership between two of them.
 //   - A privilege on an object kind outside the TYPE filter above: a
 //     directory, a user. A function or a procedure is inside it:
 //     `GRANT EXECUTE ON f TO r` names one the way it names a table, and the
@@ -165,7 +163,7 @@ ORDER BY 1, 3, 2, 7`
 //
 // Not reading them means Ptah leaves them alone, which is the safe answer for
 // a row no declaration can name. It is not a claim that they do not exist,
-// and a reader adding any of the three has to give the comparator a
+// and a reader adding either has to give the comparator a
 // declaration shape to compare it against in the same change.
 //
 // A package is read, because a declaration can name one although no read
@@ -236,6 +234,39 @@ func grantObjectTypeFor(catalogType string) string {
 	}
 }
 
+// readRoleMemberships keeps direct grants between user-defined roles.
+// Oracle grants a new role to its creator, who is a user outside this model.
+func (r *Reader) readRoleMemberships(ctx context.Context, schema *catalog.Database) error {
+	rows, err := r.db.QueryContext(ctx, `SELECT p.granted_role,p.grantee,p.admin_option
+ FROM dba_role_privs p
+ JOIN dba_roles g ON g.role=p.granted_role AND g.oracle_maintained='N'
+ JOIN dba_roles m ON m.role=p.grantee AND m.oracle_maintained='N'
+ ORDER BY p.granted_role,p.grantee`)
+	if err != nil {
+		if isRoleReadDenied(err) {
+			schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.RoleMembership))
+			return nil
+		}
+		return fmt.Errorf("read Oracle role memberships: %w", err)
+	}
+	defer rows.Close()
+	var memberships []catalog.RoleMembership
+	for rows.Next() {
+		var grant catalog.RoleMembership
+		var admin string
+		if err := rows.Scan(&grant.Role, &grant.Member, &admin); err != nil {
+			return err
+		}
+		grant.AdminOption = admin == "YES"
+		memberships = append(memberships, grant)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	schema.RoleMemberships = memberships
+	return nil
+}
+
 // readRolesInto fills in the roles and grants, or records that this account was
 // not permitted to look.
 //
@@ -280,6 +311,9 @@ func (r *Reader) readRolesInto(ctx context.Context, schema *catalog.Database) er
 
 	schema.Roles = roles
 	schema.Grants = grants
+	if err := r.readRoleMemberships(ctx, schema); err != nil {
+		return err
+	}
 
 	everywhere, partial, err := r.readWideGrants(ctx)
 	if err != nil {

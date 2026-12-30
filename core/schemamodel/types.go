@@ -1759,6 +1759,10 @@ type RLSEnabledTable struct {
 //	-- Read-only user role
 //	CREATE ROLE readonly_user WITH LOGIN;
 type Role struct {
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool `json:",omitempty"`
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets      schemaext.Facets `json:"facets,omitzero"`
 	StructName  string           // Name of the Go struct this role is associated with

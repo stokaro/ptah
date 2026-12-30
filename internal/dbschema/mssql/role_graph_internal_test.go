@@ -16,6 +16,24 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
+func TestReadDatabaseUsers(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(c, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		c.Assert(query, qt.Contains, "p.authentication_type IN (0,1)")
+		return dbtest.QueryResult{Columns: []string{"name", "auth", "login"}, Rows: [][]driver.Value{
+			{"local", int64(0), nil}, {"svc", int64(1), "app_login"}, {"orphan", int64(1), nil},
+		}}, nil
+	})
+	schema := new(catalog.Database)
+	c.Assert(NewSQLServerReader(db.SQL, "dbo").readDatabaseUsers(t.Context(), schema), qt.IsNil)
+	c.Assert(schema.Roles, qt.DeepEquals, []catalog.Role{
+		{Name: "local", DatabaseUser: true, Inherit: true, PasswordState: catalog.RolePasswordAbsent},
+		{Name: "svc", DatabaseUser: true, LoginName: "app_login", Inherit: true, PasswordState: catalog.RolePasswordAbsent},
+	})
+	c.Assert(schema.UnmodeledObjects, qt.HasLen, 1)
+	c.Assert(schema.UnmodeledObjects[0].Name, qt.Equals, "orphan")
+}
+
 // TestReadRoleMemberships_ExcludesTheRolesEveryDatabaseShips pins the role-side
 // filter.
 //

@@ -1542,6 +1542,8 @@ func FromRole(role schemamodel.Role) *ast.CreateRoleNode {
 		SetReplication(role.Replication).
 		SetComment(role.Comment).
 		SetGroup(role.Group)
+	roleNode.DatabaseUser = role.DatabaseUser
+	roleNode.LoginName = role.LoginName
 	roleNode.Facets = role.Facets
 
 	return roleNode

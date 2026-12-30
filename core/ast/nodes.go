@@ -3125,6 +3125,10 @@ func (n *AlterTableForceRLSNode) Accept(visitor Visitor) error { return visitor.
 // login capabilities, password, privileges, and other role attributes.
 // It supports various PostgreSQL role attributes for comprehensive role management.
 type CreateRoleNode struct {
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string
 	// Name is the name of the role to create
 	Name string
 	// Login indicates whether the role can login (default: false)
@@ -3272,6 +3276,8 @@ func (n *CreateRoleNode) Accept(visitor Visitor) error { return visitor.VisitNod
 // This node is used to remove PostgreSQL roles from the database.
 // Role removal should be done carefully as other database objects may depend on the role.
 type DropRoleNode struct {
+	// DatabaseUser selects DROP USER for a SQL Server database user.
+	DatabaseUser bool
 	// Name is the name of the role to drop
 	Name string
 	// IfExists indicates whether to use IF EXISTS clause

@@ -745,6 +745,9 @@ func (p *parser) parseTriggerEvent(block *hclsyntax.Block) (triggerEventSpec, er
 }
 
 func (p *parser) parseRole(block *hclsyntax.Block) error {
+	if block.Type == "user" && p.databaseUsers() {
+		return p.parseDatabaseUser(block)
+	}
 	if block.Type == "user" && !p.postgresTypeNames() {
 		return p.blockError(block, "user requires a PostgreSQL target")
 	}

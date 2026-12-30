@@ -203,7 +203,7 @@ func sqlServerStatementForms() descriptor.StatementForms {
 		// ON SCHEMA::app.
 		GrantClasses: []string{"SCHEMA"},
 		// The reader reads a DENY row of sys.database_permissions as one.
-		Deny: true,
+		Deny: true, AlterRoleMember: true, DatabaseUsers: true,
 		Drops: []descriptor.Drop{
 			{Kind: descriptor.DropKindView, IfExists: true, List: true},
 			{Kind: descriptor.DropKindTrigger, IfExists: true, List: true},
