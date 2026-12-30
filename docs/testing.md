@@ -38,7 +38,10 @@ introspection, diff, and apply operation. It reports `desired schema already
 applied` when nothing changed and repairs supported drift otherwise.
 
 `apply_schema` owns only objects declared by the desired schema. It does not
-drop unrelated objects created by migration steps. Planning uses the live
+drop unrelated objects created by migration steps. For example, it keeps
+ClickHouse row policies, SQL Server storage objects, security policies and extended properties,
+and TimescaleDB continuous aggregates that the schema leaves out.
+Planning uses the live
 server's dialect capabilities and identifier semantics. Roles and grants are
 rejected because they can mutate cluster-scoped security state outside the
 throwaway database lifecycle.

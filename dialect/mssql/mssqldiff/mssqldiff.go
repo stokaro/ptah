@@ -130,3 +130,8 @@ func Codec() schemaext.Codec {
 		Clone:    (*SecurityPolicy).Copy,
 	}.Codec()
 }
+
+// RemovesState reports a drop so additive schema tests keep unrelated objects.
+func (v *SecurityPolicy) RemovesState() bool {
+	return v != nil && v.Before != nil && v.After == nil
+}
