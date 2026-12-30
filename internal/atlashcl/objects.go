@@ -271,7 +271,7 @@ func (p *parser) parseRoutineArgs(block *hclsyntax.Block, blockType string) ([]s
 		if typeAttr == nil {
 			return nil, p.blockError(nested, "%s arg requires type", blockType)
 		}
-		if len(nested.Labels) != 1 {
+		if len(nested.Labels) != 1 && !(len(nested.Labels) == 0 && blockType == routineBlockFunction && p.postgresTypeNames()) {
 			return nil, p.blockError(nested, "%s arg requires exactly one name label", blockType)
 		}
 		// optionalRawExpr, not rawExpr: an argument type is written as a bare
@@ -574,6 +574,20 @@ func (p *parser) parseMaterializedView(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	for _, child := range block.Body.Blocks {
+		if child.Type != "index" {
+			continue
+		}
+		index, err := p.parseIndex(tableref.Canonical(schema, name), name, child)
+		if err != nil {
+			return err
+		}
+		index.TableName = tableref.Canonical(schema, name)
+		p.db.Indexes = append(p.db.Indexes, index)
+		if err := p.claimOwnerIndex(child, len(p.db.Indexes)-1); err != nil {
+			return err
+		}
+	}
 	p.db.MaterializedViews = append(p.db.MaterializedViews, schemamodel.MaterializedView{
 		Name:      tableref.Canonical(schema, name),
 		Body:      body,
@@ -731,7 +745,10 @@ func (p *parser) parseTriggerEvent(block *hclsyntax.Block) (triggerEventSpec, er
 }
 
 func (p *parser) parseRole(block *hclsyntax.Block) error {
-	name, err := p.objectName(block, "role")
+	if block.Type == "user" && !p.postgresTypeNames() {
+		return p.blockError(block, "user requires a PostgreSQL target")
+	}
+	name, err := p.objectName(block, block.Type)
 	if err != nil {
 		return err
 	}
@@ -898,7 +915,7 @@ type roleBoolAttrs struct {
 }
 
 func (p *parser) parseRoleBoolAttrs(block *hclsyntax.Block) (roleBoolAttrs, error) {
-	login, err := p.optionalBool(block, "login", "role", false)
+	login, err := p.optionalBool(block, "login", block.Type, block.Type == "user")
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
@@ -1302,7 +1319,7 @@ func (p *parser) rejectUnsupportedViewAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedMaterializedAttrs(block *hclsyntax.Block) error {
-	if err := p.rejectNestedBlocksExcept(block, "materialized", viewColumnBlock); err != nil {
+	if err := p.rejectNestedBlocksExcept(block, "materialized", viewColumnBlock, "index"); err != nil {
 		return err
 	}
 	supported := map[string]bool{
@@ -1526,8 +1543,8 @@ func (p *parser) roleReference(attr *hclsyntax.Attribute, expr hclsyntax.Express
 	if !diags.HasErrors() && len(traversal) == 1 && traversal.RootName() == "PUBLIC" {
 		return "PUBLIC", nil
 	}
-	if !diags.HasErrors() && len(traversal) == 2 && traversal.RootName() == "role" {
-		if name, ok := traversalPart(traversal[1]); ok {
+	if !diags.HasErrors() && len(traversal) == 2 && p.matchesReference(traversal.RootName(), "role") {
+		if name, ok := traversalPart(traversal[1]); ok && (traversal.RootName() != "user" || p.userLabels[name]) {
 			return name, nil
 		}
 	}
@@ -1608,6 +1625,13 @@ func (p *parser) parseSequence(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	owner := block.Body.Attributes["owned_by"]
+	if alt := block.Body.Attributes["owner"]; alt != nil {
+		if owner != nil {
+			return p.attributeError(alt, "sequence cannot combine owner and owned_by")
+		}
+		owner = alt
+	}
 	seq := schemamodel.Sequence{
 		Name:        name,
 		Schema:      schema,
@@ -1618,7 +1642,7 @@ func (p *parser) parseSequence(block *hclsyntax.Block) error {
 		MaxValue:    maxValue,
 		Cache:       cache,
 		Cycle:       cycle,
-		OwnedBy:     p.sequenceOwnedBy(block.Body.Attributes["owned_by"]),
+		OwnedBy:     p.sequenceOwnedBy(owner),
 		IfNotExists: ifNotExists,
 		Comment:     p.optionalString(block.Body.Attributes["comment"]),
 	}
@@ -1647,6 +1671,7 @@ func (p *parser) rejectUnsupportedSequenceAttrs(block *hclsyntax.Block) error {
 		"cache":         true,
 		"cycle":         true,
 		"owned_by":      true,
+		"owner":         true,
 		"if_not_exists": true,
 		"comment":       true,
 	}, "sequence")

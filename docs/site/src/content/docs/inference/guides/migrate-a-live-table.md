@@ -1,6 +1,6 @@
 ---
 title: Migrate a live table
-description: Run a generation change against a table your application is inserting into, updating, and deleting from throughout.
+description: Backfill while your application writes, then pause writes to the watched columns for the final catch-up and cutover.
 type: how-to
 audience:
   - "application-developer"
@@ -15,8 +15,8 @@ overlaps: []
 disposition: keep
 ---
 
-The table keeps changing while the backfill runs. This page is about not losing
-those changes.
+Your application can keep writing during the backfill. Plan a pause for the
+final catch-up, verification and cutover. Include time for approval in the pause.
 
 ## The mechanism
 
@@ -53,19 +53,15 @@ text. Both are the catch-up's work.
 ptah inference catchup --spec spec.yaml --db-url "$DB" --run-id "$RUN"
 ```
 
-Run it until it reports nothing left:
+Run it repeatedly to reduce the backlog. A pass with no work looks like this.
 
 ```text
 caught up to transaction 8842: 0 changed rows, 0 tombstoned
 ```
 
-The numbers are **this pass's** work, not the run's, which is what makes the
-line a stop condition at all: a count that included the backfill could never
-reach zero.
-
-On a busy table this takes several passes, because rows keep changing while
-catch-up is running. That is expected. Each pass has less to do than the last as
-long as your write rate is below the rate Ptah can embed.
+The counts cover this pass only. A transaction can commit another change
+as soon as the pass finishes. Even when Ptah embeds faster than the application
+writes, the backlog can grow again before cutover.
 
 ## What happens to deletions
 
@@ -99,14 +95,36 @@ seconds of writes — run `catchup` again and re-verify.
 
 ## Cut over
 
-The cutover checks the same things again at the moment it runs, so a table that
-moved between your verification and your approval is caught there rather than
-after.
+Pause inserts, deletes and updates to watched columns. Wait for in-flight
+writers to finish. Stop scheduled `catchup` jobs for this run and keep writes
+paused until cutover succeeds. Reads can continue.
 
-```bash
-ptah inference cutover --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
-  --approve <digest> --approver "your name" --stabilize-for 24h
-```
+1. Run `catchup` again until it reports no work. Run `verify` and resolve any
+   findings. Cutover checks the outbox again and refuses pending changes.
+   It does not process them.
+2. Run `cutover` without `--approve`. If approval is optional, this can move
+   the pointer. If `policy.require_exact_approval` is set, check that the
+   missing approval is the only blocker and review the plan digest.
+
+   ```bash
+   ptah inference cutover --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
+     --stabilize-for 24h
+   ```
+
+3. For an exact approval, set `DIGEST` to the reviewed digest and repeat
+   the same command with the approval. If your policy requires a signature,
+   use the [signed approval procedure](../../reference/commands/#cutover).
+
+   ```bash
+   ptah inference cutover --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
+     --stabilize-for 24h --approve "$DIGEST" --approver "your name"
+   ```
+
+4. Once the pointer moves, resume writes and schedule catch-up for the active run.
+
+If a watched write lands during approval, start again with the final catch-up.
+Even a `catchup` pass that finds no work updates the run and can invalidate
+the digest. Get a fresh approval after that pass.
 
 ## Keep catching up afterwards
 

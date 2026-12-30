@@ -385,6 +385,7 @@ type parser struct {
 	// roleExternal records both declarations so a managed block cannot
 	// override an external reference, in either document order.
 	roleExternal map[string]bool
+	userLabels   map[string]bool
 	requestCtx   context.Context
 	// redeclarations is how the document treats an object it declares
 	// twice; see [resolveRedeclarationPolicy].
@@ -468,6 +469,12 @@ type parser struct {
 // whole is held in documentErr; see [parser.decodeOwnerClaims].
 func (p *parser) walk(body *hclsyntax.Body) error {
 	p.emitting = true
+	p.userLabels = map[string]bool{}
+	for _, block := range body.Blocks {
+		if block.Type == "user" && len(block.Labels) == 1 {
+			p.userLabels[block.Labels[0]] = true
+		}
+	}
 	walkErr := p.parseBody(body)
 	if p.textValueErr != nil {
 		// A required text reader can report its value as missing after an
@@ -549,6 +556,7 @@ var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
 	"materialized": (*parser).parseMaterializedView,
 	"trigger":      (*parser).parseTrigger,
 	"role":         (*parser).parseRole,
+	"user":         (*parser).parseRole,
 	"permission":   (*parser).parsePermission,
 	"revoke":       (*parser).parseRevoke,
 	"data":         (*parser).parseManagedData,
