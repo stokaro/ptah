@@ -44,7 +44,6 @@ func prepareRepeatablesCall(request *protocol.PrepareRepeatablesRequest) session
 // once. A lost acknowledgment leaves the outcome unknown; the client never
 // retries a database operation.
 func (c *Client) PrepareRepeatables(ctx context.Context, request *protocol.PrepareRepeatablesRequest) (*protocol.RepeatableResult, error) {
-
 	result, err := prepareRepeatablesCall(request).call(ctx, c, request, c.rpc.PrepareRepeatables)
 	if err != nil {
 		return nil, err
@@ -95,7 +94,6 @@ func mutateRepeatableCall(request *protocol.MutateRepeatableRequest) sessionCall
 // A write that did not apply returns a [*provider.RepeatableError] carrying
 // its outcome.
 func (c *Client) MutateRepeatable(ctx context.Context, request *protocol.MutateRepeatableRequest) (*protocol.RepeatableResult, error) {
-
 	result, err := mutateRepeatableCall(request).call(ctx, c, request, c.rpc.MutateRepeatable)
 	if err != nil {
 		return nil, err

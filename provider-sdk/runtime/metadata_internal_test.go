@@ -161,7 +161,6 @@ func TestMetadataClientClosesInvalidPageWithoutRetry(t *testing.T) {
 			c.Assert(owner.cleanupCanceled, qt.IsFalse)
 		})
 	}
-
 }
 func TestMetadataServerCleansMalformedOpenReceipt(t *testing.T) {
 	c := qt.New(t)

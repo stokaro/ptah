@@ -54,9 +54,7 @@ func nativeAccessWindows(request featureplan.Request, nodes []ast.Node, metadata
 		if err != nil {
 			return nil, nil, err
 		}
-		if index >= len(metadata) || len(expected.Effects) != 2 || !slices.EqualFunc(metadata[index].Effects, expected.Effects, func(a, b plangraph.Effect) bool {
-			return a.Action == b.Action && a.Subject.Key() == b.Subject.Key()
-		}) {
+		if index >= len(metadata) || !sameAccessEffects(metadata[index].Effects, expected.Effects) {
 			return nil, nil, fmt.Errorf("%w: native access operand differs from its established footprint", schemaext.ErrInvalidValue)
 		}
 		movable = append(movable, index)
@@ -94,4 +92,12 @@ func nativeAccessWindows(request featureplan.Request, nodes []ast.Node, metadata
 		}
 	}
 	return movable, dependencies, nil
+}
+
+// The second effect identifies the resource used to order access steps.
+// Neither effect may differ from the footprint the host established.
+func sameAccessEffects(got, want []plangraph.Effect) bool {
+	return len(want) == 2 && slices.EqualFunc(got, want, func(a, b plangraph.Effect) bool {
+		return a.Action == b.Action && a.Subject.Key() == b.Subject.Key()
+	})
 }
