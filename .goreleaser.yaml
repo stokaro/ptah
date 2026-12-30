@@ -41,6 +41,8 @@ builds:
   - id: ptah-ls
     main: ./cmd/ptah-ls
     binary: ptah-ls
+    tags:
+      - grpcnotrace
     env:
       - CGO_ENABLED=0
     goos:

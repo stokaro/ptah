@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"ptah.run/internal/lintnames"
-	"ptah.run/internal/providerhost"
+	"ptah.run/internal/providerdescription"
 	"ptah.run/internal/providerpublished"
 )
 
@@ -95,7 +95,7 @@ func providerOwnedNames() (map[string][]string, error) {
 	owned := make(map[string][]string)
 	for _, description := range descriptions {
 		for _, engine := range description.GetEngines() {
-			for _, rule := range providerhost.PublishedLintRules(engine) {
+			for _, rule := range providerdescription.PublishedLintRules(engine) {
 				owned[rule.Name] = append(owned[rule.Name], rule.Targets...)
 			}
 		}

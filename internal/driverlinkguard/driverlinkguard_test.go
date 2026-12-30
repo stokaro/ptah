@@ -147,6 +147,15 @@ func loadRoot(c *qt.C, root string) *packages.Package {
 	return loaded[0]
 }
 
+func TestLanguageServerNeedsNoDatabase(t *testing.T) {
+	c := qt.New(t)
+	root := loadRoot(c, "ptah.run/cmd/ptah-ls")
+	chain := chainToPackage(root, func(p *packages.Package) bool {
+		return p.PkgPath == connectionLayer || p.Module != nil && slices.Contains(driverModules, p.Module.Path)
+	})
+	c.Assert(chain, qt.IsNil, qt.Commentf("language server dependency: %s", strings.Join(chain, " -> ")))
+}
+
 // chainToModule walks the import graph breadth-first and returns the shortest
 // import chain from root to a package whose module the predicate accepts, or
 // nil when no package in the graph does.
@@ -155,6 +164,10 @@ func loadRoot(c *qt.C, root string) *packages.Package {
 // one with the fewest packages to argue about, and the edge worth cutting is
 // usually its first hop.
 func chainToModule(root *packages.Package, want func(module string) bool) []string {
+	return chainToPackage(root, func(p *packages.Package) bool { return p.Module != nil && want(p.Module.Path) })
+}
+
+func chainToPackage(root *packages.Package, want func(*packages.Package) bool) []string {
 	parent := map[string]*packages.Package{root.PkgPath: nil}
 	queue := []*packages.Package{root}
 
@@ -162,7 +175,7 @@ func chainToModule(root *packages.Package, want func(module string) bool) []stri
 		current := queue[0]
 		queue = queue[1:]
 
-		if current.Module != nil && want(current.Module.Path) {
+		if want(current) {
 			return chainTo(current, parent)
 		}
 
