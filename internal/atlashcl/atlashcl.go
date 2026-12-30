@@ -551,6 +551,7 @@ var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
 	"sequence":     (*parser).parseSequence,
 	"table":        (*parser).parseTable,
 	"function":     (*parser).parseFunction,
+	"dictionary":   (*parser).parseDictionary,
 	"procedure":    (*parser).parseProcedure,
 	"view":         (*parser).parseView,
 	"materialized": (*parser).parseMaterializedView,

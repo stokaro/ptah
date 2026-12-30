@@ -708,6 +708,7 @@ func (r *renderer) renderBody() {
 	r.renderTables()
 	r.renderAfterTables()
 	r.renderFunctions()
+	r.renderDictionaries()
 	r.renderViews()
 	r.renderMaterializedViews()
 	r.renderTriggers()

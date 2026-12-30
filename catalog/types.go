@@ -53,6 +53,8 @@ import (
 // NotDescribed records what the read deliberately did not look at, which is a
 // different fact from an object being absent; see that field.
 type Database struct {
+	// Dictionaries are lookup objects read with their local source definitions.
+	Dictionaries []schemaext.Dictionary `json:"dictionaries,omitempty"`
 	// GrantDatabase is the selected database for a MySQL ON * grant.
 	GrantDatabase string `json:"grant_database,omitempty"`
 	// LiteralGrantDatabases reports MySQL partial_revokes, which disables

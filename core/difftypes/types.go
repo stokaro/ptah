@@ -867,6 +867,8 @@ func (e UndecidedExpression) String() string {
 // desired schema by the constructor family: [TableCreationsFor],
 // [IndexAdditionsFor] and [ConstraintAdditionsFor].
 type SchemaDiff struct {
+	// Dictionaries carries the old and new definitions in migration order.
+	Dictionaries []DictionaryChange `json:"dictionaries,omitempty"`
 	// Renames are explicit changes of identity that preserve rows. Comparators
 	// report the other changes under the destination identities.
 	Renames []DeclaredRename `json:"renames,omitempty"`
@@ -2207,7 +2209,7 @@ func sortedIndexRefs(refs []IndexRef) []IndexRef {
 
 // hasFunctionChanges returns true if there are any function-related changes
 func (d *SchemaDiff) hasFunctionChanges() bool {
-	return len(d.FunctionsAdded) > 0 ||
+	return len(d.Dictionaries) > 0 || len(d.FunctionsAdded) > 0 ||
 		len(d.FunctionsRemoved) > 0 ||
 		len(d.ProceduresRemoved) > 0 ||
 		len(d.FunctionsModified) > 0

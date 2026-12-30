@@ -28,6 +28,9 @@ type serverObject struct {
 // list on its own.
 func serverObjects(desired *schemamodel.Database) []serverObject {
 	var objects []serverObject
+	for _, dictionary := range desired.Dictionaries {
+		objects = append(objects, serverObject{kind: "dictionary", name: dictionary.Name, database: dictionary.Schema})
+	}
 	for _, table := range desired.Tables {
 		objects = append(objects, serverObject{kind: "table", name: table.Name, database: table.Schema})
 	}

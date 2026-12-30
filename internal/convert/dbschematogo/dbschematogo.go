@@ -116,6 +116,7 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 		capability.ForDialect(dialect))
 	clearColumnUniqueForNamedConstraints(database, dbSchema, tableStructNames)
 	convertRLSPolicies(database, dbSchema.RLSPolicies, tableStructNames)
+	database.Dictionaries = slices.Clone(dbSchema.Dictionaries)
 	convertFunctions(database, dbSchema.Functions)
 	database.FunctionDependencies = functionCalls(database.Functions)
 	convertSequences(database, dbSchema.Sequences)

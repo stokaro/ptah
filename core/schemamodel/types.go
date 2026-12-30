@@ -43,14 +43,16 @@ type Database struct {
 	// FeatureCoverage records the model definitions and scopes this source actually describes.
 	FeatureCoverage schemaext.Coverage `json:"feature_coverage,omitzero"`
 	// Facets carries typed settings owned by feature providers.
-	Facets                     schemaext.Facets `json:"facets,omitzero"`
-	Schemas                    []Schema
-	Tables                     []Table
-	Fields                     []Field
-	Indexes                    []Index
-	Constraints                []Constraint // Common table constraints: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK.
-	Enums                      []Enum
-	EmbeddedFields             []EmbeddedField
+	Facets         schemaext.Facets `json:"facets,omitzero"`
+	Schemas        []Schema
+	Tables         []Table
+	Fields         []Field
+	Indexes        []Index
+	Constraints    []Constraint // Common table constraints: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK.
+	Enums          []Enum
+	EmbeddedFields []EmbeddedField
+	// Dictionaries are lookup objects populated from a source relation.
+	Dictionaries               []schemaext.Dictionary         `json:",omitempty"`
 	Functions                  []Function                     // PostgreSQL custom functions
 	Sequences                  []Sequence                     // PostgreSQL standalone sequences (CREATE SEQUENCE)
 	Views                      []View                         // Database views

@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/descriptortable"
@@ -243,6 +244,15 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
+	if len(desired.Dictionaries)+len(database.Dictionaries) > 0 {
+		if !chdictionary.Enabled(opts.Dialect) {
+			return nil, Diagnostics{}, fmt.Errorf("dictionary comparison is unsupported for %s", opts.Dialect)
+		}
+		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, identifierSemantics.DefaultSchema, desired.NotDescribed)
+		if err != nil {
+			return nil, Diagnostics{}, err
+		}
+	}
 
 	columnFacts, err := compare.ResolveColumnFacts(ctx, desired, database, opts.Dialect, identifierSemantics, caps, prepared.bySubject, rules)
 	if err != nil {

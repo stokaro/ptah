@@ -30,6 +30,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/routineext"
@@ -747,6 +748,13 @@ func appendStatement(
 	case *ast.DoBlockNode:
 		return appendRoleBootstrap(database, document, node, sourcePlatform)
 	case *ast.RawSQLNode:
+		if chdictionary.Enabled(sourcePlatform) && strings.HasPrefix(node.SQL, "CREATE DICTIONARY ") {
+			dictionary, err := chdictionary.Parse(node.SQL)
+			if err != nil {
+				return err
+			}
+			database.Dictionaries = append(database.Dictionaries, dictionary)
+		}
 		// Raw statements do not declare modeled schema objects. Procedural
 		// blocks are handled separately so unknown effects cannot disappear.
 		//

@@ -22,6 +22,7 @@ import (
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
@@ -157,6 +158,9 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 		return nil, err
 	}
 	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
+	for _, d := range schema.Dictionaries {
+		described[d.Name] = true
+	}
 	for _, table := range schema.Tables {
 		described[table.Name] = true
 	}
@@ -215,6 +219,10 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 		engine := engines[name]
 		reason, recorded := unread[name]
 		part := unmodeledPart(name, engine, reason)
+		if reason == dictionaryReason || (!recorded && engine == "Dictionary") {
+			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{Kind: "dictionary", Name: name, Reason: part.reason, DefinitionIncomplete: true})
+			slog.Warn("clickhouse: leaving out dictionary", "database", dbName, "name", name, "reason", part.reason)
+		}
 		parts = append(parts, part)
 		if !recorded && engine != "Dictionary" && !strings.HasSuffix(engine, "View") {
 			schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
@@ -276,6 +284,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	}, revisiontable.IsNative)
 	noteRedactedViews(schema)
 	schema.UnreadTables = read.unread
+	schema.Dictionaries = read.dictionaries
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
 		return nil, err
@@ -603,6 +612,18 @@ func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTabl
 	}
 	read := tableRead{unread: unread, indexes: make(map[string][]string, len(listed))}
 	for _, row := range listed {
+		if strings.HasPrefix(row.createQuery, "CREATE DICTIONARY") {
+			dictionary, err := chdictionary.Parse(row.createQuery)
+			if err != nil || dictionary.Name != row.name || dictionary.Schema != "" && dictionary.Schema != dbName {
+				semantics := identifier.ForDialect(platform.ClickHouse)
+				semantics.DefaultSchema = dbName
+				read.unread = append(read.unread, catalog.UnreadTable{Identity: objectidentity.NewBuilder(semantics).TablePartsVerbatim(dbName, row.name), Reason: dictionaryReason})
+				continue
+			}
+			dictionary.Schema = ""
+			read.dictionaries = append(read.dictionaries, dictionary)
+			continue
+		}
 		row = withStatedKeys(row, columnsByTable[row.name])
 		t := catalog.Table{Name: row.name, Type: "TABLE", Comment: row.comment, KeptUndeclared: keptUndeclared(row.engine())}
 		t.Columns = columnsByTable[row.name]
@@ -667,7 +688,8 @@ func keptUndeclared(engine string) string {
 
 // tableRead is what one read of the tables of a database establishes.
 type tableRead struct {
-	tables []catalog.Table
+	dictionaries []schemaext.Dictionary
+	tables       []catalog.Table
 	// unread are the tables the read leaves out, with the reason for each.
 	unread []catalog.UnreadTable
 	// constraints are the CHECK constraints of the tables.
@@ -723,7 +745,7 @@ const readTableEnginesPredicate = `
 	AND engine NOT IN ('Alias', 'Dictionary', 'TimeSeries')
 `
 
-const dictionaryReason = "it is a dictionary, which Ptah does not model"
+const dictionaryReason = "the source or clauses are outside the supported dictionary grammar"
 
 // unreadReason says why the read leaves out the table of row, which is no view,
 // and is empty for a table [readTableEnginesPredicate] takes. Without a record, a
@@ -808,7 +830,7 @@ func (r *Reader) listTables(ctx context.Context, dbName string, storage viewTabl
 		if storage.has(row.name) {
 			continue
 		}
-		if reason := unreadReason(row); reason != "" {
+		if reason := unreadReason(row); reason != "" && reason != dictionaryReason {
 			unread = append(unread, catalog.UnreadTable{Identity: identities.TablePartsVerbatim("", row.name), Reason: reason})
 			continue
 		}

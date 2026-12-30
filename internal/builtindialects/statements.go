@@ -176,6 +176,7 @@ func mariaDBStatementForms() descriptor.StatementForms {
 // VIEW removes one.
 func clickHouseStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
+		Dictionaries:        true,
 		MultiWordPrivileges: clickHouseMultiWordPrivileges(),
 		RenameTable:         true,
 		Drops: []descriptor.Drop{

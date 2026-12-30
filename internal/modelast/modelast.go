@@ -17,12 +17,14 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
@@ -1778,13 +1780,34 @@ func WalkDatabase(
 			return err
 		}
 	}
+	var ordered []ast.Node
+	if len(database.Dictionaries) > 0 && !chdictionary.Enabled(targetPlatform) {
+		return fmt.Errorf("CREATE DICTIONARY is unsupported for %s", targetPlatform)
+	}
 	if err := walkDeclarations(database, targetPlatform, lowering, func(node ast.Node) error {
 		if err := lowering.Context.Err(); err != nil {
 			return err
 		}
+		if len(database.Dictionaries) > 0 {
+			ordered = append(ordered, node)
+			return nil
+		}
 		return visit(node)
 	}); err != nil {
 		return err
+	}
+	if len(database.Dictionaries) > 0 {
+		var changes []difftypes.DictionaryChange
+		for _, dictionary := range database.Dictionaries {
+			changes = append(changes, difftypes.DictionaryChange{After: dictionary})
+		}
+		statements, err := chdictionary.Arrange(ordered, changes)
+		if err != nil {
+			return err
+		}
+		if err := visitDatabaseNodes(visit, statements...); err != nil {
+			return err
+		}
 	}
 	return lowering.Context.Err()
 }

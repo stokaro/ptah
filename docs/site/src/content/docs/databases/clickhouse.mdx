@@ -434,12 +434,12 @@ error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot 
 Other commands that read a dev database report those parts as unknown, and a
 comparison leaves them undecided.
 
-The same rule covers what the read holds but Ptah does not model. A dictionary,
-or a table the read leaves out, such as one created `AS` a table function, would
-be left out of the file. The checkpoint refuses and names each one:
+The checkpoint includes [local dictionaries](#dictionaries). It refuses and
+names a dictionary with an unsupported source, or a table the read leaves out,
+such as one created `AS` a table function.
 
 ```text
-error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the dictionary d (Ptah does not model dictionaries)
+error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the dictionary d (the source or clauses are outside the supported dictionary grammar)
 ```
 
 An ordinary read also names tables whose engines it cannot describe, such
@@ -2842,6 +2842,39 @@ column whose expression changes, or which becomes ordinary, keeps the values it
 stored. An `ALIAS` or `EPHEMERAL` column made ordinary reads its type's default
 for those rows, such as `0`, and an `EPHEMERAL` column made `MATERIALIZED`
 computes its expression for them.
+
+## Dictionaries
+
+A dictionary looks up attributes by a key. The source must be a local
+ClickHouse table or view. Provide `TABLE` and optionally `DB`.
+
+```sql
+CREATE TABLE t (id UInt64, n String) ENGINE = MergeTree ORDER BY id;
+CREATE DICTIONARY dd (id UInt64, n String)
+PRIMARY KEY id
+SOURCE(CLICKHOUSE(TABLE 't'))
+LAYOUT(HASHED())
+LIFETIME(300);
+```
+
+The HCL attributes contain the same SQL fragments.
+
+```hcl
+dictionary "dd" {
+  attributes  = "id UInt64, n String"
+  primary_key = "id"
+  source      = "CLICKHOUSE(TABLE 't')"
+  layout      = "HASHED()"
+  lifetime    = "300"
+}
+```
+
+The plan creates the dictionary after its source and before the defaults
+and views that call it. A changed declaration uses
+`CREATE OR REPLACE DICTIONARY`. The catalog read keeps supported dictionaries
+for inspection and checkpoints. It reports the names of dictionaries it
+cannot describe. Credentials and external sources are refused without
+printing their values.
 
 ## SQL functions
 

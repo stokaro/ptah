@@ -128,6 +128,9 @@ func placedObjects(desired *schemamodel.Database) []placedObject {
 	for _, schema := range desired.Schemas {
 		objects = append(objects, placedObject{kind: "database", name: schema.Name, database: schema.Name})
 	}
+	for _, d := range desired.Dictionaries {
+		objects = append(objects, placedObject{kind: "dictionary", name: qualifiedName(d.Schema, d.Name), database: d.Schema})
+	}
 	for _, table := range desired.Tables {
 		objects = append(objects, placedObject{kind: "table", name: qualifiedName(table.Schema, table.Name), database: table.Schema})
 	}

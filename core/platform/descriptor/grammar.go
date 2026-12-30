@@ -747,6 +747,8 @@ type StatementGrammar struct {
 // beside the DDL it reads on every engine. The zero value states none, and each is then
 // refused.
 type StatementForms struct {
+	// Dictionaries allows CREATE DICTIONARY with a keyed lookup source.
+	Dictionaries bool `json:"dictionaries,omitempty"`
 	// Drops states how DROP reads each kind of object it takes beyond a table
 	// and an index, which every engine's grammar has. A [DropKindTable] entry
 	// states whether DROP TABLE takes a list and the clauses it adds. A kind
