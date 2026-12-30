@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcutover"
+	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedrelease"
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/embedrun"
@@ -65,7 +66,7 @@ func runVerify(
 	if err := refuseMixedPlainHTTP(options, evidence); err != nil {
 		return err
 	}
-	report, _, err := verify(ctx, options, runID)
+	report, run, err := verify(ctx, options, runID)
 	if err != nil {
 		return err
 	}
@@ -87,10 +88,7 @@ func runVerify(
 		return exitcode.New(1, fmt.Errorf(
 			"verification found %d blocking findings", len(report.Blocking())))
 	}
-	if err := reachPhase(ctx, options, runID, embedrun.PhaseVerified); err != nil {
-		return err
-	}
-	return recordVerification(ctx, options, report.Generation)
+	return recordVerified(ctx, options, run, report, "", nil)
 }
 
 // publishVerification writes the report to a registry where one was named.
@@ -369,7 +367,7 @@ func runCutover(
 	// next invocation builds, so the digest the refusal published stops
 	// matching the plan the approval is offered against -- and the two-step
 	// approve flow the whole policy rests on cannot complete.
-	if err := recordVerified(ctx, options, runID, report); err != nil {
+	if err := recordVerified(ctx, options, run, report, plan.Digest(), approval); err != nil {
 		return err
 	}
 	move, err := opened.store.MovePointerWithMaintenance(ctx, embedstore.Pointer{
@@ -418,9 +416,27 @@ func runCutover(
 // fails the verb — the same shape stokaro/ptah#2631 fixed, reopened by the path
 // that makes acceptance possible at all.
 func recordVerified(
-	ctx context.Context, options commonOptions, runID string, report embedverify.Report,
+	ctx context.Context, options commonOptions, run embedrun.Run, report embedverify.Report,
+	planDigest string, approval *embedcutover.Approval,
 ) error {
-	if err := reachPhase(ctx, options, runID, embedrun.PhaseVerified); err != nil {
+	if err := run.Reach(run.FencingToken, embedrun.PhaseVerified); err != nil {
+		return err
+	}
+	run.VerificationRef = embedrelease.VerificationOf(
+		run.GenerationIdentity, report, nil, time.Time{}).MeasurementDigest()
+	if planDigest != "" {
+		run.CutoverPlanRef, run.ApprovalRef = planDigest, ""
+		if approval != nil {
+			run.ApprovalRef = embeddigest.Of(approval.PlanDigest, approval.Approver,
+				fmt.Sprint(approval.Signed), approval.GrantedAt.UTC().Format(time.RFC3339Nano))
+		}
+	}
+	opened, err := open(ctx, options)
+	if err != nil {
+		return err
+	}
+	defer opened.close()
+	if err := opened.store.SaveRun(ctx, run); err != nil {
 		return err
 	}
 	if !report.Passed() {
@@ -578,16 +594,6 @@ type retireOptions struct {
 // they did it through may already be closed. It is a second connection on a
 // path that has just written to the database, and it is the alternative to
 // threading a session through every return.
-func reachPhase(
-	ctx context.Context, options commonOptions, runID string, to embedrun.Phase,
-) error {
-	opened, err := open(ctx, options)
-	if err != nil {
-		return err
-	}
-	defer opened.close()
-	return opened.store.ReachPhase(ctx, runID, to)
-}
 
 // runRetire decides and destroys.
 func runRetire(ctx context.Context, out io.Writer, options retireOptions) error {

@@ -513,6 +513,11 @@ func saveRunTx(ctx context.Context, transaction *sql.Tx, run embedrun.Run) error
 	if err := validateRunResume(run); err != nil {
 		return err
 	}
+	if run.ResolvedModel != "" {
+		if err := bindGenerationModel(ctx, transaction, run); err != nil {
+			return err
+		}
+	}
 	cursor, err := encodeCursor(run.Cursor)
 	if err != nil {
 		return err
@@ -530,4 +535,19 @@ func saveRunTx(ctx context.Context, transaction *sql.Tx, run embedrun.Run) error
 	}
 	return fmt.Errorf("%w: run %s was not updated, so another worker holds it or it is gone",
 		embedstore.ErrConflict, run.ID)
+}
+
+// Bind the first reported model in the same transaction as the vectors.
+// Concurrent runs of the generation must agree even on their first batch.
+func bindGenerationModel(ctx context.Context, tx *sql.Tx, run embedrun.Run) error {
+	const query = `UPDATE ` + embedstore.GenerationTable + `
+		SET resolved_model = $2 WHERE identity = $1 AND retired_at IS NULL
+		AND (resolved_model IS NULL OR resolved_model = '' OR resolved_model = $2)
+		RETURNING identity`
+	var id string
+	err := tx.QueryRowContext(ctx, query, run.GenerationIdentity, run.ResolvedModel).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("cannot bind the reported model to generation %s: the model differs or the generation is unavailable", run.GenerationIdentity)
+	}
+	return err
 }

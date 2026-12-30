@@ -305,6 +305,14 @@ func (m *Memory) SaveRun(_ context.Context, run embedrun.Run) error {
 		return fmt.Errorf("save run %s: %w: run %s is %s",
 			run.ID, embedrun.ErrTerminal, run.ID, stored.Status)
 	}
+	if run.ResolvedModel != "" {
+		generation, ok := m.generations[run.GenerationIdentity]
+		if !ok || generation.Retired() || generation.ResolvedModel != "" && generation.ResolvedModel != run.ResolvedModel {
+			return fmt.Errorf("cannot bind the reported model to generation %s: the model differs or the generation is unavailable", run.GenerationIdentity)
+		}
+		generation.ResolvedModel = run.ResolvedModel
+		m.generations[run.GenerationIdentity] = generation
+	}
 	m.runs[run.ID] = copyRun(run)
 	return nil
 }
@@ -705,6 +713,8 @@ func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointe
 	pointer := prepared.pointer
 	m.pointers[pointerKey(pointer.TargetSchema, pointer.TargetTable)] = pointer
 	if plan.requiredRunID != "" {
+		prepared.authorizingRun.ActivePointer = pointer.Active
+		prepared.authorizingRun.RollbackEligible = !prepared.move.PreviousMaintainedUntil.IsZero()
 		m.runs[plan.requiredRunID] = copyRun(prepared.authorizingRun)
 	}
 	if plan.managePrevious && pointer.Previous != "" {
@@ -717,6 +727,7 @@ func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointe
 		m.generations[pointer.Previous] = previous
 	}
 	for id, run := range prepared.rolledBackRuns {
+		run.ActivePointer, run.RollbackEligible = pointer.Active, false
 		m.runs[id] = copyRun(run)
 	}
 }

@@ -273,7 +273,9 @@ flag would extend a promise with nothing behind it.
 
 Builds the vector index the specification declares and leaves it valid. On
 PostgreSQL the build runs concurrently, and an invalid index left by a failed
-build is dropped and built again. On YDB it is `ALTER TABLE ... ADD INDEX ...
+build is dropped and built again. Ptah looks up and drops the index in
+the schema of the target table, even when an index of the same name is
+visible earlier on `search_path`. On YDB it is `ALTER TABLE ... ADD INDEX ...
 GLOBAL USING vector_kmeans_tree`, which returns once the index holds every row;
 an index whose build did not finish is dropped and built again. YDB 25.1 needs
 its `EnableVectorIndex` feature flag on, and the refusal names the capability,
@@ -430,7 +432,18 @@ and detail for a failure.
 | `--format` | `text` or `json` |
 | `--require-ready` | Return 1 unless the generation is verified and ready to cut over |
 
-Two of its answers are measured rather than read off the run. `verified` runs
+The JSON report includes the build platform, Ptah version and policy digest.
+`resolved_model` records the model the provider reported. A different model
+in a later batch stops the run before that batch commits. The verification,
+cutover plan and approval references identify the measurement, plan and
+approval by digest. An absent approval leaves its reference empty.
+
+`active_pointer` identifies the generation serving the target now.
+`rollback_eligible` checks the previous generation against the maintenance
+window and the rollback checks when you request status. The result can
+change while the run is idle.
+
+`verified` runs
 the deterministic layers now, and `cutover ready` decides with the same code the
 cutover verb decides with. Both cost what `verify` costs, which is a read of the
 target.

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcatchup"
@@ -100,14 +101,19 @@ func runPrepare(
 		ConsistencyMode: string(opened.loaded.Mode),
 		CreatedAt:       time.Now().UTC(),
 	}
+	build := buildinfo.Resolve()
+	policy, err := json.Marshal(opened.loaded.Policy)
+	if err != nil {
+		return fmt.Errorf("encode the cutover policy: %w", err)
+	}
 	run := embedrun.Run{
 		ID: runID, SpecDigest: spec.Identity().Digest, GenerationIdentity: spec.Identity().Digest,
 		// The digest the outbox is keyed on, not the bare table name. Recorded
 		// bare, `public.docs` and `archive.docs` were one source string and two
 		// outboxes, so each run held the other's floor (stokaro/ptah#2724).
-		Environment: "cli", Source: embedstore.SourceIdentity(opened.source.Schema, opened.source.Table),
+		Environment: build.Platform, Source: embedstore.SourceIdentity(opened.source.Schema, opened.source.Table),
 		Target:          spec.Target.Table + "." + spec.Target.Column,
-		ProviderProfile: spec.Model.Provider, PtahVersion: "cli", PolicyDigest: "",
+		ProviderProfile: spec.Model.Provider, PtahVersion: build.Version, PolicyDigest: embeddigest.Of(string(policy)),
 		Phase: embedrun.PhasePrepared, Status: embedrun.StatusRunning,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
@@ -299,8 +305,8 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 		return err
 	}
 
-	status, err := embedreport.ReadStatus(ctx, opened.store, options.runID, opened.loaded.Mode)
-	if err != nil {
+	status := embedreport.StatusOf(run, opened.loaded.Mode)
+	if err := measureStatusPointer(ctx, opened, &status); err != nil {
 		return err
 	}
 	readiness, err := embedreport.ReadReadiness(
@@ -425,6 +431,12 @@ func printStatus(out io.Writer, status embedreport.Status) error {
 		bullet("catch-up watermark: " + status.CatchUpWatermark),
 		bullet(fmt.Sprintf("lease: %s, fencing token %d",
 			leaseText(status), status.FencingToken)),
+	}
+	if status.ResolvedModel != "" {
+		lines = append(lines, bullet(fmt.Sprintf("provider model %q", status.ResolvedModel)))
+	}
+	if status.ActivePointer != "" {
+		lines = append(lines, bullet(fmt.Sprintf("active generation %s, rollback eligible %t", status.ActivePointer, status.RollbackEligible)))
 	}
 	return writeLines(out, append(lines, stoppedLines(status)...)...)
 }
@@ -645,4 +657,37 @@ func refusal(out io.Writer, headline string, blockers []string) error {
 		return err
 	}
 	return fmt.Errorf("%s", headline)
+}
+
+// Every run on this target shares one pointer. A saved run cannot know
+// about a later cutover, a rollback, or an expired maintenance window.
+func measureStatusPointer(ctx context.Context, opened *session, status *embedreport.Status) error {
+	status.ActivePointer, status.RollbackEligible = "", false
+	pointer, err := opened.store.Pointer(ctx, opened.target.Schema, opened.target.Table)
+	if errorsIs(err, embedstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	status.ActivePointer = pointer.Active
+	if pointer.Previous == "" {
+		return nil
+	}
+	previous, err := opened.store.Generation(ctx, pointer.Previous)
+	if errorsIs(err, embedstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if previous.Retired() || !previous.Maintained(time.Now().UTC()) {
+		return nil
+	}
+	eligibility, err := rollbackEligibility(ctx, opened, previous.Identity, pointer)
+	if err != nil {
+		return err
+	}
+	status.RollbackEligible = eligibility.Eligible
+	return nil
 }

@@ -1178,11 +1178,14 @@ func commitPointerMove(
 		return err
 	}
 	if operation.requiredRunID != "" {
+		authorizing.ActivePointer = pointer.Active
+		authorizing.RollbackEligible = !move.PreviousMaintainedUntil.IsZero()
 		if err := recordPointerRun(ctx, tx, authorizing, "cutover"); err != nil {
 			return err
 		}
 	}
 	for _, run := range rolledBackRuns {
+		run.ActivePointer, run.RollbackEligible = pointer.Active, false
 		if err := recordPointerRun(ctx, tx, run, "rollback"); err != nil {
 			return err
 		}

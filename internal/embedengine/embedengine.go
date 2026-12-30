@@ -344,7 +344,7 @@ func (e *Engine) processPage(
 	var held []embedrun.TargetWrite
 	var spent embedrun.BatchOutcome
 	for index, batch := range batches {
-		writes, outcome, err := e.embed(ctx, batch)
+		writes, outcome, err := e.embed(ctx, batch, &run.ResolvedModel)
 		if err != nil {
 			return e.failAfter(ctx, run, token, "provider", err, spent)
 		}
@@ -500,7 +500,7 @@ func (e *Engine) commitProgress(
 // outcome holds what the request embedded and spent; the caller decides what
 // one commit covers, and states its cursor.
 func (e *Engine) embed(
-	ctx context.Context, batch embedrun.Batch,
+	ctx context.Context, batch embedrun.Batch, resolved *string,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
 	inputs, embedded := embeddableInputs(batch)
 	var result embedprovider.Result
@@ -513,6 +513,12 @@ func (e *Engine) embed(
 		want := embedprovider.VectorRequirements{Dimension: e.Spec.Model.ReportedDimension, Cosine: cosine}
 		if err := embedprovider.ValidateResult(answered, len(inputs), want); err != nil {
 			return nil, embedrun.BatchOutcome{}, err
+		}
+		if answered.ResolvedModel != "" {
+			if *resolved != "" && *resolved != answered.ResolvedModel {
+				return nil, embedrun.BatchOutcome{}, fmt.Errorf("%w: the provider changed models within the generation", embedprovider.ErrInvalidResponse)
+			}
+			*resolved = answered.ResolvedModel
 		}
 		result = answered
 	}

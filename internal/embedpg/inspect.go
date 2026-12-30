@@ -758,20 +758,17 @@ func GenerationIndexName(generation embedstore.Generation) string {
 func GenerationIndexExists(
 	ctx context.Context, db queryRower, generation embedstore.Generation,
 ) (bool, error) {
+	state, err := generationIndex(ctx, db, generation)
+	return state.present, err
+}
+
+func generationIndex(ctx context.Context, db queryRower, generation embedstore.Generation) (catalogIndex, error) {
 	name := GenerationIndexName(generation)
-	// The schema is part of the question for the same reason it is part of the
-	// DROP: two schemas can hold a like-named index, and answering about the
-	// wrong one would put a claim in the plan about somebody else's object
-	// (stokaro/ptah#2629). An empty schema means the connection's own
-	// search_path, which is what a single-schema installation has.
 	state, err := indexState(ctx, db, generation.TargetSchema, generation.TargetTable, generation.TargetColumn, name)
-	if err != nil {
-		return false, err
-	}
 	if state.wrongTarget {
-		return false, fmt.Errorf("index %s belongs to a different table or column", name)
+		return catalogIndex{}, fmt.Errorf("index %s belongs to a different table or column", name)
 	}
-	return state.present, nil
+	return state, err
 }
 
 type contextExecer interface {
@@ -783,11 +780,11 @@ type contextExecer interface {
 func RetireIndex(
 	ctx context.Context, db relationInspector, generation embedstore.Generation,
 ) error {
-	present, err := GenerationIndexExists(ctx, db, generation)
-	if err != nil || !present {
+	state, err := generationIndex(ctx, db, generation)
+	if err != nil || !state.present {
 		return err
 	}
-	name := qualify(generation.TargetSchema, GenerationIndexName(generation))
+	name := qualify(state.schema, GenerationIndexName(generation))
 	// #nosec G201 -- a generated index name, through qualify and quoteIdentifier.
 	drop := fmt.Sprintf("DROP INDEX IF EXISTS %s", name)
 	if _, err := db.ExecContext(ctx, drop); err != nil {

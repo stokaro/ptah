@@ -74,6 +74,15 @@ func TestInferenceCLIE2E(t *testing.T) {
 	assertPauseStopsTheRunAndSaysWhy(c, ctx, specPath, dbName)
 	assertResumeReturnsItToRunning(c, ctx, specPath, dbName)
 	assertCutoverBindsToItsPlan(c, ctx, specPath, dbName)
+	stored, err := embedpg.NewStore(db).Run(ctx, cliRunID)
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.ActivePointer, qt.Equals, stored.GenerationIdentity)
+	c.Assert(stored.PtahVersion, qt.Not(qt.Equals), "cli")
+	c.Assert(stored.PtahVersion, qt.Not(qt.Equals), "")
+	c.Assert(stored.PolicyDigest, qt.HasLen, 64)
+	c.Assert(stored.VerificationRef, qt.Not(qt.Equals), "")
+	c.Assert(stored.CutoverPlanRef, qt.Not(qt.Equals), "")
+	c.Assert(stored.ApprovalRef, qt.Not(qt.Equals), "")
 	assertRetireIsRefusedWhileQueriesReadIt(c, ctx, specPath, dbName)
 	assertRollbackIsRefusedWithoutEvidence(c, ctx, db, specPath, dbName)
 	assertACutoverIsRefusedWhenTheSourceHasMovedOn(c, ctx, db, specPath, dbName)
@@ -145,6 +154,16 @@ func TestInferenceCLIRollbackE2E(t *testing.T) {
 	generation := activeGenerationFrom(c, ctx, specPath, dbName)
 	assertACutoverWithoutAWindowLeavesNoWayBack(c, ctx, db, specPath, dbName, generation)
 	assertAWindowMakesTheGenerationAWayBack(c, ctx, db, specPath, dbName, generation)
+	status := runInference(c, ctx, "status", "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID, "--format", "json")
+	var document struct {
+		Run struct {
+			Active   string `json:"active_pointer"`
+			Eligible bool   `json:"rollback_eligible"`
+		} `json:"run"`
+	}
+	c.Assert(json.Unmarshal([]byte(status), &document), qt.IsNil)
+	c.Assert(document.Run.Active, qt.Equals, "the-newer-one")
+	c.Assert(document.Run.Eligible, qt.IsTrue)
 	assertRollbackMovesThePointerBack(c, ctx, specPath, dbName, generation)
 	assertNoWindowIsAskedForMeansNoWindow(c, ctx, db, specPath, dbName)
 	// The helpers below move the pointer as if a later generation had cut over.

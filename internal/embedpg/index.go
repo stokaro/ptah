@@ -63,7 +63,7 @@ func EnsureIndex(ctx context.Context, db indexDatabase, spec embedgen.Spec) (emb
 	outcome := embedbackend.IndexBuilt
 	if state.present {
 		if _, err := db.ExecContext(ctx,
-			"DROP INDEX "+qualify(spec.Target.Schema, name)); err != nil {
+			"DROP INDEX "+qualify(state.schema, name)); err != nil {
 			return "", fmt.Errorf("drop the invalid index %s: %w", name, err)
 		}
 		outcome = embedbackend.IndexRebuilt
@@ -88,25 +88,28 @@ func EnsureIndex(ctx context.Context, db indexDatabase, spec embedgen.Spec) (emb
 
 // catalogIndex records whether the named index belongs to the target and is usable.
 type catalogIndex struct {
-	present, valid, wrongTarget bool
-	method, operatorClass       string
+	present, valid, wrongTarget   bool
+	schema, method, operatorClass string
 }
 
 // indexState checks the same binding for build, verification and retirement.
-// A name alone cannot establish that an index belongs to this generation.
+// Resolve the table first. With an unqualified target, an index of the
+// same name can occur earlier on search_path than the table itself.
 func indexState(ctx context.Context, db queryRower, schema, table, column, name string) (catalogIndex, error) {
-	const query = `SELECT am.amname, i.indisvalid,
+	const query = `SELECT ns.nspname, am.amname, i.indisvalid,
 		COALESCE((SELECT opc.opcname FROM pg_opclass opc WHERE opc.oid = i.indclass[0]), ''),
 		NOT EXISTS (SELECT 1 FROM pg_attribute a
-			WHERE a.attrelid = i.indrelid AND a.attrelid = to_regclass($2)
+			WHERE a.attrelid = i.indrelid AND a.attrelid = target.oid
 			AND i.indnkeyatts = 1 AND a.attnum = i.indkey[0] AND a.attname = $3 AND NOT a.attisdropped)
 		FROM pg_index i
 		JOIN pg_class ic ON ic.oid = i.indexrelid
 		JOIN pg_am am ON am.oid = ic.relam
-		WHERE i.indexrelid = to_regclass($1)`
+		JOIN pg_namespace ns ON ns.oid = ic.relnamespace
+		JOIN pg_class target ON target.relnamespace = ns.oid
+		WHERE ic.relname = $1 AND target.oid = to_regclass($2)`
 	var state catalogIndex
-	err := db.QueryRowContext(ctx, query, qualify(schema, name), qualify(schema, table), column).
-		Scan(&state.method, &state.valid, &state.operatorClass, &state.wrongTarget)
+	err := db.QueryRowContext(ctx, query, name, qualify(schema, table), column).
+		Scan(&state.schema, &state.method, &state.valid, &state.operatorClass, &state.wrongTarget)
 	if errors.Is(err, sql.ErrNoRows) {
 		return catalogIndex{}, nil
 	}

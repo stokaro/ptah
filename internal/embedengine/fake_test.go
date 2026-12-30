@@ -112,6 +112,7 @@ func cursorAt(rows []embedgen.Row, index int) []string {
 // fakeProvider answers with a vector derived from the input, so a test can tell
 // which text produced which vector.
 type fakeProvider struct {
+	models    []string
 	dimension int
 	// calls records every batch of inputs it was asked about, in order, which
 	// is what makes "the skipped row was not sent" assertable.
@@ -168,11 +169,15 @@ func (f *fakeProvider) Embed(ctx context.Context, inputs []string) (embedprovide
 	// `if decoded.Usage != nil`. Reporting counts beside Reported=false would
 	// let a test assert token totals in a state no provider can produce
 	// (stokaro/ptah#2740 review).
+	var model string
+	if len(f.models) >= len(f.calls) {
+		model = f.models[len(f.calls)-1]
+	}
 	if !slices.Contains(f.reportsUsageOn, len(f.calls)) {
-		return embedprovider.Result{Vectors: vectors}, nil
+		return embedprovider.Result{Vectors: vectors, ResolvedModel: model}, nil
 	}
 	return embedprovider.Result{
-		Vectors: vectors,
+		Vectors: vectors, ResolvedModel: model,
 		Usage: embedprovider.Usage{
 			PromptTokens: len(inputs), TotalTokens: len(inputs) * 2, Reported: true,
 		},

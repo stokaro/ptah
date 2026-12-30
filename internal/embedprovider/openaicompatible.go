@@ -256,7 +256,10 @@ func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Res
 	sorted := decoded.Data
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Index < sorted[j].Index })
 
-	result := Result{Vectors: make([]Vector, 0, len(sorted))}
+	result := Result{
+		ResolvedModel: withoutToken(decoded.Model, token),
+		Vectors:       make([]Vector, 0, len(sorted)),
+	}
 	for position, entry := range sorted {
 		if entry.Index != position {
 			return Result{}, fmt.Errorf(
