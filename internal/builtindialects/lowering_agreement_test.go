@@ -26,11 +26,11 @@ type loweringFacts struct {
 // mysqlFamilyInlineEnum adds to the switch the one fact no switch stated: the
 // family removes the trailing spaces of an enum value, which
 // integration/yaml_enum_value_bytes_e2e_test.go measures on the servers.
-var mysqlFamilyInlineEnum = descriptor.InlineEnum{Type: descriptor.InlineEnumValues, TrailingSpacesRemoved: true}
+var mysqlFamilyInlineEnum = descriptor.InlineEnum{TrailingSpacesRemoved: true}
 
 // oldSwitches is what the dialect switches these fields replace answered for
 // each engine: the generated timeouts of postgres, mysql and mariadb, the
-// generated-column and inline-enum switches of internal/modelast, its SQLite,
+// generated-column switches of internal/modelast, its SQLite,
 // MySQL-family and YDB table rules (YDB's read from Quoting.Paths).
 var oldSwitches = map[string]loweringFacts{
 	platform.Postgres:    {GeneratedTimeouts: descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"}, GeneratedColumnDefault: "STORED"},
@@ -40,12 +40,10 @@ var oldSwitches = map[string]loweringFacts{
 		InlineEnum: mysqlFamilyInlineEnum, IndexesBeforeForeignKeys: true},
 	platform.MariaDB: {GeneratedTimeouts: descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"}, GeneratedColumnDefault: "VIRTUAL",
 		InlineEnum: mysqlFamilyInlineEnum, IndexesBeforeForeignKeys: true},
-	platform.SQLServer: {GeneratedColumnDefault: "PERSISTED",
-		InlineEnum: descriptor.InlineEnum{Type: "NVARCHAR(255)", Check: descriptor.InlineEnumCheckQuoted}},
-	platform.Oracle:     {InlineEnum: descriptor.InlineEnum{Type: "VARCHAR2(255)", Check: descriptor.InlineEnumCheckQuoted}},
-	platform.ClickHouse: {InlineEnum: descriptor.InlineEnum{Type: descriptor.InlineEnumNumbered}},
-	platform.SQLite: {GeneratedColumnDefault: "VIRTUAL",
-		InlineEnum: descriptor.InlineEnum{Type: "TEXT", Check: descriptor.InlineEnumCheckQuoted}, ForeignKeysInCreateTable: true},
+	platform.SQLServer:  {GeneratedColumnDefault: "PERSISTED"},
+	platform.Oracle:     {},
+	platform.ClickHouse: {},
+	platform.SQLite:     {GeneratedColumnDefault: "VIRTUAL", ForeignKeysInCreateTable: true},
 }
 
 // TestDescriptors_LoweringFactsAgreeWithTheOldSwitches pins every built-in

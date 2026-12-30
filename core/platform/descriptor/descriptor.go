@@ -329,9 +329,8 @@ type Dialect struct {
 	// with when its declaration names none, such as "STORED", "VIRTUAL" or
 	// "PERSISTED". Empty creates the column as the declaration states it.
 	GeneratedColumnDefault string `json:"generated_column_default,omitempty"`
-	// InlineEnum is how a column of an enum is written on an engine that
-	// keeps the values on the column rather than in a type of their own.
-	// Zero writes the column as declared.
+	// InlineEnum describes how the server stores individual enum values.
+	// [Preparation.Enums] selects the column type and CHECK.
 	InlineEnum InlineEnum `json:"inline_enum,omitzero"`
 	// ForeignKeysInCreateTable reports that a foreign key is declared inside
 	// its table's CREATE TABLE and never added to an existing table, as on
@@ -505,17 +504,8 @@ type GeneratedTimeouts struct {
 	Statement string `json:"statement,omitempty"`
 }
 
-// InlineEnum is how a column of an enum holds its values.
+// InlineEnum describes how the server stores values of an inline enum.
 type InlineEnum struct {
-	// Type is the column's type. [InlineEnumValues] lists the values in the
-	// type, as MySQL's ENUM('a', 'b'); [InlineEnumNumbered] lists them
-	// numbered, as ClickHouse's Enum8('a' = 1, 'b' = 2). Any other type, such
-	// as "TEXT", holds the values under a CHECK.
-	Type string `json:"type,omitempty"`
-	// Check is how that CHECK names the column: [InlineEnumCheckBare] as
-	// written, or [InlineEnumCheckQuoted] spelled as the engine spells an
-	// identifier. Empty writes no CHECK.
-	Check string `json:"check,omitempty"`
 	// TrailingSpacesRemoved reports that the server removes the trailing
 	// spaces of each value when it creates the column, as MySQL and MariaDB
 	// do: ENUM('ok ') is stored as ENUM('ok'), and ENUM(' ') as ENUM('').
@@ -528,21 +518,6 @@ type InlineEnum struct {
 	// so is any other trailing character, such as a tab.
 	TrailingSpacesRemoved bool `json:"trailing_spaces_removed,omitempty"`
 }
-
-const (
-	// InlineEnumValues is the [InlineEnum.Type] that lists the values in the
-	// column type.
-	InlineEnumValues = "values"
-	// InlineEnumNumbered is the [InlineEnum.Type] that lists the values
-	// numbered in the column type.
-	InlineEnumNumbered = "numbered"
-	// InlineEnumCheckBare is the [InlineEnum.Check] that names the column as
-	// written.
-	InlineEnumCheckBare = "bare"
-	// InlineEnumCheckQuoted is the [InlineEnum.Check] that names the column as
-	// the engine spells an identifier.
-	InlineEnumCheckQuoted = "quoted"
-)
 
 // Identifiers states how an engine compares identifiers offline. The values
 // are spelled as core/platform/identifier spells its IndexNamespace and
@@ -722,6 +697,9 @@ func (d Dialect) validate() error {
 	}
 	if !slices.Contains(Placeholders(), d.Placeholder) {
 		return fmt.Errorf("%w: dialect %q: placeholder %q is not one of %q", ErrInvalidDescriptor, d.Name, d.Placeholder, Placeholders())
+	}
+	if declared, stored := d.GeneratedColumnDefault, d.Comparison.DefaultGeneratedKind; declared != "" && stored != "" && declared != stored {
+		return fmt.Errorf("%w: dialect %q: generated_column_default %q conflicts with comparison.default_generated_kind %q", ErrInvalidDescriptor, d.Name, declared, stored)
 	}
 	// Each check reads one part of the descriptor; the first refusal stands.
 	checks := []func() error{

@@ -232,7 +232,6 @@ END;`,
 		},
 
 		// How the common model is lowered for the engine.
-		InlineEnum: descriptor.InlineEnum{Type: "VARCHAR2(255)", Check: descriptor.InlineEnumCheckQuoted},
 		// No rounding condition: measured on Oracle 23.26, ALTER TABLE MODIFY refuses
 		// a lower NUMBER scale (ORA-01440) and a lower TIMESTAMP or INTERVAL precision
 		// (ORA-30082) while the column holds a row, whatever the value.

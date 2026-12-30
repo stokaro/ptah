@@ -145,7 +145,6 @@ func sqlite() descriptor.Dialect {
 
 		// How the common model is lowered for the engine.
 		GeneratedColumnDefault:   "VIRTUAL",
-		InlineEnum:               descriptor.InlineEnum{Type: "TEXT", Check: descriptor.InlineEnumCheckQuoted},
 		ForeignKeysInCreateTable: true,
 		// No rounding condition: a column's declared size is not enforced, and a
 		// change of it alone plans no statement.

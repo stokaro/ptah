@@ -6137,10 +6137,14 @@ A descriptor also states how the common model is lowered for the engine:
 
 - `GeneratedTimeouts`: the lock and statement timeouts a generated migration
   states when a statement waits for a table lock;
-- `GeneratedColumnDefault`: the persistence of a generated column whose
-  declaration names none;
-- `InlineEnum`: how an enum column holds its values where the engine has no
-  enum type;
+- `GeneratedColumnDefault` specifies the persistence of a generated column
+  whose declaration names none. If `Comparison.DefaultGeneratedKind` also
+  gives a default, the values must agree.
+- `Preparation.Enums` selects the column form for both rendering and comparison.
+  Use `EnumColumnType` for a list of labels, `EnumNumbered` for a numbered list,
+  or `EnumCheck` with `Preparation.EnumCheckType` for a column with a CHECK.
+  Set `Preparation.EnumCheckQuotesColumn` to quote its column reference.
+  `InlineEnum.TrailingSpacesRemoved` reports whether the engine trims labels.
 - `ForeignKeysInCreateTable` and `IndexesBeforeForeignKeys`: where foreign keys
   go in a rendered schema.
 
