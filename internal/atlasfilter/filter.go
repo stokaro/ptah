@@ -652,6 +652,7 @@ func excludeGenerated(
 	filtered.FunctionDependencies = nil
 	filtered.SelfReferencingForeignKeys = nil
 	schemamodel.Finalize(filtered)
+	retainReferenceKeys(schema, filtered)
 	return filtered, state.report(), nil
 }
 
@@ -1095,7 +1096,7 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 		if p.folded {
 			name = mysqlname.Lowered(name)
 		}
-		if p.globMatch(name) {
+		if p.globMatch(resourceType, name) {
 			return true
 		}
 	}
@@ -1103,10 +1104,11 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 }
 
 // A typed selector such as public.*[type=policy] reaches every table.
-// Without a type each wildcard stays within its own name component.
-func (p resourcePattern) globMatch(name string) bool {
+// An untyped wildcard cannot cross from a table to a child. A table
+// itself can have dots in its stored name, as ClickHouse storage tables do.
+func (p resourcePattern) globMatch(resourceType, name string) bool {
 	pattern := p.glob
-	if len(p.types) > 0 || pattern == "*" || !strings.ContainsAny(pattern, "*?[") {
+	if resourceType == "table" || len(p.types) > 0 || pattern == "*" || !strings.ContainsAny(pattern, "*?[") {
 		ok, _ := path.Match(pattern, name)
 		return ok
 	}
@@ -3336,4 +3338,20 @@ func cloneEveryAccountUnread(unread *catalog.EveryAccountUnread) *catalog.EveryA
 		return nil
 	}
 	return &catalog.EveryAccountUnread{Roles: slices.Clone(unread.Roles), Cause: unread.Cause}
+}
+
+// Do not put excluded constraints back on the table. They still establish
+// which columns a retained foreign key may reference.
+func retainReferenceKeys(source, filtered *schemamodel.Database) {
+	if filtered.ReferenceKeys != nil {
+		return
+	}
+	if !slices.ContainsFunc(filtered.Fields, func(f schemamodel.Field) bool { return f.Foreign != "" }) &&
+		!slices.ContainsFunc(filtered.Constraints, schemaprep.IsForeignKeyConstraint) {
+		return
+	}
+	filtered.ReferenceKeys = &schemamodel.ReferenceKeys{
+		Tables: source.Tables, Fields: schemaprep.FieldsWithEmbeddedMaterializations(source),
+		Constraints: source.Constraints, Indexes: source.Indexes,
+	}
 }

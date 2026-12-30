@@ -999,7 +999,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 				NULL::text,
 				{{DROP_EXPR_10}}
 			FROM pg_collation c
-			JOIN managed_namespaces n ON n.oid = c.collnamespace{{EXTENSION_OWNED_COLLATION_FILTER}}
+			JOIN managed_namespaces n ON n.oid = c.collnamespace{{EXTENSION_OWNED_COLLATION_FILTER}}{{POSTGRES_EXTRAS}}
 		)
 {{BRANCH_COLLATION_END}}		SELECT object_kind, object_schema, object_name, object_qualifier, drop_statement
 		FROM cleanup_objects
@@ -1011,6 +1011,11 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	query = applyViewOrderingShape(query, viewOrderingShapeFor(w.caps))
 	query = applyCleanupDropExpressions(query, dropAssemblyFor(w.caps))
 	query = applyCleanupBranches(query, w.caps)
+	var extras string
+	if w.CleanupCatalog() != nil {
+		extras = ` UNION ALL SELECT priority,0,kind,nspname,name,NULL::text,statement FROM (` + extraCleanupObjects + `) extra`
+	}
+	query = strings.ReplaceAll(query, "{{POSTGRES_EXTRAS}}", extras)
 	query = strings.ReplaceAll(
 		query, "{{EXTENSION_OWNED_ROUTINE_FILTER}}", extensionOwnedRoutineFilter(w.caps))
 	if (scope.realm || len(scope.systemExtensions) > 0) && extensionOwnershipReadable(w.caps) {
@@ -4036,4 +4041,17 @@ JOIN managed_namespaces n ON n.oid = c.relnamespace
 WHERE a.attgenerated = '' AND ` + fmt.Sprintf(callsRoutine, "pg_attrdef", "ad") + "{{EXTENSION_OWNED_RELATION_FILTER}}"
 	}
 	return strings.NewReplacer("{{ROUTINE_CHECK}}", checks, "{{ROUTINE_DEFAULTS}}", defaults).Replace(query)
+}
+
+// CleanupScope lists the schema this writer cleans and the other user
+// schemas a full cleanup leaves alone.
+func (w *PostgreSQLWriter) CleanupScope(ctx context.Context) (string, []string, error) {
+	if w.CleanupCatalog() == nil {
+		return "", nil, nil
+	}
+	names, err := collectCleanupSchemas(ctx, w.db, w.dialect, w.caps)
+	if err != nil {
+		return "", nil, err
+	}
+	return w.schema, excludeString(names, w.schema), nil
 }

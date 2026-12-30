@@ -34,13 +34,14 @@ func NewDropAllCommand() *cobra.Command {
 	opts := options{}
 	cmd := &cobra.Command{
 		Use:   "drop-all",
-		Short: "Drop every schema object in a live database (VERY DANGEROUS!)",
-		Long: `Drop every schema object the target database holds.
+		Short: "Drop supported objects in the cleanup scope (VERY DANGEROUS!)",
+		Long: `Drop supported objects, including objects created outside Ptah.
 
 🚨 EXTREME WARNING: this cannot be undone, and ALL DATA WILL BE LOST.
 
-The scope is the database, not a schema Ptah declares. Objects Ptah never
-created are dropped along with the ones it did. Which kinds go depends on the
+PostgreSQL cleans only the connected schema (public by default).
+The plan names that schema and the other user schemas it leaves alone.
+Which kinds go depends on the
 dialect: tables everywhere, and views, materialized views, enums, types,
 functions, sequences and foreign keys where that dialect's writer removes them.
 SQLite keeps Ptah's revision table. Everything else in the database goes, so
@@ -145,6 +146,13 @@ func dropAllCommand(cmd *cobra.Command, opts *options) error {
 	}
 	// The changes print in the order the drops run, so a dry run shows a
 	// dependent before what it depends on.
+	scope, err := schemaclean.ScopeDescription(cmd.Context(), conn)
+	if err != nil {
+		return err
+	}
+	if scope != "" {
+		fmt.Fprintln(out, scope)
+	}
 	fmt.Fprintf(out, "Planned cleanup changes: %d\n", len(plan.Changes))
 	for _, change := range plan.ExecutionChanges() {
 		fmt.Fprintf(out, "- %s\n", change.Summary())
@@ -154,8 +162,8 @@ func dropAllCommand(cmd *cobra.Command, opts *options) error {
 	// 2. Show extreme warning and ask for confirmation (skip confirmation in dry run or auto-approve mode)
 	switch {
 	case opts.dryRun:
-		fmt.Fprintln(out, "[DRY RUN] This would permanently delete every schema object in the database!")
-		fmt.Fprintln(out, "[DRY RUN] This would delete EVERYTHING in the database, including objects Ptah did not create!")
+		fmt.Fprintln(out, "[DRY RUN] This would permanently delete the supported objects in this cleanup scope!")
+		fmt.Fprintln(out, "[DRY RUN] This would delete EVERYTHING in this cleanup scope, including objects Ptah did not create!")
 		fmt.Fprintln(out, "[DRY RUN] This would result in ALL DATA BEING LOST!")
 		fmt.Fprintln(out)
 	case opts.autoApprove:
@@ -163,8 +171,8 @@ func dropAllCommand(cmd *cobra.Command, opts *options) error {
 		fmt.Fprintln(out)
 	default:
 		reader := bufio.NewReader(cmd.InOrStdin())
-		fmt.Fprintln(out, "EXTREME WARNING: This operation will permanently delete every schema object in the database!")
-		fmt.Fprintln(out, "This will delete EVERYTHING in the database, including objects Ptah did not create!")
+		fmt.Fprintln(out, "EXTREME WARNING: This operation will permanently delete the supported objects in this cleanup scope!")
+		fmt.Fprintln(out, "This will delete EVERYTHING in this cleanup scope, including objects Ptah did not create!")
 		fmt.Fprintln(out, "This action cannot be undone!")
 		fmt.Fprintln(out, "ALL DATA WILL BE LOST!")
 		fmt.Fprintln(out)
@@ -206,10 +214,14 @@ func dropAllCommand(cmd *cobra.Command, opts *options) error {
 
 	if opts.dryRun {
 		fmt.Fprintln(out, "[DRY RUN] Drop all operations completed successfully!")
-		fmt.Fprintln(out, "[DRY RUN] Database would be empty for supported cleanup object types.")
+		fmt.Fprintln(out, "[DRY RUN] The cleanup scope would be empty for supported object types.")
 	} else {
 		fmt.Fprintln(out, "All tables and enums dropped successfully!")
-		fmt.Fprintln(out, "Database is now empty for supported cleanup object types.")
+		if scope == "" {
+			fmt.Fprintln(out, "Database is now empty for supported cleanup object types.")
+		} else {
+			fmt.Fprintln(out, scope)
+		}
 	}
 	return nil
 }

@@ -4379,6 +4379,11 @@ schema means the target's default schema. Embedders should preserve the field
 when converting or copying an extension object; dropping it can move an
 extension into the wrong namespace.
 
+`schemamodel.Database.ReferenceKeys` holds the original key declarations
+when a selector hides a column or an index. Foreign key validation can
+consult this read-only data. Rendering and comparison use only the selected
+objects. Leave the field nil on an unfiltered database.
+
 `core/coverage` carries what a schema description does **not** claim to
 describe. `schemamodel.Database.NotDescribed` and
 `catalog.Database.NotDescribed` hold one, and schema comparison consults both:

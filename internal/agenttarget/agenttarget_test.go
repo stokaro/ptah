@@ -53,14 +53,14 @@ func TestTargetDisplay_WithholdsTheCredential(t *testing.T) {
 		{
 			name: "PostgreSQL",
 			url:  "postgres://app:secret@db.internal/shop?sslmode=disable",
-			want: "postgres://app@db.internal/shop",
+			want: "postgres://app@db.internal:5432/shop",
 		},
 		{
 			// net/url reads host app, port 12345 and a path that is the rest of
 			// the password.
 			name: "a / in a password",
 			url:  "postgres://app:12345/Xk9Lm@db.internal/shop",
-			want: "postgres://app@db.internal/shop",
+			want: "postgres://app@db.internal:5432/shop",
 		},
 		{
 			name: "a / in a MySQL password",
@@ -168,6 +168,27 @@ func TestTargetID_FollowsTheDatabase(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 
 			c.Assert(second.ID(), qt.Not(qt.Equals), first.ID())
+		})
+	}
+}
+
+func TestDriverSelectedTarget(t *testing.T) {
+	for _, test := range []struct {
+		url, name, label string
+	}{
+		{"postgres://app:secret@decoy/other?host=db.internal&port=5433&dbname=shop", "shop", "postgres://app@db.internal:5433/shop"},
+		{"postgres://app:secret@db.internal/other?database=shop", "shop", "postgres://app@db.internal:5432/shop"},
+		{"sqlserver://app:secret@db.internal:1433?database=shop", "shop", "sqlserver://app@db.internal:1433/shop"},
+		{"sqlserver://app:secret@db.internal/SQLEXPRESS?database=shop", "shop", "sqlserver://app@db.internal\\sqlexpress/shop"},
+		{"clickhouse://app:secret@db.internal:9000?database=shop", "shop", "clickhouse://app@db.internal:9000/shop"},
+		{"postgres://app:secret@decoy/other?port=invalid", "database", "(server and database unknown)"},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(agenttarget.DefaultName(test.url), qt.Equals, test.name)
+			target, err := agenttarget.New(agenttarget.Config{Name: "custom", URL: test.url})
+			c.Assert(err, qt.IsNil)
+			c.Assert(target.Display(), qt.Equals, test.label)
 		})
 	}
 }

@@ -2212,7 +2212,7 @@ so a `--dry-run` or `--format` report is not narrower than the apply:
 
 | Dialect | Reported and destroyed |
 | --- | --- |
-| PostgreSQL family | Foreign keys, tables, views, materialized views, enum, domain, composite and range types, and functions. PostgreSQL itself also reports standalone sequences, foreign tables, procedures, aggregates, operators, operator classes and families, collations, and default privileges. |
+| PostgreSQL family | Foreign keys, tables, views, materialized views, enum, domain, composite and range types, and functions. PostgreSQL itself also reports standalone sequences, foreign tables, procedures, aggregates, operators, operator classes and families, collations, conversions, text search objects, user casts that depend on a type or function in scope, and default privileges. |
 | MySQL, MariaDB | Foreign keys, tables, views, stored functions and procedures, events, and MariaDB sequences. |
 | SQLite | Tables and views. |
 | SQL Server | Foreign keys and tables. Views are not dropped, so they are not reported. |
@@ -2278,8 +2278,9 @@ objects its plan reports.
 Function `Cmd` values use PostgreSQL identity arguments, so overloaded,
 defaulted, and OUT-only functions remain distinct and executable.
 
-Native twin: [`ptah db drop-all`](../native-commands/), which drops every schema
-object in the database. It registers no `--include` or `--exclude`, so the
+Native twin: [`ptah db drop-all`](../native-commands/), which drops supported objects
+in the same scope. PostgreSQL cleans only the connected schema (`public` by
+default) and lists the other user schemas it keeps. It registers no `--include` or `--exclude`, so the
 narrowed cleanup this command performs is reachable only here.
 
 ### `ptah-compat schema test [paths]`

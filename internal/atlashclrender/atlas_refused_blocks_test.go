@@ -1033,3 +1033,40 @@ func TestPartitionModifiersRetainTheirExtension(t *testing.T) {
 		c.Assert(string(result.Data), qt.Contains, `extension "special"`)
 	}
 }
+
+func TestInspectRetainsDependenciesOfUserTypes(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		object schemaext.Object
+		want   string
+	}{
+		{"domain", schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "email"), Value: &pgtype.DesiredDomain{BaseType: "citext"}}, `extension "citext"`},
+		{"domain default", schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "number"), Value: &pgtype.DesiredDomain{BaseType: "bigint", DefaultExpr: "nextval('order_seq')"}}, `sequence "order_seq"`},
+		{"domain check", schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "label"), Value: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE::citext <> 'test'"}}}}, `extension "citext"`},
+		{"composite", schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "pair"), Value: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "citext"}}}}, `extension "citext"`},
+		{"range", schemaext.Object{Ref: pgtype.Ref(pgtype.RangeKind, "", "span"), Value: &pgtype.DesiredRange{Subtype: "citext"}}, `extension "citext"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := withExtension(standaloneSequenceDatabase(), "citext", pgextension.DesiredExtension{Provides: []string{"citext"}})
+			db.FeatureObjects = must.Must(db.FeatureObjects.With(test.object))
+			result, err := atlashclrender.RenderInspectedForAtlasCLI(db, "public", atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres})
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(result.Data), qt.Contains, test.want)
+		})
+	}
+}
+
+func TestInspectRetainsNamedSequences(t *testing.T) {
+	for _, name := range []string{"order-seq", "größe_seq"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			db := sequenceBackedDefaultDatabase()
+			db.Sequences[0].Name = name
+			db.Fields[0].DefaultExpr = `nextval('"` + name + `"'::regclass)`
+			result, err := atlashclrender.RenderInspectedForAtlasCLI(db, "public", atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres})
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(result.Data), qt.Contains, `sequence "`+name+`"`)
+		})
+	}
+}

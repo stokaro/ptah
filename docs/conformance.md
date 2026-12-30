@@ -905,6 +905,11 @@ refusal lists the databases as a dry run prints them. A URL that names a
 database, and a server with no user database, are not affected; native
 `ptah db drop-all` refuses the same way.
 
+For PostgreSQL, the Atlas community source selects the whole database for
+`schema clean` on a URL without a schema. Ptah keeps cleanup within the
+connected schema (`public` by default) and names the other user schemas it
+keeps. This also applies to `ptah db drop-all`.
+
 Measured 2026-09-27 on MySQL 8.4.11 and MariaDB 11.8.9, a server holding two
 user databases:
 

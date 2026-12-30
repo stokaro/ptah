@@ -21,15 +21,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"sort"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/dburlext"
+	"ptah.run/internal/dburlext/builtin"
 )
 
 // ErrUnknown reports a target identity nothing configured matches.
@@ -215,51 +219,78 @@ const unnamedTarget = "database"
 // go-sql-driver form is not a URL, and in a +unix URL the path is the socket,
 // so reading the path would name the target after a socket file.
 func DefaultName(connectionURL string) string {
-	name := ""
-	displayed := dburldisplay.Format(connectionURL)
-	if mysqlURL, err := atlasurl.ParseMySQLURL(displayed); err == nil {
-		name = mysqlURL.Database()
-	} else if parsed, err := url.Parse(displayed); err == nil {
-		name = strings.Trim(parsed.Path, "/")
-	}
+	name, _ := targetDetails(connectionURL)
 	if name == "" {
 		return unnamedTarget
 	}
 	return name
 }
 
-// display renders a URL without its credential.
-//
-// Nothing here parses a class out of the result. It is for a person reading an
-// approval prompt and for an audit record, and a host name is a label somebody
-// chose, not a fact about trust.
 func display(connectionURL string) string {
+	_, label := targetDetails(connectionURL)
+	return label
+}
+
+// Read the sanitized URL with the same parser as the driver. A query may
+// redirect the connection, and the path may name a server instance.
+func targetDetails(connectionURL string) (string, string) {
+	const withheld = "(connection details withheld)"
 	displayed := dburldisplay.Format(connectionURL)
 	if mysqlURL, err := atlasurl.ParseMySQLURL(displayed); err == nil {
-		return displayMySQL(mysqlURL)
+		return mysqlURL.Database(), displayMySQL(mysqlURL)
 	}
 	parsed, err := url.Parse(displayed)
 	if err != nil || parsed.Scheme == "" {
-		// Unparseable, so nothing can be safely shown from it. The name and the
-		// class are what the prompt has, which is enough to decide with.
-		return "(connection details withheld)"
+		return "", withheld
 	}
-	host := parsed.Host
+	host, database := parsed.Host, strings.TrimPrefix(parsed.Path, "/")
+	if reader := builtin.Lookup(parsed.Scheme).Endpoints; reader != nil {
+		dialect, ok := platform.Lookup(parsed.Scheme)
+		if !ok {
+			return "", withheld
+		}
+		selection, err := reader.Select(parsed, dialect)
+		if err != nil || len(selection.Endpoints) == 0 {
+			return "", "(server and database unknown)"
+		}
+		host, database = displayServers(selection.Endpoints), selection.Database
+		if host == "" {
+			return "", "(server and database unknown)"
+		}
+	}
 	if parsed.User != nil {
-		host = parsed.User.Username() + "@" + host
+		host = url.User(parsed.User.Username()).String() + "@" + host
 	}
-	path := strings.TrimPrefix(parsed.Path, "/")
-	if path == "" {
-		return fmt.Sprintf("%s://%s", parsed.Scheme, host)
+	label := parsed.Scheme + "://" + host
+	if database != "" {
+		label += "/" + database
+	} else if builtin.Lookup(parsed.Scheme).Endpoints != nil {
+		label += " (database unspecified)"
 	}
-	return fmt.Sprintf("%s://%s/%s", parsed.Scheme, host, path)
+	return strings.Trim(database, "/"), label
 }
 
-// displayMySQL renders a MySQL-family URL the way [display] renders the rest,
-// from the parser the connection uses. net/url refuses the go-sql-driver form,
-// and a socket URL names its database in the `database` parameter, which is the
-// one parameter shown: without it the prompt would name a socket and no
-// database.
+// Some drivers try a server with and without TLS. Show each address once.
+func displayServers(endpoints []dburlext.Endpoint) string {
+	var servers []string
+	for _, endpoint := range endpoints {
+		if endpoint.Host == "" {
+			return ""
+		}
+		server := endpoint.Host
+		if endpoint.Port != "" {
+			server = net.JoinHostPort(endpoint.Host, endpoint.Port)
+		}
+		if endpoint.Instance != "" {
+			server += "\\" + endpoint.Instance
+		}
+		if !slices.Contains(servers, server) {
+			servers = append(servers, server)
+		}
+	}
+	return strings.Join(servers, ",")
+}
+
 func displayMySQL(mysqlURL atlasurl.MySQLURL) string {
 	rendered := mysqlURL.URL()
 	rendered.User = nil

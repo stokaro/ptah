@@ -110,6 +110,12 @@ Ptah refuses to start with `--allow-database-inspect ask` or
 `--allow-database-inspect allow` for a `production` or `unclassified`
 database. Omitting `--database-class` selects `unclassified`.
 
+The approval prompt and `describe_session` show the server and database
+selected by the driver for PostgreSQL, SQL Server and ClickHouse. This
+includes host and database overrides in the URL. A SQL Server instance
+appears with the server name. If the driver cannot read the target, Ptah
+marks it unknown. The `--database-name` flag sets the label separately.
+
 Ptah does not infer the class from a database or hostname. Approval binds to the
 exact configured target, not to every database with the same class.
 `--auto-approve` applies to artifact patches and grants no database access.

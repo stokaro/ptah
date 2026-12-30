@@ -33,6 +33,11 @@ import (
 // fingerprint it already had. [Database.NotDescribed] and [Field.APIExpose]
 // spell out the reasoning.
 type Database struct {
+	// ReferenceKeys retains the key declarations available to foreign keys
+	// before an exclusion. Validation can consult them, but rendering and
+	// comparison see only the selected keys. Nil uses the selected keys alone.
+	ReferenceKeys *ReferenceKeys `json:"-"`
+
 	// FeatureObjects holds individually named feature objects, including table-owned children.
 	FeatureObjects schemaext.Objects `json:"feature_objects,omitzero"`
 	// FeatureCoverage records the model definitions and scopes this source actually describes.
@@ -107,6 +112,16 @@ type Database struct {
 	// does not do. A description that declares no limits must encode exactly as
 	// it did before this field existed.
 	NotDescribed coverage.Set `json:",omitzero"`
+}
+
+// ReferenceKeys is the input to reference validation before selectors
+// remove indexes or constraints. The slices share the source's lifetime
+// and must remain read-only.
+type ReferenceKeys struct {
+	Tables      []Table
+	Fields      []Field
+	Constraints []Constraint
+	Indexes     []Index
 }
 
 // Schema represents a database schema/namespace.

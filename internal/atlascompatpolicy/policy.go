@@ -175,15 +175,12 @@ func dbSchemaWithoutInspectedPostgresBaselines(current *catalog.Database) *catal
 	inspected.FeatureObjects = withoutInspectedPublications(
 		pgextension.Select(current.FeatureObjects, func(name string) bool { return !isPLpgSQL(name) }),
 	)
-	// The schema keeps its bytes, as in [isPostgresPublicUsageBaseline].
+	// The schema keeps its bytes, as in [isPostgresPublicBaseline].
 	inspected.Grants = slices.DeleteFunc(
 		slices.Clone(current.Grants),
 		func(grant catalog.Grant) bool {
-			return strings.EqualFold(grant.Role, "PUBLIC") &&
-				strings.EqualFold(strings.TrimSpace(grant.Privilege), "USAGE") &&
-				strings.EqualFold(strings.TrimSpace(grant.ObjectType), "SCHEMA") &&
-				grant.ObjectName == "public" &&
-				!grant.WithOption
+			return strings.EqualFold(strings.TrimSpace(grant.ObjectType), "SCHEMA") &&
+				postgresPublicBaseline(grant.Role, grant.ObjectName, grant.WithOption, grant.Privilege)
 		},
 	)
 	// Default privileges get no carve-out here, and must not be given one by
@@ -199,15 +196,11 @@ func schemaWithoutInspectedPostgresBaselines(database *schemamodel.Database) sch
 	inspected.FeatureObjects = withoutInspectedPublications(
 		pgextension.Select(database.FeatureObjects, func(name string) bool { return !isPLpgSQL(name) }),
 	)
-	// PostgreSQL creates public with PUBLIC USAGE on current releases. The
-	// ordinary reader preserves that baseline because full inspection must be
-	// able to round-trip the server state. It is not authored Pro-only content,
-	// however, and refusing it would make strict apply and diff reject every
-	// ordinary PostgreSQL database. An explicit GRANT of the same privilege is
-	// semantically indistinguishable and does not expand the server baseline.
+	// Full inspection preserves the server grants. Strict inspection skips
+	// the defaults a server can retain across a PostgreSQL upgrade.
 	inspected.Grants = slices.DeleteFunc(
 		slices.Clone(database.Grants),
-		isPostgresPublicUsageBaseline,
+		isPostgresPublicBaseline,
 	)
 	// Default privileges get no carve-out here, and must not be given one by
 	// analogy with the two above. A stock PostgreSQL database has no
@@ -231,19 +224,25 @@ func withoutInspectedPublications(objects schemaext.Objects) schemaext.Objects {
 	return pgpublication.Select(objects, func(string) bool { return false })
 }
 
-// isPostgresPublicUsageBaseline reports whether a grant is the USAGE on schema
-// public that PostgreSQL gives PUBLIC. The role and the schema keep their
-// bytes, and the schema its case: " public" and "PUBLIC" are other schemas,
-// and a grant on one is authored content the strict refusal has to see. The
-// role PUBLIC is a keyword, which a read spells in either case.
-func isPostgresPublicUsageBaseline(grant schemamodel.Grant) bool {
-	return strings.EqualFold(grant.Role, "PUBLIC") &&
-		grant.OnSchema == "public" &&
-		strings.TrimSpace(grant.OnTable) == "" &&
-		strings.TrimSpace(grant.OnSequence) == "" &&
-		!grant.WithOption &&
-		len(grant.Privileges) == 1 &&
-		strings.EqualFold(strings.TrimSpace(grant.Privileges[0]), "USAGE")
+func isPostgresPublicBaseline(grant schemamodel.Grant) bool {
+	return grant.OnTable == "" && grant.OnSequence == "" && grant.OnObject == "" && grant.OnRoutine == "" && !grant.OnDatabase &&
+		postgresPublicBaseline(grant.Role, grant.OnSchema, grant.WithOption, grant.Privileges...)
+}
+
+// PUBLIC has USAGE on public. A database created on PostgreSQL 14 or
+// earlier can also grant CREATE, even after an upgrade.
+func postgresPublicBaseline(role, schema string, withOption bool, privileges ...string) bool {
+	if !strings.EqualFold(role, "PUBLIC") || schema != "public" || withOption || len(privileges) == 0 {
+		return false
+	}
+	for _, privilege := range privileges {
+		switch strings.ToUpper(strings.TrimSpace(privilege)) {
+		case "USAGE", "CREATE":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (p Policy) validateSchemaObjects(database *schemamodel.Database, source string) error {

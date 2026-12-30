@@ -638,6 +638,8 @@ An untyped wildcard matches one part of a name. For example,
 `public.*_log` excludes `public.app_log` and keeps the `audit_log` column
 of `public.users`. Use `public.*.*_log` to exclude those columns.
 Excluding a view or materialized view by type also excludes its grants.
+A declared key can still satisfy a foreign key when you exclude the index
+or constraint. The plan leaves the excluded key alone.
 
 A row-level security policy is a child of its table, as an index is, because
 PostgreSQL makes a policy name unique only on its table.
@@ -762,7 +764,8 @@ domain name is what survives the round trip (stokaro/ptah#1138).
 
 `ptah-compat schema inspect` omits three top-level HCL block types on
 PostgreSQL — `extension`, `sequence`, and `policy` — **when nothing else in the
-document names the object**. The pinned Atlas community binary refuses an entire
+document names the object**. References include quoted sequence names and
+the types and expressions in domains, composite fields and ranges. The pinned Atlas community binary refuses an entire
 schema file that declares any one of them, answering
 `postgres: extensions are not supported by this version` and the equivalent for
 the other two. Output a drop-in replacement writes has to be output the tool it

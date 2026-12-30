@@ -207,9 +207,10 @@ matches any revision.
 
 **What to run**
 
-`ptah db drop-all` drops every schema object the database holds. Its scope is
-the database and not a schema Ptah declares, so objects Ptah never created go
-too. Run it against a database you are willing to lose.
+`ptah db drop-all` drops supported objects, including those created outside
+Ptah. PostgreSQL cleans only the schema the connection selects (`public` by
+default). The plan names that schema and the other user schemas it keeps.
+Run it only where you can lose the data in that scope.
 
 ```bash
 ptah db drop-all --db-url "$DATABASE_URL" --dry-run

@@ -29,7 +29,15 @@ a report whose `drift` is true has at least one finding.
 An object of a kind Ptah does not model is not a difference and has no category.
 The report names it under `not_compared`. PostgreSQL lists aggregates,
 collations, event triggers, and foreign tables by name there, and each
-constraint with `NO INHERIT`, which is described without that clause. It lists
+constraint with `NO INHERIT`, which is described without that clause.
+It also names rewrite rules, extended statistics, text search objects,
+conversions, window and internal functions, table inheritance, typed
+tables, storage options, replica identity and unlogged sequences.
+Column storage, compression and statistics settings, view column defaults
+and comments, primary key comments, custom multirange names and composite
+attribute collations appear here too. Replacing a function resets custom
+`COST` and `ROWS` settings to PostgreSQL defaults. The report names each
+affected function and setting. It lists
 publications there too while the desired schema declares none, because Ptah
 compares publications only from the first one the desired schema declares.
 MySQL and MariaDB list events; see [Events](../../databases/mysql/#events).

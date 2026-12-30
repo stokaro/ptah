@@ -28,10 +28,12 @@ import (
 // Keys holds the candidate keys for one validation pass. The schema and
 // materialized fields must stay unchanged while the pass runs.
 type Keys struct {
-	tables      []schemamodel.Table
-	fields      map[string][]*schemamodel.Field
-	constraints map[string][]*schemamodel.Constraint
-	indexes     map[string][]*schemamodel.Index
+	original       *Keys
+	originalTables map[string]schemamodel.Table
+	tables         []schemamodel.Table
+	fields         map[string][]*schemamodel.Field
+	constraints    map[string][]*schemamodel.Constraint
+	indexes        map[string][]*schemamodel.Index
 }
 
 // New indexes the fields expanded by the caller, before it adds inherited
@@ -61,6 +63,13 @@ func New(db schemamodel.Database, fields []schemamodel.Field) *Keys {
 	for i, name := range schemamodel.ResolveIndexTableNames(db.Indexes, db.Tables) {
 		keys.indexes[name] = append(keys.indexes[name], &db.Indexes[i])
 	}
+	if original := db.ReferenceKeys; original != nil {
+		keys.original = New(schemamodel.Database{Tables: original.Tables, Constraints: original.Constraints, Indexes: original.Indexes}, original.Fields)
+		keys.originalTables = make(map[string]schemamodel.Table, len(original.Tables))
+		for _, table := range original.Tables {
+			keys.originalTables[table.StructName] = table
+		}
+	}
 	return keys
 }
 
@@ -77,6 +86,13 @@ func (k *Keys) Check(
 	target schemamodel.Table,
 	columns []string,
 ) error {
+	// A schema placement can qualify a table after selection. The struct
+	// identity follows it through placement and keeps namesakes separate.
+	if original, ok := k.originalTables[target.StructName]; ok && original.Name == target.Name && (original.Schema == "" || original.Schema == target.Schema) {
+		if err := k.original.Check(dialect, caps, original, columns); err == nil {
+			return nil
+		}
+	}
 	switch {
 	case caps.Has(capability.ForeignKeysRequireUniqueReference):
 		// A partition holds a copy of each key of its parent, so a key declared
