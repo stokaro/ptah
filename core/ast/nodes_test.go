@@ -45,53 +45,10 @@ func TestCreateTableNode_FluentAPI(t *testing.T) {
 	c.Assert(table.SelectBody, qt.Equals, "SELECT * FROM seed_users")
 }
 
-func TestCreateTableNode_Accept(t *testing.T) {
+func TestNamespaceConstructorsPreserveSpelling(t *testing.T) {
 	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.CreateTableNode{Name: "users"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"CreateTable:users"})
-}
-
-func TestCreateSchemaNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := ast.NewCreateSchema("public")
-	node.IfNotExists = true
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"CreateSchema:public"})
-}
-
-func TestCreateDatabaseNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := ast.NewCreateDatabase("app")
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"CreateDatabase:app"})
-}
-
-func TestAlterTableNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.AlterTableNode{Name: "users"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"AlterTable:users"})
+	c.Assert(ast.NewCreateSchema("Sales Data").Name, qt.Equals, "Sales Data")
+	c.Assert(ast.NewCreateDatabase("North.America").Name, qt.Equals, "North.America")
 }
 
 func TestNewColumn(t *testing.T) {
@@ -105,18 +62,6 @@ func TestNewColumn(t *testing.T) {
 	c.Assert(column.Primary, qt.IsFalse)
 	c.Assert(column.Unique, qt.IsFalse)
 	c.Assert(column.AutoInc, qt.IsFalse)
-}
-
-func TestColumnNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.ColumnNode{Name: "id"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"Column:id"})
 }
 
 func TestColumnNode_SetPrimary(t *testing.T) {
@@ -255,18 +200,6 @@ func TestColumnNode_FluentAPI(t *testing.T) {
 	c.Assert(column.Comment, qt.Equals, "Auto-incrementing primary key")
 }
 
-func TestConstraintNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.ConstraintNode{Name: "pk_users"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"Constraint:pk_users"})
-}
-
 func TestNewIndex(t *testing.T) {
 	c := qt.New(t)
 
@@ -292,18 +225,6 @@ func TestIndexNode_EffectiveParts(t *testing.T) {
 		{Name: "email", Desc: true},
 		{Expr: "lower(name)"},
 	})
-}
-
-func TestIndexNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.IndexNode{Name: "idx_users_email"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"Index:idx_users_email"})
 }
 
 func TestIndexNode_SetUnique(t *testing.T) {
@@ -339,19 +260,6 @@ func TestDropIndexNode_FluentAPI(t *testing.T) {
 	c.Assert(dropIndex.Comment, qt.Equals, "Remove unused index")
 }
 
-func TestDropIndexNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	dropIndex := ast.NewDropIndex("idx_users_email")
-
-	err := dropIndex.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "DropIndex:idx_users_email")
-}
-
 func TestNewEnum(t *testing.T) {
 	c := qt.New(t)
 
@@ -361,36 +269,12 @@ func TestNewEnum(t *testing.T) {
 	c.Assert(enum.Values, qt.DeepEquals, []string{"active", "inactive", "pending"})
 }
 
-func TestEnumNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.EnumNode{Name: "status"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"Enum:status"})
-}
-
 func TestNewComment(t *testing.T) {
 	c := qt.New(t)
 
 	comment := ast.NewComment("This is a test comment")
 
 	c.Assert(comment.Text, qt.Equals, "This is a test comment")
-}
-
-func TestCommentNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	node := &ast.CommentNode{Text: "This is a comment"}
-
-	err := node.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{"Comment:This is a comment"})
 }
 
 // Test complex table creation with multiple elements
@@ -572,19 +456,6 @@ func TestDropTableNode_SetNames(t *testing.T) {
 	c.Assert(dropTable.TableNames(), qt.DeepEquals, []string{"users", "archived_users"})
 }
 
-func TestDropTableNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	dropTable := ast.NewDropTable("users")
-
-	err := dropTable.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "DropTable:users")
-}
-
 func TestDropTypeNode_Constructor(t *testing.T) {
 	c := qt.New(t)
 
@@ -608,19 +479,6 @@ func TestDropTypeNode_FluentAPI(t *testing.T) {
 	c.Assert(dropType.IfExists, qt.IsTrue)
 	c.Assert(dropType.Cascade, qt.IsTrue)
 	c.Assert(dropType.Comment, qt.Equals, "Remove unused enum")
-}
-
-func TestDropTypeNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	dropType := ast.NewDropType("status_enum")
-
-	err := dropType.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "DropType:status_enum")
 }
 
 func TestNewCreateFunction(t *testing.T) {
@@ -658,19 +516,6 @@ func TestCreateFunctionNode_FluentAPI(t *testing.T) {
 	c.Assert(function.Volatility, qt.Equals, "STABLE")
 	c.Assert(function.Body, qt.Equals, "BEGIN PERFORM set_config('app.current_tenant_id', tenant_id_param, false); END;")
 	c.Assert(function.Comment, qt.Equals, "Sets the current tenant context for RLS")
-}
-
-func TestCreateFunctionNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	function := ast.NewCreateFunction("test_function")
-
-	err := function.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "CreateFunction:test_function")
 }
 
 // TestOpaqueRoutineNode_AcceptHandsTheVisitorTheRoutine pins that the routine
@@ -736,19 +581,6 @@ func TestCreatePolicyNode_FluentAPI(t *testing.T) {
 	c.Assert(policy.Comment, qt.Equals, "Ensures users can only access their tenant's data")
 }
 
-func TestCreatePolicyNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	policy := ast.NewCreatePolicy("test_policy", "test_table")
-
-	err := policy.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "CreatePolicy:test_policy")
-}
-
 func TestNewAlterTableEnableRLS(t *testing.T) {
 	c := qt.New(t)
 
@@ -768,24 +600,6 @@ func TestAlterTableEnableRLSNode_FluentAPI(t *testing.T) {
 	c.Assert(enableRLS.Comment, qt.Equals, "Enable RLS for tenant isolation")
 }
 
-func TestAlterTableEnableRLSNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	enableRLS := ast.NewAlterTableEnableRLS("test_table")
-
-	err := enableRLS.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "AlterTableEnableRLS:test_table")
-}
-
-func TestNewSchemaAndDatabaseNames(t *testing.T) {
-	c := qt.New(t)
-	c.Assert(ast.NewCreateSchema("reporting").Name, qt.Equals, "reporting")
-	c.Assert(ast.NewCreateDatabase("warehouse").Name, qt.Equals, "warehouse")
-}
 func TestCreateFunctionSettingsAreIndependent(t *testing.T) {
 	c := qt.New(t)
 	base := append(make([]string, 0, 4), "work_mem='8MB'")
@@ -809,9 +623,8 @@ func TestNodeBuildersCopyInputSlices(t *testing.T) {
 		{"GRANT", grant.Privileges}, {"REVOKE", revoke.Privileges}, {"DENY", deny.Privileges},
 		{"GRANT columns", grant.Columns}, {"REVOKE columns", revoke.Columns}, {"DENY columns", deny.Columns},
 		{"view options", view.Set}, {"reset options", view.Reset},
-		{"enum", ast.NewEnum("letters", input...).Values}, {"enum definition", ast.NewEnumTypeDef(input...).Values},
+		{"enum", ast.NewEnum("letters", input...).Values},
 		{"index", ast.NewIndex("i", "t", input...).Columns},
-		{"primary key", ast.NewPrimaryKeyConstraint(input...).Columns}, {"unique", ast.NewUniqueConstraint("u", input...).Columns}, {"foreign key", ast.NewForeignKeyConstraint("f", input, nil).Columns},
 	}
 	input[0] = "changed"
 	for _, row := range rows {

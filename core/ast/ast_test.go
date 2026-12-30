@@ -242,87 +242,22 @@ func TestConstraintType_String(t *testing.T) {
 	}
 }
 
-func TestDefaultValue_LiteralValue(t *testing.T) {
-	c := qt.New(t)
-
-	dv := &ast.DefaultValue{
-		Value:      "'default_string'",
-		Expression: "",
+func TestHasLiteral(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		value *ast.DefaultValue
+		want  bool
+	}{
+		{"absent", nil, false}, {"empty", &ast.DefaultValue{}, false},
+		{"explicit empty string", &ast.DefaultValue{ValueSet: true}, true},
+		{"literal", &ast.DefaultValue{Value: "0"}, true},
+		{"expression", &ast.DefaultValue{Expression: "NOW()"}, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(row.value.HasLiteral(), qt.Equals, row.want)
+		})
 	}
-
-	c.Assert(dv.Value, qt.Equals, "'default_string'")
-	c.Assert(dv.Expression, qt.Equals, "")
-}
-
-func TestDefaultValue_FunctionValue(t *testing.T) {
-	c := qt.New(t)
-
-	dv := &ast.DefaultValue{
-		Value:      "",
-		Expression: "NOW()",
-	}
-
-	c.Assert(dv.Value, qt.Equals, "")
-	c.Assert(dv.Expression, qt.Equals, "NOW()")
-}
-
-func TestDefaultValue_BothValues(t *testing.T) {
-	c := qt.New(t)
-
-	// Edge case: both values set (should not happen in normal usage)
-	dv := &ast.DefaultValue{
-		Value:      "'literal'",
-		Expression: "NOW()",
-	}
-
-	c.Assert(dv.Value, qt.Equals, "'literal'")
-	c.Assert(dv.Expression, qt.Equals, "NOW()")
-}
-
-func TestForeignKeyRef_BasicFields(t *testing.T) {
-	c := qt.New(t)
-
-	fkRef := &ast.ForeignKeyRef{
-		Table:  "users",
-		Column: "id",
-		Name:   "fk_user",
-	}
-
-	c.Assert(fkRef.Table, qt.Equals, "users")
-	c.Assert(fkRef.Column, qt.Equals, "id")
-	c.Assert(fkRef.Name, qt.Equals, "fk_user")
-	c.Assert(fkRef.OnDelete, qt.Equals, "")
-	c.Assert(fkRef.OnUpdate, qt.Equals, "")
-}
-
-func TestForeignKeyRef_AllFields(t *testing.T) {
-	c := qt.New(t)
-
-	fkRef := &ast.ForeignKeyRef{
-		Table:    "users",
-		Column:   "id",
-		OnDelete: "CASCADE",
-		OnUpdate: "RESTRICT",
-		Name:     "fk_user",
-	}
-
-	c.Assert(fkRef.Table, qt.Equals, "users")
-	c.Assert(fkRef.Column, qt.Equals, "id")
-	c.Assert(fkRef.OnDelete, qt.Equals, "CASCADE")
-	c.Assert(fkRef.OnUpdate, qt.Equals, "RESTRICT")
-	c.Assert(fkRef.Name, qt.Equals, "fk_user")
-}
-
-func TestForeignKeyRef_EmptyFields(t *testing.T) {
-	c := qt.New(t)
-
-	fkRef := &ast.ForeignKeyRef{}
-
-	c.Assert(fkRef.Table, qt.Equals, "")
-	c.Assert(fkRef.Column, qt.Equals, "")
-	c.Assert(fkRef.OnDelete, qt.Equals, "")
-	c.Assert(fkRef.OnUpdate, qt.Equals, "")
-	c.Assert(fkRef.Name, qt.Equals, "")
 }
 
 func TestForeignKeyRef_ReferencedColumns(t *testing.T) {
@@ -341,34 +276,6 @@ func TestForeignKeyRef_ReferencedColumns(t *testing.T) {
 	c.Assert(nilRef.ReferencedColumns(), qt.IsNil)
 }
 
-// Test foreign key reference with all fields through column
-func TestForeignKeyRef_ThroughColumn(t *testing.T) {
-	c := qt.New(t)
-
-	column := ast.NewColumn("user_id", "INTEGER").SetForeignKey("users", "id", "fk_user")
-
-	// Manually set additional FK properties to test the struct
-	column.ForeignKey.OnDelete = "CASCADE"
-	column.ForeignKey.OnUpdate = "RESTRICT"
-
-	c.Assert(column.ForeignKey.Table, qt.Equals, "users")
-	c.Assert(column.ForeignKey.Column, qt.Equals, "id")
-	c.Assert(column.ForeignKey.Name, qt.Equals, "fk_user")
-	c.Assert(column.ForeignKey.OnDelete, qt.Equals, "CASCADE")
-	c.Assert(column.ForeignKey.OnUpdate, qt.Equals, "RESTRICT")
-}
-
-// Test constraint type constants
-func TestConstraintType_Constants(t *testing.T) {
-	c := qt.New(t)
-
-	// Test that constants have expected values
-	c.Assert(int(ast.PrimaryKeyConstraint), qt.Equals, 0)
-	c.Assert(int(ast.UniqueConstraint), qt.Equals, 1)
-	c.Assert(int(ast.ForeignKeyConstraint), qt.Equals, 2)
-	c.Assert(int(ast.CheckConstraint), qt.Equals, 3)
-}
-
 // Test that constraint types are distinct
 func TestConstraintType_Distinct(t *testing.T) {
 	c := qt.New(t)
@@ -381,110 +288,4 @@ func TestConstraintType_Distinct(t *testing.T) {
 	}
 
 	c.Assert(types, qt.HasLen, 4)
-}
-
-// Test default value edge cases
-func TestDefaultValue_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		value    string
-		function string
-	}{
-		{
-			name:     "EmptyValue",
-			value:    "",
-			function: "",
-		},
-		{
-			name:     "NumericValue",
-			value:    "42",
-			function: "",
-		},
-		{
-			name:     "BooleanValue",
-			value:    "true",
-			function: "",
-		},
-		{
-			name:     "NullValue",
-			value:    "NULL",
-			function: "",
-		},
-		{
-			name:     "ComplexFunction",
-			value:    "",
-			function: "COALESCE(column1, 'default')",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			dv := &ast.DefaultValue{
-				Value:      tt.value,
-				Expression: tt.function,
-			}
-
-			c.Assert(dv.Value, qt.Equals, tt.value)
-			c.Assert(dv.Expression, qt.Equals, tt.function)
-		})
-	}
-}
-
-// Test foreign key reference edge cases
-func TestForeignKeyRef_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name     string
-		table    string
-		column   string
-		onDelete string
-		onUpdate string
-		fkName   string
-	}{
-		{
-			name:     "MinimalFK",
-			table:    "t",
-			column:   "c",
-			onDelete: "",
-			onUpdate: "",
-			fkName:   "",
-		},
-		{
-			name:     "LongNames",
-			table:    "very_long_table_name_with_underscores",
-			column:   "very_long_column_name_with_underscores",
-			onDelete: "SET NULL",
-			onUpdate: "NO ACTION",
-			fkName:   "very_long_foreign_key_constraint_name",
-		},
-		{
-			name:     "SpecialActions",
-			table:    "parent",
-			column:   "id",
-			onDelete: "SET DEFAULT",
-			onUpdate: "CASCADE",
-			fkName:   "fk_special",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			fkRef := &ast.ForeignKeyRef{
-				Table:    tt.table,
-				Column:   tt.column,
-				OnDelete: tt.onDelete,
-				OnUpdate: tt.onUpdate,
-				Name:     tt.fkName,
-			}
-
-			c.Assert(fkRef.Table, qt.Equals, tt.table)
-			c.Assert(fkRef.Column, qt.Equals, tt.column)
-			c.Assert(fkRef.OnDelete, qt.Equals, tt.onDelete)
-			c.Assert(fkRef.OnUpdate, qt.Equals, tt.onUpdate)
-			c.Assert(fkRef.Name, qt.Equals, tt.fkName)
-		})
-	}
 }

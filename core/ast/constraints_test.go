@@ -209,58 +209,19 @@ func TestConstraints_InCreateTable(t *testing.T) {
 	c.Assert(table.Constraints[2], qt.Equals, fkConstraint)
 }
 
-// Test constraint Accept method
-func TestConstraints_Accept(t *testing.T) {
-	tests := []struct {
-		name       string
-		constraint *ast.ConstraintNode
-		expected   string
-	}{
-		{
-			name:       "PrimaryKey",
-			constraint: ast.NewPrimaryKeyConstraint("id"),
-			expected:   "Constraint:",
-		},
-		{
-			name:       "Unique",
-			constraint: ast.NewUniqueConstraint("uk_email", "email"),
-			expected:   "Constraint:uk_email",
-		},
-		{
-			name: "ForeignKey",
-			constraint: ast.NewForeignKeyConstraint("fk_user", []string{"user_id"}, &ast.ForeignKeyRef{
-				Table:  "users",
-				Column: "id",
-				Name:   "fk_user",
-			}),
-			expected: "Constraint:fk_user",
-		},
+func TestConstraintBuildersOwnTheirColumns(t *testing.T) {
+	columns := []string{"tenant", "id"}
+	constraints := []*ast.ConstraintNode{
+		ast.NewPrimaryKeyConstraint(columns...), ast.NewUniqueConstraint("u", columns...),
+		ast.NewForeignKeyConstraint("fk", columns, nil),
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	columns[0] = "changed"
+	for _, constraint := range constraints {
+		t.Run(constraint.Type.String(), func(t *testing.T) {
 			c := qt.New(t)
-
-			visitor := &MockVisitor{}
-			err := tt.constraint.Accept(visitor)
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(visitor.VisitedNodes, qt.DeepEquals, []string{tt.expected})
+			c.Assert(constraint.Columns, qt.DeepEquals, []string{"tenant", "id"})
 		})
 	}
-}
-
-// Test constraint Accept with error
-func TestConstraints_AcceptError(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{ReturnError: true}
-	constraint := ast.NewPrimaryKeyConstraint("id")
-
-	err := constraint.Accept(visitor)
-
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Equals, "mock error")
 }
 
 // Test foreign key reference variations

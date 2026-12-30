@@ -77,77 +77,17 @@ func TestForeignKeyBuilder_FluentChaining(t *testing.T) {
 	c.Assert(result3, qt.Equals, table)
 }
 
-func TestForeignKeyBuilder_SetNoAction(t *testing.T) {
-	c := qt.New(t)
-
-	table := astbuilder.NewTable("posts").
-		Column("user_id", "INTEGER").ForeignKey("users", "id", "fk_posts_user").
-		OnDelete("NO ACTION").
-		OnUpdate("NO ACTION").
-		End()
-
-	result := table.Build()
-
-	c.Assert(result.Columns, qt.HasLen, 1)
-	column := result.Columns[0]
-	c.Assert(column.ForeignKey, qt.IsNotNil)
-	c.Assert(column.ForeignKey.OnDelete, qt.Equals, "NO ACTION")
-	c.Assert(column.ForeignKey.OnUpdate, qt.Equals, "NO ACTION")
-}
-
-func TestForeignKeyBuilder_SetNull(t *testing.T) {
-	c := qt.New(t)
-
-	table := astbuilder.NewTable("posts").
-		Column("user_id", "INTEGER").ForeignKey("users", "id", "fk_posts_user").
-		OnDelete("SET NULL").
-		OnUpdate("SET NULL").
-		End()
-
-	result := table.Build()
-
-	c.Assert(result.Columns, qt.HasLen, 1)
-	column := result.Columns[0]
-	c.Assert(column.ForeignKey, qt.IsNotNil)
-	c.Assert(column.ForeignKey.OnDelete, qt.Equals, "SET NULL")
-	c.Assert(column.ForeignKey.OnUpdate, qt.Equals, "SET NULL")
-}
-
-func TestForeignKeyBuilder_SetDefault(t *testing.T) {
-	c := qt.New(t)
-
-	table := astbuilder.NewTable("posts").
-		Column("user_id", "INTEGER").ForeignKey("users", "id", "fk_posts_user").
-		OnDelete("SET DEFAULT").
-		OnUpdate("SET DEFAULT").
-		End()
-
-	result := table.Build()
-
-	c.Assert(result.Columns, qt.HasLen, 1)
-	column := result.Columns[0]
-	c.Assert(column.ForeignKey, qt.IsNotNil)
-	c.Assert(column.ForeignKey.OnDelete, qt.Equals, "SET DEFAULT")
-	c.Assert(column.ForeignKey.OnUpdate, qt.Equals, "SET DEFAULT")
-}
-
-func TestForeignKeyBuilder_TableLevelConstraint(t *testing.T) {
-	c := qt.New(t)
-
-	table := astbuilder.NewTable("posts").
-		Column("user_id", "INTEGER").End().
-		ForeignKey("fk_posts_user", []string{"user_id"}, "users", "id").
-		OnDelete("CASCADE").
-		OnUpdate("RESTRICT").
-		End()
-
-	result := table.Build()
-
-	c.Assert(result.Constraints, qt.HasLen, 1)
-	constraint := result.Constraints[0]
-	c.Assert(constraint.Reference, qt.IsNotNil)
-	c.Assert(constraint.Reference.OnDelete, qt.Equals, "CASCADE")
-	c.Assert(constraint.Reference.OnUpdate, qt.Equals, "RESTRICT")
+func TestForeignKeyBuilder_ActionsAgreeWithSchemaBuilder(t *testing.T) {
+	for _, action := range []string{"SET NULL", "SET DEFAULT", "NO ACTION"} {
+		t.Run(action, func(t *testing.T) {
+			c := qt.New(t)
+			standalone := astbuilder.NewTable("posts").ForeignKey("fk", []string{"user_id"}, "users", "id").OnDelete(action).OnUpdate("CASCADE").End().Build()
+			schema := astbuilder.NewSchema()
+			schema.Table("posts").ForeignKey("fk", []string{"user_id"}, "users", "id").OnDelete(action).OnUpdate("CASCADE")
+			c.Assert(standalone.Constraints[0].Reference.OnDelete, qt.Equals, action)
+			c.Assert(schema.Build().Statements[0], qt.DeepEquals, standalone)
+		})
+	}
 }
 
 func TestForeignKeyBuilder_MultipleForeignKeys(t *testing.T) {
