@@ -818,6 +818,9 @@
             "phase": {
               "type": "string"
             },
+            "policy_digest": {
+              "type": "string"
+            },
             "progress": {
               "additionalProperties": false,
               "properties": {
@@ -861,6 +864,12 @@
                 "provider_usage_batches"
               ],
               "type": "object"
+            },
+            "ptah_version": {
+              "type": "string"
+            },
+            "resolved_model": {
+              "type": "string"
             },
             "rollback_eligible": {
               "type": "boolean"

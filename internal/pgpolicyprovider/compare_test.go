@@ -224,7 +224,7 @@ func TestComparePolicies_UndecidedWhereNothingWasRead(t *testing.T) {
 			[]schemaext.SubjectCoverage{{Kind: pgpolicy.PolicyKind, Subject: ref,
 				Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "a clause it cannot spell"}}})),
 			current:       must.Must(pgpolicy.CompleteCoverage(schemaext.Observed)),
-			wantUndecided: []schemaext.UndecidedChange{{Kind: pgpolicy.PolicyKind, Subject: ref, Reason: "the desired source cannot describe the complete policy"}}},
+			wantUndecided: []schemaext.UndecidedChange{{Kind: pgpolicy.PolicyKind, Subject: ref, Reason: "the desired source cannot describe the complete policy: a clause it cannot spell"}}},
 	}
 
 	for _, test := range tests {

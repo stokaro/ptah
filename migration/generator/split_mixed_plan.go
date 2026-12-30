@@ -42,6 +42,7 @@ func splitEnumValueAdditionDiff(diff *difftypes.SchemaDiff) splitSchemaDiffs {
 		CurrentRoutinePrivileges:  read.CurrentRoutinePrivileges,
 		CurrentRemovalBlockers:    read.CurrentRemovalBlockers,
 		CurrentOutOfScope:         read.CurrentOutOfScope,
+		CurrentTablesOutOfScope:   read.CurrentTablesOutOfScope,
 		CurrentNotDescribed:       read.CurrentNotDescribed,
 		CurrentDatabasePath:       read.CurrentDatabasePath,
 	}

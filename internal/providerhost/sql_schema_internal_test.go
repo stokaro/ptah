@@ -53,6 +53,7 @@ var sqlSchemaFieldHomes = map[string]struct {
 	"NotDescribed":               {"filled by the reader from each document's header, not by the reply", false},
 	"Dependencies":               {"derived from the tables by schemamodel.Finalize", false},
 	"SelfReferencingForeignKeys": {"derived from the tables by schemamodel.Finalize", false},
+	"ReferenceKeys":              {"selectors retain the original keys after the reader returns the complete schema", false},
 	"FunctionDependencies":       {"derived by schemamodel.Finalize; functions have no home", false},
 	"Functions":                  {"refused: the provider reports UNSUPPORTED", false},
 	"RLSPolicies":                {"refused: the provider reports UNSUPPORTED", false},
