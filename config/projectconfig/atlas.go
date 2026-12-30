@@ -291,6 +291,9 @@ func ParseAtlasFSCollectionWithOptions(
 	if err != nil {
 		return nil, err
 	}
+	if err := hcldiag.CheckNesting(data, filename); err != nil {
+		return nil, err
+	}
 	file, diags := hclsyntax.ParseConfig(data, filename, hcl.Pos{Line: 1, Column: 1})
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("parse atlas project config: %s", hcldiag.Stable(diags).Error())
@@ -320,6 +323,9 @@ func ParseAtlasFSCollectionWithOptions(
 	p.locals = localExpressions(body)
 	p.valueSources = readValueSources(body)
 	configs, err := p.parseCollection(body, opts)
+	if _, limited := errors.AsType[*hcldiag.LimitError](err); limited {
+		return nil, err
+	}
 	// The secrets are read once, after every instance is expanded, so reading
 	// them costs one evaluation of each slot per context it evaluates in.
 	held := p.heldSecrets()
@@ -2804,7 +2810,7 @@ func (p atlasParser) configureVariables(blocks []*hclsyntax.Block) error {
 	if len(vars) > 0 {
 		p.ctx.Variables["var"] = cty.ObjectVal(vars)
 	}
-	return nil
+	return atlashcl.ValidateVariables(p.ctx, blocks, p.sensitiveVariableIn)
 }
 
 // atlasVariable is one parsed atlas.hcl variable block.
@@ -2824,7 +2830,7 @@ func (v atlasVariable) typed() bool {
 // atlasSupportedVariableTypes names the variable type constraints Ptah
 // implements, for error messages. Anything else fails loudly so a config never
 // silently drops a constraint Atlas enforces.
-const atlasSupportedVariableTypes = "string, number, bool, list(string), and map(string)"
+const atlasSupportedVariableTypes = atlashcl.VariableTypes
 
 func (p atlasParser) parseVariableBlock(block *hclsyntax.Block) (atlasVariable, error) {
 	variable := atlasVariable{name: block.Labels[0]}
@@ -2835,10 +2841,10 @@ func (p atlasParser) parseVariableBlock(block *hclsyntax.Block) (atlasVariable, 
 			return atlasVariable{}, unsupportedAttr(attrName, attr)
 		}
 	}
-	if len(block.Body.Blocks) > 0 {
-		// validation blocks land here: their semantics are not implemented, so
-		// they fail loudly instead of being silently dropped.
-		return atlasVariable{}, unsupportedBlock(block.Body.Blocks[0])
+	for _, nested := range block.Body.Blocks {
+		if nested.Type != "validation" {
+			return atlasVariable{}, unsupportedBlock(nested)
+		}
 	}
 	if attr, ok := block.Body.Attributes["type"]; ok {
 		typ, err := atlasVariableTypeAttr(variable.name, attr)
@@ -2908,15 +2914,11 @@ func convertAtlasVariableOverride(variable atlasVariable, value cty.Value) (cty.
 	if !variable.typed() {
 		return value, nil
 	}
-	if variable.typ.IsListType() {
-		if value.Type().IsListType() {
-			return value, nil
-		}
-		// One --var occurrence for a list(string) variable is a one-element
-		// list, consistent with N occurrences producing an N-element list.
-		return cty.ListVal([]cty.Value{value}), nil
+	collection := variable.typ.IsListType() || variable.typ.IsSetType()
+	if collection && value.Type().IsPrimitiveType() {
+		value = cty.TupleVal([]cty.Value{value})
 	}
-	if value.Type().IsListType() {
+	if value.Type().IsListType() && !collection && !variable.typ.IsTupleType() {
 		return cty.NilVal, fmt.Errorf(
 			"atlas.hcl variable %q expects %s, got %d --var values",
 			variable.name,
@@ -2942,11 +2944,14 @@ func redactedAtlasVariableValue(variable atlasVariable, value cty.Value) string 
 	if variable.sensitive {
 		return "(sensitive value)"
 	}
+	if value.Type() != cty.String {
+		return value.Type().FriendlyName()
+	}
 	return fmt.Sprintf("%q", value.AsString())
 }
 
 func atlasVariableTypeAttr(name string, attr *hclsyntax.Attribute) (cty.Type, error) {
-	if typ, ok := atlasVariableType(attr.Expr); ok {
+	if typ, ok := atlashcl.VariableType(attr.Expr); ok {
 		return typ, nil
 	}
 	return cty.NilType, fmt.Errorf(
@@ -2958,46 +2963,6 @@ func atlasVariableTypeAttr(name string, attr *hclsyntax.Attribute) (cty.Type, er
 	)
 }
 
-// atlasVariableType maps the accepted atlas.hcl type expressions to cty types.
-// Other constraints (object, tuple, set, ...) report not-ok so the caller
-// rejects them with an error naming the supported set.
-func atlasVariableType(expr hclsyntax.Expression) (cty.Type, bool) {
-	switch expr := expr.(type) {
-	case *hclsyntax.ScopeTraversalExpr:
-		switch atlasTypeKeyword(expr) {
-		case "string":
-			return cty.String, true
-		case "number":
-			return cty.Number, true
-		case "bool":
-			return cty.Bool, true
-		}
-	case *hclsyntax.FunctionCallExpr:
-		if len(expr.Args) == 1 {
-			if arg, ok := expr.Args[0].(*hclsyntax.ScopeTraversalExpr); ok && atlasTypeKeyword(arg) == "string" {
-				switch expr.Name {
-				case "list":
-					return cty.List(cty.String), true
-				case "map":
-					return cty.Map(cty.String), true
-				}
-			}
-		}
-	}
-	return cty.NilType, false
-}
-
-func atlasTypeKeyword(expr *hclsyntax.ScopeTraversalExpr) string {
-	if len(expr.Traversal) != 1 {
-		return ""
-	}
-	root, ok := expr.Traversal[0].(hcl.TraverseRoot)
-	if !ok {
-		return ""
-	}
-	return root.Name
-}
-
 func atlasVariableTypeName(typ cty.Type) string {
 	switch {
 	case typ == cty.String:
@@ -3007,9 +2972,9 @@ func atlasVariableTypeName(typ cty.Type) string {
 	case typ == cty.Bool:
 		return "bool"
 	case typ.IsListType():
-		return "list(string)"
+		return "list(" + atlasVariableTypeName(typ.ElementType()) + ")"
 	case typ.IsMapType():
-		return "map(string)"
+		return "map(" + atlasVariableTypeName(typ.ElementType()) + ")"
 	default:
 		return typ.FriendlyName()
 	}
@@ -4030,7 +3995,7 @@ func atlasFileFunc(fsys fs.FS) function.Function {
 	})
 }
 
-func atlasFilesetFunc(fsys fs.FS) function.Function {
+func atlasFilesetFunc(fsys fs.FS, recursive bool) function.Function {
 	return function.New(&function.Spec{
 		Params: []function.Parameter{
 			{
@@ -4040,7 +4005,7 @@ func atlasFilesetFunc(fsys fs.FS) function.Function {
 		},
 		Type: function.StaticReturnType(cty.List(cty.String)),
 		Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
-			values, err := atlasFileset(fsys, args[0].AsString())
+			values, err := atlasFileset(fsys, args[0].AsString(), recursive)
 			if err != nil {
 				return cty.NilVal, err
 			}
@@ -4049,11 +4014,11 @@ func atlasFilesetFunc(fsys fs.FS) function.Function {
 	})
 }
 
-func atlasFileset(fsys fs.FS, pattern string) ([]string, error) {
+func atlasFileset(fsys fs.FS, pattern string, recursive bool) ([]string, error) {
 	if err := validateAtlasLocalPathValue(pattern); err != nil {
 		return nil, err
 	}
-	if strings.Contains(pattern, "**") {
+	if recursive && strings.Contains(pattern, "**") {
 		return atlasRecursiveFileset(fsys, pattern)
 	}
 	localPattern, err := atlasLocalFSPath(pattern)
@@ -4561,7 +4526,7 @@ func emptyValue(name string, attr *hclsyntax.Attribute) error {
 // match the schema evaluator needs the redaction to follow a value rather than
 // a string, which cty marks are for; until then the wider set would trade a
 // missing function name for a leaked credential (stokaro/ptah#1696).
-// atlasProjectFunctions is the schema evaluator's function set with the three
+// atlasProjectFunctions is the schema evaluator's function set with the
 // names this file binds itself overlaid on top.
 //
 // Writing the set out here as a short list of names makes `atlas.hcl` refuse
@@ -4580,12 +4545,13 @@ func atlasProjectFunctions(fsys fs.FS) map[string]function.Function {
 	)
 }
 
-// atlasProjectBoundFunctions are the three whose meaning depends on where the
+// atlasProjectBoundFunctions are the functions whose meaning depends on where the
 // project file lives; see [atlashcl.ProjectBoundFunctionNames].
 func atlasProjectBoundFunctions(fsys fs.FS) map[string]function.Function {
 	return map[string]function.Function{
 		"file":    atlasFileFunc(fsys),
-		"fileset": atlasFilesetFunc(fsys),
+		"fileset": atlasFilesetFunc(fsys, true),
+		"glob":    atlasFilesetFunc(fsys, false),
 		"getenv":  atlasGetenvFunc(),
 	}
 }

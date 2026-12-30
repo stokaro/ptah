@@ -266,13 +266,13 @@ an OCI namespace. See [Project configuration](../project-config/#remote-schema-d
 
 **Ptah documentation.** [Configuration](../../reference/configuration/), site [Atlas project config reference](../project-config/)
 
-**Implementation status.** Partial. The parser reads the env, schema, migration, lint, format and diff blocks the compatibility surface acts on. `diff.skip` acts on `drop_table`, `drop_column`, `drop_index` and `drop_schema` in every command that reads it, and type-checks the other eleven CE names without acting on them. Variable `validation` blocks and `object(...)` type constraints are refused by name.
+**Implementation status.** Partial. The parser reads the env, schema, migration, lint, format and diff blocks the compatibility surface acts on. `diff.skip` acts on `drop_table`, `drop_column`, `drop_index` and `drop_schema` in every command that reads it, and type-checks the other eleven CE names without acting on them. Variable `validation` blocks check final values.
 
 Ptah reads a documented subset into project config IR, including local env
 settings, `schema.src`, `schema.mode`, output formats, supported diff and lint
-policy, local variable defaults, typed variables (`string`, `number`, `bool`,
-`list(string)`, `map(string)`) with `sensitive` support, string/list `--var`
-overrides, locals, `getenv`, `file`, `fileset`, `format`, `jsondecode`,
+policy, local variable defaults, scalar and nested variables
+(including `object` and `tuple`) with `sensitive` support, string/list `--var`
+overrides, locals, `getenv`, `file`, `glob`, `fileset`, `format`, `jsondecode`,
 `jsonencode`, `toset`,
 `atlas.env`, `each.key`, `each.value`, the supported `hcl_schema`, `sql`,
 `external`, `runtimevar`, and `template_dir` project data sources, and
@@ -290,8 +290,7 @@ executed.
 `data "remote_dir"` reads a published migration directory through the
 [configured repository](../project-config/#the-repo-block-names-the-storage).
 
-Cloud and registry data sources beyond the recognized lazy subset, variable
-`validation` blocks, other variable type constraints such as `object(...)`,
+Cloud and registry data sources beyond the recognized lazy subset,
 Atlas check-level lint policy, custom rules in Atlas `rule "hcl"` files,
 unsupported lint analyzer options, unsupported format blocks and unsupported diff
 policy fields are outside this subset.

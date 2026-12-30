@@ -436,8 +436,10 @@ table "t" {
 ```
 
 A `variable` block requires `type`, which is one of `bool`, `int`, `number`,
-`string`, or `list`, `map` or `set` of those. It accepts `default` and
-`description`. A variable with no `default` needs a value from `--var`:
+`string`, or a nested `list`, `map`, `set`, `object` or `tuple` type.
+It accepts `default` and `description`. Each `validation` block evaluates its
+boolean `condition` after overrides and reports `error_message` on failure.
+A variable with no `default` needs a value from `--var`:
 
 ```bash
 ptah-compat schema diff --dev-url "sqlite://file?mode=memory" \
@@ -450,6 +452,18 @@ flag may be repeated. A variable that ends with no value fails with
 `atlas.hcl`; when one is present it also supplies that file's variables.
 `ptah schema test --schema-file schema.hcl --var status=live` applies the same
 override before it provisions the throwaway database.
+
+A single flag can supply a list of one element. Use `empty` on a collection,
+`regexpescape` to quote pattern text, and `regexreplace` for substitutions.
+The `yamlmerge` function merges YAML mappings recursively and appends lists.
+
+A top-level object with `for_each` repeats once per item. Use `each.key` for
+the index or key and `each.value` for the item. For example, a `permission`
+block with `for_each = [table.t, table.u]` and `for = each.value` grants the
+same privileges on both tables.
+
+Ptah limits nesting to 256 levels and evaluated locals to 4 MiB, including
+collection entries. The diagnostic identifies the file and position.
 
 Attribute values are evaluated. A function call resolves against the function
 set, a `var.` or `local.` reference resolves against the blocks above, and

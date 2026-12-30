@@ -805,10 +805,13 @@ community binary does. Write it as `sqlite://file.db` to use them.
 The community binary drops the pair it cannot decode and keeps going, which
 removes part of the URL the author wrote.
 
-Three functions mean something different here than in a schema file, because
-their answer depends on where the file being evaluated lives: `file` and
-`fileset` read the directory holding `atlas.hcl`, and `getenv` reads the
-process environment. Everything else is shared.
+The functions `file`, `fileset` and `glob` read inside the directory holding
+`atlas.hcl`. Use `glob("s-*.hcl")` for ordinary patterns and `fileset` for
+recursive `**` matches. The function `getenv` reads the process environment.
+
+Both the project and schema readers limit nesting to 256 levels and reserve
+4 MiB for evaluated locals, including the cost of collection entries. A limit
+error gives the file and position.
 
 `print` is not available here, unlike in a schema file. It returns its argument
 and writes the value to stdout under `ptah-compat`. The project file is where a
@@ -1845,19 +1848,18 @@ scope closed against the flag but open to the environment would be no scope at
 all, and the leak would be silent: the run still passes, against a schema
 nobody asked for.
 
-Variable blocks accept the `type` constraints `string`, `number`, `bool`,
-`list(string)`, and `map(string)`. `--var` overrides convert to scalar types,
-and repeated flags fill a `list(string)` variable. `map(string)` values come
-from defaults or HCL expressions because the string/list flag syntax does not
-encode maps. Overrides of the wrong shape, defaults that do not match the
-declared type, and other constraints such as `object(...)` fail with named errors.
+Variable blocks accept `string`, `number`, `int` and `bool`, and nested
+`list`, `map`, `set`, `tuple` and `object` types. A single `--var` value
+can fill a list. Repeated flags supply multiple elements. Use defaults or HCL
+expressions for maps and objects. Ptah rejects values of the wrong type.
 `sensitive = true` is accepted; parse-time conversion errors print
 `(sensitive value)` instead of the variable's value, or are withheld where the
 value is too short to take out of them, though a sensitive value
 interpolated into a path can still appear in downstream errors that print that
 path. A value that reaches a URL's password is masked wherever an error shows
-it; see [Functions](#functions). `validation` blocks remain unsupported and fail
-explicitly.
+it; see [Functions](#functions). Each `validation` block reads the resulting values,
+including defaults, through `var`. When its boolean `condition` is false, Ptah
+reports the block's `error_message` and stops.
 
 `ptah-compat` evaluates an `env` block only when `--env` names it, as the
 Atlas community binary does, and reads `./atlas.hcl` only when `--env` or

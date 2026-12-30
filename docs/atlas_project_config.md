@@ -821,7 +821,8 @@ migration directory, no migration file and no `atlas.sum`, and
 
 A `variable` block without a `default` is valid when the invocation provides a
 matching `--var name=value`. Variable blocks accept the `type` constraints
-`string`, `number`, `bool`, `list(string)`, and `map(string)`:
+`string`, `number`, `int` and `bool`. Nest them in `list`, `set`, `map`,
+`object` and `tuple` constraints, such as `list(object({name=string}))`.
 
 - `--var` overrides convert to the declared type: `--var latest=3` becomes a
   number and `--var concurrent=true` becomes a bool. Bool conversion follows
@@ -831,8 +832,7 @@ matching `--var name=value`. Variable blocks accept the `type` constraints
 - `map(string)` is available to defaults and HCL expressions. The string/list
   `--var` flag syntax does not encode map values.
 - A `default` that does not convert to the declared type, an override of the
-  wrong shape, and any other type constraint (for example `object(...)`,
-  `set(...)`, or `tuple(...)`) fail with named errors.
+  wrong shape or an unsupported type produces a named error.
 - `sensitive = true` is accepted. Parse-time conversion errors print
   `(sensitive value)` instead of the variable's value, or are withheld where
   what HCL reports holds a value of under five characters as a word and the
@@ -860,7 +860,10 @@ matching `--var name=value`. Variable blocks accept the `type` constraints
   or a `replace()` in a string a variable holds, cannot be read where the call
   fails, so every value it holds is masked in `atlas.hcl` errors, the user
   name and the host among them.
-- `validation` blocks are not accepted until Ptah implements their semantics.
+- Each `validation` block checks its boolean `condition` against the final
+  values, including defaults. A false condition reports `error_message`.
+- `glob(pattern)` uses the project directory and ordinary file globs. Use
+  `fileset(pattern)` for recursive `**` matches.
 
 A cloud-specific source outside the recognized lazy set fails during
 structural validation.
