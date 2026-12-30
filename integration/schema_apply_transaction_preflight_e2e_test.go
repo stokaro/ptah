@@ -292,8 +292,19 @@ func TestSchemaApplyTransactionPreflightE2E_TextDefault(t *testing.T) {
 	const desired = `CREATE TYPE probe_status AS ENUM ('draft', 'archived');
 CREATE TABLE messages (id integer PRIMARY KEY, state probe_status, note text DEFAULT 'archived');
 `
-	for _, binary := range []clirun.Target{clirun.Ptah, clirun.Compat} {
-		t.Run(filepath.Base(string(binary)), func(t *testing.T) {
+	for _, tc := range []struct {
+		binary clirun.Target
+		args   func(*qt.C, context.Context, string, string) []string
+	}{
+		{clirun.Ptah, func(_ *qt.C, _ context.Context, url, file string) []string {
+			return []string{"schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve"}
+		}},
+		{clirun.Compat, func(c *qt.C, ctx context.Context, url, file string) []string {
+			return []string{"schema", "apply", "--url", url, "--to", "file://" + file,
+				"--dev-url", newAtlasPreflightDevURL(c, ctx), "--auto-approve"}
+		}},
+	} {
+		t.Run(filepath.Base(string(tc.binary)), func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 			defer cancel()
@@ -303,12 +314,7 @@ CREATE TABLE messages (id integer PRIMARY KEY, state probe_status, note text DEF
 			})
 			work := writeTxPreflightWorkdir(c, desired, "{}\n")
 			file := filepath.Join(work, "desired.sql")
-			args := []string{"schema", "apply", "--db-url", target.url, "--schema-file", file, "--auto-approve"}
-			if binary == clirun.Compat {
-				args = []string{"schema", "apply", "--url", target.url, "--to", "file://" + file,
-					"--dev-url", newAtlasPreflightDevURL(c, ctx), "--auto-approve"}
-			}
-			applied := clirun.Run(c, binary, clirun.Options{Dir: work}, args...)
+			applied := clirun.Run(c, tc.binary, clirun.Options{Dir: work}, tc.args(c, ctx, target.url, file)...)
 			comment := txPreflightCommentf(applied)
 			c.Assert(applied.ExitCode, qt.Equals, 0, comment)
 			c.Assert(txPreflightCount(c, ctx, target, txPreflightArchivedLabel, "probe_status"), qt.Equals, 1, comment)
