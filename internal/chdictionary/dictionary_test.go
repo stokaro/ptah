@@ -1,10 +1,12 @@
 package chdictionary_test
 
 import (
-	qt "github.com/frankban/quicktest"
-	"ptah.run/internal/chdictionary"
 	"strings"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/chdictionary"
 )
 
 const statement = "CREATE DICTIONARY dd (id UInt64, n String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 't')) LAYOUT(HASHED()) LIFETIME(300)"

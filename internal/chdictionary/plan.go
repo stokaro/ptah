@@ -51,7 +51,7 @@ func Changes(desired []schemaext.Dictionary, current *catalog.Database, defaultS
 		changes = append(changes, difftypes.DictionaryChange{Before: before, After: d})
 	}
 	for _, before := range current.Dictionaries {
-		if !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
+		if desired != nil && !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
 			changes = append(changes, difftypes.DictionaryChange{Before: before})
 		}
 	}

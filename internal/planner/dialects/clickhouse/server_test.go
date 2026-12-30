@@ -1,16 +1,18 @@
 package clickhouse_test
 
 import (
+	"strings"
+	"testing"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
-	"strings"
-	"testing"
 )
 
 func TestServerDatabasesQualifiedClickHousePlan(t *testing.T) {

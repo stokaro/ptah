@@ -2,8 +2,9 @@ package schemaselection
 
 import (
 	"net/url"
-	"ptah.run/internal/atlasurl"
 	"strings"
+
+	"ptah.run/internal/atlasurl"
 )
 
 // DatabaseName returns the database selected by a database-scoped URL.

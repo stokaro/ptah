@@ -5,14 +5,15 @@ package mssqlmode
 import (
 	"cmp"
 	"fmt"
+	"slices"
+	"strings"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
-	"slices"
-	"strings"
 )
 
 // Enabled reports whether the target uses Transact-SQL.

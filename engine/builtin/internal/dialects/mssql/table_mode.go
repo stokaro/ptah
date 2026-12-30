@@ -3,10 +3,11 @@ package mssql
 import (
 	"cmp"
 	"fmt"
+	"strings"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/tableref"
-	"strings"
 )
 
 func modeKey(t *ast.CreateTableNode, line string, primary bool) string {

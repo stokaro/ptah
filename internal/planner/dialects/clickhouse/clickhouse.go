@@ -139,6 +139,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
+	if diff == nil {
+		return nil, ptaherr.ErrInvalidSchemaDiff
+	}
 	if len(diff.SchemasModified) > 0 {
 		return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
 	}

@@ -1,8 +1,11 @@
 package clickhouse_test
 
 import (
+	"testing"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/engine/builtin"
@@ -10,7 +13,6 @@ import (
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
-	"testing"
 )
 
 func TestClickHouseSQLFunctionPlan(t *testing.T) {

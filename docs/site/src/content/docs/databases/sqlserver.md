@@ -285,7 +285,9 @@ fulltext {
 ```
 
 Use a migration outside an explicit transaction for full-text index
-statements. The declaration uses the server's language and change
+statements. A file without full-text index declarations keeps the
+indexes it finds. A file without catalog declarations keeps the catalogs.
+The declaration uses the server's language and change
 tracking defaults. Ptah refuses unsupported options such as a type
 column or statistical semantics.
 
@@ -1921,6 +1923,8 @@ For a table-valued parameter, use
 Ptah creates types before tables and routines. SQL Server has no
 `ALTER TYPE` for these definitions. Ptah drops a changed type and
 creates its replacement. A table column that still uses it stops the plan.
+A file without type declarations leaves these types alone. A file that
+declares types manages the set within the selected schemas.
 
 In HCL, use `type_alias` and `type_table`. A column can refer to an alias
 with `type = type_alias.email`. Write `null = true` for a nullable alias.

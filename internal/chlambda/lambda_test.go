@@ -1,9 +1,11 @@
 package chlambda_test
 
 import (
-	qt "github.com/frankban/quicktest"
-	"ptah.run/internal/chlambda"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/chlambda"
 )
 
 func TestLambdaCatalogSpelling(t *testing.T) {

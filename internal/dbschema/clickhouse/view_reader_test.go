@@ -147,8 +147,9 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	// The catalog reads include checking system.grants for wildcard
 	// support and system.tables for objects missing from the first read.
+	// The reader lists SQL functions from system.functions.
 	// Both views state column types and need a DESCRIBE.
-	c.Assert(db.QueryCount(), qt.Equals, 15)
+	c.Assert(db.QueryCount(), qt.Equals, 16)
 	types, err := schemaext.NewFacets(&chschema.ObservedViewStorage{StoredColumns: "`id` UInt64, `name` String"})
 	c.Assert(err, qt.IsNil)
 	types, err = types.WithTargetScope(chschema.ViewStorageKind, "clickhouse")

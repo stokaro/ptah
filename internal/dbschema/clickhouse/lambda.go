@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/internal/chlambda"

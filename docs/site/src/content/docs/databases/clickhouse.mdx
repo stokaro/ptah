@@ -2874,7 +2874,9 @@ and views that call it. A changed declaration uses
 `CREATE OR REPLACE DICTIONARY`. The catalog read keeps supported dictionaries
 for inspection and checkpoints. It reports the names of dictionaries it
 cannot describe. Credentials and external sources are refused without
-printing their values.
+printing their values. A file without dictionary declarations keeps the
+dictionaries it finds. A file that declares dictionaries manages the set
+within the selected databases.
 
 ## SQL functions
 

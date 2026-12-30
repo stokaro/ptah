@@ -4,12 +4,13 @@ package chlambda
 
 import (
 	"fmt"
+	"strings"
+
 	"ptah.run/core/platform"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/precedence"
-	"strings"
 )
 
 // Enabled reports whether a dialect declares functions as lambdas.

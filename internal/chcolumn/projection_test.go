@@ -1,8 +1,9 @@
 package chcolumn_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/chcolumn"
 )
