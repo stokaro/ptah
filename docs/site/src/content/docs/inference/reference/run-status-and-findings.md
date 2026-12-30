@@ -33,7 +33,7 @@ run 2026-08-articles: caught_up, running
 | --- | --- |
 | `caught_up, running` | The phase reached, and the run's state: `running`, `paused`, `failed`, `abandoned`, or `complete` after its generation was retired |
 | `generation` | The identity this run is building |
-| `scanned / embedded / skipped / deleted` | Rows read, rows given a vector, rows deliberately skipped, rows tombstoned |
+| `scanned / embedded / skipped / deleted` | Source rows read, embedded, deliberately skipped or tombstoned. A row split into chunks counts once per pass, even across provider requests. |
 | `batches committed` | Committed batches, including checkpoints that needed no provider request |
 | `prompt tokens` | What the provider said it charged for, which is the number to compare against an invoice. Ptah counts none of its own |
 | `the provider reported no token usage` | Stands in place of the line above when no answer carried a usage object. A provider that charged zero and one that said nothing both leave the counts at zero, and this is which |

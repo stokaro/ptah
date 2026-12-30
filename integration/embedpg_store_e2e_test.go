@@ -558,29 +558,33 @@ func assertSavePreservesResumeProgressAndLifecycle(
 	c.Helper()
 	tests := []struct {
 		name   string
+		want   error
 		mutate func(*embedrun.Run)
 	}{
-		{name: "source", mutate: func(run *embedrun.Run) { run.Source = "wrong" }},
-		{name: "snapshot", mutate: func(run *embedrun.Run) { run.SnapshotWatermark = "101" }},
-		{name: "position removal", mutate: func(run *embedrun.Run) {
+		{name: "source", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) { run.Source = "wrong" }},
+		{name: "snapshot", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) { run.SnapshotWatermark = "101" }},
+		{name: "position removal", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) {
 			run.SnapshotWatermark, run.CatchUpWatermark = "", ""
 		}},
-		{name: "catch-up rewind", mutate: func(run *embedrun.Run) {
+		{name: "catch-up rewind", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) {
 			run.CatchUpWatermark = "199"
 		}},
-		{name: "counter rewind", mutate: func(run *embedrun.Run) {
+		{name: "counter rewind", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) {
 			run.Progress.RowsEmbedded--
 		}},
-		{name: "retry rewind", mutate: func(run *embedrun.Run) {
+		{name: "retry rewind", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) {
 			run.Progress.RetryCount--
 		}},
-		{name: "cursor rewind", mutate: func(run *embedrun.Run) {
+		{name: "cursor rewind", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) {
 			run.Cursor = []string{"stale"}
 		}},
-		{name: "enter cutover", mutate: func(run *embedrun.Run) {
+		{name: "generation", want: embedrun.ErrGeneration, mutate: func(run *embedrun.Run) { run.GenerationIdentity = "another" }},
+		{name: "fencing", want: embedstore.ErrConflict, mutate: func(run *embedrun.Run) { run.FencingToken-- }},
+		{name: "skip phases", want: embedrun.ErrPhase, mutate: func(run *embedrun.Run) { run.Phase = embedrun.PhaseVerified }},
+		{name: "enter cutover", want: embedrun.ErrPhase, mutate: func(run *embedrun.Run) {
 			run.Phase = embedrun.PhaseCutOver
 		}},
-		{name: "enter rollback", mutate: func(run *embedrun.Run) {
+		{name: "enter rollback", want: embedrun.ErrPhase, mutate: func(run *embedrun.Run) {
 			run.Phase = embedrun.PhaseRolledBack
 		}},
 	}
@@ -589,10 +593,19 @@ func assertSavePreservesResumeProgressAndLifecycle(
 		registerLiveGeneration(c, ctx, store, run.GenerationIdentity,
 			fmt.Sprintf("save_invariant_%d_articles", i))
 		c.Assert(store.CreateRun(ctx, run), qt.IsNil)
+		memory := embedstore.NewMemory()
+		generation, err := store.Generation(ctx, run.GenerationIdentity)
+		c.Assert(err, qt.IsNil)
+		_, err = memory.RegisterGeneration(ctx, generation)
+		c.Assert(err, qt.IsNil)
+		c.Assert(memory.CreateRun(ctx, run), qt.IsNil)
 		offered := run
 		test.mutate(&offered)
-		c.Assert(store.SaveRun(ctx, offered), qt.ErrorIs, embedstore.ErrConflict,
-			qt.Commentf("mutation %s", test.name))
+		want := memory.SaveRun(ctx, offered)
+		got := store.SaveRun(ctx, offered)
+		c.Assert(want, qt.ErrorIs, test.want, qt.Commentf("memory mutation %s", test.name))
+		c.Assert(got, qt.ErrorIs, test.want, qt.Commentf("PostgreSQL mutation %s", test.name))
+		c.Assert(got.Error(), qt.Equals, want.Error(), qt.Commentf("mutation %s", test.name))
 		stored, err := store.Run(ctx, run.ID)
 		c.Assert(err, qt.IsNil)
 		c.Assert(stored, qt.DeepEquals, run, qt.Commentf("mutation %s", test.name))
@@ -636,7 +649,7 @@ func assertSavePreservesResumeProgressAndLifecycle(
 		} else {
 			stale.Phase = embedrun.PhaseCutOver
 		}
-		c.Assert(store.SaveRun(ctx, stale), qt.ErrorIs, embedstore.ErrConflict)
+		c.Assert(store.SaveRun(ctx, stale), qt.ErrorIs, embedrun.ErrPhase)
 	}
 }
 
