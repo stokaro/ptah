@@ -250,28 +250,8 @@ func (p *parser) columnType() (string, error) {
 		base = tableref.Canonical(schema, base)
 	}
 	out.WriteString(base)
-	if p.isPunct("(") {
-		out.WriteString("(")
-		if err := p.advance(); err != nil {
-			return "", err
-		}
-		for !p.isPunct(")") {
-			if p.tok.kind == tokenEOF {
-				return "", p.errorf("unterminated type arguments for %q", base)
-			}
-			if p.tok.kind == tokenString {
-				out.WriteString("'" + strings.ReplaceAll(p.tok.text, "'", "''") + "'")
-			} else {
-				out.WriteString(p.tok.text)
-			}
-			if err := p.advance(); err != nil {
-				return "", err
-			}
-		}
-		out.WriteString(")")
-		if err := p.advance(); err != nil {
-			return "", err
-		}
+	if err := p.writeTypeArguments(&out, base); err != nil {
+		return "", err
 	}
 	for p.isPunct("[") && p.nextPunct("]") {
 		out.WriteString("[]")
@@ -283,6 +263,31 @@ func (p *parser) columnType() (string, error) {
 		}
 	}
 	return out.String(), nil
+}
+
+func (p *parser) writeTypeArguments(out *strings.Builder, base string) error {
+	if !p.isPunct("(") {
+		return nil
+	}
+	out.WriteString("(")
+	if err := p.advance(); err != nil {
+		return err
+	}
+	for !p.isPunct(")") {
+		if p.tok.kind == tokenEOF {
+			return p.errorf("unterminated type arguments for %q", base)
+		}
+		if p.tok.kind == tokenString {
+			out.WriteString("'" + strings.ReplaceAll(p.tok.text, "'", "''") + "'")
+		} else {
+			out.WriteString(p.tok.text)
+		}
+		if err := p.advance(); err != nil {
+			return err
+		}
+	}
+	out.WriteString(")")
+	return p.advance()
 }
 
 // nextPunct distinguishes a block keyword from a column name and an

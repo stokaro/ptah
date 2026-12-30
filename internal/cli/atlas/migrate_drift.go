@@ -74,7 +74,6 @@ func refuseUnreadDriftSettings(configs []*projectconfig.Config, given func(strin
 		if cfg.Migration.SkipLock.Value && !given(atlasSkipLockFlag) {
 			return fmt.Errorf("atlas migrate drift refuses migration.skip_lock = true: %s", atlasDriftSkipLockReason)
 		}
-
 	}
 	return nil
 }

@@ -143,14 +143,7 @@ func captureApplyPlan(
 	for i, unit := range plan.units {
 		statements[i] = unit.SQL
 	}
-	for i, index := range indexes {
-		if index >= 0 && txrequire.NonEnumDefault(info.Dialect, rendered.Request.Nodes[index], statements[i]) {
-			if plan.nonEnumDefaults == nil {
-				plan.nonEnumDefaults = make(map[string]bool)
-			}
-			plan.nonEnumDefaults[statements[i]] = true
-		}
-	}
+	plan.nonEnumDefaults = nonEnumDefaults(info.Dialect, rendered.Request.Nodes, indexes, statements)
 	plan.columns, err = safety.ColumnVerdicts(rendered.Request.Nodes, indexes, statements)
 	if err != nil {
 		return ApplyPlan{}, err
@@ -161,6 +154,22 @@ func captureApplyPlan(
 	}
 	plan.effects = describeUnits(effects, plan.provider, rendered.Request.Nodes, indexes)
 	return plan, nil
+}
+
+// Only statements whose target column is known to have a non-enum
+// default can skip the enum value check during transaction planning.
+func nonEnumDefaults(dialect string, nodes []ast.Node, indexes []int, statements []string) map[string]bool {
+	var defaults map[string]bool
+	for i, index := range indexes {
+		if index < 0 || !txrequire.NonEnumDefault(dialect, nodes[index], statements[i]) {
+			continue
+		}
+		if defaults == nil {
+			defaults = make(map[string]bool)
+		}
+		defaults[statements[i]] = true
+	}
+	return defaults
 }
 
 // commentProse is the text of a comment-only SQL unit as an annotation holds

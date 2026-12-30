@@ -1255,8 +1255,7 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 		switch {
 		case opensLineComment(body[i:]):
 			i = skipLineComment(body, i)
-		case strings.HasPrefix(body[i:], "--") && (!options.RequireWhitespaceAfterDashDash ||
-			lexer.NewLexerWithOptions(body[i:], options).NextToken().Type == lexer.TokenComment):
+		case dashCommentAt(body[i:], options):
 			i = skipLineComment(body, i)
 		case strings.HasPrefix(body[i:], "/*"):
 			i = skipBlockComment(body, i, dialect == "" || options.NestedBlockComments)
@@ -1430,4 +1429,11 @@ func isIdentifierBoundary(value string, index int) bool {
 
 func isSQLIdentifierRune(r rune) bool {
 	return r == '_' || r == '$' || r == '.' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// Some engines read consecutive dashes as two minus signs unless a
+// space follows. Use the same rule as the statement lexer.
+func dashCommentAt(rest string, options lexer.Options) bool {
+	return strings.HasPrefix(rest, "--") && (!options.RequireWhitespaceAfterDashDash ||
+		lexer.NewLexerWithOptions(rest, options).NextToken().Type == lexer.TokenComment)
 }

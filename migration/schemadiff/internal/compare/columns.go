@@ -1124,8 +1124,7 @@ func columnDefaultChange(
 	// sequence and declares a plain type, `id bigserial` against `id bigint`, is
 	// drift: the declared column has no default, and [ColumnSequencesLeaving] drops
 	// the sequence with it.
-	skipImplicitSequenceDefault := genDefault == "" &&
-		(declaresColumnSequence(genCol) || (dbCol.IsAutoIncrement && dbCol.OwnedSequence == "") || identityMatchesLiveSerial(genCol, dbCol, dialect))
+	skipImplicitSequenceDefault := genDefault == "" && implicitSequenceDefault(genCol, dbCol, dialect)
 	// A default the server spells as the catalog reports it is the same
 	// default: '2020-01-01'::timestamp with time zone is stored with its time
 	// and zone filled in. A spelling that differs proves nothing: after ALTER
@@ -1165,6 +1164,10 @@ func columnDefaultChange(
 	}
 
 	return "", ""
+}
+
+func implicitSequenceDefault(field schemamodel.Field, column catalog.Column, dialect string) bool {
+	return declaresColumnSequence(field) || (column.IsAutoIncrement && column.OwnedSequence == "") || identityMatchesLiveSerial(field, column, dialect)
 }
 
 // storedAsDeclared reports whether a column of a dialect with type affinity
