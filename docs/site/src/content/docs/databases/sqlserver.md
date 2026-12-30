@@ -555,7 +555,7 @@ object. The HCL format has no filegroup block, so declare filegroups in Go or SQ
 
 ### Table and index placement
 
-In a SQL schema file, write `ON [fg_hot]` or `ON [ps_orders]([id])`
+In a SQL schema file, write `ON [fg_hot]` or `ON ps_orders(id)`
 after a table or standalone index. `ON [PRIMARY]` means the default,
 including on a key. A key on a different filegroup requires a migration.
 The reader accepts default index settings such as `WITH (PAD_INDEX = OFF,
