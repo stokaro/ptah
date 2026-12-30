@@ -1902,8 +1902,10 @@ drops and creates again, such as a view the forward plan changes with
 `-- reverse: modify "v" view`.
 
 The words follow the engine, as the binary's do. On MySQL and MariaDB a schema
-reads `add new schema named "s"` and `drop schema named "s"`, in lower case. On
-SQLite an added column reads `add column "c" to table: "t"`, and a table rebuild
+reads `add new schema named "s"` and `drop schema named "s"`, in lower case.
+An alteration reads `modify "t" table` even when it changes only a comment
+or renames a column or index. A table rename has its own heading.
+On SQLite an added column reads `add column "c" to table: "t"`, and a table rebuild
 names each step: `disable the enforcement of foreign-keys constraints`,
 `create "new_t" table`, `copy rows from old table "t" to new temporary table
 "new_t"`, `drop "t" table after copying rows`, `rename temporary table "new_t"

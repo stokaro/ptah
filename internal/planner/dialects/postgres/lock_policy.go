@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/lintscan"
 )
 
@@ -29,13 +30,19 @@ func temporaryName(kind, name string) string {
 	return fmt.Sprintf("ptah_%s_%x", kind, digest[:10])
 }
 
-func (p *Planner) notNullProof(table difftypes.TableDiff, column difftypes.ColumnDiff) string {
+func (p *Planner) notNullProof(table difftypes.TableDiff, column difftypes.ColumnDiff, removed difftypes.ConstraintRemovals, semantics identifier.Semantics) string {
 	if !p.notNullLockSafe || !previousColumnNullable(column.Changes["nullable"]) || column.Desired.Nullable {
 		return ""
 	}
 	for _, check := range table.Current.Constraints {
-		if check.CheckClause != nil && !check.NotValid && !slices.Contains(table.ConstraintsRemoved, check.Name) &&
-			provesNotNull(*check.CheckClause, column.ColumnName) {
+		if check.CheckClause == nil || check.NotValid || !provesNotNull(*check.CheckClause, column.ColumnName) {
+			continue
+		}
+		// A namesake on another table cannot invalidate this proof.
+		proof := difftypes.ConstraintIdentityFor(semantics, table.TableName, check.Name)
+		if !slices.ContainsFunc(removed, func(drop difftypes.ConstraintRemovalInfo) bool {
+			return difftypes.ConstraintIdentityFor(semantics, drop.TableName, drop.Name) == proof
+		}) {
 			return ""
 		}
 	}

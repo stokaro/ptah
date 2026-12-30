@@ -83,7 +83,7 @@ type EnumNode struct {
 func NewEnum(name string, values ...string) *EnumNode {
 	return &EnumNode{
 		Name:   name,
-		Values: values,
+		Values: slices.Clone(values),
 	}
 }
 
@@ -1181,7 +1181,7 @@ func NewIndex(name, table string, columns ...string) *IndexNode {
 	return &IndexNode{
 		Name:    name,
 		Table:   table,
-		Columns: columns,
+		Columns: slices.Clone(columns),
 	}
 }
 
@@ -2082,14 +2082,14 @@ func NewAlterViewOptions(name string, materialized bool) *AlterViewOptionsNode {
 // SetOptions sets the options the statement sets, each `name=value`, and
 // returns the node for chaining.
 func (n *AlterViewOptionsNode) SetOptions(options []string) *AlterViewOptionsNode {
-	n.Set = options
+	n.Set = slices.Clone(options)
 	return n
 }
 
 // ResetOptions sets the names of the options the statement removes and
 // returns the node for chaining.
 func (n *AlterViewOptionsNode) ResetOptions(names []string) *AlterViewOptionsNode {
-	n.Reset = names
+	n.Reset = slices.Clone(names)
 	return n
 }
 
@@ -2645,7 +2645,7 @@ func (n *CreateFunctionNode) AddSetting(setting string) *CreateFunctionNode {
 
 // SetSettings replaces the routine's configuration settings.
 func (n *CreateFunctionNode) SetSettings(settings []string) *CreateFunctionNode {
-	n.Settings = settings
+	n.Settings = slices.Clone(settings)
 	return n
 }
 
@@ -3544,7 +3544,7 @@ type GrantPrivilegeNode struct {
 func NewGrantPrivilege(role, objectType, objectName string, privileges []string) *GrantPrivilegeNode {
 	return &GrantPrivilegeNode{
 		Role:       role,
-		Privileges: privileges,
+		Privileges: slices.Clone(privileges),
 		ObjectType: objectType,
 		ObjectName: objectName,
 	}
@@ -3559,7 +3559,7 @@ func (n *GrantPrivilegeNode) SetArguments(arguments string) *GrantPrivilegeNode 
 // SetColumns limits the node's privileges to columns of its table target and
 // returns the node for chaining.
 func (n *GrantPrivilegeNode) SetColumns(columns []string) *GrantPrivilegeNode {
-	n.Columns = columns
+	n.Columns = slices.Clone(columns)
 	return n
 }
 
@@ -3616,7 +3616,7 @@ type RevokePrivilegeNode struct {
 func NewRevokePrivilege(role, objectType, objectName string, privileges []string) *RevokePrivilegeNode {
 	return &RevokePrivilegeNode{
 		Role:       role,
-		Privileges: privileges,
+		Privileges: slices.Clone(privileges),
 		ObjectType: objectType,
 		ObjectName: objectName,
 	}
@@ -3631,7 +3631,7 @@ func (n *RevokePrivilegeNode) SetArguments(arguments string) *RevokePrivilegeNod
 // SetColumns limits the node's privileges to columns of its table target and
 // returns the node for chaining.
 func (n *RevokePrivilegeNode) SetColumns(columns []string) *RevokePrivilegeNode {
-	n.Columns = columns
+	n.Columns = slices.Clone(columns)
 	return n
 }
 
@@ -3688,7 +3688,7 @@ type DenyPrivilegeNode struct {
 func NewDenyPrivilege(role, objectType, objectName string, privileges []string) *DenyPrivilegeNode {
 	return &DenyPrivilegeNode{
 		Role:       role,
-		Privileges: privileges,
+		Privileges: slices.Clone(privileges),
 		ObjectType: objectType,
 		ObjectName: objectName,
 	}
@@ -3697,7 +3697,7 @@ func NewDenyPrivilege(role, objectType, objectName string, privileges []string) 
 // SetColumns limits the node's privileges to columns of its table target and
 // returns the node for chaining.
 func (n *DenyPrivilegeNode) SetColumns(columns []string) *DenyPrivilegeNode {
-	n.Columns = columns
+	n.Columns = slices.Clone(columns)
 	return n
 }
 

@@ -303,19 +303,28 @@ type fieldSpec struct {
 	Owned map[string]yaml.Node `yaml:",inline"`
 }
 
+// An omitted index key must not trigger an owner's decoder. Keep explicit
+// empty strings separate from omitted keys until buildIndex delivers them.
+func indexScalar(s *stringScalar) string {
+	if s == nil {
+		return ""
+	}
+	return string(*s)
+}
+
 type indexSpec struct {
-	Name      stringScalar `yaml:"name"`
-	Fields    stringList   `yaml:"fields"`
-	Columns   stringList   `yaml:"columns"`
-	Include   stringList   `yaml:"include"`
-	Unique    bool         `yaml:"unique"`
-	Comment   stringScalar `yaml:"comment"`
-	Type      stringScalar `yaml:"type"`
-	Condition stringScalar `yaml:"condition"`
-	Where     stringScalar `yaml:"where"`
-	Operator  stringScalar `yaml:"ops"`
-	TableName stringScalar `yaml:"table"`
-	Platform  platformSpec `yaml:"platform"`
+	Name      stringScalar  `yaml:"name"`
+	Fields    stringList    `yaml:"fields"`
+	Columns   stringList    `yaml:"columns"`
+	Include   stringList    `yaml:"include"`
+	Unique    bool          `yaml:"unique"`
+	Comment   stringScalar  `yaml:"comment"`
+	Type      *stringScalar `yaml:"type"`
+	Condition stringScalar  `yaml:"condition"`
+	Where     stringScalar  `yaml:"where"`
+	Operator  *stringScalar `yaml:"ops"`
+	TableName stringScalar  `yaml:"table"`
+	Platform  platformSpec  `yaml:"platform"`
 
 	// Owned holds the keys the frontend does not read itself: the ones a
 	// selected owner adds to an index, such as a YDB index's partitioning,
@@ -948,7 +957,7 @@ func (d document) addIndexes(db *schemamodel.Database, owners yamlext.Set, entri
 // would never receive, or a key no owner reads. Its owner's keys reach the
 // owner with the entry.
 func ownedIndex(owners yamlext.Set, key, structName string, spec indexSpec) (bool, error) {
-	owner, owned, err := owners.IndexOwner(string(spec.Type))
+	owner, owned, err := owners.IndexOwner(indexScalar(spec.Type))
 	if err != nil {
 		return false, fmt.Errorf("index %q: %w", key, err)
 	}
@@ -974,7 +983,7 @@ func ownedIndex(owners yamlext.Set, key, structName string, spec indexSpec) (boo
 		}
 	}
 	if len(uncarried) != 0 {
-		return true, fmt.Errorf("index %q is a %q index, which %s reads in place of the frontend, and %s receives no %s of it", key, spec.Type, owner, owner,
+		return true, fmt.Errorf("index %q is a %q index, which %s reads in place of the frontend, and %s receives no %s of it", key, indexScalar(spec.Type), owner, owner,
 			strings.Join(uncarried, ", "))
 	}
 	if _, _, err := ownedKeys(owners, yamlext.EntryIndex, fmt.Sprintf("index %q", key), spec.Owned); err != nil {
@@ -984,7 +993,7 @@ func ownedIndex(owners yamlext.Set, key, structName string, spec indexSpec) (boo
 	// the frontend builds no index for it to read the key from.
 	for _, written := range sortedKeys(spec.Owned) {
 		if !owners.DocumentKey(yamlext.EntryIndex, written) {
-			return true, fmt.Errorf("index %q is a %q index, which %s reads in place of the frontend, and key %q is another owner's", key, spec.Type, owner, written)
+			return true, fmt.Errorf("index %q is a %q index, which %s reads in place of the frontend, and key %q is another owner's", key, indexScalar(spec.Type), owner, written)
 		}
 	}
 	return true, nil
@@ -1015,9 +1024,11 @@ func buildIndex(owners yamlext.Set, key, structName string, spec indexSpec) (sch
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	scalars["type"] = string(spec.Type)
-	if spec.Operator != "" {
-		scalars["ops"] = string(spec.Operator)
+	if spec.Type != nil {
+		scalars["type"] = string(*spec.Type)
+	}
+	if spec.Operator != nil {
+		scalars["ops"] = string(*spec.Operator)
 	}
 	facets, err := owners.DecodeEntryAttributes(yamlext.EntryIndex, scalars)
 	if err != nil {
@@ -1036,9 +1047,9 @@ func buildIndex(owners yamlext.Set, key, structName string, spec indexSpec) (sch
 		IncludeColumns: include,
 		Unique:         spec.Unique,
 		Comment:        string(spec.Comment),
-		Type:           string(spec.Type),
+		Type:           indexScalar(spec.Type),
 		Condition:      firstNonEmpty(string(spec.Where), string(spec.Condition)),
-		Operator:       string(spec.Operator),
+		Operator:       indexScalar(spec.Operator),
 		TableName:      string(spec.TableName),
 		Overrides:      mergePlatform(spec.Platform, nil),
 		StorageParams:  options,

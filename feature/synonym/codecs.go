@@ -54,26 +54,12 @@ func Codecs() []schemaext.Codec {
 // records complete knowledge, which makes a synonym it leaves out one the plan
 // drops.
 func Coverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	codecs := Codecs()[:2]
-	owned := make([]schemaext.OwnedCodec, 0, len(codecs))
-	for _, codec := range codecs {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == Kind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: synonym coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return schemaext.OwnedCoverage(Owner, Codecs()[:2], Kind, representation, knowledge, subjects)
 }
 
 // Change retains the synonym the database holds and the one the declaration
 // asks for. A nil Before adds the synonym and a nil After drops it; with both,
-// the target changes, which neither engine can do in place.
+// the target changes. Oracle replaces the synonym in place.
 type Change struct {
 	Before *ObservedSynonym `json:"before,omitzero"`
 	After  *DesiredSynonym  `json:"after,omitzero"`
@@ -168,9 +154,8 @@ func changeCodec() schemaext.Codec {
 // Action is what an [Operation] does.
 type Action string
 
-// The statements that create, drop, retarget and compile a synonym. Neither
-// engine can change a synonym's target in place, so a retarget drops the alias
-// and creates it again. Compile is Oracle's ALTER SYNONYM ... COMPILE, which
+// Oracle changes a target with CREATE OR REPLACE SYNONYM. SQL Server drops
+// the alias and creates it again. Compile is Oracle's ALTER SYNONYM ... COMPILE, which
 // resolves the synonym against its target again; SQL Server has no such
 // statement and refuses it at render.
 const (
@@ -181,7 +166,7 @@ const (
 )
 
 // Operation creates, drops, retargets or compiles Synonym. A drop names the
-// synonym if it exists, and so does the drop a retarget starts with.
+// synonym if it exists, and so does the drop a SQL Server retarget starts with.
 type Operation struct {
 	Action  Action         `json:"action"`
 	Synonym DesiredSynonym `json:"synonym"`
@@ -224,7 +209,7 @@ func (v *Operation) Effect() schemaext.Effect {
 			Reason: "dropping a synonym takes the name away from every query and routine that resolves through it"}
 	case v != nil && v.Action == Retarget:
 		return schemaext.Effect{Impact: schemaext.Behavioral,
-			Reason: "a retargeted synonym resolves to another object, and the name is missing between the drop and the create"}
+			Reason: "a retargeted synonym resolves to another object. Only SQL Server removes the name between DROP and CREATE"}
 	case v != nil && v.Action == Compile:
 		return schemaext.Effect{Impact: schemaext.Additive, Reason: "compiling a synonym resolves it against its target again and touches no row"}
 	default:

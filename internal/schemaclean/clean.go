@@ -267,18 +267,12 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 	if err != nil {
 		return Plan{}, err
 	}
-	revisionObjects, err := inspectRevisionTables(ctx, conn)
+	revisionObjects, err := inspectRevisionTables(conn)
 	if err != nil {
 		return Plan{}, err
 	}
 	revisionObjects = inConnectedSchema(revisionObjects, dialect, qualifier)
-	if cleanupOf(dialect).RevisionTablesEverywhere {
-		// The reader leaves these names out of every directory, so none is
-		// listed already, and two directories may each hold one.
-		objects = append(objects, revisionObjects...)
-	} else {
-		objects = append(objects, unlistedObjects(objects, revisionObjects)...)
-	}
+	objects = append(objects, unlistedObjects(objects, revisionObjects)...)
 	return planFromObjects(objects, dialect, executionDepths), nil
 }
 
@@ -1385,13 +1379,10 @@ func objectExecutionIdentity(object Object) executionObjectIdentity {
 // second literal here would report nothing on any setup whose revision table is
 // not the one the literal was written against — the same silent under-report
 // this function exists to fix.
-func inspectRevisionTables(ctx context.Context, conn *dbschema.DatabaseConnection) ([]Object, error) {
+func inspectRevisionTables(conn *dbschema.DatabaseConnection) ([]Object, error) {
 	dialect := conn.Info().Dialect
 	if !coverageFor(dialect).revisionTables {
 		return nil, nil
-	}
-	if cleanupOf(dialect).RevisionProbe == "" {
-		return inspectRevisionTablesByName(ctx, conn)
 	}
 	names := revisiontable.DefaultNames()
 	query, args := revisionTableProbe(dialect, conn.Info().Schema, names)
@@ -1421,35 +1412,6 @@ func inspectRevisionTables(ctx context.Context, conn *dbschema.DatabaseConnectio
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate cleanup revision tables: %w", err)
-	}
-	return objects, nil
-}
-
-// ydbTableFinder is what the YDB revision-table probe needs of the writer: YDB
-// has no catalog a query could ask, and the writer walks the scheme tree.
-type ydbTableFinder interface {
-	TablesNamed(ctx context.Context, names []string) ([]dbreset.Object, error)
-}
-
-// inspectYDBRevisionTables finds the migrator's tables in every directory the
-// YDB writer's DropAllTables enters. The YDB reader leaves the default
-// revision tables, their logs and the tag table out of every directory, and
-// DropAllTables drops each of them with the rest. Measured on 26.2.1.14 after
-// `migrations up`: `db drop-all --dry-run` reported 1 object for a database
-// whose writer then dropped users, schema_migrations and
-// schema_migrations_log.
-func inspectRevisionTablesByName(ctx context.Context, conn *dbschema.DatabaseConnection) ([]Object, error) {
-	finder, ok := conn.SchemaWriter().(ydbTableFinder)
-	if !ok {
-		return nil, fmt.Errorf("inspect cleanup revision tables: the %T writer cannot find tables by name", conn.SchemaWriter())
-	}
-	found, err := finder.TablesNamed(ctx, append(revisiontable.DefaultNames(), revisiontable.Tags))
-	if err != nil {
-		return nil, fmt.Errorf("inspect cleanup revision tables: %w", err)
-	}
-	objects := make([]Object, 0, len(found))
-	for _, table := range found {
-		objects = append(objects, Object{Type: ObjectTypeTable, Schema: table.Schema, Name: table.Name})
 	}
 	return objects, nil
 }

@@ -153,3 +153,23 @@ func TestBuilder_KeepsTheBytesOfTheOwningTable(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckConstraintParts_PreservesQuotedText(t *testing.T) {
+	b := objectidentity.NewBuilder(postgresSemantics())
+	for _, row := range []struct{ expression, want string }{
+		{"checked > 0", "checked > 0"},
+		{"check_in < check_out", "check_in < check_out"},
+		{"CHECK ((A   = ')'))", "a = ')'"},
+		{"(A = 'a  B''C')", "a = 'a  B''C'"},
+		{"(A > 0) AND (B > 0)", "(a > 0) and (b > 0)"},
+	} {
+		t.Run(row.expression, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(objectidentity.FoldCheckExpression(row.expression), qt.Equals, row.want)
+		})
+	}
+	c := qt.New(t)
+	upper := b.CheckConstraintParts("public", "t", "k", "status = 'A'")
+	lower := b.CheckConstraintParts("public", "t", "k", "status = 'a'")
+	c.Assert(upper.Equal(lower), qt.IsFalse)
+}

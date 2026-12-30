@@ -178,17 +178,11 @@ func AllowsScope(directive Directive, scope Scope) bool {
 
 // MatchCommentDirective returns the directive matching a comment line.
 func (c Catalog) MatchCommentDirective(comment string) (Directive, bool) {
-	body := commentBody(comment)
-	for _, directive := range c.directivesByDescendingLength() {
-		if !strings.HasPrefix(body, directive.Name) {
-			continue
-		}
-		rest := body[len(directive.Name):]
-		if rest == "" || rest[0] == ' ' || rest[0] == '\t' {
-			return directive, true
-		}
+	name, ok := CommentDirectiveName(comment)
+	if !ok {
+		return Directive{}, false
 	}
-	return Directive{}, false
+	return c.Lookup(name)
 }
 
 // CommentDirectiveName returns the directive a comment line is written as,
@@ -408,14 +402,6 @@ func Markdown(directive Directive) string {
 		b.WriteString("- `platform.<dialect>.<key>`: dialect-specific override attributes.\n")
 	}
 	return strings.TrimSpace(b.String())
-}
-
-func (c Catalog) directivesByDescendingLength() []Directive {
-	out := c.Directives()
-	sort.SliceStable(out, func(i, j int) bool {
-		return len(out[i].Name) > len(out[j].Name)
-	})
-	return out
 }
 
 const (

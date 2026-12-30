@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 	"ptah.run/sqlsyntax/pgsyntax"
@@ -201,12 +202,7 @@ func storedName(token lexer.Token) string {
 	if quotedIdentifier(token) {
 		return replay.IdentifierValue(token)
 	}
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, token.Value)
+	return identifier.FoldLower.Apply(token.Value)
 }
 
 func isGlobalPostgresDDL(tokens []lexer.Token) bool {

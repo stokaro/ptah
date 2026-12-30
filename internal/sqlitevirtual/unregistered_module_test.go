@@ -629,18 +629,14 @@ func TestValidatePlannedChangesRefusesAChangeItCannotVouchFor(t *testing.T) {
 			wantContains:    []string{`the plan changes "docs_content"`},
 		},
 		{
-			// The second control. A constraint recorded ON the table diff also
-			// rebuilds -- SQLite has no ALTER for a constraint -- so the
-			// exclusion must not read "TablesModified is never counted".
-			name:     "a table diff carrying a constraint change is still counted",
+			name:     "an added column beside a removed constraint still rebuilds",
 			dialect:  "sqlite",
 			env:      envbooltest.Unset(sqlitevirtual.AllowUnregisteredModuleEnvVar),
 			database: holdingFTS4,
-			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
-				TableName:        "docs_content",
-				ColumnsAdded:     difftypes.ColumnChanges{{Name: "spurious"}},
-				ConstraintsAdded: []string{"docs_content_chk"},
-			}}},
+			diff: &difftypes.SchemaDiff{
+				TablesModified:     []difftypes.TableDiff{{TableName: "docs_content", ColumnsAdded: difftypes.ColumnChanges{{Name: "spurious"}}}},
+				ConstraintsRemoved: difftypes.ConstraintRemovals{{Name: "docs_content_chk", TableName: "docs_content", Type: "CHECK"}},
+			},
 			wantErr:         true,
 			wantUnsupported: true,
 			wantContains:    []string{`the plan changes "docs_content"`},

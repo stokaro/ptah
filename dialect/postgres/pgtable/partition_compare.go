@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/normalize"
@@ -22,12 +23,7 @@ func partitionExpressionKey(expression string) string {
 		if strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
 			value, kind = sqlident.UnquoteDoubleQuoted(value), lexer.TokenIdentifier
 		} else if kind == lexer.TokenIdentifier {
-			value = strings.Map(func(r rune) rune {
-				if r >= 'A' && r <= 'Z' {
-					return r + ('a' - 'A')
-				}
-				return r
-			}, value)
+			value = identifier.FoldLower.Apply(value)
 		}
 		key.WriteString(strconv.Itoa(int(kind)))
 		key.WriteByte(':')

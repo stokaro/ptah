@@ -77,22 +77,44 @@ func TestLifecycleDependencies_HappyPath(t *testing.T) {
 	}
 }
 
-// TestLifecycleDependencies_OrdersEachPairOnce orders a drop, a creation and
-// a read of one subject from three contributions without a cycle. Each edge it
-// derives orders the pairs after it: once the read precedes the drop, which
-// precedes the creation, the read and the creation are ordered already, so
-// the read is not also placed after the creation.
 func TestLifecycleDependencies_OrdersEachPairOnce(t *testing.T) {
-	c := qt.New(t)
-	drop, create, read := stepOf("a-drop", plangraph.Drop, ""), stepOf("b-create", plangraph.Create, ""), stepOf("c-read", plangraph.Read, "")
+	for _, row := range []struct {
+		name, drop, create string
+		placement          plangraph.Placement
+		order              []string
+	}{
+		{"drop sorts first", "a", "b", "", []string{"a", "b", "read"}},
+		{"create sorts first", "b", "a", "", []string{"b", "a", "read"}},
+		{"early with drop first", "a", "b", plangraph.PlacementEarly, []string{"read", "a", "b"}},
+		{"early with create first", "b", "a", plangraph.PlacementEarly, []string{"read", "b", "a"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			drop, create, read := stepOf(row.drop, plangraph.Drop, ""), stepOf(row.create, plangraph.Create, ""), stepOf("read", plangraph.Read, row.placement)
+			edges, err := plangraph.LifecycleDependencies(t.Context(), single(read), single(create), single(drop))
+			c.Assert(err, qt.IsNil)
+			c.Assert(edges, qt.HasLen, 2)
+			plan, err := plangraph.Schedule(t.Context(), single(drop, edges...), single(create), single(read))
+			c.Assert(err, qt.IsNil)
+			var got []string
+			for _, step := range plan.Steps {
+				got = append(got, step.Payload)
+			}
+			c.Assert(got, qt.DeepEquals, row.order)
 
-	edges, err := plangraph.LifecycleDependencies(t.Context(), single(read), single(create), single(drop))
-	c.Assert(err, qt.IsNil)
-	plan, err := plangraph.Schedule(t.Context(), single(drop, edges...), single(create), single(read))
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(edges, qt.DeepEquals, []plangraph.Dependency{ordered("a-drop", "b-create"), ordered("c-read", "a-drop")})
-	c.Assert(plan.Steps, qt.HasLen, 3)
+			replacement := plangraph.Contribution[string]{Owner: scheme, Steps: []plangraph.Step[string]{drop, create}, Dependencies: []plangraph.Dependency{ordered(row.drop, row.create)}}
+			edges, err = plangraph.LifecycleDependencies(t.Context(), replacement, single(read))
+			c.Assert(err, qt.IsNil)
+			c.Assert(edges, qt.HasLen, 1)
+			plan, err = plangraph.Schedule(t.Context(), replacement, single(read, edges...))
+			c.Assert(err, qt.IsNil)
+			got = nil
+			for _, step := range plan.Steps {
+				got = append(got, step.Payload)
+			}
+			c.Assert(got, qt.DeepEquals, row.order)
+		})
+	}
 }
 
 // TestLifecycleDependencies_LeavesPairsItDoesNotDecide adds nothing for steps

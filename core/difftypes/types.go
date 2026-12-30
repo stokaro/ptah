@@ -560,10 +560,7 @@ func (c ConstraintRemovals) Names() []string {
 //
 // This is needed for databases like MySQL/MariaDB that require both the table
 // name and a type-specific drop syntax — e.g. FOREIGN KEY constraints are
-// dropped with `ALTER TABLE <table> DROP FOREIGN KEY <name>` rather than
-// `DROP CONSTRAINT`. The plain ConstraintsRemoved name list discards the table
-// name, which the comparator does know at diff time, so it is preserved here in
-// parallel.
+// dropped with ALTER TABLE ... DROP FOREIGN KEY.
 type ConstraintRemovalInfo struct {
 	// Name is the name of the constraint to be removed
 	Name string `json:"name"`
@@ -2291,9 +2288,9 @@ func (d *SchemaDiff) hasConstraintChanges() bool {
 
 // TableDiff represents structural differences within a specific database table.
 //
-// This structure captures all types of changes that can occur to a table's structure,
-// including column additions, removals, and modifications. It provides detailed
-// information needed to generate appropriate ALTER TABLE statements.
+// Column additions, removals, and modifications belong to the table.
+// [SchemaDiff.ConstraintsAdded] and [SchemaDiff.ConstraintsRemoved] hold
+// constraint changes, including the table each constraint belongs to.
 //
 // # Example Usage
 //
@@ -2367,13 +2364,6 @@ type TableDiff struct {
 	// ColumnsModified contains detailed information about columns that exist in both
 	// schemas but have different properties (type, constraints, defaults, etc.)
 	ColumnsModified []ColumnDiff `json:"columns_modified"`
-
-	// ConstraintsAdded contains names of constraints that need to be added to the table
-	ConstraintsAdded []string `json:"constraints_added"`
-
-	// ConstraintsRemoved contains names of constraints that need to be removed from the table
-	// (potentially dangerous - may affect data integrity)
-	ConstraintsRemoved []string `json:"constraints_removed"`
 
 	// CommentChange carries the table's comment transition, and is nil when the
 	// comment is unchanged.
@@ -2468,7 +2458,6 @@ type TableDiff struct {
 func (d *TableDiff) HasChanges() bool {
 	return d != nil && (len(d.ColumnsAdded) > 0 || len(d.ColumnsRemoved) > 0 ||
 		len(d.ColumnsModified) > 0 ||
-		len(d.ConstraintsAdded) > 0 || len(d.ConstraintsRemoved) > 0 ||
 		d.CommentChange != nil || d.CollationChange != nil || len(d.ProjectionsAdded) > 0 || len(d.ProjectionsRemoved) > 0 ||
 		len(d.FeatureChanges) > 0)
 }

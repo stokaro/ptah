@@ -221,7 +221,7 @@ func (e *entryCapture) tableEntries(index int, key string, spec tableSpec) error
 	}
 	for _, entry := range spec.Indexes {
 		path := []string{yamlext.EntryTable, key, yamlext.EntryIndex, entry.Name}
-		if _, owned, _ := e.owners.IndexOwner(string(entry.Value.Type)); owned {
+		if _, owned, _ := e.owners.IndexOwner(indexScalar(entry.Value.Type)); owned {
 			if err := e.ownedIndex(path, index, valueOrDefault(entry.Value.Name, entry.Name), entry.Value); err != nil {
 				return err
 			}
@@ -238,7 +238,7 @@ func (e *entryCapture) tableEntries(index int, key string, spec tableSpec) error
 // in place of the frontend.
 func (d document) ownsIndexes(owners yamlext.Set) bool {
 	owned := func(spec indexSpec) bool {
-		_, found, _ := owners.IndexOwner(string(spec.Type))
+		_, found, _ := owners.IndexOwner(indexScalar(spec.Type))
 		return found
 	}
 	for _, spec := range d.Indexes {
@@ -270,8 +270,8 @@ func (e *entryCapture) ownedIndex(path []string, table int, name string, spec in
 		return err
 	}
 	fragment.Name = name
-	index := &yamlext.Index{Type: string(spec.Type), Columns: cleanStrings(spec.Fields), Include: cleanStrings(spec.Include), Unique: spec.Unique,
-		Comment: string(spec.Comment), Ops: string(spec.Operator), Owned: make(map[string]*yamlext.Node)}
+	index := &yamlext.Index{Type: indexScalar(spec.Type), Columns: cleanStrings(spec.Fields), Include: cleanStrings(spec.Include), Unique: spec.Unique,
+		Comment: string(spec.Comment), Ops: indexScalar(spec.Operator), Owned: make(map[string]*yamlext.Node)}
 	if len(index.Columns) == 0 {
 		index.Columns = cleanStrings(spec.Columns)
 	}
@@ -296,7 +296,7 @@ func (e *entryCapture) ownedIndex(path []string, table int, name string, spec in
 // topLevelIndex captures the owners' keys of a top-level index entry, bound
 // to the table the entry names, which the document has to declare.
 func (e *entryCapture) topLevelIndex(tables yamlext.Tables, key string, spec indexSpec) error {
-	_, whole, _ := e.owners.IndexOwner(string(spec.Type))
+	_, whole, _ := e.owners.IndexOwner(indexScalar(spec.Type))
 	if !whole && !slices.ContainsFunc(sortedKeys(spec.Owned), func(owned string) bool { return e.owners.DocumentKey(yamlext.EntryIndex, owned) }) {
 		return nil
 	}

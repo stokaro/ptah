@@ -85,7 +85,7 @@ func (t *policyTokens) name(label string) (string, error) {
 		t.pos++
 		switch t.target {
 		case platform.Postgres, platform.YugabyteDB:
-			return lowerASCII(token.Value), nil
+			return identifier.FoldLower.Apply(token.Value), nil
 		case platform.CockroachDB:
 			return identifier.ComparisonUnicodeInsensitive.IdentityKey(token.Value), nil
 		default:

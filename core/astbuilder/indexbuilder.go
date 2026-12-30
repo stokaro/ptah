@@ -294,11 +294,7 @@ func (sib *SchemaIndexBuilder) Comment(comment string) *SchemaIndexBuilder {
 	return sib
 }
 
-// End completes the index definition and returns to the parent SchemaBuilder for chaining.
-//
-// This method finalizes the index configuration, adds the completed index to the
-// schema's statement list, and returns to the schema context for continued schema
-// construction with additional tables, indexes, or other schema elements.
+// End returns the parent schema builder without modifying the schema.
 //
 // Example:
 //
@@ -316,6 +312,5 @@ func (sib *SchemaIndexBuilder) Comment(comment string) *SchemaIndexBuilder {
 //			Column("id", "SERIAL").Primary().End().
 //		End()
 func (sib *SchemaIndexBuilder) End() *SchemaBuilder {
-	sib.schema.statements = append(sib.schema.statements, sib.indexBuilder.Build())
 	return sib.schema
 }

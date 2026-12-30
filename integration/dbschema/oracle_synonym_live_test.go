@@ -65,7 +65,9 @@ func TestOracleLiveSynonymLifecycle(t *testing.T) {
 		qt.Commentf("the synonym the first plan created is the one the declaration names"))
 
 	retargeted := oracleSynonymPlan(c, conn, oracleSynonymDeclaration("ora_syn_archive"))
-	c.Assert(retargeted, qt.HasLen, 3)
+	c.Assert(retargeted, qt.HasLen, 2)
+	c.Assert(retargeted[0], qt.Equals, "CREATE OR REPLACE SYNONYM ora_syn_alias FOR ora_syn_archive")
+	c.Assert(retargeted[1], qt.Contains, "EXECUTE IMMEDIATE 'ALTER SYNONYM ora_syn_alias COMPILE'")
 	oracleApply(c, conn, retargeted)
 	c.Assert(oracleReadSynonyms(c, conn), qt.DeepEquals, map[string]string{"ORA_SYN_ALIAS": "ORA_SYN_ARCHIVE"})
 	c.Assert(oracleSynonymPlan(c, conn, oracleSynonymDeclaration("ora_syn_archive")), qt.HasLen, 0)

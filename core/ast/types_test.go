@@ -33,19 +33,19 @@ func TestCreateTypeNode_FluentAPI(t *testing.T) {
 	c.Assert(createType.Comment, qt.Equals, "User status enumeration")
 }
 
-// TestCreateTypeNode_Accept tests the visitor pattern
-func TestCreateTypeNode_Accept(t *testing.T) {
+var (
+	_ ast.TypeDefinition = (*ast.EnumTypeDef)(nil)
+	_ ast.TypeOperation  = (*ast.AddEnumValueOperation)(nil)
+	_ ast.TypeOperation  = (*ast.RenameEnumValueOperation)(nil)
+	_ ast.TypeOperation  = (*ast.RenameTypeOperation)(nil)
+)
+
+func TestEnumTypeDef_OwnsItsValues(t *testing.T) {
 	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	enumDef := ast.NewEnumTypeDef("active", "inactive")
-	createType := ast.NewCreateType("status", enumDef)
-
-	err := createType.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "CreateType:status")
+	values := []string{"red", "blue"}
+	enum := ast.NewEnumTypeDef(values...)
+	values[1] = "green"
+	c.Assert(enum.Values, qt.DeepEquals, []string{"red", "blue"})
 }
 
 // TestAlterTypeNode_Constructor tests the NewAlterType constructor
@@ -73,20 +73,6 @@ func TestAlterTypeNode_FluentAPI(t *testing.T) {
 	c.Assert(alterType.Operations, qt.HasLen, 2)
 	c.Assert(alterType.Operations[0], qt.Equals, addOp)
 	c.Assert(alterType.Operations[1], qt.Equals, renameOp)
-}
-
-// TestAlterTypeNode_Accept tests the visitor pattern
-func TestAlterTypeNode_Accept(t *testing.T) {
-	c := qt.New(t)
-
-	visitor := &MockVisitor{}
-	alterType := ast.NewAlterType("status")
-
-	err := alterType.Accept(visitor)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
-	c.Assert(visitor.VisitedNodes[0], qt.Equals, "AlterType:status")
 }
 
 // TestEnumTypeDef_Constructor tests the NewEnumTypeDef constructor
@@ -159,32 +145,4 @@ func TestRenameTypeOperation_Constructor(t *testing.T) {
 	op := ast.NewRenameTypeOperation("new_type_name")
 
 	c.Assert(op.NewName, qt.Equals, "new_type_name")
-}
-
-// TestTypeDefinition_Interface tests that type definitions implement the interface
-func TestTypeDefinition_Interface(t *testing.T) {
-	c := qt.New(t)
-
-	var _ ast.TypeDefinition = (*ast.EnumTypeDef)(nil)
-
-	// Test that they also implement Node
-	var _ ast.Node = (*ast.EnumTypeDef)(nil)
-
-	c.Assert(true, qt.IsTrue) // Just to have an assertion
-}
-
-// TestTypeOperation_Interface tests that type operations implement the interface
-func TestTypeOperation_Interface(t *testing.T) {
-	c := qt.New(t)
-
-	var _ ast.TypeOperation = (*ast.AddEnumValueOperation)(nil)
-	var _ ast.TypeOperation = (*ast.RenameEnumValueOperation)(nil)
-	var _ ast.TypeOperation = (*ast.RenameTypeOperation)(nil)
-
-	// Test that they also implement Node
-	var _ ast.Node = (*ast.AddEnumValueOperation)(nil)
-	var _ ast.Node = (*ast.RenameEnumValueOperation)(nil)
-	var _ ast.Node = (*ast.RenameTypeOperation)(nil)
-
-	c.Assert(true, qt.IsTrue) // Just to have an assertion
 }

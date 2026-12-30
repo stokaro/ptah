@@ -11,8 +11,8 @@ import (
 )
 
 // LifecycleDependencies returns the dependencies that order effects of
-// different contributions on one subject the only way the subject's lifecycle
-// allows. Each contribution orders its own steps, and neither of two owners
+// different contributions on one subject. Each contribution orders its own
+// steps. Neither of two owners
 // sees the other's, so a host calls it with every contribution before it
 // schedules them, and before rewrites merge contributions of one owner:
 //
@@ -20,6 +20,8 @@ import (
 //     hands a name or a path from one owner to another;
 //   - a creation precedes another contribution's read;
 //   - a read precedes another contribution's drop;
+//   - when a drop and a creation replace the subject, an early reader
+//     runs before the drop and any other reader runs after the creation;
 //   - an alteration and another contribution's read are ordered by the
 //     reader's placement: an early reader uses the definition the alteration
 //     replaces and runs first, and any other reader uses the one it makes.
@@ -90,10 +92,42 @@ func lifecycleUses[T any](contributions []Contribution[T]) ([]objectidentity.ID,
 // orderUses derives the dependencies among one subject's uses and records
 // each in parents, so a pair a derived edge already orders is left alone.
 func orderUses[T any](ctx context.Context, list []lifecycleUse[T], parents map[StepID][]StepID) ([]Dependency, error) {
+	// Order the writers first. Then give each reader the version it
+	// requests. The remaining pairs cover lone drops and lone creations.
+	var edges []Dependency
+	for _, pass := range []lifecyclePass{orderWriters, orderPreferredReads, orderOtherReads} {
+		derived, err := orderPairs(ctx, list, parents, pass)
+		if err != nil {
+			return nil, err
+		}
+		edges = append(edges, derived...)
+	}
+	return edges, nil
+}
+
+type lifecyclePass int
+
+const (
+	orderWriters lifecyclePass = iota
+	orderPreferredReads
+	orderOtherReads
+)
+
+func passFor(writer, other Action, placement Placement) lifecyclePass {
+	if other != Read {
+		return orderWriters
+	}
+	if writer == Drop && placement != PlacementEarly || writer == Create && placement == PlacementEarly {
+		return orderOtherReads
+	}
+	return orderPreferredReads
+}
+
+func orderPairs[T any](ctx context.Context, list []lifecycleUse[T], parents map[StepID][]StepID, pass lifecyclePass) ([]Dependency, error) {
 	var edges []Dependency
 	for _, first := range list {
 		for _, second := range list {
-			if first.contribution == second.contribution {
+			if first.contribution == second.contribution || passFor(first.action, second.action, second.step.Placement) != pass {
 				continue
 			}
 			before, after, ok := lifecycleOrder(first.step, first.action, second.step, second.action)

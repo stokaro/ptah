@@ -16,13 +16,6 @@ import (
 // with the reason. An entry here is a decision; an omission is a field silently
 // dropped.
 var nestedCoverageExempt = map[string]string{
-	// Nothing populates these. A constraint change is recorded in the
-	// TOP-LEVEL ConstraintsAdded/ConstraintsRemoved and their WithTables
-	// siblings; measured, a real constraint removal fills the top-level list
-	// and leaves these empty (stokaro/ptah#2315).
-	"TableDiff.ConstraintsAdded":   "no producer writes it",
-	"TableDiff.ConstraintsRemoved": "no producer writes it",
-
 	// Filling it would ADD a copy rather than restore a missing one. A
 	// self-reference declared as a table-level constraint is already emitted
 	// twice on the FORWARD path -- once from the table's constraints and once

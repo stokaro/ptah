@@ -76,6 +76,9 @@
 //
 // # Fluent API
 //
+// Constructors and setters copy slice arguments, including variadic lists.
+// Callers can reuse those slices without changing nodes they already built.
+//
 // Most node types provide a fluent API for easy construction:
 //
 //	column := ast.NewColumn("status", "VARCHAR(20)").

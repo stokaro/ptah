@@ -9,6 +9,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
@@ -26,7 +27,7 @@ func TestPostgresLockSafeNotNull(t *testing.T) {
 	for _, test := range []struct {
 		name           string
 		checks         []catalog.Constraint
-		removed        []string
+		removed        difftypes.ConstraintRemovals
 		policy, staged bool
 	}{
 		{name: "online", staged: true},
@@ -35,13 +36,14 @@ func TestPostgresLockSafeNotNull(t *testing.T) {
 		{name: "quoted", checks: proof(`("qty" IS NOT NULL)`)},
 		{name: "different column", checks: proof(`("Qty" IS NOT NULL)`), staged: true},
 		{name: "not valid", checks: unvalidated, staged: true},
-		{name: "check leaving", checks: proof("qty IS NOT NULL"), removed: []string{"proof"}, staged: true},
+		{name: "check leaving", checks: proof("qty IS NOT NULL"), removed: difftypes.ConstraintRemovals{{Name: "proof", TableName: "flags", Type: "CHECK"}}, staged: true},
+		{name: "namesake on another table", checks: proof("qty IS NOT NULL"), removed: difftypes.ConstraintRemovals{{Name: "proof", TableName: "other", Type: "CHECK"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			diff := oneModifiedColumn(schemamodel.Field{Name: "qty", Type: "INTEGER", StructName: "Flag"}, map[string]string{"nullable": "true -> false"})
 			diff.TablesModified[0].Current.Constraints = test.checks
-			diff.TablesModified[0].ConstraintsRemoved = test.removed
+			diff.ConstraintsRemoved = test.removed
 			sqlText, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), runtime, diff, "postgres", planext.Options{Capabilities: capability.Postgres18(), OnlineAlter: !test.policy, NotNullLockSafe: test.policy, Statements: planext.StatementStyleExact})
 			c.Assert(err, qt.IsNil)
 			c.Assert(sqlText, qt.Contains, `ALTER COLUMN "qty" SET NOT NULL`)

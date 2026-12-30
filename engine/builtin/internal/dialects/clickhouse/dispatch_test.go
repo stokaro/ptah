@@ -10,12 +10,9 @@ import (
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
 )
 
-// The dispatcher answers three kinds of input the typed handlers never see: a
-// node that lowers to another node before it renders, a node that is part of a
-// statement rather than a statement, and a node the switch does not name. Each
-// is asserted here, because nothing above this package drives them: the render
-// path prepares and refuses before a renderer is reached, so a dispatcher that
-// answered one of them with a silent nil would emit nothing at exit 0.
+// The public renderer tests cover unknown nodes, nil and standalone
+// fragments. These tests exercise routine lowering and the raw buffer
+// visible to this dialect when a later statement fails.
 
 // loweredRoutineRow is one routine node and the SQL its body reaches the output
 // as.
@@ -101,86 +98,3 @@ func TestVisitNode_AStatementListStopsAtTheFirstFailure(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(r.Output(), qt.Equals, "-- first\n")
 }
-
-// refusedNodeRow is one node the dispatcher refuses, with the sentinel and the
-// message it refuses with.
-type refusedNodeRow struct {
-	name   string
-	node   ast.Node
-	wantIs error
-	want   string
-}
-
-// TestVisitNode_FailurePath pins what the dispatcher answers for an input no
-// typed handler owns.
-//
-// The message names the concrete type, because the caller that produced it is
-// the only one that can say which node it meant to render.
-func TestVisitNode_FailurePath(t *testing.T) {
-	tests := []refusedNodeRow{
-		{
-			name:   "a nil node",
-			node:   nil,
-			wantIs: ptaherr.ErrInvalidSchemaDiff,
-			want:   `invalid schema diff: clickhouse: the AST node is nil`,
-		},
-		{
-			name:   "an alter operation on its own",
-			node:   &ast.AddColumnOperation{Column: ast.NewColumn("email", "String")},
-			wantIs: ptaherr.ErrInvalidSchemaDiff,
-			want: `invalid schema diff: clickhouse: \*ast\.AddColumnOperation renders as part of the ` +
-				`statement that carries it, not on its own`,
-		},
-		{
-			name:   "a constraint drop on its own",
-			node:   &ast.DropConstraintOperation{ConstraintName: "uq_users_email"},
-			wantIs: ptaherr.ErrInvalidSchemaDiff,
-			want: `invalid schema diff: clickhouse: \*ast\.DropConstraintOperation renders as part of the ` +
-				`statement that carries it, not on its own`,
-		},
-		{
-			name:   "a type definition on its own",
-			node:   ast.NewEnumTypeDef("happy", "sad"),
-			wantIs: ptaherr.ErrInvalidSchemaDiff,
-			want: `invalid schema diff: clickhouse: \*ast\.EnumTypeDef renders as part of the ` +
-				`statement that carries it, not on its own`,
-		},
-		{
-			name:   "a type operation on its own",
-			node:   &ast.AddEnumValueOperation{Value: "neutral"},
-			wantIs: ptaherr.ErrInvalidSchemaDiff,
-			want: `invalid schema diff: clickhouse: \*ast\.AddEnumValueOperation renders as part of the ` +
-				`statement that carries it, not on its own`,
-		},
-		{
-			name:   "a node kind the switch does not name",
-			node:   &unroutedNode{},
-			wantIs: ptaherr.ErrUnsupportedFeature,
-			want:   `unsupported feature: clickhouse: \*clickhouse_test\.unroutedNode has no handler in this renderer`,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			r := clickhouse.New()
-			err := r.VisitNode(test.node)
-
-			c.Assert(err, qt.ErrorIs, test.wantIs)
-			c.Assert(err, qt.ErrorMatches, test.want)
-			c.Assert(r.Output(), qt.Equals, "")
-		})
-	}
-}
-
-// unroutedNode is an ast.Node the dispatcher cannot name, which is what a node
-// kind added to core/ast looks like to this renderer before a case is written
-// for it.
-//
-// It has to be declared here rather than borrowed from core/ast: every kind
-// there is routed, so nothing in the corpus can reach the default arm.
-type unroutedNode struct{}
-
-// Accept hands the visitor this node, as every ast.Node does.
-func (n *unroutedNode) Accept(visitor ast.Visitor) error { return visitor.VisitNode(n) }

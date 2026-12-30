@@ -221,7 +221,9 @@ func keyPart(part mysqlast.IndexPart) string {
 
 // Registry returns the handlers of the owner's operations, built once. A
 // registry holds nothing a render changes, so every render shares it.
-var Registry = sync.OnceValues(func() (renderer.Extensions, error) {
+func Registry() (renderer.Extensions, error) { return registry() }
+
+var registry = sync.OnceValues(func() (renderer.Extensions, error) {
 	return renderer.NewExtensions(Handlers()...)
 })
 

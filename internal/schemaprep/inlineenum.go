@@ -86,9 +86,7 @@ func namedEnum(field schemamodel.Field, enums []schemamodel.Enum) *schemamodel.E
 // enum column, and nil where dialect is not an [InlineEnumDialect] or field is
 // not an enum column; see [EnumColumnValues].
 //
-// The renderer asks this to build the column, and [LowerInlineEnums] to
-// describe it, so a render builds the column a comparison expects a read of
-// the server to report.
+// The renderer and comparison use the same test for an enum column.
 func InlineEnumValues(field schemamodel.Field, enums []schemamodel.Enum, dialect string) []string {
 	if !InlineEnumDialect(dialect) {
 		return nil
@@ -107,24 +105,29 @@ func InlineEnumValues(field schemamodel.Field, enums []schemamodel.Enum, dialect
 // comparison alone, a schema file compared with itself planned a MODIFY to the
 // same enum on MySQL, a varchar and a CHECK on SQL Server and Oracle, and a
 // table rebuild on SQLite.
-//
-// Which columns are enums, and with which values, is [InlineEnumValues]; how
-// each is built is [LowerEnumColumns] in the form the descriptor states.
 func LowerInlineEnums(fields []schemamodel.Field, enums []schemamodel.Enum, dialect string) []schemamodel.Field {
-	if !InlineEnumDialect(dialect) {
-		return fields
+	return LowerEnumColumns(fields, enums, inlineEnumForm(dialect))
+}
+
+// LowerInlineEnumForDDL builds one column using the same form as
+// [LowerInlineEnums]. MySQL and MariaDB print a compact type in the catalog.
+// DDL keeps the uppercase keyword and spaces between values.
+func LowerInlineEnumForDDL(field schemamodel.Field, enums []schemamodel.Enum, dialect string) schemamodel.Field {
+	form := inlineEnumForm(dialect)
+	if form.Style != "" {
+		form.lowerColumn(&field, enums, true)
 	}
+	return field
+}
+
+func inlineEnumForm(dialect string) EnumForm {
 	target := describe(dialect)
-	form := EnumForm{Style: inlineEnumStyle(dialect), CheckType: target.preparation.EnumCheckType, BackslashEscapes: target.backslashEscapes}
+	form := EnumForm{Style: target.preparation.Enums, CheckType: target.preparation.EnumCheckType, BackslashEscapes: target.backslashEscapes}
 	if target.preparation.EnumCheckQuotesColumn {
-		// A dialect that refuses a CHECK whose spelling of the column
-		// disagrees with the column, as Oracle does, names it by
-		// sqlident.Ident, which is what the renderer and
-		// modelast.applyInlineEnumModel call for the same expression; SQL
-		// Server brackets it the same way.
+		// Oracle requires the CHECK to spell the column exactly as declared.
 		form.CheckColumn = func(name string) string { return sqlident.Ident(target.name, name) }
 	}
-	return LowerEnumColumns(fields, enums, form)
+	return form
 }
 
 // EnumForm is how a target builds an enum column inline, with no enum type
@@ -163,33 +166,41 @@ func LowerEnumColumns(fields []schemamodel.Field, enums []schemamodel.Enum, form
 	default:
 		return fields
 	}
+	lowered := append([]schemamodel.Field(nil), fields...)
+	for i := range lowered {
+		form.lowerColumn(&lowered[i], enums, false)
+	}
+	return lowered
+}
+
+func (form EnumForm) lowerColumn(field *schemamodel.Field, enums []schemamodel.Enum, ddl bool) {
+	values, _ := EnumColumnValues(*field, enums)
+	if len(values) == 0 {
+		return
+	}
 	escapes := quotesDoubled
 	if form.BackslashEscapes {
 		escapes = backslashesAndQuotesDoubled
 	}
-	lowered := append([]schemamodel.Field(nil), fields...)
-	for i := range lowered {
-		field := &lowered[i]
-		values, _ := EnumColumnValues(*field, enums)
-		if len(values) == 0 {
-			continue
+	field.Enum = values
+	switch form.Style {
+	case descriptor.EnumColumnType:
+		literals := quotedEnumValues(values, escapes)
+		if ddl {
+			field.Type = "ENUM(" + strings.Join(literals, ", ") + ")"
+		} else {
+			field.Type = "enum(" + strings.Join(literals, ",") + ")"
 		}
-		field.Enum = values
-		switch form.Style {
-		case descriptor.EnumColumnType:
-			field.Type = enumColumnType(field.Enum, escapes)
-		case descriptor.EnumNumbered:
-			field.Type = ClickHouseEnumType(field.Enum)
-		case descriptor.EnumCheck:
-			column := field.Name
-			if form.CheckColumn != nil {
-				column = form.CheckColumn(field.Name)
-			}
-			field.Type = form.CheckType
-			field.Check = inlineEnumCheck(*field, column, escapes)
+	case descriptor.EnumNumbered:
+		field.Type = ClickHouseEnumType(values)
+	case descriptor.EnumCheck:
+		column := field.Name
+		if form.CheckColumn != nil {
+			column = form.CheckColumn(field.Name)
 		}
+		field.Type = form.CheckType
+		field.Check = inlineEnumCheck(*field, column, escapes)
 	}
-	return lowered
 }
 
 // inlineEnumCheck is the CHECK an inline enum column carries, over the
@@ -218,12 +229,6 @@ func ClickHouseEnumType(values []string) string {
 		elements[i] = "'" + literal + "' = " + strconv.Itoa(i+1)
 	}
 	return family + "(" + strings.Join(elements, ", ") + ")"
-}
-
-// enumColumnType is the ENUM column type an enum with values is built as,
-// enum('a','b').
-func enumColumnType(values []string, escapes *strings.Replacer) string {
-	return "enum(" + strings.Join(quotedEnumValues(values, escapes), ",") + ")"
 }
 
 // The escapes a value takes inside a string literal: its quotes doubled, and

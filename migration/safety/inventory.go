@@ -109,10 +109,6 @@ type objectKind struct {
 //     object counted under its own kind.
 //   - vector_dimension_changed counts column modifications, which
 //     columns_modified counts as well.
-//   - table_constraints_added and table_constraints_removed count a table's own
-//     constraint lists, which the comparison never fills: it reports every
-//     constraint it compares under constraints_added and constraints_removed.
-//     Only a diff assembled by hand reaches them.
 //   - feature_changes and the feature_access categories count the changes a
 //     feature owner reported, under the owner's change kind. The owner pairs
 //     its objects itself, so it counts them too, and [Inventory] reports the

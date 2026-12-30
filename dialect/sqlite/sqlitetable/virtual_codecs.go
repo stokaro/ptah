@@ -39,26 +39,15 @@ func VirtualCodecs() []schemaext.Codec {
 	}
 }
 
+var virtualCoverageSource = schemaext.OwnedCoverageSource(Owner, VirtualCodecs)
+
 // VirtualCoverage records what one source knows about SQLite virtual tables.
 // knowledge is the claim for every table the source describes; subjects
 // override it for individual tables. A source that can state a virtual table
 // claims [schemaext.Complete], and its silence about one asks for an ordinary
 // table, or for no table; a source with no syntax for one makes no claim.
 func VirtualCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range VirtualCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == VirtualKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: SQLite virtual table coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return virtualCoverageSource(VirtualKind, representation, knowledge, subjects)
 }
 
 // VirtualChangeKind identifies a difference in what a surviving table is: a

@@ -19,7 +19,7 @@ func TestCleanup_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	type row struct {
 		kinds                               [8]bool
 		inventory, stored, revisions, probe bool
-		everywhere, listing, scoped         bool
+		listing, scoped                     bool
 		restrict, sync, databases, first    bool
 		foreignKeyDrop                      string
 	}
@@ -53,7 +53,6 @@ func TestCleanup_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			c.Assert(cleanup.StoredObjects, qt.Equals, expected.stored)
 			c.Assert(cleanup.RevisionTables, qt.Equals, expected.revisions)
 			c.Assert(cleanup.RevisionProbe != "", qt.Equals, expected.probe)
-			c.Assert(cleanup.RevisionTablesEverywhere, qt.Equals, expected.everywhere)
 			c.Assert(cleanup.WriterListing, qt.Equals, expected.listing)
 			c.Assert(cleanup.SchemaScoped, qt.Equals, expected.scoped)
 			c.Assert(cleanup.Restrict, qt.Equals, expected.restrict)

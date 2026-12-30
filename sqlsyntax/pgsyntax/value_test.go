@@ -141,23 +141,27 @@ func TestValue_FailurePath(t *testing.T) {
 	}
 }
 
-// With standard_conforming_strings off, the server refuses a Unicode escape
-// string and identifier.
-func TestValue_UnicodeEscapesUnderBackslashEscapes(t *testing.T) {
-	for _, text := range []string{`U&'a'`, `U&"a"`} {
-		t.Run(text, func(t *testing.T) {
-			c := qt.New(t)
-			options := pgsyntax.Options{BackslashEscapes: true}
-			tokens, err := pgsyntax.Scan(text, options)
-			c.Assert(err, qt.IsNil)
-
-			value, next, ok := pgsyntax.Value(text, tokens, 0, options)
-
-			c.Assert(ok, qt.IsFalse)
-			c.Assert(value, qt.Equals, "")
-			c.Assert(next, qt.Equals, 1)
-		})
-	}
+func TestValue_UnicodeIdentifierUnderBackslashEscapes(t *testing.T) {
+	c := qt.New(t)
+	options := pgsyntax.Options{BackslashEscapes: true}
+	text := `U&"\0061b"`
+	tokens, err := pgsyntax.Scan(text, options)
+	c.Assert(err, qt.IsNil)
+	value, next, ok := pgsyntax.Value(text, tokens, 0, options)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(value, qt.Equals, "ab")
+	c.Assert(next, qt.Equals, 1)
+}
+func TestValue_UnicodeStringUnderBackslashEscapes(t *testing.T) {
+	c := qt.New(t)
+	options := pgsyntax.Options{BackslashEscapes: true}
+	text := `U&'\0061b'`
+	tokens, err := pgsyntax.Scan(text, options)
+	c.Assert(err, qt.IsNil)
+	value, next, ok := pgsyntax.Value(text, tokens, 0, options)
+	c.Assert(ok, qt.IsFalse)
+	c.Assert(value, qt.Equals, "")
+	c.Assert(next, qt.Equals, 1)
 }
 
 // An index outside the tokens reads nothing.

@@ -513,6 +513,8 @@ func viewStorageObject(data json.RawMessage, extra ...string) (map[string]json.R
 	return fields, nil
 }
 
+var viewStorageCoverageSource = schemaext.OwnedCoverageSource(Owner, ViewStorageCodecs)
+
 // ViewStorageCoverage records knowledge of [ViewStorageKind] for one
 // representation: the whole kind, and any subject that departs from it. A
 // source that states every view's storage claims it complete, so a view it
@@ -520,18 +522,5 @@ func viewStorageObject(data json.RawMessage, extra ...string) (map[string]json.R
 // claim leaves a view it declares without a value with the storage the
 // database holds.
 func ViewStorageCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range ViewStorageCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == ViewStorageKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: view storage coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return viewStorageCoverageSource(ViewStorageKind, representation, knowledge, subjects)
 }

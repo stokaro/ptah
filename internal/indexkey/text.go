@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgcollation"
-	"ptah.run/internal/pgname"
 	"ptah.run/internal/sqlident"
 )
 
@@ -105,7 +105,7 @@ func columnName(written string) string {
 	if strings.HasPrefix(written, `"`) {
 		return sqlident.UnquoteDoubleQuoted(written)
 	}
-	return pgname.FoldUnquoted(written)
+	return identifier.FoldLower.Apply(written)
 }
 
 // readPartText reads the expression of part as the text of a key. ok is false

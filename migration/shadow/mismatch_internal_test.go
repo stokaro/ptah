@@ -306,7 +306,7 @@ GrantsReplaced DeniesReplaced ConnectedRole ConnectedRoleSuperuser RolesNotInher
 CurrentOwners RebuiltTypeColumns ConnectedAccount ForeignKeysRemovedWithTables
 Matched FeatureCounts`},
 		{reflect.TypeFor[difftypes.FullTextChanges](), "CatalogsAdded CatalogsRemoved IndexesAdded IndexesRemoved", ""},
-		{reflect.TypeFor[difftypes.TableDiff](), `ColumnsAdded ColumnsRemoved ColumnsModified ConstraintsAdded ConstraintsRemoved
+		{reflect.TypeFor[difftypes.TableDiff](), `ColumnsAdded ColumnsRemoved ColumnsModified
  ProjectionsAdded ProjectionsRemoved CommentChange CollationChange FeatureChanges`, `TableName UndoesAddedColumns Desired Current ColumnKeyNames ServerNamedChecks CheckNameHolders`},
 	} {
 		t.Run(tc.typ.Name(), func(t *testing.T) {

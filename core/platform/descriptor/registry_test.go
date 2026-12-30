@@ -259,3 +259,14 @@ func TestBehaviorKinds_FailurePath(t *testing.T) {
 		"shape.Unsafeish is a uintptr",
 	})
 }
+
+func TestNewRegistry_GeneratedStorageDisagreement_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	d := head("alpha")
+	d.GeneratedColumnDefault = "STORED"
+	d.Comparison.DefaultGeneratedKind = "VIRTUAL"
+	_, err := descriptor.NewRegistry(d)
+	c.Assert(err, qt.ErrorIs, descriptor.ErrInvalidDescriptor)
+	c.Assert(err.Error(), qt.Contains, "generated_column_default")
+	c.Assert(err.Error(), qt.Contains, "default_generated_kind")
+}

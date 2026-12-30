@@ -288,7 +288,10 @@ for each entry; embedders can choose their own reporting policy.
 
 `core/objectidentity` provides the structured identity and reference rules used
 by comparison and planning. Source spelling stays separate from normalized
-identity. Custom feature kinds use the same contract as common objects. A
+identity. '''+chr(96)+'CheckConstraintParts'+chr(96)+''' preserves quoted text in a dialect-neutral
+CHECK identity. Schema comparison applies the target's rules for quoting,
+escapes, and casts to the condition. Custom feature kinds use the same
+contract as common objects. A
 component the target's default filled in is marked `Defaulted`, and its
 `Source` holds that default; `Part.Authored` returns what the source wrote,
 the empty string for a defaulted component, for a consumer that resolves an
@@ -1043,10 +1046,11 @@ to run, `PlacementEarly` steps come first, so an owner keeps a step ahead of the
 host's statements without depending on one of them.
 
 `LifecycleDependencies` orders effects of different contributions on one
-subject the only way a lifecycle allows: a drop before another contribution's
-creation, a creation before a read, a read before a drop, and an alteration
-before a read unless the reader is early. A host passes every contribution
-before rewrites merge them; a pair the contributions already order is left to
+subject. A drop precedes a replacement creation. An early reader runs before
+the drop, and other readers run after the creation. The same choice applies
+to a single alteration. For a creation alone, readers run after it. For a drop
+alone, readers run first. A host passes every contribution before rewrites
+merge them. A pair the contributions already order is left to
 `Schedule`.
 
 `ScheduleRewritten` lets a target owner replace explicitly named host steps with
@@ -2299,6 +2303,9 @@ planner lowers it. `mysqlplan.ReversalService` reverses the change.
 `mysqlrender.IndexDefinition` is the one writer of a MySQL-family index
 definition, the primary key's included, used by the common renderer and by
 the operation's handler in `mysqlrender.Handlers`.
+`mysqlrender.Registry()` returns the shared registry. Callers cannot
+replace the registry function. `mysqlast.AlterPartitioning.SQL` returns an
+empty clause for invalid operations. Call `Validate` for the error.
 
 The former `ast.IndexNode.KeyBlockSize`, `schemamodel.Index.KeyBlockSize`,
 `catalog.Index.KeyBlockSize` and `difftypes.IndexChange.RequiresTableCopy`
@@ -3599,7 +3606,9 @@ Server and Oracle. The package holds every stage's service: `CompareService`,
 `ConvertService`, `ReportService` and the render `Handlers` for both targets.
 
 `synonym.Operation.Subject` is the synonym a planned statement creates or
-drops, and the safety report names the statement by it.
+drops, and the safety report names the statement by it. A retarget uses
+`CREATE OR REPLACE SYNONYM` on Oracle. SQL Server drops the synonym and
+creates it again.
 
 `feature/oratype` owns Oracle's user-defined types: domains (`DomainKind`),
 which Oracle 23 creates with CREATE DOMAIN, and object types
@@ -3644,7 +3653,8 @@ and the selector types are `domain` and `composite_type`.
 schema and name through `SecurityPolicyRef`, with no table parent, because one
 policy may bind several tables. `DesiredSecurityPolicy` holds its predicates,
 its state, its schema binding, whether replication agents skip it, and the Go
-struct it was read from. A nil `Enabled` or `SchemaBinding` requests SQL
+struct it was read from. Equality includes whether to resolve the
+table and policy schemas at execution time. A nil `Enabled` or `SchemaBinding` requests SQL
 Server's default, ON. Its `Normalized` predicates are the connected server's
 spelling of the declared ones, attached by a probe before a live comparison
 and never rendered. `ObservedSecurityPolicy` holds what
@@ -3826,6 +3836,9 @@ nothing of their own, so a chain and a hand-written literal mix freely, and a
 node the builders do not model stays reachable through `core/ast` directly. The
 schema-scoped types — `SchemaTableBuilder` and its siblings — carry the same
 configuration methods as the standalone ones and differ in where `End` returns.
+Opening a table or index adds it to the schema immediately in opening order.
+Calling `End` returns the parent without adding a second statement.
+AST constructors and setters copy slice arguments, including variadic lists.
 Both table builders take matching local and referenced column lists through
 `CompositeForeignKey`. Use `ForeignKey` for a single column.
 Nothing here validates: an unknown type, an unresolved foreign key, or an
@@ -3923,9 +3936,9 @@ narrows the document's claim by what it declares of the owner's models.
 
 An owner may add keys to the frontend's table, index, function, and
 materialized-view entries too. `EntryMaterializedView` selects `matviews`. An
-`EntryAttributes` names scalar keys and the entry's own keys it reads, such
-as an index's type, in the shape of `annotation.DirectiveAttributes`, so an
-owner reads an index's settings from Go and from YAML with one decoder. An `EntrySection` reads a table key whose value is not a scalar,
+`EntryAttributes` names scalar keys. Its `Reads` can also request an index's
+`type` and `ops` when the entry supplies them. `NewSet` rejects reads of
+other keys or on other entries. An `EntrySection` reads a table key whose value is not a scalar,
 such as a table's changefeeds, through the same strict decode callback a
 `Section` gets.
 
@@ -5824,8 +5837,9 @@ the records; `Names()` answers the question the name list answered, including
 its multiplicity: a name repeats once per host, which is what an embedded
 inline-relation mixin produces and what `migration/safety` counts.
 
-The JSON keys `constraints_added` and `constraints_removed` carry the records
-now, and the `_with_tables` keys are gone. Use `additions, missing := difftypes.ResolveConstraintAdditions(desired, dialect, names...)`
+Only `SchemaDiff` carries the `constraints_added` and `constraints_removed` JSON keys.
+Each record names its table, even when the table also has column changes.
+Use `additions, missing := difftypes.ResolveConstraintAdditions(desired, dialect, names...)`
 to build a diff by hand. Check `missing` before assigning `additions` to
 `ConstraintsAdded`. Each name appears once per host, even for repeated
 requests. The resolver includes field foreign keys and column checks.
@@ -6089,7 +6103,9 @@ in place of a dialect's name:
   cleanup each drop on a server that rolls schema changes back as a unit
   (`capability.TransactionalDDL`). A registry refuses a descriptor whose cleanup is
   schema-scoped (`Cleanup.SchemaScoped`) and whose savepoint names no way to
-  create one or roll back to it.
+  create one or roll back to it. A descriptor that sets
+  `Cleanup.RevisionTables` must provide a catalog query in
+  `Cleanup.RevisionProbe`. Provider sessions supply their own cleanup plans.
 - `ScanLock`: the statement that keeps writers out of a table from the last
   read of its rows until a statement that would round or cut their values
   has run, with `ScanLockTable` standing for the table's name; where a lock
@@ -6122,10 +6138,14 @@ A descriptor also states how the common model is lowered for the engine:
 
 - `GeneratedTimeouts`: the lock and statement timeouts a generated migration
   states when a statement waits for a table lock;
-- `GeneratedColumnDefault`: the persistence of a generated column whose
-  declaration names none;
-- `InlineEnum`: how an enum column holds its values where the engine has no
-  enum type;
+- `GeneratedColumnDefault` specifies the persistence of a generated column
+  whose declaration names none. If `Comparison.DefaultGeneratedKind` also
+  gives a default, the values must agree.
+- `Preparation.Enums` selects the column form for both rendering and comparison.
+  Use `EnumColumnType` for a list of labels, `EnumNumbered` for a numbered list,
+  or `EnumCheck` with `Preparation.EnumCheckType` for a column with a CHECK.
+  Set `Preparation.EnumCheckQuotesColumn` to quote its column reference.
+  `InlineEnum.TrailingSpacesRemoved` reports whether the engine trims labels.
 - `ForeignKeysInCreateTable` and `IndexesBeforeForeignKeys`: where foreign keys
   go in a rendered schema.
 

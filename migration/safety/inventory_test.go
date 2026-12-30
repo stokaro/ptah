@@ -171,7 +171,6 @@ var notInventoryKinds = map[string]string{
 	"index_visibility":   "counts an index's visibility to the optimizer changing, a setting of an index both sides hold",
 	"grant_options":      "counts a grant's WITH GRANT OPTION turning on or off, a setting of a grant both sides hold",
 	"comments":           "counts comments a plan writes in place, each on an object counted under its own kind",
-	"table_constraints":  "counts a table's own constraint lists, which the comparison never fills; it reports every constraint it compares under constraints",
 	"feature_changes":    "counts the changes a feature owner reported under the owner's change kind, which a counted feature kind is reported under; TestInventory_AFeatureKindIsTheKindItsFindingsCarry holds that join",
 }
 
