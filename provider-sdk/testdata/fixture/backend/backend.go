@@ -185,7 +185,7 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 		refused = "'trigger', 'index'"
 	}
 	var unsupported int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type IN ("+refused+") AND name NOT LIKE 'sqlite_%'").Scan(&unsupported); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type IN ("+refused+") AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").Scan(&unsupported); err != nil {
 		return nil, err
 	}
 	if unsupported != 0 {
@@ -243,7 +243,7 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 }
 
 func tableNames(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
 	if err != nil {
 		return nil, err
 	}

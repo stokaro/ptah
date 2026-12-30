@@ -16,7 +16,7 @@ var referentialRules = []string{"NO ACTION", "RESTRICT", "CASCADE", "SET NULL", 
 // table's text, each in the form the fixture writes. A UNIQUE constraint is
 // read only for a host that negotiated it; any other host is refused the read,
 // since the table holds what it cannot be told.
-func tableConstraints(table stored, unique bool) ([]*protocol.ObservedConstraint, error) {
+func tableConstraints(table stored, columns []*protocol.Column, unique bool) ([]*protocol.ObservedConstraint, error) {
 	elements, err := tableElements(table.sql)
 	if err != nil {
 		return nil, fmt.Errorf("table %s: %w", table.name, err)
@@ -25,6 +25,9 @@ func tableConstraints(table stored, unique bool) ([]*protocol.ObservedConstraint
 	for _, element := range elements {
 		rest, found := strings.CutPrefix(element, `CONSTRAINT "`)
 		if !found {
+			if !slices.ContainsFunc(columns, func(col *protocol.Column) bool { return columnDefinition(element, col) }) {
+				return nil, fmt.Errorf("table %s: the fixture cannot read element %q", table.name, element)
+			}
 			continue
 		}
 		name, rest, found := strings.Cut(rest, `" `)
@@ -53,12 +56,40 @@ func tableConstraints(table stored, unique bool) ([]*protocol.ObservedConstraint
 	return result, nil
 }
 
+// Only skip column definitions the fixture can reproduce. An unnamed
+// table constraint or a column-level CHECK must fail the entire read.
+func columnDefinition(element string, column *protocol.Column) bool {
+	observed := column.GetObserved()
+	rest, ok := strings.CutPrefix(element, quote(column.GetName())+" ")
+	if !ok {
+		rest, ok = strings.CutPrefix(element, column.GetName()+" ")
+	}
+	if !ok {
+		return false
+	}
+	expected := observed.GetDataType()
+	if observed.GetIsNullable() == "NO" {
+		expected += " NOT NULL"
+	}
+	if observed.GetPrimaryKey() {
+		if rest == observed.GetDataType()+" PRIMARY KEY" {
+			return true
+		}
+		expected += " PRIMARY KEY"
+	}
+	return strings.EqualFold(strings.TrimSpace(rest), expected)
+}
+
 // readForeignKey reads `FOREIGN KEY ("<column>") REFERENCES "<table>"
 // ("<column>")`, then an optional `ON DELETE <rule>`.
 func readForeignKey(constraint *protocol.ObservedConstraint, text string) error {
 	var column, table, referenced string
 	if _, err := fmt.Sscanf(text, `FOREIGN KEY (%q) REFERENCES %q (%q)`, &column, &table, &referenced); err != nil {
 		return fmt.Errorf("the fixture reads no foreign key %q: %w", text, err)
+	}
+	base, _, _ := strings.Cut(text, " ON DELETE ")
+	if base != fmt.Sprintf(`FOREIGN KEY (%s) REFERENCES %s (%s)`, quote(column), quote(table), quote(referenced)) {
+		return fmt.Errorf("the fixture reads no foreign key %q", text)
 	}
 	constraint.Type = "FOREIGN KEY"
 	constraint.ColumnNames, constraint.ForeignTable, constraint.ForeignColumns = []string{column}, new(table), []string{referenced}
