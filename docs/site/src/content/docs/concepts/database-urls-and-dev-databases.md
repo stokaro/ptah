@@ -28,7 +28,7 @@ link here instead of redefining them.
 | MySQL | `mysql://user:pass@localhost:3306/app` (Go-driver form `mysql://user:pass@tcp(localhost:3306)/app` is also accepted) |
 | MariaDB | `mariadb://user:pass@localhost:3306/app` (the Atlas CLI spelling `maria://user:pass@localhost:3306/app` is also accepted) |
 | SQLite | `sqlite://relative.db`, `sqlite:///absolute/path/app.db`, `sqlite:file:C:/absolute/windows/path/app.db`, `sqlite:///:memory:`, `sqlite:file:memdb1?mode=memory&cache=shared` |
-| SQL Server | `sqlserver://sa:pass@localhost:1433?database=app` (plus a Ptah-only `schema` parameter — see [SQL Server](../../databases/sqlserver/)) |
+| SQL Server | `sqlserver://sa:pass@localhost:1433?database=app` or `azuresql://example.database.windows.net?database=app` for Microsoft Entra ID (plus a Ptah-only `schema` parameter — see [SQL Server](../../databases/sqlserver/)) |
 | ClickHouse | `clickhouse://user:pass@localhost:9000/app` |
 | CockroachDB | `cockroachdb://user:pass@localhost:26257/app` |
 | YugabyteDB | `yugabytedb://user:pass@localhost:5433/app` |

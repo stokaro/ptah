@@ -12,7 +12,7 @@ import (
 func sqlServer() descriptor.Dialect {
 	return descriptor.Dialect{
 		Name:             "sqlserver",
-		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql"},
+		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql", "azuresql"},
 		DefaultSchema:    "dbo",
 		ConstraintNaming: descriptor.ConstraintNamingServerHash,
 		// Measured on SQL Server 2025: CREATE TABLE #t, dbo.#t2, [#q] and ##g

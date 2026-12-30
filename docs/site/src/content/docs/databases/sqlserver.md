@@ -34,6 +34,21 @@ normalized:
 ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&encrypt=disable"
 ```
 
+For Microsoft Entra ID, use `azuresql://`. It selects
+`fedauth=ActiveDirectoryDefault` when the URL omits the method.
+
+```bash
+ptah db read --db-url "azuresql://example.database.windows.net:1433?database=app&fedauth=ActiveDirectoryDefault"
+```
+
+The same `fedauth` option selects the Entra driver on `sqlserver://` and
+`mssql://`. To supply an access token, set
+`fedauth=ActiveDirectoryServicePrincipalAccessToken` and put the URL-encoded
+token in the password field. Keep the URL in a secret. The driver also accepts
+`ActiveDirectoryManagedIdentity` (`ActiveDirectoryMSI`) and
+`ActiveDirectoryServicePrincipal` (`ActiveDirectoryApplication`). Ptah
+rejects an empty, repeated or unsupported method before connecting.
+
 The Ptah-only `schema` query parameter selects the default schema for
 introspection, migration metadata, and write helpers; it is removed before the
 URL reaches the driver. Without it the schema is the default schema of the
