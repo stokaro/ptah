@@ -40,7 +40,10 @@ func resolveExisting(ctx context.Context, reference string) (string, func(), err
 	if !ok {
 		return "", func() {}, errors.New("unresolved dev database declaration")
 	}
-	setup := stored.(existingDeclaration)
+	setup, ok := stored.(existingDeclaration)
+	if !ok {
+		return "", func() {}, errors.New("invalid prepared dev database declaration")
+	}
 	if fmt.Sprintf("%x", sha256.Sum256([]byte(raw+"\x00"+setup.baseline))) != key {
 		return "", func() {}, errors.New("dev database URL changed after baseline declaration")
 	}

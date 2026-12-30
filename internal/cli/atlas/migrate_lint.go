@@ -122,7 +122,10 @@ func runAtlasMigrateLint(
 	if err := dbcli.TrustReplaySQLDeclared(cmd); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if err := migrationlintreport.ValidateBase(opts.base, migrationlintreport.ChangedOptions{Base: cmd.Flags().Changed("base"), Latest: cmd.Flags().Changed("latest"), GitBase: cmd.Flags().Changed("git-base"), GitDir: cmd.Flags().Changed("git-dir")}); err != nil {
+	if err := migrationlintreport.ValidateBase(opts.base, migrationlintreport.ChangedOptions{
+		Base: cmd.Flags().Changed("base"), Latest: cmd.Flags().Changed("latest"),
+		GitBase: cmd.Flags().Changed("git-base"), GitDir: cmd.Flags().Changed("git-dir"),
+	}); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	formatOutput := cmd.Flags().Changed("format")
