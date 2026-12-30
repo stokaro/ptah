@@ -169,16 +169,21 @@ func valueElement(text string) (element, rest string, err error) {
 		}
 		word := text[:end]
 		if (word == "E" || word == "e") && end < len(text) && text[end] == '\'' {
-			contents, remainder, closed := cutDoubled(text[end:], '\'')
-			if !closed || !strings.Contains(contents, `\\`) || strings.Contains(strings.ReplaceAll(contents, `\\`, ""), `\`) {
-				return "", "", fmt.Errorf("an escape string must use doubled backslashes")
-			}
-			return text[:len(text)-len(remainder)], remainder, nil
+			return escapeStringElement(text)
 		}
 		return word, text[end:], nil
 	default:
 		return "", "", fmt.Errorf("unexpected %q", string(first))
 	}
+}
+
+// escapeStringElement reads an E-prefixed literal with doubled backslashes.
+func escapeStringElement(text string) (element, rest string, err error) {
+	contents, remainder, closed := cutDoubled(text[1:], '\'')
+	if !closed || !strings.Contains(contents, `\\`) || strings.Contains(strings.ReplaceAll(contents, `\\`, ""), `\`) {
+		return "", "", fmt.Errorf("an escape string must use doubled backslashes")
+	}
+	return text[:len(text)-len(remainder)], remainder, nil
 }
 
 // number reads a numeric constant with an optional sign: digits with an
