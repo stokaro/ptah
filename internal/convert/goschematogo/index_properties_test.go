@@ -36,14 +36,14 @@ func TestRenderPreservesIndexSourceProperties(t *testing.T) {
 type Event struct {
   //ptah:schema:field name="id" type="UInt64"
   ID uint64
-  //ptah:schema:index name="by_id" fields="id" platform.clickhouse.type.state="default" platform.clickhouse.granularity="18446744073709551615" platform.other.future="" platform.other.escaped="line\n\"quote\"\\path"
+  //ptah:schema:index name="by_id" fields="id" platform.clickhouse.type.state="default" platform.clickhouse.granularity="18446744073709551615" platform.spanner.future="" platform.spanner.escaped="line\n\"quote\"\\path"
   _ int
 }`)
 			c.Assert(err, qt.IsNil)
 			c.Assert(db.Indexes, qt.HasLen, 1)
 			c.Assert(db.Indexes[0].Overrides, qt.DeepEquals, map[string]map[string]string{
 				"clickhouse": {"type.state": "default", "granularity": "18446744073709551615"},
-				"other":      {"future": "", "escaped": "line\n\"quote\"\\path"},
+				"spanner":    {"future": "", "escaped": "line\n\"quote\"\\path"},
 			})
 			files, err := goschematogo.Render(t.Context(), &db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: single})
 			c.Assert(err, qt.IsNil)
