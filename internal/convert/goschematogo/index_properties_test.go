@@ -116,3 +116,24 @@ func TestRenderRefusesConflictingIndexSourceDeclarations(t *testing.T) {
 	c.Assert(db.Indexes[0].Type, qt.Equals, "minmax")
 	c.Assert(db.Indexes[0].Overrides["ch"]["type"], qt.Equals, "set(10)")
 }
+
+func TestIndexTermsRoundTrip(t *testing.T) {
+	c := qt.New(t)
+	db, err := goschema.ParseSource(builtintest.Annotations(), "input.go", `package models
+//ptah:schema:table name="users"
+type User struct {
+ //ptah:schema:field name="name" type="TEXT"
+ Name string
+ //ptah:schema:index name="i" fields="lower(name),coalesce(name, 'a,b') DESC,name(10),name ASC"
+ _ int
+}
+`)
+	c.Assert(err, qt.IsNil)
+	want := []schemamodel.IndexPart{{Expr: "lower(name)"}, {Expr: "coalesce(name, 'a,b')", Desc: true}, {Name: "name", Prefix: "10"}, {Name: "name"}}
+	c.Assert(db.Indexes[0].Parts, qt.DeepEquals, want)
+	files, err := goschematogo.Render(t.Context(), &db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true})
+	c.Assert(err, qt.IsNil)
+	parsed, err := goschema.ParseSource(builtintest.Annotations(), files[0].Name, files[0].Data)
+	c.Assert(err, qt.IsNil)
+	c.Assert(parsed.Indexes[0].Parts, qt.DeepEquals, want)
+}

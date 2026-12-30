@@ -131,6 +131,23 @@ The attribute holds a CSV list of logical column names. Go export preserves it.
 The [SQL source guide](../sql/#limit-on-delete-to-some-columns) describes server
 support, validation, and migration behavior.
 
+### Index expressions, sort order and prefixes
+
+In `fields`, write a function call such as `lower(email)` or put a SQL
+expression in parentheses. A comma in a call or a quoted value stays
+inside that key. Append `ASC` or `DESC` to a key to select its direction.
+
+```go
+//ptah:schema:index name="by_email" fields="lower(email),created_at DESC" table="accounts"
+_ int
+```
+
+On MySQL and MariaDB, `fields="email(10)"` requests a prefix of length 10.
+To index a call with a single integer argument, write `fields="(f(10))"`.
+Use `schema validate` to check each target. Rendering rejects undeclared
+index columns. Introspection writes expressions in parentheses so they
+read back as expressions.
+
 ### Add an INCLUDE covering index
 
 Use `include` to keep payload columns in a covering index without making them

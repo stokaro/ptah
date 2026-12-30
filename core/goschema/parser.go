@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/constraintkind"
 	"ptah.run/internal/dialectscope"
 	"ptah.run/internal/grantsource"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
@@ -462,10 +463,7 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	if fieldsRaw == "" {
 		fieldsRaw = kv["columns"]
 	}
-	fields := strings.Split(fieldsRaw, ",")
-	for i := range fields {
-		fields[i] = strings.TrimSpace(fields[i])
-	}
+
 	var includeColumns []string
 	if includeRaw, present := kv["include"]; present {
 		parts := strings.Split(includeRaw, ",")
@@ -509,6 +507,10 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	} else if owned {
 		return s.declareOwnedIndex(comment, kv, structName, ctx)
 	}
+	fields, parts, err := indexkey.Annotation(fieldsRaw)
+	if err != nil {
+		return &ptaherr.ParseError{File: ctx.file, Line: ctx.line, Directive: "ptah:schema:index", Attribute: "fields", Err: ptaherr.ErrInvalidAttributeValue, Message: err.Error()}
+	}
 	facets, err := s.annotations.DecodeAttributes("ptah:schema:index", kv)
 	if err != nil {
 		return ownerAttributeError(ctx, err)
@@ -526,6 +528,7 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 		StructName:     structName,
 		Name:           kv["name"],
 		Fields:         fields,
+		Parts:          parts,
 		Unique:         kv["unique"] == "true",
 		Comment:        kv["comment"],
 		Overrides:      parseutils.ParsePlatformProperties(s.hostAttributes("ptah:schema:index", kv)),
