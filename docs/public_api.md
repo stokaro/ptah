@@ -5776,11 +5776,13 @@ its multiplicity: a name repeats once per host, which is what an embedded
 inline-relation mixin produces and what `migration/safety` counts.
 
 The JSON keys `constraints_added` and `constraints_removed` carry the records
-now, and the `_with_tables` keys are gone. An embedder building a diff by hand
-fills the additions with `difftypes.ConstraintAdditionsFor(desired, names...)`,
-the constraint counterpart of `TableCreationsFor` and `IndexAdditionsFor`, and
-runs `constraintscope.Normalize` if the diff reaches anything but a planner —
-a planner normalizes at its own door.
+now, and the `_with_tables` keys are gone. Use `additions, missing := difftypes.ResolveConstraintAdditions(desired, dialect, names...)`
+to build a diff by hand. Check `missing` before assigning `additions` to
+`ConstraintsAdded`. Each name appears once per host, even for repeated
+requests. The resolver includes field foreign keys and column checks.
+It fills `Identity` using the dialect's identifier rules.
+`difftypes.ConstraintAdditionsFor(desired, names...)` omits the missing list
+and leaves identity normalization to the planner.
 
 `SchemaDiff.RLSEnabledTablesAdded` and `RLSEnabledTablesRemoved` are
 `RLSEnabledTableChanges` rather than `[]string`. An ADDED entry is the

@@ -394,19 +394,3 @@ func mappingValue(node *yaml.Node, key string) *yaml.Node {
 	}
 	return nil
 }
-
-// keyNodeLine returns the line key is written on in a mapping node, or 0.
-func keyNodeLine(node *yaml.Node, key string) int {
-	for node != nil && node.Kind == yaml.AliasNode {
-		node = node.Alias
-	}
-	if node == nil || node.Kind != yaml.MappingNode {
-		return 0
-	}
-	for index := 0; index+1 < len(node.Content); index += 2 {
-		if node.Content[index].Value == key {
-			return node.Content[index].Line
-		}
-	}
-	return 0
-}

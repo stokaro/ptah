@@ -96,3 +96,26 @@ func declarationMatches(declarations []difftypes.ForeignKeyDeclaration) map[stri
 	}
 	return matches
 }
+
+func TestConstraintAdditionsForEachHost(t *testing.T) {
+	c := qt.New(t)
+	db := enforcementDeclaration()
+	db.Tables[1].Schema = "app"
+	db.Fields[2].ForeignKeyName = "fk_p"
+	db.Fields[3].CheckName = ""
+	db.Constraints = []schemamodel.Constraint{
+		{StructName: "P", Name: "uq", Columns: []string{"id"}, Type: "UNIQUE"},
+		{StructName: "C", Name: "uq", Columns: []string{"id"}, Type: "UNIQUE"},
+	}
+	got := difftypes.ConstraintAdditionsFor(db, "c_n_check", "uq", "uq", "fk_p", "app.c_n_check")
+	c.Assert(got.Names(), qt.DeepEquals, []string{"c_n_check", "uq", "uq", "fk_p"})
+	c.Assert(got[0].TableName, qt.Equals, "app.c")
+	c.Assert(got[1].TableName, qt.Equals, "p")
+	c.Assert(got[2].TableName, qt.Equals, "app.c")
+	c.Assert(got[3].ForeignTable, qt.Equals, "p")
+	c.Assert(got[3].Match, qt.Equals, "FULL")
+	additions, missing := difftypes.ResolveConstraintAdditions(db, "postgres", "fk_p", "uq", "missing", "missing", "app.c_n_check")
+	c.Assert(additions.Names(), qt.DeepEquals, []string{"fk_p", "uq", "uq"})
+	c.Assert(missing, qt.DeepEquals, []string{"missing", "app.c_n_check"})
+	c.Assert(additions[0].Identity, qt.Equals, difftypes.ConstraintIdentity{Schema: "app", Table: "c", Name: "fk_p"})
+}

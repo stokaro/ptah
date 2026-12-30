@@ -1030,6 +1030,11 @@ quoted literal keeps its bytes. The values of a `LIST` partition compare as a
 set, `COLUMNS` forms included: `VALUES IN (3, 1, 2)` compares equal to
 `VALUES IN (1, 2, 3)`. A plan writes a bound as the source declares it.
 
+When the current source omits coverage for partitioning or `KEY_BLOCK_SIZE`,
+Ptah reports an explicit request for that property as undecided. For example,
+an HCL file cannot tell Ptah whether an existing table is partitioned.
+A desired source with no claim about the property keeps the current value.
+
 A plan changes the partitions of a table that exists in place:
 
 | Change | Statement |

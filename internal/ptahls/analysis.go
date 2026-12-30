@@ -3,6 +3,7 @@ package ptahls
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -48,33 +49,7 @@ func Analyze(catalog annotationmeta.Catalog, text string) []Diagnostic {
 			})
 			continue
 		}
-		spec, _ := catalog.Lookup(annotation.Directive)
-		seen := make(map[string]bool, len(annotation.Attributes))
-		for _, attr := range annotation.Attributes {
-			seen[attr.Name] = true
-			if catalog.AllowsAttribute(annotation.Directive, attr.Name) {
-				continue
-			}
-			diagnostics = append(diagnostics, Diagnostic{
-				Range:    attr.Range,
-				Severity: DiagnosticSeverityError,
-				Code:     "PTAH002",
-				Message:  fmt.Sprintf("unknown attribute %q on //%s", attr.Name, annotation.Directive),
-				Source:   "ptah",
-			})
-		}
-		for _, attr := range spec.Attributes {
-			if !attr.Required || seen[attr.Name] {
-				continue
-			}
-			diagnostics = append(diagnostics, Diagnostic{
-				Range:    annotation.DirectiveRange,
-				Severity: DiagnosticSeverityError,
-				Code:     "PTAH003",
-				Message:  fmt.Sprintf("missing required attribute %q on //%s", attr.Name, annotation.Directive),
-				Source:   "ptah",
-			})
-		}
+		diagnostics = append(diagnostics, analyzeAnnotation(catalog, annotation)...)
 	}
 	return diagnostics
 }
@@ -102,6 +77,9 @@ func Complete(catalog annotationmeta.Catalog, text string, pos annotationparse.P
 		}
 		if !contains(annotation.CommentRange, pos) {
 			continue
+		}
+		if pos.Character <= annotation.DirectiveRange.End.Character || inOpenValue(annotation, pos) {
+			return nil
 		}
 		for _, attr := range annotation.Attributes {
 			if contains(attr.ValueRange, pos) {
@@ -150,4 +128,58 @@ func contains(r annotationparse.Range, pos annotationparse.Position) bool {
 		return false
 	}
 	return true
+}
+
+func analyzeAnnotation(catalog annotationmeta.Catalog, a annotationparse.Annotation) []Diagnostic {
+	var result []Diagnostic
+	report := func(code, key, message string) {
+		span := a.DirectiveRange
+		for _, attribute := range a.Attributes {
+			if attribute.Name == key {
+				span = attribute.Range
+				break
+			}
+		}
+		result = append(result, Diagnostic{Range: span, Severity: DiagnosticSeverityError, Source: "ptah", Code: code, Message: message})
+	}
+	spec, _ := catalog.Lookup(a.Directive)
+	if a.Placement != nil && !annotationmeta.AllowsScope(spec, a.Placement.Scope) {
+		report("PTAH004", "", fmt.Sprintf("//%s does not apply at this position", a.Directive))
+		return result
+	}
+	kv, err := annotationparse.NewKeyValueParser(catalog).ParseKeyValueComment(a.Comment)
+	if err != nil {
+		report("PTAH005", "", err.Error())
+		return result
+	}
+	for _, key := range slices.Sorted(maps.Keys(kv)) {
+		if reason, retired := catalog.RetiredAttribute(a.Directive, key); retired {
+			report("PTAH005", key, reason)
+		} else if !catalog.AllowsAttribute(a.Directive, key) {
+			report("PTAH002", key, fmt.Sprintf("unknown attribute %q on //%s", key, a.Directive))
+		} else if attr, ok := catalog.Attribute(a.Directive, key); ok && attr.Boolean {
+			if _, _, err := annotationparse.BoolAttribute(kv, key); err != nil {
+				report("PTAH005", key, err.Error())
+			}
+		}
+	}
+	for _, key := range catalog.MissingRequiredAttributes(a.Directive, kv) {
+		report("PTAH003", "", fmt.Sprintf("missing required attribute %q on //%s", key, a.Directive))
+	}
+	return result
+}
+
+func inOpenValue(a annotationparse.Annotation, pos annotationparse.Position) bool {
+	quoted, escaped := false, false
+	for _, ch := range a.Comment[:pos.Character-a.CommentRange.Start.Character] {
+		switch {
+		case escaped:
+			escaped = false
+		case ch == '\\' && quoted:
+			escaped = true
+		case ch == '"':
+			quoted = !quoted
+		}
+	}
+	return quoted
 }

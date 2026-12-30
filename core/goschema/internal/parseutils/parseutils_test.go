@@ -7,12 +7,13 @@ import (
 
 	"ptah.run/core/goschema/internal/parseutils"
 	"ptah.run/internal/annotationmeta"
+	"ptah.run/internal/annotationparse"
 )
 
 func TestParseKeyValueComment_UnquotesEscapedValues(t *testing.T) {
 	c := qt.New(t)
 
-	kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:function name="normalize" body="BEGIN RAISE NOTICE \"hello\";\nRETURN NEW; END;" path="C:\\tmp"`)
+	kv, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:function name="normalize" body="BEGIN RAISE NOTICE \"hello\";\nRETURN NEW; END;" path="C:\\tmp"`)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(kv["name"], qt.Equals, "normalize")
@@ -23,7 +24,7 @@ func TestParseKeyValueComment_UnquotesEscapedValues(t *testing.T) {
 func TestParseKeyValueComment_EnumDirectiveTokenIsNotBooleanAttribute(t *testing.T) {
 	c := qt.New(t)
 
-	kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:enum name="status" values="active,inactive"`)
+	kv, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:enum name="status" values="active,inactive"`)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(kv["enum"], qt.Equals, "")
@@ -144,7 +145,7 @@ func TestParseKeyValueComment_BareWord_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(test.comment)
+			kv, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(test.comment)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(kv, qt.DeepEquals, test.want)
@@ -198,10 +199,10 @@ func TestParseKeyValueComment_BareWord_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(test.comment)
+			kv, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(test.comment)
 
 			c.Assert(err, qt.ErrorMatches, test.wantMessage)
-			var bare *parseutils.AttributeError
+			var bare *annotationparse.AttributeError
 			c.Assert(err, qt.ErrorAs, &bare)
 			c.Assert(bare.Directive, qt.Equals, test.wantDirective)
 			c.Assert(bare.Attribute, qt.Equals, test.wantAttribute)

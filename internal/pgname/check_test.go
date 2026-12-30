@@ -273,3 +273,24 @@ func TestCockroachCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckSQLSyntax(t *testing.T) {
+	for _, tc := range []struct{ expr, col, other string }{
+		{"v > make_interval(days => 30)", "v", "days"},
+		{"v > make_interval(days := 30)", "v", "days"},
+		{"(home).zip > 0", "home", "zip"},
+		{"j IS JSON OBJECT", "j", "object"},
+		{"j IS JSON", "j", "json"},
+		{"v IS NORMALIZED", "v", "normalized"},
+		{"xmlparse(document v) IS DOCUMENT", "v", "document"},
+		{"ts > timestamp with time zone '2020-01-01'", "ts", "time"},
+		{"ts > TIMESTAMP(3) WITH TIME ZONE '2020-01-01'", "ts", "time"},
+		{"days > 0", "days", "v"},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			c := qt.New(t)
+			got := pgname.Check("t", tc.expr, []string{tc.col, tc.other}, func(string) bool { return false })
+			c.Assert(got, qt.Equals, "t_"+tc.col+"_check")
+		})
+	}
+}

@@ -307,6 +307,19 @@ func (p *parser) parseView(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	bound, err := p.optionalBoolPtr(block, "schema_bound", "view")
+	if err != nil {
+		return err
+	}
+	if bound != nil {
+		explicit := slices.ContainsFunc(attributes, func(attr string) bool { return strings.EqualFold(attr, "SCHEMABINDING") })
+		if explicit && !*bound {
+			return p.blockError(block, "schema_bound conflicts with SCHEMABINDING")
+		}
+		if !explicit && *bound {
+			attributes = append(attributes, "SCHEMABINDING")
+		}
+	}
 	options, err := p.viewSecurity(block, name)
 	if err != nil {
 		return err
@@ -1283,6 +1296,7 @@ func (p *parser) rejectUnsupportedViewAttrs(block *hclsyntax.Block) error {
 		"security":     true,
 		"comment":      true,
 		"attributes":   true,
+		"schema_bound": true,
 		"depends_on":   true,
 	}, "view")
 }

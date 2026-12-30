@@ -171,7 +171,7 @@ func Capture(ctx context.Context, db *schemamodel.Database, checks []byte, vocab
 			return nil, err
 		}
 	}
-	rendered, err := atlashclrender.Render(db, atlashclrender.Options{HCL: hcl, CoverageVocabulary: vocabulary})
+	rendered, err := atlashclrender.Render(db, atlashclrender.Options{HCL: hcl, CoverageVocabulary: vocabulary, Canonical: true})
 	if err != nil {
 		return nil, fmt.Errorf("render canonical schema HCL: %w", err)
 	}
@@ -185,12 +185,15 @@ func Capture(ctx context.Context, db *schemamodel.Database, checks []byte, vocab
 	if err != nil {
 		return nil, fmt.Errorf("validate canonical schema HCL: %w", err)
 	}
-	roundTrip, err := atlashclrender.Render(parsed, atlashclrender.Options{HCL: hcl, CoverageVocabulary: vocabulary})
+	roundTrip, err := atlashclrender.Render(parsed, atlashclrender.Options{HCL: hcl, CoverageVocabulary: vocabulary, Canonical: true})
 	if err != nil {
 		return nil, fmt.Errorf("re-render canonical schema HCL: %w", err)
 	}
-	if len(roundTrip.Diagnostics) > 0 || !bytes.Equal(roundTrip.Data, rendered.Data) {
-		return nil, fmt.Errorf("canonical schema HCL is not stable after parsing")
+	if len(roundTrip.Diagnostics) > 0 {
+		return nil, fmt.Errorf("canonical schema HCL loses settings after parsing: %s", formatDiagnostics(roundTrip.Diagnostics))
+	}
+	if !bytes.Equal(roundTrip.Data, rendered.Data) {
+		return nil, fmt.Errorf("canonical schema HCL is not stable after parsing: first difference at line %d", firstDifferentLine(rendered.Data, roundTrip.Data))
 	}
 	files := map[string][]byte{FileName: rendered.Data}
 	if managed != nil {
@@ -570,3 +573,17 @@ type PullError struct{ error }
 
 // Unwrap preserves the registry error.
 func (e *PullError) Unwrap() error { return e.error }
+
+// Report the position without logging private values from the schema.
+func firstDifferentLine(a, b []byte) int {
+	line := 1
+	for i := 0; i < min(len(a), len(b)); i++ {
+		if a[i] != b[i] {
+			break
+		}
+		if a[i] == '\n' {
+			line++
+		}
+	}
+	return line
+}

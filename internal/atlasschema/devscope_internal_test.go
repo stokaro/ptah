@@ -202,6 +202,11 @@ func TestRescopeStatementsForDevDatabaseRewritesTheTargetIntoTheDevDatabase(t *t
 				"CREATE TRIGGER t AFTER INSERT ON t FOR EACH ROW INSERT INTO `appdev`.audit (v) VALUES (NEW.a)",
 			},
 		},
+		{name: "JSON_TABLE", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE VIEW v AS SELECT u.id, jt.x FROM users u, JSON_TABLE(u.doc, '$[*]' COLUMNS (x int PATH '$')) AS jt"}, want: []string{"CREATE VIEW v AS SELECT u.id, jt.x FROM users u, JSON_TABLE(u.doc, '$[*]' COLUMNS (x int PATH '$')) AS jt"}},
+		{name: "LATERAL", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE VIEW v AS SELECT u.id,l.n FROM users u CROSS JOIN LATERAL (SELECT count(*) n FROM orders o WHERE o.user_id=u.id) AS l"}, want: []string{"CREATE VIEW v AS SELECT u.id,l.n FROM users u CROSS JOIN LATERAL (SELECT count(*) n FROM orders o WHERE o.user_id=u.id) AS l"}},
+		{name: "parenthesized join", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE VIEW v AS SELECT u.id FROM (users u JOIN orders o ON o.user_id=u.id)"}, want: []string{"CREATE VIEW v AS SELECT u.id FROM (users u JOIN orders o ON o.user_id=u.id)"}},
+		{name: "procedure alias", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE PROCEDURE p() SELECT u.id FROM users u"}, want: []string{"CREATE PROCEDURE p() SELECT u.id FROM users u"}},
+		{name: "function alias", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE FUNCTION f() RETURNS int READS SQL DATA RETURN (SELECT count(u.id) FROM users u)"}, want: []string{"CREATE FUNCTION f() RETURNS int READS SQL DATA RETURN (SELECT count(u.id) FROM users u)"}},
 		// A view or trigger body qualifies a column with a table or alias it
 		// reads, which is not a database (stokaro/ptah#4027).
 		{
@@ -377,6 +382,11 @@ func TestRescopeStatementsForDevDatabaseRefusesAThirdDatabase(t *testing.T) {
 		// Measured on MySQL 8.4.11 and MariaDB 11.8.9: a routine call, a
 		// sequence and a three-part path reach another database whatever
 		// the body binds (stokaro/ptah#4027).
+		{name: "routine target", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE PROCEDURE u.p() SELECT u.id FROM users u"}, wantIndex: 1, wantSchema: "u", wantErr: `dev database simulation refused: statement 1 names schema "u", but the dev database is "appdev"\..*`},
+		{name: "routine call", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE PROCEDURE p() SELECT u.f() FROM users u"}, wantIndex: 1, wantSchema: "u", wantErr: `dev database simulation refused: statement 1 names schema "u", but the dev database is "appdev"\..*`},
+		{name: "nested database", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE VIEW v AS SELECT u.id FROM (u.users u JOIN orders o ON o.id=u.id)"}, wantIndex: 1, wantSchema: "u", wantErr: `dev database simulation refused: statement 1 names schema "u", but the dev database is "appdev"\..*`},
+		{name: "cross schema update", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE PROCEDURE p() UPDATE u.users u SET u.id=1"}, wantIndex: 1, wantSchema: "u", wantErr: `dev database simulation refused: statement 1 names schema "u", but the dev database is "appdev"\..*`},
+		{name: "cross schema insert", dialect: platform.MySQL, target: "app", dev: "appdev", statements: []string{"CREATE PROCEDURE p() INSERT INTO u.orders SELECT u.id FROM users u"}, wantIndex: 1, wantSchema: "u", wantErr: `dev database simulation refused: statement 1 names schema "u", but the dev database is "appdev"\..*`},
 		{
 			name:       "mysql refuses a view whose name an alias of its body shadows",
 			dialect:    platform.MySQL,

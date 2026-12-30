@@ -135,6 +135,8 @@ Common reasons include the following shapes.
 | --- | --- |
 | more than one `FROM` source, such as a join | `the FROM clause names more than one source, so an unqualified column cannot be attributed` |
 | a subquery as the `FROM` source | `the FROM clause is a subquery, which this analysis does not resolve` |
+| a subquery in the select list | `the select list contains a subquery, which this analysis does not resolve` |
+| a column missing from a known source table | Ptah names the table and the missing column. |
 | a subquery in a predicate | `the body contains a subquery, which this analysis does not resolve` |
 | `UNION`, `INTERSECT` or `EXCEPT` | `the body combines queries, which this analysis does not resolve` |
 | a function call in the select list with no alias | `a computed select entry has no alias, so its output column has no name here` |
@@ -214,6 +216,16 @@ T-SQL's `EXEC` of a string or of `sp_executesql`; a statement whose leading word
 because `CALL`, `MERGE` and `COPY` all write; a `TRUNCATE` naming more than one
 table, refused rather than half-read; and a control-flow statement whose
 contents the parser could not split.
+
+In PL/pgSQL, Ptah follows writes in `RETURN QUERY` and `FOR ... IN`.
+It reports `EXECUTE` in either form or in `OPEN ... FOR EXECUTE` as
+dynamic SQL. Block labels, nested declarations and `IF EXISTS` in DDL
+do not prevent Ptah from reading later statements.
+
+PostgreSQL and SQLite read double quotes around a column or table name
+as identifier quotes. MySQL and MariaDB use their default string rules.
+Ptah checks the names in computed columns against the declared source
+columns when it knows them. A cast target contributes no column.
 
 ### Which dialect can answer about reads
 

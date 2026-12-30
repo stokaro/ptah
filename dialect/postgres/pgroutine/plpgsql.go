@@ -59,6 +59,7 @@ func (p bodyParser) parseStatements() []plStatement {
 		return nil
 	}
 
+	startIdx = p.skipLabel(startIdx)
 	statements := make([]plStatement, 0)
 	if p.tokens[startIdx].MatchIdentifierValue("DECLARE") {
 		declareEndIdx := p.findTopLevelKeyword(startIdx+1, "BEGIN")
@@ -121,6 +122,8 @@ func (p bodyParser) parseStatementRange(fromIdx, toIdx int) ([]plStatement, int)
 				continue
 			}
 			statementStartIdx = i
+			i = p.afterDeclarations(i, toIdx)
+			tok = p.tokens[i]
 		}
 
 		// EXCEPTION opens the section only where it begins a statement. Inside
@@ -139,7 +142,7 @@ func (p bodyParser) parseStatementRange(fromIdx, toIdx int) ([]plStatement, int)
 		}
 
 		if tok.Type == lexer.TokenIdentifier {
-			trackKeyword(tok.Value, &depth, &caseDepth, &pendingEndTrailer)
+			p.trackKeyword(i, &depth, &caseDepth, &pendingEndTrailer)
 		}
 
 		if tok.Type == lexer.TokenSemicolon && depth == 0 && caseDepth == 0 && statementStartIdx != -1 {
@@ -167,6 +170,9 @@ func (p bodyParser) statement(startIdx, endIdx int) plStatement {
 	if p.tokens[endIdx].Type == lexer.TokenEOF {
 		end = p.tokens[endIdx].Start
 	}
+	if query := p.wrappedQuery(p.skipLabel(startIdx), endIdx); query >= 0 {
+		startIdx = query
+	}
 	statement := plStatement{
 		kind: p.classifyStatement(startIdx),
 		sql:  strings.TrimSpace(p.rawFragment(p.tokens[startIdx].Start, end)),
@@ -174,6 +180,12 @@ func (p bodyParser) statement(startIdx, endIdx int) plStatement {
 	branches := 0
 	if from, to, ok := p.nestedRange(startIdx, endIdx); ok {
 		statement.statements, branches = p.parseStatementRange(from, to)
+		if statement.kind == plLoop {
+			if query := p.loopQuery(p.skipLabel(startIdx), from-1); query >= 0 {
+				header := plStatement{kind: p.classifyStatement(query), sql: p.rawTokenRange(query, p.tokens[from-1].Start)}
+				statement.statements = slices.Insert(statement.statements, 0, header)
+			}
+		}
 	}
 	statement.conditions = conditionsOf(statement.kind, branches)
 	return statement
@@ -243,7 +255,7 @@ func (p bodyParser) nestedRange(startIdx, endIdx int) (from, to int, ok bool) {
 		if tok.Type != lexer.TokenIdentifier {
 			continue
 		}
-		trackKeyword(tok.Value, &depth, &caseDepth, &pendingEndTrailer)
+		p.trackKeyword(i, &depth, &caseDepth, &pendingEndTrailer)
 		if from == -1 {
 			if opensBody(tok.Value, depth, caseDepth) {
 				from = i + 1
@@ -280,7 +292,7 @@ func (p bodyParser) classifyStatement(startIdx int) plKind {
 		return plRaw
 	}
 	switch strings.ToUpper(p.tokens[startIdx].Value) {
-	case "BEGIN":
+	case "BEGIN", "DECLARE":
 		return plBlock
 	case "RETURN", "RETURNING":
 		return plReturn
@@ -345,7 +357,7 @@ func (p bodyParser) findMatchingBlockEnd(beginIdx int) int {
 		if tok.Type != lexer.TokenIdentifier {
 			continue
 		}
-		trackKeyword(tok.Value, &depth, &caseDepth, &pendingEndTrailer)
+		p.trackKeyword(i, &depth, &caseDepth, &pendingEndTrailer)
 		if depth == 0 && tok.MatchIdentifierValue("END") {
 			return i
 		}
@@ -369,13 +381,13 @@ func (p bodyParser) findTopLevelKeyword(startIdx int, keyword string) int {
 		if depth == 0 && caseDepth == 0 && tok.MatchIdentifierValue(keyword) {
 			return i
 		}
-		trackKeyword(tok.Value, &depth, &caseDepth, &pendingEndTrailer)
+		p.trackKeyword(i, &depth, &caseDepth, &pendingEndTrailer)
 	}
 	return -1
 }
 
-func trackKeyword(value string, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
-	keyword := strings.ToUpper(value)
+func (p bodyParser) trackKeyword(i int, blockDepth, caseDepth *int, pendingEndTrailer *bool) {
+	keyword := strings.ToUpper(p.tokens[i].Value)
 	if *pendingEndTrailer {
 		*pendingEndTrailer = false
 		if isEndTrailerKeyword(keyword) {
@@ -384,7 +396,20 @@ func trackKeyword(value string, blockDepth, caseDepth *int, pendingEndTrailer *b
 	}
 
 	switch keyword {
-	case "BEGIN", "IF", "LOOP":
+	case "IF":
+		// In DROP TABLE IF EXISTS the guard has no matching END IF.
+		for j := i - 1; j >= 0; j-- {
+			if isTrivia(p.tokens[j]) {
+				continue
+			}
+			prev := p.tokens[j]
+			if prev.Type != lexer.TokenSemicolon && !prev.MatchIdentifierValue("BEGIN") && !prev.MatchIdentifierValue("THEN") && !prev.MatchIdentifierValue("ELSE") && !prev.MatchIdentifierValue("LOOP") {
+				return
+			}
+			break
+		}
+		(*blockDepth)++
+	case "BEGIN", "LOOP":
 		(*blockDepth)++
 	case "CASE":
 		(*caseDepth)++
@@ -462,4 +487,59 @@ func nextToken(tokens []lexer.Token, startIdx int) int {
 
 func isTrivia(tok lexer.Token) bool {
 	return tok.Type == lexer.TokenWhitespace || tok.Type == lexer.TokenComment
+}
+
+// wrappedQuery returns the SQL a PL/pgSQL statement runs. A plain RETURN
+// expression and a cursor opened by name have no query of their own.
+func (p bodyParser) wrappedQuery(start, end int) int {
+	switch {
+	case p.tokens[start].MatchIdentifierValue("RETURN"):
+		i := p.nextSignificant(start + 1)
+		if i < 0 || i >= end || !p.tokens[i].MatchIdentifierValue("QUERY") {
+			return -1
+		}
+		return p.nextSignificant(i + 1)
+	case p.tokens[start].MatchIdentifierValue("OPEN"):
+		for i := start + 1; i < end; i++ {
+			if p.tokens[i].MatchIdentifierValue("FOR") {
+				return p.nextSignificant(i + 1)
+			}
+		}
+	}
+	return -1
+}
+
+// loopQuery exposes a write or dynamic statement in the loop header.
+// Integer ranges and bound cursors have no SQL to classify.
+func (p bodyParser) loopQuery(start, end int) int {
+	if !p.tokens[start].MatchIdentifierValue("FOR") {
+		return -1
+	}
+	for i := start + 1; i < end; i++ {
+		if !p.tokens[i].MatchIdentifierValue("IN") {
+			continue
+		}
+		j := p.nextSignificant(i + 1)
+		if j < 0 || j >= end || p.tokens[j].Type != lexer.TokenIdentifier {
+			return -1
+		}
+		switch strings.ToUpper(p.tokens[j].Value) {
+		case "EXECUTE", "UPDATE", "INSERT", "DELETE", "MERGE", "WITH":
+			return j
+		}
+		break
+	}
+	return -1
+}
+
+// A nested DECLARE section contains semicolons of its own. Skip them
+// until its BEGIN starts tracking block depth.
+func (p bodyParser) afterDeclarations(i, end int) int {
+	start := p.skipLabel(i)
+	if p.tokens[start].MatchIdentifierValue("DECLARE") {
+		if begin := p.findTopLevelKeyword(start+1, "BEGIN"); begin > start && begin < end {
+			return begin
+		}
+	}
+	return i
 }

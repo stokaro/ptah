@@ -9,11 +9,11 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/goschema"
-	"ptah.run/core/goschema/internal/parseutils"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/annotationmeta"
+	"ptah.run/internal/annotationparse"
 )
 
 func mustParseSource(c *qt.C, filename string, source any) schemamodel.Database {
@@ -128,7 +128,7 @@ func TestParseKeyValueComment_SimplifiedSyntax(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
+			result, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
 			c.Assert(err, qt.IsNil)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
@@ -424,7 +424,7 @@ func TestParseKeyValueComment_BooleanPatterns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
+			result, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
 			c.Assert(err, qt.IsNil)
 			c.Assert(result[tt.attr], qt.Equals, tt.expected)
 		})
@@ -438,7 +438,7 @@ func TestParseKeyValueComment_StrayWordsReachValidation(t *testing.T) {
 	c := qt.New(t)
 
 	comment := `//ptah:schema:field name="test" type="VARCHAR" ptah schema field table`
-	result, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(comment)
+	result, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(comment)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(result, qt.DeepEquals, map[string]string{
@@ -448,7 +448,7 @@ func TestParseKeyValueComment_StrayWordsReachValidation(t *testing.T) {
 
 func TestParseKeyValueComment_RejectsContradictoryBoolean(t *testing.T) {
 	c := qt.New(t)
-	_, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:field not_null not_null="false"`)
+	_, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:field not_null not_null="false"`)
 	c.Assert(err, qt.ErrorMatches, "not_null on //ptah:schema:field is repeated")
 }
 
@@ -821,7 +821,7 @@ func TestParseRLSPolicyComment(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
+			kv, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
 			c.Assert(err, qt.IsNil)
 			policy := schemamodel.RLSPolicy{
 				StructName:          "TestStruct",
@@ -868,7 +868,7 @@ func TestParseRLSEnableComment(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
+			kv, err := annotationparse.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(tt.comment)
 			c.Assert(err, qt.IsNil)
 			rlsEnabled := schemamodel.RLSEnabledTable{
 				StructName: "TestStruct",

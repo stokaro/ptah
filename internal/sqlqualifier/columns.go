@@ -9,7 +9,7 @@ import (
 )
 
 // columnQualifiers returns the token positions, inside the body of a view or a
-// trigger, of a qualifier that names something the body binds rather than a
+// trigger or routine, of a qualifier that names something the body binds rather than a
 // database: the u in u.id after FROM users u, and the NEW or OLD in front of a
 // trigger's row column. The dev-database rehearsal must neither rewrite nor
 // refuse such a qualifier (stokaro/ptah#4016, stokaro/ptah#4027).
@@ -27,7 +27,7 @@ import (
 // Only a name the body binds is exempted -- a table or alias it reads, NEW and
 // OLD in a trigger -- so a position this scan misreads costs a refusal, never a
 // rehearsal outside the dev database. A statement that is not CREATE VIEW,
-// ALTER VIEW or CREATE TRIGGER answers nil, and so does the head of one: CREATE
+// ALTER VIEW, CREATE TRIGGER or a routine answers nil, as does a header. CREATE
 // VIEW u.v names a database u whatever the body binds.
 func columnQualifiers(tokens []lexer.Token) map[int]bool {
 	body, trigger := bodyStart(tokens)
@@ -65,11 +65,33 @@ func bodyStart(tokens []lexer.Token) (int, bool) {
 		if sqlreach.IsKeyword(tokens[kind], "TRIGGER") && sqlreach.IsKeyword(tokens[0], "CREATE") {
 			return indexAfter(tokens, kind+1, "FOR", "EACH", "ROW"), true
 		}
+		if (sqlreach.IsKeyword(tokens[kind], "PROCEDURE") || sqlreach.IsKeyword(tokens[kind], "FUNCTION")) && sqlreach.IsKeyword(tokens[0], "CREATE") {
+			return routineBody(tokens, kind+1), false
+		}
 		if isOtherObjectKind(tokens[kind]) {
 			return -1, false
 		}
 	}
 	return -1, false
+}
+
+// routineBody starts after the parameter list. A qualified routine name
+// in the header must still pass the database check even if a local alias
+// has the same spelling.
+func routineBody(tokens []lexer.Token, start int) int {
+	depth := 0
+	for i := start; i < len(tokens); i++ {
+		if tokens[i].MatchOperatorValue("(") {
+			depth++
+		}
+		if tokens[i].MatchOperatorValue(")") {
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 // indexAfter returns the index after the first occurrence of keywords at or
@@ -127,6 +149,12 @@ func scanTableSources(tokens []lexer.Token, body int, queryOnly bool) tableScan 
 		if scan.expectTable && sqlreach.IsKeyword(tokens[i], "ROWS") && keywordAt(tokens, i+1, "FROM") {
 			// ROWS FROM starts a list of set-returning functions.
 			i++
+			scan.expectTable = false
+			continue
+		}
+		if scan.expectTable && sqlreach.IsKeyword(tokens[i], "JSON_TABLE") && i+1 < len(tokens) && tokens[i+1].MatchOperatorValue("(") {
+			// Bind the alias after the call, never a column in its argument.
+			scan.derived[scan.depth+1] = true
 			scan.expectTable = false
 			continue
 		}
@@ -190,7 +218,7 @@ func (s *tableScan) group(i int) (int, bool) {
 	case token.MatchOperatorValue("(") || token.MatchOperatorValue("[") || token.MatchOperatorValue("{"):
 		s.queryDepths = append(s.queryDepths, s.selectDepth)
 		relationGroup := s.expectTable && token.MatchOperatorValue("(")
-		s.derived[s.depth+1] = relationGroup
+		s.derived[s.depth+1] = relationGroup || s.derived[s.depth+1]
 		if !s.queryOnly && token.MatchOperatorValue("(") && i > 0 && isSequenceFunction(s.tokens[i-1]) {
 			markPath(s.tokens, i+1, s.positions)
 		}

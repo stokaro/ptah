@@ -52,6 +52,8 @@ func TestParseForeignKeyDeferral(t *testing.T) {
 		wantDeferrable bool
 		wantInitially  string
 	}{
+		{name: "Atlas deferred", body: "    deferrable = INITIALLY_DEFERRED", wantDeferrable: true, wantInitially: "deferred"},
+		{name: "Atlas immediate", body: "    deferrable = INITIALLY_IMMEDIATE", wantDeferrable: true, wantInitially: "immediate"},
 		{name: "neither attribute leaves both empty", body: ""},
 		{
 			name:           "deferrable alone",

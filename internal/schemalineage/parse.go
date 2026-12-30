@@ -50,7 +50,11 @@ func deriveView(name, body string, materialized bool, columns columnIndex, readi
 	}) {
 		return undecided("the body contains a subquery, which this analysis does not resolve")
 	}
-	items := splitSelectList(tokens[selectStart:fromStart])
+	projection := tokens[selectStart:fromStart]
+	if slices.ContainsFunc(projection, func(token lexer.Token) bool { return token.MatchIdentifierValue("select") }) {
+		return undecided("the select list contains a subquery, which this analysis does not resolve")
+	}
+	items := splitSelectList(projection)
 	if len(items) == 0 {
 		return undecided("the select list is empty")
 	}
@@ -71,7 +75,10 @@ func deriveView(name, body string, materialized bool, columns columnIndex, readi
 	if len(names) == 0 {
 		return undecided(fmt.Sprintf("the query refers to clauses over %q whose columns are unknown here", source.table))
 	}
-	referenced := referencedColumns(clauseExpressions(source.clauses), source)
+	referenced, err := expressionColumns(clauseExpressions(source.clauses), source)
+	if err != nil {
+		return undecided(err.Error())
+	}
 	for _, column := range names {
 		if slices.ContainsFunc(referenced, func(candidate string) bool { return sameName(column, candidate) }) {
 			result.Reads = append(result.Reads, ViewRead{
@@ -128,10 +135,8 @@ func readingFor(dialect string) bodyReading {
 	if reading.fold == "" && described.Comparison.QuotedNamesKeepCase {
 		reading.fold = identifier.FoldLower
 	}
-	if options := dialectlexer.Options(dialect); options.Scanner != nil || reading.fold != "" {
-		reading.options = options
-	}
-	if reading.fold != "" {
+	reading.options = dialectlexer.Options(dialect)
+	if reading.fold != "" || described.Quoting.Style == descriptor.QuoteDouble {
 		reading.options.DoubleQuotedNames = true
 	}
 	return reading

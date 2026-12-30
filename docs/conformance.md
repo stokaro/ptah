@@ -1279,7 +1279,7 @@ shared gap.
 every parameter in it, a `.sql` file spells every one, and a difference is a
 reason to rebuild the index.
 
-The Atlas-compatible HCL surface has an attribute for `pages_per_range` alone.
+Atlas CE has an attribute for `pages_per_range` alone.
 Measured on PostgreSQL 17.10, `fillfactor`, `deduplicate_items`, `buffering`,
 `fastupdate`, `gin_pending_list_limit` and `autosummarize` have no slot there,
 and Atlas CE v1.3.0 drops all of them too:
@@ -1318,12 +1318,14 @@ index "documents_hnsw" {
 }
 ```
 
-`storage_params` is a Ptah attribute. A document carrying it is a Ptah document
-rather than one Atlas CE also reads, which is why it is written only under the
-variable — and why the variable is `gated`
-rather than a correctness control.
+Atlas documents a PostgreSQL `storage_params` block. Ptah reads
+`storage_params { fillfactor = 50 }` under the same variable and writes
+the object form above. Atlas CE does not preserve the block.
+The Atlas foreign key values `INITIALLY_DEFERRED` and `INITIALLY_IMMEDIATE`
+are also accepted for `deferrable`. Ptah writes the equivalent boolean
+and `initially` pair.
 
-Reading it needs the same variable, and a document that carries it is **refused**
+Reading either storage parameter form needs the same variable, and a document that carries it is **refused**
 without one:
 
 ```text

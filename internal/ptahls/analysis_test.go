@@ -97,3 +97,40 @@ type Order struct {
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(hover, qt.Contains, "`platform.<dialect>.<key>`: dialect-specific override attributes.")
 }
+
+func TestAnalyzeParserFailures(t *testing.T) {
+	for _, tail := range []string{`primary="maybe"`, `primary='true'`, "default", "nonsense", `type="INTEGER primary="true"`, `foo-name="x"`, `name:"id"`, `name = "id"`} {
+		t.Run(tail, func(t *testing.T) {
+			c := qt.New(t)
+			text := "package p\ntype T struct {\n //ptah:schema:field " + tail + "\n ID int\n}\n"
+			diagnostics := ptahls.Analyze(annotationmeta.Common(), text)
+			c.Assert(diagnostics, qt.Not(qt.HasLen), 0)
+			c.Assert(diagnostics[0].Range.Start.Line, qt.Equals, 2)
+		})
+	}
+}
+func TestAnalyzePlacement(t *testing.T) {
+	c := qt.New(t)
+	diagnostics := ptahls.Analyze(annotationmeta.Common(), `package p
+//ptah:schema:field name="id"
+type T struct {
+ ID int //ptah:schema:field name="id"
+}
+`)
+	c.Assert(diagnostics, qt.HasLen, 2)
+	c.Assert(diagnostics[0].Range.Start.Line, qt.Equals, 1)
+	c.Assert(diagnostics[1].Range.Start.Line, qt.Equals, 3)
+}
+func TestAnalyzeOnlyGoComments(t *testing.T) {
+	c := qt.New(t)
+	text := "package p\nvar q = `\n//ptah:nope\n`\n/*\n//ptah:nope\n*/\n"
+	c.Assert(ptahls.Analyze(annotationmeta.Common(), text), qt.HasLen, 0)
+}
+func TestCompleteOnlyBetweenAttributes(t *testing.T) {
+	text := `//ptah:schema:field comment="the row `
+	for _, offset := range []int{8, len(text)} {
+		c := qt.New(t)
+		items := ptahls.Complete(annotationmeta.Common(), text, annotationparse.Position{Character: offset})
+		c.Assert(items, qt.HasLen, 0)
+	}
+}
