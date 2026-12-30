@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/dbexprprobe"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/dispatchwitness"
 	"ptah.run/internal/enumrebuild"
@@ -898,7 +899,12 @@ func applyCompareOptions(
 	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
 		return nil, err
 	}
-	return compareOpts, spellGeneratedColumnsOnDev(ctx, opts.DevURL, opts.Names.DevSource(), dialect, compareOpts, desired, current)
+	if opts.forLater && devdocker.IsURL(opts.DevURL) {
+		// A saved plan starts no containers. Leave expression spelling
+		// to the target, as for a plan without a dev URL.
+		return compareOpts, nil
+	}
+	return compareOpts, spellGeneratedColumnsOnDev(ctx, opts, dialect, compareOpts, desired, current)
 }
 
 // planStatements renders the statements of diff, the comparison after the diff
@@ -2152,20 +2158,26 @@ func checkStatement(ctx context.Context, executor catalog.SchemaExecutor, stmt s
 // generated column.
 func spellGeneratedColumnsOnDev(
 	ctx context.Context,
-	devURL string,
-	devSource urlname.Source,
+	apply ApplyOptions,
 	dialect string,
 	opts *config.CompareOptions,
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) error {
-	if strings.TrimSpace(devURL) == "" || !dbexprprobe.SpellsGeneratedColumns(dialect) || desired == nil ||
+	if strings.TrimSpace(apply.DevURL) == "" || !dbexprprobe.SpellsGeneratedColumns(dialect) || desired == nil ||
 		!slices.ContainsFunc(desired.Fields, func(field schemamodel.Field) bool { return strings.TrimSpace(field.GeneratedExpression) != "" }) {
 		return nil
 	}
+	devURL, release, err := devdocker.Resolve(ctx, apply.DevURL, devdocker.Options{
+		DeclaredDisposable: apply.DevServerDisposable,
+	})
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", apply.Names.DevSource(), err)
+	}
+	defer release()
 	dev, err := dbschema.ConnectToDatabase(ctx, devURL)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w", devSource, err)
+		return fmt.Errorf("connect to %s: %w", apply.Names.DevSource(), err)
 	}
 	defer dbschema.CloseAndWarn(dev)
 	// A column the dev database refused is left out of the options, so the

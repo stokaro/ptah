@@ -65,6 +65,9 @@ func (w *PostgreSQLWriter) returnToStartingPointOver(
 	if err := refuseMissingStartingPoint(start, current); err != nil {
 		return err
 	}
+	if renamed := pgsnapshot.Renamed(start, current); len(renamed) > 0 {
+		return fmt.Errorf("%w: %s", errStartingPointChanged, strings.Join(renamed, ", "))
+	}
 	for _, statement := range pgsnapshot.Plan(start, current) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("return the dev database to its starting point: %w\nSQL: %s", err, statement)

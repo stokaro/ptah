@@ -226,8 +226,11 @@ database of its own, including the cases that never asked. A suite whose second
 case reads what its first case wrote will stop working the moment a third case
 is marked parallel.
 
-A run in which nothing says `parallel` is unaffected: an explicit URL keeps its
-documented behavior of one shared database for every case.
+For native test commands, serial cases share an explicit `--db-url`.
+With `ptah-compat migrate test`, `schema test` and `schema plan test`,
+each case gets its own database even when it runs alone. A schema test
+applies the desired schema there before its steps run. A failed case
+cannot leave objects or rows for the next one.
 
 Where a dialect has no way to give a case its own database, a parallel case is
 **refused** before anything runs rather than quietly sharing one. On an engine

@@ -366,7 +366,7 @@ func perObjectSQLFiles(statements []string, opts schemaInspectSplitOptions) []sc
 		kind, name := sqlStatementKindAndName(statement, opts.Dialect)
 		output := fmt.Sprintf("objects/%04d%s", i+1, opts.Extension)
 		if kind != "" {
-			key := kind + "/" + name
+			key := sqlArchiveIdentity(statement, opts.Dialect, kind, name)
 			output = objects[key]
 			if output == "" {
 				output = paths.claim(kind + "/" + sanitizeSchemaInspectFileName(name) + opts.Extension)
@@ -383,6 +383,40 @@ func perObjectSQLFiles(statements []string, opts schemaInspectSplitOptions) []sc
 // groupSQLStatements buckets statements into one file per schema or per
 // object type, preserving statement order inside every bucket and bucket
 // order of first appearance.
+// Names alone identify tables, but a MySQL index belongs to a table
+// and a routine can have overloads. Use the owner or the parameter list
+// for duplicate detection. The file name stays short and claim resolves
+// collisions in the order the renderer emits the statements.
+func sqlArchiveIdentity(statement, dialect, kind, name string) string {
+	key := kind + "/" + name
+	if kind != "indexes" && kind != "functions" {
+		return key
+	}
+	tokens, words := splitSQLTokens(statement, dialect)
+	if kind == "indexes" {
+		if i := sqlStatementName(tokens, words); i < len(tokens) {
+			return key + "\x00" + sqlName(tokens, i, 2)
+		}
+		return key
+	}
+	start, depth := -1, 0
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			if depth == 0 {
+				start = i
+			}
+			depth++
+		case token.MatchOperatorValue(")") && depth > 0:
+			depth--
+			if depth == 0 {
+				return key + "\x00" + strings.Join(words[start:i+1], "\x00")
+			}
+		}
+	}
+	return key
+}
+
 func groupSQLStatements(statements []string, opts schemaInspectSplitOptions) []schemaInspectArchiveFile {
 	grouped := newArchiveGrouper(opts.Extension)
 	for _, statement := range statements {
@@ -749,8 +783,8 @@ func hclBlockKindAndName(block schemaInspectHCLBlock) (kind, name string) {
 	if len(block.Labels) == 0 {
 		return "", ""
 	}
-	name = block.Labels[0]
-	if block.Schema != "" && hclBlockTypeUsesSchemaInPath(block.Type) {
+	name = strings.Join(block.Labels, "_")
+	if block.Schema != "" && hclBlockTypeUsesSchemaInPath(block.Type) && (len(block.Labels) < 2 || block.Labels[0] != block.Schema) {
 		name = block.Schema + "_" + name
 	}
 	return hclBlockDir(block.Type), name

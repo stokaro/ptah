@@ -1025,7 +1025,7 @@ func baselineStatements(
 	if err != nil {
 		return nil, err
 	}
-	normalizeBaselineSerialColumns(target, info.Dialect)
+	ownership := recreateOwnedSequences(target, state, info.Dialect)
 	moved, err := valuecontext.Move(ctx, runtime, info.Dialect, targetURL, info.URL, target)
 	if err != nil {
 		return nil, fmt.Errorf("bind the target's current schema to the dev database: %w", err)
@@ -1062,7 +1062,7 @@ func baselineStatements(
 	if err != nil {
 		return nil, fmt.Errorf("generate current schema DDL for dev database: %w", err)
 	}
-	return statements, nil
+	return append(statements, ownership...), nil
 }
 
 // guardRehearsalBaseline holds the whole baseline to the dev database's realm
@@ -1188,36 +1188,60 @@ func defaultSchemaOf(info catalog.ServerInfo) string {
 	return dialectDefaultSchema(info.Dialect)
 }
 
-// normalizeBaselineSerialColumns rewrites introspected SERIAL columns back to
-// their SERIAL spelling for baseline recreation, on an engine whose serial
-// column owns the sequence that fills it, as the PostgreSQL family's
-// descriptors state with Conversion.OwnedSequences.
-// Introspection deliberately omits the implicit sequences owned by SERIAL
-// columns, so replaying the raw "integer DEFAULT nextval('...')" form on an
-// empty dev database would reference a sequence that never gets created.
-// Columns whose nextval default names an explicitly introspected sequence
-// keep their default: that sequence is part of the baseline and is created.
-func normalizeBaselineSerialColumns(baseline *schemamodel.Database, dialect string) {
+// A shared sequence must exist before either table. Bind its owner only
+// after both tables exist, so PostgreSQL enforces dependencies on a drop.
+func recreateOwnedSequences(baseline *schemamodel.Database, state *catalog.Database, dialect string) []string {
 	if !described(dialect).Conversion.OwnedSequences {
-		return
+		return nil
 	}
-	sequences := make(map[string]bool, len(baseline.Sequences))
-	for _, sequence := range baseline.Sequences {
-		sequences[strings.ToLower(sequence.Name)] = true
+	readers := make(map[string]int)
+	for _, table := range state.Tables {
+		for _, column := range table.Columns {
+			if column.ColumnDefault != nil {
+				readers[nextvalSequenceName(*column.ColumnDefault)]++
+			}
+		}
+	}
+	fields := make(map[string]*schemamodel.Field, len(baseline.Fields))
+	tables := make(map[string]schemamodel.Table, len(baseline.Tables))
+	for _, table := range baseline.Tables {
+		tables[table.StructName] = table
 	}
 	for i := range baseline.Fields {
-		field := &baseline.Fields[i]
-		sequenceName := nextvalSequenceName(field.DefaultExpr)
-		if sequenceName == "" || sequences[strings.ToLower(sequenceName)] {
-			continue
-		}
-		serialType, ok := serialTypeForBaseline(field.Type)
-		if !ok {
-			continue
-		}
-		field.Type = serialType
-		field.DefaultExpr = ""
+		f := &baseline.Fields[i]
+		table := tables[f.StructName]
+		fields[columnSequenceKey(table.Schema, table.Name, f.Name)] = f
 	}
+	var ownership []string
+	for _, table := range state.Tables {
+		for _, column := range table.Columns {
+			field := fields[columnSequenceKey(table.Schema, table.Name, column.Name)]
+			if field == nil || column.IdentityGeneration != "" || column.ColumnDefault == nil {
+				continue
+			}
+			read := nextvalSequenceName(*column.ColumnDefault)
+			if read == "" {
+				continue
+			}
+			if typ, ok := serialTypeForBaseline(column.DataType); ok && column.DomainName == "" {
+				if column.OwnedSequence == read && readers[read] == 1 {
+					field.Type, field.DefaultExpr = typ, ""
+					continue
+				}
+				field.Type = column.DataType
+			}
+			field.AutoInc, field.DefaultExpr = false, *column.ColumnDefault
+			if column.OwnedSequence == "" {
+				continue
+			}
+			baseline.Sequences = append(baseline.Sequences, schemamodel.Sequence{
+				Name: column.OwnedSequence, Schema: table.Schema, AsType: column.OwnedSequenceType,
+			})
+			ownership = append(ownership, "ALTER SEQUENCE "+sqlident.QualifiedIdent(dialect, table.Schema, column.OwnedSequence)+
+				" OWNED BY "+sqlident.QualifiedIdent(dialect, table.Schema, table.Name)+"."+sqlident.Ident(dialect, column.Name))
+		}
+	}
+	return ownership
 }
 
 // nextvalSequenceName extracts the unqualified sequence name from a

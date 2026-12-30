@@ -148,6 +148,17 @@ byte-identical to Atlas. The modeled-block differences and retained
 divergences described below still apply. Native `ptah schema inspect` keeps
 Ptah's generated-code marker and its existing terminal blank line.
 
+For generated columns, `schema apply` resolves a `docker://` dev URL
+before asking the dev server how it stores expressions. `schema plan`
+starts no container and leaves that check to the target.
+
+On PostgreSQL a rehearsal preserves sequence ownership. A shared sequence
+exists before its tables, and only its owner gets the `OWNED BY` dependency.
+The rehearsal also records the installed extensions. When
+`search_path` pins the dev schema, reset removes extensions the rehearsal
+added there and keeps the ones present at the start. Without this inventory,
+schema cleanup refuses to drop an extension.
+
 :::caution[A dev database executes SQL for real]
 Whatever you pass as `--dev-url` runs the SQL Ptah is evaluating, so point it
 at a disposable database. This matters most when the SQL came from a plan file

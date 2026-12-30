@@ -2818,8 +2818,13 @@ func (w *PostgreSQLWriter) cleanSchemaObjects(
 	kept dbreset.Kept,
 	capabilities postgresCleanupCapabilities,
 ) error {
-	if err := w.rejectSchemaScopedExtensions(ctx, sqlTx, kept.Extensions); err != nil {
-		return err
+	// A dev claim inventories the entire database before rehearsal. The
+	// cleanup catalog excludes that inventory and drops additions in
+	// this schema with RESTRICT, after their dependent tables.
+	if !kept.ExtensionsRecorded || !extensionOwnershipReadable(w.caps) {
+		if err := w.rejectSchemaScopedExtensions(ctx, sqlTx, kept.Extensions); err != nil {
+			return err
+		}
 	}
 	scope := w.schemaCleanupScope(kept)
 	objects, err := w.collectAllObjects(ctx, sqlTx, scope, capabilities)

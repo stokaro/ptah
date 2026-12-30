@@ -5555,6 +5555,10 @@ compares the desired schema and plans convergence for every case.
 `SchemaOptions.Shape` selects statement grouping for the initial schema and
 each `apply_schema` step. `Case.Atlas` retains the expressions that need the
 isolated database URL when a step uses `self.dev_url`. Treat it as opaque.
+`dbtest.Options.IsolateEachCase` and `dbtest.SchemaOptions.IsolateEachCase`
+give each serial case a separate database on the specified server. With
+the zero value, serial cases share the explicit URL.
+
 `dbtest.Options.MigrationsFS` supplies one immutable history to every
 `migrate_to` step; nil retains the pathname-based fallback for embedders that
 have not captured a snapshot.

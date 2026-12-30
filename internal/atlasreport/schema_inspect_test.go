@@ -623,3 +623,36 @@ func TestRenderSchemaInspect_SQLTypeFilesKeepCommentsAndChangesWithTheirTargets(
 		"types.sql":   "CREATE TYPE app.state AS ENUM ('ready');\n\nCOMMENT ON TYPE app.state IS 'a type';\n",
 	})
 }
+
+func TestRenderSchemaInspect_SplitKeepsDistinctOwnersAndOverloads(t *testing.T) {
+	for _, test := range []struct {
+		name, source, dir string
+		count             int
+	}{
+		{"index owners", `CREATE INDEX idx ON t1.users (i); CREATE INDEX idx ON t2.users (i); CREATE INDEX idx ON t1.audit (i);`, "indexes", 3},
+		{"overloads", `CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE FUNCTION f(a text) RETURNS int LANGUAGE sql AS 'SELECT 2';`, "functions", 2},
+		{"policies", `policy "p" { on = table.a }
+policy "p" { on = table.b }
+`, "policies", 2},
+		{"triggers", `trigger "touch" { on = table.a }
+trigger "touch" { on = table.b }
+`, "triggers", 2},
+		{"qualified labels", `enum "t1" "st" {}
+enum "t1" "k" {}
+enum "t2" "st" {}
+enum "t2" "k" {}
+`, "enums", 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			report := sampleSchemaInspectReport(c)
+			format := fmt.Sprintf(`{{ %q | split }}`, test.source)
+			got, err := atlasreport.RenderSchemaInspect(format, report)
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Count(got.Text, "-- "+test.dir+"/"), qt.Equals, test.count, qt.Commentf("%s", got.Text))
+			again, err := atlasreport.RenderSchemaInspect(format, report)
+			c.Assert(err, qt.IsNil)
+			c.Assert(again.Text, qt.Equals, got.Text)
+		})
+	}
+}

@@ -218,6 +218,18 @@ func Read(ctx context.Context, q Querier) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	snapshot.DefaultPrivileges = slices.Concat(global, scoped)
+	for _, object := range snapshot.Objects {
+		snapshot.Settings = append(snapshot.Settings, Setting{
+			Catalog: object.Catalog, OID: object.OID, Aspect: "name",
+			Name: object.Kind + " " + object.Name, Value: object.Name,
+		})
+	}
+	for _, column := range snapshot.Columns {
+		snapshot.Settings = append(snapshot.Settings, Setting{
+			Catalog: "pg_class", OID: column.Relation, Column: column.Number, Aspect: "name",
+			Name: "column " + column.Name, Value: column.Name,
+		})
+	}
 	return snapshot, nil
 }
 
@@ -548,7 +560,7 @@ var settingsQuery = `
 	),
 	columns AS (
 		SELECT a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attcollation, a.attidentity,
-			a.attgenerated, a.attnotnull, pg_get_expr(d.adbin, d.adrelid) AS expression, r.keyword,
+			a.attgenerated, a.attnotnull, a.attstorage, pg_get_expr(d.adbin, d.adrelid) AS expression, r.keyword,
 			format('column %s.%I', a.attrelid::regclass, a.attname) AS label
 		FROM pg_attribute a
 		JOIN relations r ON r.oid = a.attrelid
@@ -586,6 +598,8 @@ var settingsQuery = `
 		-- A large object's comment is filed under pg_largeobject.
 		WHERE objects.catalog <> 'pg_largeobject_metadata'
 	)
+	SELECT 'pg_class', attrelid, attnum, 'storage', label, attstorage::text, '' FROM columns
+	UNION ALL
 	SELECT 'pg_class', attrelid, attnum, 'type', label,
 		concat_ws(' ', format_type(atttypid, atttypmod),
 			(SELECT 'collate ' || co.collname FROM pg_collation co WHERE co.oid = attcollation),
@@ -739,7 +753,7 @@ var settingsQuery = `
 
 	UNION ALL
 	SELECT 'pg_rewrite', r.oid, 0::int2, 'definition', format('rule %I on %s', r.rulename, r.ev_class::regclass),
-		pg_get_ruledef(r.oid), ''
+		concat_ws(' ', r.ev_enabled::text, pg_get_ruledef(r.oid)), ''
 	FROM pg_rewrite r
 	JOIN pg_class c ON c.oid = r.ev_class
 	JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -821,12 +835,25 @@ func Missing(start, current Snapshot) []string {
 // value, in order: what a run changed in place in the starting point. A
 // setting of an object current lacks is [Missing]'s.
 func Changed(start, current Snapshot) []string {
+	return changedSettings(start, current, "")
+}
+
+// Renamed identifies objects whose original names a restore statement would
+// now miss or, if another object took the name, address incorrectly.
+func Renamed(start, current Snapshot) []string {
+	return changedSettings(start, current, "name")
+}
+
+func changedSettings(start, current Snapshot, aspect string) []string {
 	held := make(map[settingKey]Setting, len(current.Settings))
 	for _, setting := range current.Settings {
 		held[setting.key()] = setting
 	}
 	var changed []string
 	for _, want := range start.Settings {
+		if aspect != "" && want.Aspect != aspect {
+			continue
+		}
 		if have, ok := held[want.key()]; ok && have.Value != want.Value {
 			changed = append(changed, want.Name+" "+want.Aspect)
 		}

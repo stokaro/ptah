@@ -61,7 +61,7 @@ type atlasEvaluator struct {
 	dockerState       map[atlasDockerBlockKey]atlasEvalState
 }
 
-func (p atlasParser) configureEvalContext(
+func (p *atlasParser) configureEvalContext(
 	variableBlocks,
 	localBlocks,
 	dataBlocks,
@@ -71,7 +71,7 @@ func (p atlasParser) configureEvalContext(
 	if err := p.configureVariables(variableBlocks); err != nil {
 		return err
 	}
-	evaluator, err := newAtlasEvaluator(&p, localBlocks, dataBlocks, dockerBlocks)
+	evaluator, err := newAtlasEvaluator(p, localBlocks, dataBlocks, dockerBlocks)
 	if err != nil {
 		return err
 	}
@@ -81,6 +81,7 @@ func (p atlasParser) configureEvalContext(
 	// reaches from the roots, so a program no selected value needs never runs,
 	// and a local or an hcl_schema variable nothing selected reads is not
 	// checked either.
+	p.evaluator = evaluator
 	if execpolicy.From(p.runContext).EvaluatesEveryLocal() {
 		for _, name := range sortedAttributeNames(evaluator.localAttrs) {
 			if err := evaluator.resolveLocal(name); err != nil {
@@ -236,10 +237,10 @@ func (e *atlasEvaluator) resolveExpressionDependencies(expr hclsyntax.Expression
 			}
 		}
 	}
-	return e.resolveComputedDataSourceIndices(expr)
+	return e.resolveComputedIndices(expr, e.parser.ctx)
 }
 
-func (e *atlasEvaluator) resolveComputedDataSourceIndices(expr hclsyntax.Expression) error {
+func (e *atlasEvaluator) resolveComputedIndices(expr hclsyntax.Expression, ctx *hcl.EvalContext) error {
 	indices := make([]*hclsyntax.IndexExpr, 0, 1)
 	hclsyntax.VisitAll(expr, func(node hclsyntax.Node) hcl.Diagnostics {
 		if index, ok := node.(*hclsyntax.IndexExpr); ok {
@@ -247,13 +248,26 @@ func (e *atlasEvaluator) resolveComputedDataSourceIndices(expr hclsyntax.Express
 		}
 		return nil
 	})
-	for _, index := range indices {
-		key, ok := computedDataSourceKey(index, e.parser.ctx)
-		if !ok {
+	// VisitAll lists an outer index before the expressions in its key.
+	// Resolve the inner selection first so the outer key can read it.
+	for i := len(indices) - 1; i >= 0; i-- {
+		index := indices[i]
+		traversal, diags := hcl.AbsTraversalForExpr(index.Collection)
+		if diags.HasErrors() || len(traversal) == 0 {
 			continue
 		}
-		if err := e.resolveDataSource(key); err != nil {
-			return err
+		if len(traversal) == 1 && traversal.RootName() == "local" {
+			if name, ok := computedIndexName(index, ctx); ok {
+				if err := e.resolveLocal(name); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if key, ok := computedDataSourceKey(index, ctx); ok {
+			if err := e.resolveDataSource(key); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -268,15 +282,20 @@ func computedDataSourceKey(index *hclsyntax.IndexExpr, ctx *hcl.EvalContext) (at
 	if !ok {
 		return atlasDataSourceKey{}, false
 	}
+	name, ok := computedIndexName(index, ctx)
+	return atlasDataSourceKey{typ: typ, name: name}, ok
+}
+
+func computedIndexName(index *hclsyntax.IndexExpr, ctx *hcl.EvalContext) (string, bool) {
 	value, diags := index.Key.Value(ctx)
 	if diags.HasErrors() || !value.IsKnown() || value.IsNull() {
-		return atlasDataSourceKey{}, false
+		return "", false
 	}
 	value, _ = value.Unmark()
 	if !value.Type().Equals(cty.String) {
-		return atlasDataSourceKey{}, false
+		return "", false
 	}
-	return atlasDataSourceKey{typ: typ, name: value.AsString()}, true
+	return value.AsString(), true
 }
 
 func atlasTraversalAttribute(traversal hcl.Traversal, index int) (string, bool) {

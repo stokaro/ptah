@@ -379,6 +379,8 @@ func verbOrCommand(verb string) string {
 }
 
 type atlasParser struct {
+	// Each expansion resolves only the computed names that its key selects.
+	evaluator  *atlasEvaluator
 	runContext context.Context
 	fsys       fs.FS
 	// source is the document's raw bytes, kept so an attribute can be read as
@@ -1205,6 +1207,13 @@ func (p atlasParser) parseAtlasEnvInstances(env atlasEnvBlock, selectedName stri
 		}
 		instanceParser := p
 		instanceParser.ctx = child
+		if p.evaluator != nil {
+			for _, expr := range atlasBodyExpressions(env.block.Body) {
+				if err := p.evaluator.resolveComputedIndices(expr, child); err != nil {
+					return nil, fmt.Errorf("schemahcl: evaluate env block instance %d: %w", instanceNumber, err)
+				}
+			}
+		}
 		instance, selected, err := instanceParser.parseAtlasEnvInstance(env, nameAttr, selectedName)
 		if err != nil {
 			// Values commonly contain database URLs and may originate in a

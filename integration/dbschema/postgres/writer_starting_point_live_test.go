@@ -30,6 +30,8 @@ const startingPointLiveSQL = `
 	CREATE TABLE auth.users (id bigint PRIMARY KEY, email text);
 	CREATE VIEW auth.active AS SELECT id FROM auth.users;
 	CREATE TABLE auth.audit (id bigint, note text);
+	CREATE DOMAIN auth.marker AS text;
+	CREATE RULE log_none AS ON DELETE TO auth.audit DO INSTEAD NOTHING;
 	CREATE FUNCTION auth.uid() RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
 	CREATE FUNCTION auth.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$;
 	CREATE TRIGGER touch BEFORE UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION auth.touch();
@@ -226,6 +228,36 @@ func TestWriterRefusesAStartingPointItCannotReturnTo_LivePostgres(t *testing.T) 
 		run     string
 		wantErr string
 	}{
+		{
+			name:    "renamed table",
+			run:     `CREATE SCHEMA app; ALTER TABLE auth.audit RENAME TO events;`,
+			wantErr: `(?s).*changed part of the dev database's starting point.*table auth\.audit name.*`,
+		},
+		{
+			name:    "moved table",
+			run:     `CREATE SCHEMA app; ALTER TABLE auth.audit SET SCHEMA app;`,
+			wantErr: `(?s).*changed part of the dev database's starting point.*table auth\.audit name.*`,
+		},
+		{
+			name:    "renamed column",
+			run:     `CREATE SCHEMA app; ALTER TABLE auth.audit RENAME COLUMN note TO memo;`,
+			wantErr: `(?s).*changed part of the dev database's starting point.*column auth\.audit\.note name.*`,
+		},
+		{
+			name:    "renamed type",
+			run:     `CREATE SCHEMA app; ALTER DOMAIN auth.marker RENAME TO label;`,
+			wantErr: `(?s).*changed part of the dev database's starting point.*auth\.marker name.*`,
+		},
+		{
+			name:    "disabled rule",
+			run:     `CREATE SCHEMA app; ALTER TABLE auth.audit DISABLE RULE log_none;`,
+			wantErr: `(?s).*changed part of the dev database's starting point.*rule log_none.*`,
+		},
+		{
+			name:    "storage",
+			run:     `CREATE SCHEMA app; ALTER TABLE auth.audit ALTER COLUMN note SET STORAGE EXTERNAL;`,
+			wantErr: `(?s).*changed part of the dev database's starting point.*column auth\.audit\.note storage.*`,
+		},
 		{
 			name:    "dropped by the run",
 			run:     `CREATE SCHEMA app; DROP FUNCTION auth.uid();`,
