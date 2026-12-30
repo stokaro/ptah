@@ -288,7 +288,7 @@ for each entry; embedders can choose their own reporting policy.
 
 `core/objectidentity` provides the structured identity and reference rules used
 by comparison and planning. Source spelling stays separate from normalized
-identity. '''+chr(96)+'CheckConstraintParts'+chr(96)+''' preserves quoted text in a dialect-neutral
+identity. `CheckConstraintParts` preserves quoted text in a dialect-neutral
 CHECK identity. Schema comparison applies the target's rules for quoting,
 escapes, and casts to the condition. Custom feature kinds use the same
 contract as common objects. A
