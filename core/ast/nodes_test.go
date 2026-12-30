@@ -780,3 +780,44 @@ func TestAlterTableEnableRLSNode_Accept(t *testing.T) {
 	c.Assert(visitor.VisitedNodes, qt.HasLen, 1)
 	c.Assert(visitor.VisitedNodes[0], qt.Equals, "AlterTableEnableRLS:test_table")
 }
+
+func TestNewSchemaAndDatabaseNames(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(ast.NewCreateSchema("reporting").Name, qt.Equals, "reporting")
+	c.Assert(ast.NewCreateDatabase("warehouse").Name, qt.Equals, "warehouse")
+}
+func TestCreateFunctionSettingsAreIndependent(t *testing.T) {
+	c := qt.New(t)
+	base := append(make([]string, 0, 4), "work_mem='8MB'")
+	first := ast.NewCreateFunction("first").SetSettings(base).AddSetting("search_path=pg_catalog")
+	second := ast.NewCreateFunction("second").SetSettings(base).AddSetting("lock_timeout='1s'")
+	base[0] = "changed"
+	c.Assert(first.Settings, qt.DeepEquals, []string{"work_mem='8MB'", "search_path=pg_catalog"})
+	c.Assert(second.Settings, qt.DeepEquals, []string{"work_mem='8MB'", "lock_timeout='1s'"})
+}
+
+func TestNodeBuildersCopyInputSlices(t *testing.T) {
+	input := []string{"one"}
+	grant := ast.NewGrantPrivilege("r", "TABLE", "t", input).SetColumns(input)
+	deny := ast.NewDenyPrivilege("r", "TABLE", "t", input).SetColumns(input)
+	revoke := ast.NewRevokePrivilege("r", "TABLE", "t", input).SetColumns(input)
+	view := ast.NewAlterViewOptions("v", false).SetOptions(input).ResetOptions(input)
+	rows := []struct {
+		name string
+		got  []string
+	}{
+		{"GRANT", grant.Privileges}, {"REVOKE", revoke.Privileges}, {"DENY", deny.Privileges},
+		{"GRANT columns", grant.Columns}, {"REVOKE columns", revoke.Columns}, {"DENY columns", deny.Columns},
+		{"view options", view.Set}, {"reset options", view.Reset},
+		{"enum", ast.NewEnum("letters", input...).Values}, {"enum definition", ast.NewEnumTypeDef(input...).Values},
+		{"index", ast.NewIndex("i", "t", input...).Columns},
+		{"primary key", ast.NewPrimaryKeyConstraint(input...).Columns}, {"unique", ast.NewUniqueConstraint("u", input...).Columns}, {"foreign key", ast.NewForeignKeyConstraint("f", input, nil).Columns},
+	}
+	input[0] = "changed"
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(row.got, qt.DeepEquals, []string{"one"})
+		})
+	}
+}

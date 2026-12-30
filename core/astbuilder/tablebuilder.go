@@ -251,7 +251,7 @@ func (tb *TableBuilder) Unique(name string, columns ...string) *TableBuilder {
 // in the order supplied. The renderer checks that the counts match.
 func (tb *TableBuilder) CompositeForeignKey(name string, columns []string, refTable string, refColumns []string) *ForeignKeyBuilder {
 	ref := &ast.ForeignKeyRef{Name: name, Table: refTable, Columns: slices.Clone(refColumns)}
-	tb.table.AddConstraint(ast.NewForeignKeyConstraint(name, slices.Clone(columns), ref))
+	tb.table.AddConstraint(ast.NewForeignKeyConstraint(name, columns, ref))
 	return &ForeignKeyBuilder{ref: ref, table: tb}
 }
 
@@ -482,11 +482,7 @@ func (stb *SchemaTableBuilder) Column(name, dataType string) *SchemaColumnBuilde
 	}
 }
 
-// End completes the table definition and returns to the parent SchemaBuilder for chaining.
-//
-// This method finalizes the table configuration, adds the completed table to the
-// schema's statement list, and returns to the schema context for continued schema
-// construction with additional tables, indexes, or other schema elements.
+// End returns the parent schema builder without modifying the schema.
 //
 // Example:
 //
@@ -501,6 +497,5 @@ func (stb *SchemaTableBuilder) Column(name, dataType string) *SchemaColumnBuilde
 //		End().
 //		Index("idx_posts_user", "posts", "user_id").End()
 func (stb *SchemaTableBuilder) End() *SchemaBuilder {
-	stb.schema.statements = append(stb.schema.statements, stb.tableBuilder.Build())
 	return stb.schema
 }

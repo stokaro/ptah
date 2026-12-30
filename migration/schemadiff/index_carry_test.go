@@ -7,7 +7,10 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/schemadiff"
 )
@@ -38,4 +41,54 @@ func TestCompare_AnIndexAdditionCarriesItsDeclaration(t *testing.T) {
 		qt.Commentf("the definition travels with the addition, not looked up from the document"))
 	c.Assert(diff.IndexesAdded[0].TableName, qt.Equals, "widgets",
 		qt.Commentf("the owner is resolved where the declaration is"))
+}
+
+// Compare must carry the definitions a planner needs without looking them
+// up in the desired schema again.
+func TestCompare_AdditionsCarryDefinitions(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{
+		Tables:    []schemamodel.Table{{StructName: "Task", Name: "tasks"}},
+		Fields:    []schemamodel.Field{taskField("a"), {StructName: "Task", Name: "email", Type: "VARCHAR(255)", Nullable: true, Default: "unknown", DefaultSet: true}},
+		Sequences: []schemamodel.Sequence{{Name: "s", AsType: "bigint", OwnedBy: "tasks.a"}},
+		Enums:     []schemamodel.Enum{{Name: "status", Values: []string{"draft", "live"}}},
+		Roles:     []schemamodel.Role{{Name: "app_user", Login: true, CreateDB: true, Inherit: true}},
+		Views:     []schemamodel.View{{Name: "active", Body: "SELECT a FROM tasks", WithCheck: true}},
+	}
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, heldTasks(), platform.Postgres, must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.SequencesAdded, qt.HasLen, 1)
+	c.Assert(diff.SequencesAdded[0].OwnedBy, qt.Equals, "tasks.a")
+	c.Assert(diff.SequencesAdded[0].AsType, qt.Equals, "bigint")
+	c.Assert(diff.EnumsAdded, qt.HasLen, 1)
+	c.Assert(diff.EnumsAdded[0].Values, qt.DeepEquals, []string{"draft", "live"})
+	c.Assert(diff.ViewsAdded, qt.HasLen, 1)
+	c.Assert(diff.ViewsAdded[0].Body, qt.Equals, "SELECT a FROM tasks")
+	c.Assert(diff.ViewsAdded[0].WithCheck, qt.IsTrue)
+	c.Assert(diff.RolesAdded, qt.HasLen, 1)
+	c.Assert(diff.RolesAdded[0].CreateDB, qt.IsTrue)
+	c.Assert(diff.RolesAdded[0].Login, qt.IsTrue)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsAdded, qt.HasLen, 1)
+	column := diff.TablesModified[0].ColumnsAdded[0]
+	c.Assert(column.Type, qt.Equals, "VARCHAR(255)")
+	c.Assert(column.Nullable, qt.IsTrue)
+	c.Assert(column.Default, qt.Equals, "unknown")
+}
+
+func TestCompare_MaterializedViewAdditionCarriesSchedule(t *testing.T) {
+	c := qt.New(t)
+	refresh := &chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: chschema.RefreshEvery, Interval: "1 HOUR"}}
+	facets := must.Must(must.Must(schemaext.NewFacets(refresh)).WithTargetScope(chschema.RefreshKind, platform.ClickHouse))
+	desired := &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{
+		Name: "counts", Body: "SELECT count() FROM users", Facets: facets,
+	}}}
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.ClickHouse, must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.MaterializedViewsAdded, qt.HasLen, 1)
+	got, found, err := schemaext.FacetAs[*chschema.DesiredRefresh](diff.MaterializedViewsAdded[0].Facets, chschema.RefreshKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(got.Mode, qt.Equals, chschema.RefreshEvery)
+	c.Assert(got.Interval, qt.Equals, "1 HOUR")
 }

@@ -3829,6 +3829,9 @@ nothing of their own, so a chain and a hand-written literal mix freely, and a
 node the builders do not model stays reachable through `core/ast` directly. The
 schema-scoped types — `SchemaTableBuilder` and its siblings — carry the same
 configuration methods as the standalone ones and differ in where `End` returns.
+Opening a table or index adds it to the schema immediately in opening order.
+Calling `End` returns the parent without adding a second statement.
+AST constructors and setters copy slice arguments, including variadic lists.
 Both table builders take matching local and referenced column lists through
 `CompositeForeignKey`. Use `ForeignKey` for a single column.
 Nothing here validates: an unknown type, an unresolved foreign key, or an
