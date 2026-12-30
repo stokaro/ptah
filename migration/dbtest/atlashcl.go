@@ -31,6 +31,8 @@ const (
 	// starting state, apply a saved plan file, and assert what it did
 	// (stokaro/ptah#1211).
 	AtlasTestKindPlan AtlasTestKind = "plan"
+	// AtlasTestKindScript selects cases that run scripts on the dev database.
+	AtlasTestKindScript AtlasTestKind = "script"
 )
 
 // ParseAtlasTestCases parses an Atlas-format `.test.hcl` document and returns
@@ -101,7 +103,7 @@ func ParseAtlasTestCases(
 		}
 		blockKind, name := AtlasTestKind(block.Labels[0]), block.Labels[1]
 		switch blockKind {
-		case AtlasTestKindSchema, AtlasTestKindMigrate, AtlasTestKindPlan:
+		case AtlasTestKindSchema, AtlasTestKindMigrate, AtlasTestKindPlan, AtlasTestKindScript:
 		default:
 			return nil, fmt.Errorf("%s:%d: unsupported test kind %q: want %q, %q or %q",
 				filename, block.TypeRange.Start.Line, blockKind,
@@ -249,7 +251,7 @@ func atlasRejectUnknownAttrs(block *hclsyntax.Block, filename string, allowed ..
 
 // atlasRequirePlanKind refuses a plan-only step in another kind's case.
 func atlasRequirePlanKind(kind AtlasTestKind, stepType, filename string, line int) error {
-	if kind == AtlasTestKindPlan {
+	if kind == AtlasTestKindPlan || kind == AtlasTestKindScript && stepType == "schema" {
 		return nil
 	}
 	return fmt.Errorf("%s:%d: step %q belongs to a `test %q` case, not `test %q`",
@@ -274,6 +276,8 @@ func atlasStepsFor(kind AtlasTestKind) string {
 func atlasTestStep(step *hclsyntax.Block, scope atlasScope, kind AtlasTestKind) (Step, error) {
 	line := step.TypeRange.Start.Line
 	switch step.Type {
+	case "script":
+		return atlasScriptStep(step, scope)
 	case "exec":
 		return atlasExecStep(step, scope)
 	case "catch":
@@ -615,7 +619,7 @@ func atlasCheckCaseNames(block *hclsyntax.Block, blockKind AtlasTestKind, filena
 var atlasStepKinds = map[string]bool{
 	"exec": true, "catch": true, "assert": true, "log": true,
 	"cleanup": true, "external": true, "migrate": true,
-	"schema": true, "apply": true,
+	"schema": true, "apply": true, "script": true,
 }
 
 func atlasRejectNested(block *hclsyntax.Block, filename string) error {

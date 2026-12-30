@@ -60,6 +60,10 @@ const (
 // file formats into this shape; command code should consume this type instead
 // of branching on the original file format.
 type Config struct {
+	// TestCases holds the selected test block by kind. An env replaces all global entries.
+	TestCases map[string]AtlasTests
+	// ScriptSources holds local script sources from the selected env.
+	ScriptSources []string
 	// sourceFile is the path of a single parsed file, including an empty one.
 	sourceFile string
 	// schemaVariables holds extra attributes of the selected Atlas env.
@@ -1417,6 +1421,7 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 // (stokaro/ptah#1620).
 func Merge(base, override Config) Config {
 	result := base
+	result.mergeTests(base, override)
 	result.schemaVariables = maps.Clone(base.schemaVariables)
 	if len(override.schemaVariables) > 0 {
 		if result.schemaVariables == nil {

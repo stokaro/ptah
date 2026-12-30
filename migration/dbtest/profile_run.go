@@ -790,6 +790,7 @@ func stepKindName(step Step) string {
 		stepKindEstablishSchema: "establish_schema",
 		stepKindApplyPlan:       "apply_plan",
 		stepKindExternal:        "external",
+		stepKindScript:          "script",
 		stepKindLog:             "log",
 	}
 	return names[kind]

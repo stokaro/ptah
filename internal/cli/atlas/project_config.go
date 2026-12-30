@@ -441,7 +441,8 @@ func atlasProjectLoadOptions(
 	verb string,
 ) projectconfig.AtlasLoadOptions {
 	return projectconfig.AtlasLoadOptions{
-		Context: ctx,
+		IgnoreTests: policy.IsStrictCE(),
+		Context:     ctx,
 		// The community binary selects an env only by name, and so does the
 		// loader: a --config with no --env reads the file's top-level blocks
 		// and evaluates no env, however many the file declares. Measured, a
@@ -1505,6 +1506,11 @@ func atlasTestNativeVarArgs(vars []string) []string {
 }
 
 func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
+	vars, err := atlasSchemaTestScopedVars(values)
+	return atlasTestNativeVarArgs(vars), err
+}
+
+func atlasSchemaTestScopedVars(values map[string]string) ([]string, error) {
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)
@@ -1524,7 +1530,7 @@ func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
 		}
 		vars = append(vars, strings.TrimSuffix(encoded.String(), "\n"))
 	}
-	return atlasTestNativeVarArgs(vars), nil
+	return vars, nil
 }
 
 // atlasExternalSchemaConfigured reports whether the loaded atlas.hcl env's

@@ -1103,6 +1103,8 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 		return r.runSeed(ctx, step.Seed)
 	case stepKindDataset:
 		return r.runDataset(ctx, step.Dataset)
+	case stepKindScript:
+		return r.runScript(ctx, step.Script)
 	case stepKindExternal:
 		return r.runExternal(ctx, step.External)
 	case stepKindEstablishSchema:

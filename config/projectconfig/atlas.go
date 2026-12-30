@@ -38,6 +38,8 @@ import (
 
 // AtlasLoadOptions selects Atlas project config evaluation settings.
 type AtlasLoadOptions struct {
+	// IgnoreTests leaves test and script blocks inactive for community compatibility.
+	IgnoreTests bool
 	// Context governs data-source connections, runtime-variable reads, and
 	// subprocesses. A nil context uses context.Background.
 	Context context.Context
@@ -316,6 +318,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
 	p.strictSensitiveMode = opts.StrictSensitiveMode
 	p.strictLint = opts.StrictLint
+	p.ignoreTests = opts.IgnoreTests
 	p.rejectCloudDatabases = opts.RejectCloudDatabases
 	p.ignoreVersionedExtensions = opts.IgnoreVersionedExtensions
 	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
@@ -385,6 +388,7 @@ func verbOrCommand(verb string) string {
 }
 
 type atlasParser struct {
+	ignoreTests bool
 	// Each expansion resolves only the computed names that its key selects.
 	evaluator  *atlasEvaluator
 	runContext context.Context
@@ -714,7 +718,12 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions
 }
 
 func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
+	var globalTests []*hclsyntax.Block
 	for _, block := range blocks.ignored {
+		if !p.ignoreTests && block.Type == "test" {
+			globalTests = append(globalTests, block)
+			continue
+		}
 		if err := p.evaluateIgnoredBody(atlasTopLevelScope+"."+block.Type, block.Body); err != nil {
 			return err
 		}
@@ -743,6 +752,9 @@ func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks,
 		if err := p.parseAtlasExporterBlock(block, base); err != nil {
 			return err
 		}
+	}
+	if err := p.parseSingleAtlasBlock(globalTests, base, p.parseTests); err != nil {
+		return err
 	}
 	if err := p.parseSingleAtlasBlock(blocks.globalDiff, base, p.parseDiff); err != nil {
 		return err
@@ -1299,6 +1311,14 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 	seen[key] = struct{}{}
 
 	switch block.Type {
+	case "test", "script":
+		if p.ignoreTests {
+			return p.tolerateUnknownBlock("env", block)
+		}
+		if block.Type == "test" {
+			return p.parseTests(block, cfg)
+		}
+		return p.parseScriptSources(block, cfg)
 	case "check":
 		return p.parseCheck(block, cfg)
 	case "diff":

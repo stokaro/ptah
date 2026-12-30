@@ -84,7 +84,7 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	reportf(opts.Report, "Executing script %q (%s:%d):\n-- tx open\n",
 		script.Name, script.Range.Filename, script.Range.Start.Line)
 
-	outcomes, err := runExecSteps(ctx, tx, script, opts, now, constantContext())
+	outcomes, err := runExecSteps(ctx, tx, script, opts, now, attachBindings(constantContext(), script.bindings))
 	if err != nil {
 		return nil, err
 	}
@@ -106,11 +106,26 @@ func runExecSteps(
 	outcomes := make([]ExecOutcome, 0, len(script.Steps))
 	for index, step := range script.Steps {
 		switch step.Kind {
-		case StepOutput:
-			if err := writeMessage(opts, step); err != nil {
+		case StepBreak, StepContinue:
+			stop, err := shouldStop(ctx, tx, step, opts, evaluation)
+			if err != nil {
 				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
 			}
-		case StepCondition:
+			if stop {
+				if step.Kind == StepBreak && opts.stop != nil {
+					*opts.stop = true
+				}
+				return outcomes, nil
+			}
+		case StepCheck:
+			if err := runCheck(ctx, tx, step, opts, now, evaluation); err != nil {
+				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			}
+		case StepOutput, StepLog:
+			if err := writeMessage(opts, step, evaluation); err != nil {
+				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			}
+		case StepCondition, StepAssert:
 			if err := runCondition(ctx, tx, step, opts, evaluation); err != nil {
 				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
 			}
@@ -118,6 +133,10 @@ func runExecSteps(
 			outcome, err := runExecStep(ctx, tx, step, opts, now, evaluation)
 			if err != nil {
 				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			}
+			if opts.Trace != nil {
+				end := now()
+				opts.Trace.Execs = append(opts.Trace.Execs, Statement{Name: step.Name, SQL: step.SQL, AffectedRows: outcome.Affected, Start: end.Add(-outcome.Elapsed), End: end})
 			}
 			outcomes = append(outcomes, outcome)
 		case StepQuery:
@@ -137,7 +156,8 @@ func runExecSteps(
 //
 // An empty result set is false rather than an error: "SELECT id FROM users
 // WHERE active = 0 LIMIT 1" returning nothing is exactly the guard working.
-func runCondition(ctx context.Context, tx Execer, step Step, opts RunOptions, evaluation *hcl.EvalContext) error {
+func runCondition(ctx context.Context, tx Querier, step Step, opts RunOptions, evaluation *hcl.EvalContext) (resultErr error) {
+	defer func() { opts.Trace.verdict(step, resultErr) }()
 	args, err := bindArgs(step.Args, evaluation)
 	if err != nil {
 		return fmt.Errorf("condition %q (%s:%d): %w",
@@ -161,6 +181,13 @@ func runCondition(ctx context.Context, tx Execer, step Step, opts RunOptions, ev
 		return fmt.Errorf("condition %q: %w", step.Name, err)
 	}
 
+	if !satisfied && step.Kind == StepAssert {
+		message, err := step.message(evaluation)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("assert %q failed: %s", step.Name, message)
+	}
 	if !satisfied {
 		reportf(opts.Report, "-- condition %q not satisfied (%s:%d)\n",
 			step.Name, step.Range.Filename, step.Range.Start.Line)

@@ -3,6 +3,7 @@
 package testpaths
 
 import (
+	"context"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -36,7 +37,10 @@ func (in *Input) Register(flags *pflag.FlagSet, name string, mode Mode) {
 }
 
 // Load reads the selection and checks case names across all documents.
-func (in Input) Load(kind dbtest.AtlasTestKind, options ...dbtest.AtlasTestOption) ([]dbtest.Case, error) {
+func (in Input) Load(ctx context.Context, kind dbtest.AtlasTestKind, options ...dbtest.AtlasTestOption) ([]dbtest.Case, error) {
+	if vars, ok := ctx.Value(variablesKey{}).([]string); ok {
+		options = append(options, dbtest.WithAtlasTestVars(vars))
+	}
 	if in.paths != nil {
 		return dbtest.LoadCasePaths(in.paths, kind, options...)
 	}
@@ -49,4 +53,11 @@ func (in Input) String() string {
 		return strings.Join(in.paths, ", ")
 	}
 	return in.dir
+}
+
+type variablesKey struct{}
+
+// WithVars supplies case variables independently of schema and migration inputs.
+func WithVars(ctx context.Context, vars []string) context.Context {
+	return context.WithValue(ctx, variablesKey{}, vars)
 }

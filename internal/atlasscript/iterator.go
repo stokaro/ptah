@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // parseIterator reads the one `iterator "keyset"` block a script may carry.
@@ -14,7 +15,7 @@ import (
 // One, not many: two iterators on one script have no defined meaning -- which
 // walk does the body run over, and in what order -- and accepting them would
 // pick one silently.
-func parseIterator(block *hclsyntax.Block) (*Iterator, error) {
+func parseIterator(block *hclsyntax.Block, bindings map[string]cty.Value) (*Iterator, error) {
 	var found *hclsyntax.Block
 	for _, nested := range block.Body.Blocks {
 		if nested.Type != "iterator" {
@@ -32,10 +33,16 @@ func parseIterator(block *hclsyntax.Block) (*Iterator, error) {
 		return nil, nil
 	}
 
+	if len(found.Labels) == 1 && found.Labels[0] == "range" {
+		return parseRange(found)
+	}
+	if len(found.Body.Attributes) > 0 {
+		return nil, fmt.Errorf("keyset iterator accepts only cursor, batch, init and next blocks")
+	}
 	if len(found.Labels) != 1 || found.Labels[0] != "keyset" {
 		return nil, &ParseError{
 			Range:   found.DefRange(),
-			Message: `the only iterator is keyset: iterator "keyset" { … }`,
+			Message: `expected a range or keyset iterator: iterator "keyset" { … }`,
 		}
 	}
 
@@ -75,7 +82,7 @@ func parseIterator(block *hclsyntax.Block) (*Iterator, error) {
 
 	// The queries are read after the cursor, which may be written below
 	// them: the next query's args are checked against its columns.
-	shape := pageShape{cursor: iterator.Cursor, batch: iterator.Batch}
+	shape := pageShape{bindings: bindings, cursor: iterator.Cursor, batch: iterator.Batch}
 	if initBlock != nil {
 		sql, args, err := parseIteratorQuery(initBlock, scopeConstant, shape)
 		if err != nil {
@@ -126,7 +133,7 @@ func requireIteratorParts(iterator *Iterator) error {
 func parseIteratorQuery(
 	block *hclsyntax.Block, scope argScope, shape pageShape,
 ) (string, []hcl.Expression, error) {
-	sql, err := stringAttr(block, "sql")
+	sql, err := iteratorSQL(block)
 	if err != nil {
 		return "", nil, err
 	}

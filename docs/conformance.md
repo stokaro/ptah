@@ -223,7 +223,7 @@ them:
 | `migrate show` | Print the contents of one or more migration files. | Implemented: `ptah migrations show` prints a stored migration's SQL with no database, and `ptah-compat migrate show {name \| version}...` forwards to it. |
 | `schema stats` | Inspect database schema statistics in OpenMetrics format. | `ptah-compat schema stats inspect` resolves `--env`, `--url`, `--schema`, `--include` and `--exclude`. It counts objects as `ptah schema stats` does. Only OpenMetrics is supported. It refuses `--format`. |
 | `schema validate` | Check a schema definition for structural problems. | `ptah-compat schema validate` accepts `--env` or `--url` with `--dev-url` and native source and dialect flags. It uses the dev dialect without opening a database and exits 1 on structural errors. |
-| `script loop\|query\|exec` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Implemented outside the strict profile: `ptah-compat script` runs a data operation declared in HCL through its `loop`, `query` and `exec` subcommands, reproduced from published information ([`stokaro/ptah#1017`](https://github.com/stokaro/ptah/issues/1017)). |
+| `script loop\|query\|exec\|test` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Outside strict mode, one regex match runs with project inputs, assertions, bound queries, masks and scheduled batches. Tests run on a dev database. [Script support](site/src/content/docs/reference/atlas-commands.md) lists the limits. |
 | `cloud` | Manage registry repositories, databases and deployment history from the terminal. | A pointer, not a command group: `ptah-compat cloud` answers `unknown command` at exit 1 and names what Ptah has locally ([`stokaro/ptah#1018`](https://github.com/stokaro/ptah/issues/1018)). |
 
 ### `script` and `cloud` are absent from the pinned binary, and that is not a verdict
@@ -239,7 +239,7 @@ compatibility surface, not a reason to leave a capability unbuilt.
 Each exists in the shape its issue settled on:
 
 - **`script`**: `ptah-compat script` runs a data operation declared in HCL
-  through its `loop`, `query` and `exec` subcommands. It is reproduced from published information, since the pinned
+  through `loop`, `query` and `exec`. Use `script test` for dev cases. It is reproduced from published information, since the pinned
   binary offers nothing to measure against, and it is registered outside the
   strict profile only
   ([`stokaro/ptah#1017`](https://github.com/stokaro/ptah/issues/1017)).

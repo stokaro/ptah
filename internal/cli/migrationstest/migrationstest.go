@@ -192,7 +192,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 
 	// Loaded twice; see the same shape and reason in internal/cli/schema.
-	cases, err := opts.dir.Load(dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
+	cases, err := opts.dir.Load(ctx, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}
@@ -246,7 +246,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 		return err
 	}
 
-	cases, err = opts.dir.Load(dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
+	cases, err = opts.dir.Load(ctx, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}

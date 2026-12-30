@@ -2004,12 +2004,27 @@ decoded into those structures by the community binary, so top-level
 `schema { repo = { k = "v" } }` all exit 0 — Ptah drops the whole block with an
 ignored-block warning and exits 0 too.
 
-The `test` row is the one that applies inside a block with no effect at all.
-Neither binary implements `test`: it is dropped whole and reported as ignored.
-The community binary still runs its object decoder on `migrate` and `schema`
-within it, so `test { schema = { q = "v" } }` fails on both while
-`test { schema = {} }` and `test { schema "s" { src = ["file://t.hcl"] } }` do
-not.
+Outside strict mode, `schema test`, `migrate test`, `schema plan test` and
+`script test` read the matching `schema`, `migrate`, `plan` or `script` block
+inside `test`. The selected environment's `test` block replaces the entire
+top-level block. For example, to run named schema cases with a default variable,
+use the following configuration.
+
+```hcl
+test {
+  schema {
+    src  = ["a.test.hcl", "b.test.hcl"]
+    vars = { w = "7" }
+  }
+}
+```
+
+Sources can be files or directories relative to the project. Missing files
+fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
+An environment's separate `script { src = "file://scripts" }` supplies the
+scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+keeps the community behavior for `test`. It validates object values for
+`migrate` and `schema` but does not run cases.
 
 Writing any of these as a block is unaffected.
 

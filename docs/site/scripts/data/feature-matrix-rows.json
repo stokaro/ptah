@@ -1036,6 +1036,15 @@
   },
   {
     "area": "Safety gates",
+    "feature": "Script execution and tests",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Outside strict mode, ptah-compat runs one matching script and tests it on a dev database. Native database tests also accept script steps. HTTP, mask groups and transaction mode overrides are refused.",
+    "evidence": "docs/site/src/content/docs/reference/atlas-commands.md"
+  },
+  {
+    "area": "Safety gates",
     "feature": "Pre-apply drift check (`check \"migrate_apply\"` drift block)",
     "ptah": "yes",
     "atlas_oss": "no",

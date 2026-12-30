@@ -1864,6 +1864,12 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 			// environment still needs to reach the native replay.
 			mapped = append(mapped, "--atlas-env="+project.project.EnvName)
 		}
+		if verb.use == "test" {
+			nativeTail, err = project.configuredTests(group, nativeTail)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		mapped = append(mapped, nativeTail...)
 		if verb.finishNativeArgs != nil {
 			if mapped, err = verb.finishNativeArgs(mapped); err != nil {

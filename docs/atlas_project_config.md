@@ -1077,13 +1077,27 @@ either spelling of `diff`; `git` under either spelling of `lint`; and
 `env`. Each was measured against the pinned community binary individually — the
 set is not "every block name", and it is not the same at every scope.
 
-`migrate` and `schema` under `test` obey the same rule at both spellings, and
-they are the one case where it applies inside a block that has no effect at all.
-Neither binary implements `test`: it is dropped whole and reported as ignored.
-The community binary still runs its object decoder on those two names within it,
-so `test { schema = { q = "v" } }` is exit 1 on both while
-`test { schema = {} }`, `test { schema = null }` and
-`test { schema "s" { src = ["file://t.hcl"] } }` are exit 0 on both.
+Outside strict mode, `schema test`, `migrate test`, `schema plan test` and
+`script test` read the matching `schema`, `migrate`, `plan` or `script` block
+inside `test`. The selected environment's `test` block replaces the entire
+top-level block. For example, to run named schema cases with a default variable,
+use the following configuration.
+
+```hcl
+test {
+  schema {
+    src  = ["a.test.hcl", "b.test.hcl"]
+    vars = { w = "7" }
+  }
+}
+```
+
+Sources can be files or directories relative to the project. Missing files
+fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
+An environment's separate `script { src = "file://scripts" }` supplies the
+scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+keeps the community behavior for `test`. It validates object values for
+`migrate` and `schema` but does not run cases.
 
 `diff` and `lint` are the two blocks that may sit at the top level as well as
 inside `env`, and Ptah routes both spellings through the same parser, so
