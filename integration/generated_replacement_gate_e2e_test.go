@@ -56,10 +56,9 @@ func answersOn(c *qt.C, change generatedChange) answers {
 	return answers{generate: checked.ExitCode, up: ran.ExitCode, prompt: strings.Contains(asked.Stdout, "Plan rating: destructive")}
 }
 
-// TestGeneratedReplacement_LosesNothingE2E changes an object that stores nothing
-// of its own in a way the engine has no statement for, so the generated file
-// drops it and creates it again. Every command accepts the change, and `up` runs
-// the file without --allow-destructive.
+// TestGeneratedReplacement_LosesNothingE2E covers objects that store no
+// rows and a SQLite rebuild that copies every row and column. The plan
+// preserves the data, and up runs the file without --allow-destructive.
 func TestGeneratedReplacement_LosesNothingE2E(t *testing.T) {
 	const (
 		users   = "CREATE TABLE users (id INT NOT NULL PRIMARY KEY, kind VARCHAR(20));\n"
@@ -94,6 +93,9 @@ func TestGeneratedReplacement_LosesNothingE2E(t *testing.T) {
 		{name: "ClickHouse: a materialized view that writes to a table", url: clickHouseScratchURL,
 			before: events + "CREATE TABLE tgt (id Int32) ENGINE = MergeTree ORDER BY id;\nCREATE MATERIALIZED VIEW mv TO tgt AS SELECT id FROM events;\n",
 			after:  events + "CREATE TABLE tgt (id Int32) ENGINE = MergeTree ORDER BY id;\nCREATE MATERIALIZED VIEW mv TO tgt AS SELECT id FROM events WHERE id > 1;\n"},
+		{name: "SQLite: a table built again for a foreign key", url: sqliteScratchURL,
+			before: users + "CREATE TABLE orders (id INT NOT NULL PRIMARY KEY, u INT);\n",
+			after:  users + "CREATE TABLE orders (id INT NOT NULL PRIMARY KEY, u INT REFERENCES users (id));\n"},
 		{name: "SQLite: a view with another column", url: sqliteScratchURL,
 			before: users + "CREATE VIEW v AS SELECT id FROM users;\n", after: users + "CREATE VIEW v AS SELECT kind FROM users;\n"},
 		{name: "SQLite: a trigger with another body", url: sqliteScratchURL,
@@ -115,6 +117,9 @@ func TestGeneratedReplacement_LosesDataE2E(t *testing.T) {
 		{name: "PostgreSQL: a view is gone", url: postgresScratch, before: users + "CREATE VIEW v AS SELECT id FROM users;\n", after: users},
 		{name: "PostgreSQL: a materialized view with other rows", url: postgresScratch,
 			before: users + "CREATE MATERIALIZED VIEW mv AS SELECT id FROM users;\n", after: users + "CREATE MATERIALIZED VIEW mv AS SELECT kind FROM users;\n"},
+		{name: "SQLite: a foreign key rebuild omits a column", url: sqliteScratchURL,
+			before: users + "CREATE TABLE orders (id INT NOT NULL PRIMARY KEY, u INT, legacy TEXT);\n",
+			after:  users + "CREATE TABLE orders (id INT NOT NULL PRIMARY KEY, u INT REFERENCES users (id));\n"},
 		{name: "MySQL: a column is gone", url: mysqlGuardScratch(dbtarget.MySQLAdmin), before: users, after: "CREATE TABLE users (id INT NOT NULL PRIMARY KEY);\n"},
 		{name: "SQL Server: a synonym is gone", url: sqlServerScratch, before: users + "CREATE SYNONYM sy FOR dbo.users;\n", after: users},
 		{name: "PostgreSQL: an enum without one of its values", url: postgresScratch,
@@ -151,8 +156,6 @@ func TestGeneratedReplacement_TheComparisonKnowsMoreE2E(t *testing.T) {
 		{name: "MySQL: a foreign key with another action", url: mysqlGuardScratch(dbtarget.MySQLAdmin),
 			before: fmt.Sprintf(linked, ", CONSTRAINT fk FOREIGN KEY (u) REFERENCES users (id)"),
 			after:  fmt.Sprintf(linked, ", CONSTRAINT fk FOREIGN KEY (u) REFERENCES users (id) ON DELETE CASCADE")},
-		{name: "SQLite: a table built again for a foreign key", url: sqliteScratchURL,
-			before: fmt.Sprintf(linked, ""), after: fmt.Sprintf(linked, " REFERENCES users (id)")},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			c := qt.New(t)
