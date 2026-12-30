@@ -35,6 +35,7 @@ Ptah accepts these local configuration blocks:
 - `data "external"` for direct program output
 - `data "runtimevar"` for Go CDK runtime-variable URLs
 - `data "template_dir"` for rendered migration directories
+- top-level `dev` for a prepared PostgreSQL dev database
 - top-level `docker` for a dev database started from a container image; see
   [Docker dev database block](#docker-dev-database-block)
 - `env` blocks, with either one label or no label
@@ -1689,6 +1690,30 @@ validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails
 explicitly.
 
+## Prepare an empty PostgreSQL database
+
+An existing dev database can supply objects your migrations depend on. Give
+the project an empty scratch database that no other process uses.
+
+```hcl
+dev "postgres" "ci" {
+  url      = getenv("CI_DEV_URL")
+  baseline = "CREATE SCHEMA lookup;"
+}
+
+env "ci" {
+  dev = dev.postgres.ci.url
+}
+```
+
+Ptah checks the entire database for existing objects before running the
+baseline, even when the URL selects a schema. A nonempty database is refused.
+During replay, resets restore the declared schema state under the same rules
+as a PostgreSQL container baseline. A normal release returns the database to
+its empty state. A failed cleanup issues a warning. Use a disposable database
+and inspect it after an interrupted run. Engines without starting point
+restoration and strict CE mode refuse the reference.
+
 ## Docker dev database block
 
 A top-level `docker "<type>" "<name>"` block declares a dev database started
@@ -1722,6 +1747,17 @@ URL:
 
 - `build` runs `docker build` for `image` first, from a `context` relative to
   `atlas.hcl`, and the image is removed with the container.
+- `command` supplies server arguments after the image name. For example,
+  `command = ["-c", "max_locks_per_transaction=512"]` sets a PostgreSQL
+  server parameter. Arguments are visible to other users of the machine.
+- `init` takes SQL text or a list of SQL scripts. Ptah runs these in order
+  when the server answers, before the baseline. A failure removes the
+  container.
+- `volumes` mounts regular project files read-only with a local container
+  runtime. For example, `volumes = ["db.conf:/etc/db.conf:ro"]` mounts
+  `db.conf` next to `atlas.hcl`. The source must stay inside the project
+  after resolving symlinks. The destination must be an absolute container
+  path. A remote runtime cannot access files on the client machine.
 - `baseline` runs on the dev database once the server answers, before the
   command claims the database. A block that sets `schema` pins that schema,
   and the baseline's other schemas stay as they were, their grants included.
@@ -1755,7 +1791,8 @@ URL:
   the whole server.
 
 Ptah reads `postgres`, `mysql` and `mariadb` blocks with `image`, `schema`,
-`database` on PostgreSQL, `baseline`, `env`, `timeout`, and a `build` with
+`database` on PostgreSQL, `command`, `init`, `volumes`, `baseline`, `env`,
+`timeout`, and a `build` with
 `context`, `dockerfile`, `dockerfile_inline`, `target`, `args` and `platform`.
 Any other engine, attribute or nested block is refused with
 `unsupported atlas.hcl construct`. These names follow Atlas's configuration

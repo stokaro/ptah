@@ -232,7 +232,7 @@ func (e *atlasEvaluator) resolveExpressionDependencies(expr hclsyntax.Expression
 					return err
 				}
 			}
-		case "docker":
+		case "docker", "dev":
 			if key, ok := atlasDockerReference(traversal); ok {
 				if err := e.resolveDockerBlock(key); err != nil {
 					return err

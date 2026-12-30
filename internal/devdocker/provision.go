@@ -558,7 +558,7 @@ func refuseRemoteRuntime(ctx context.Context, runner Runner, spec Spec) error {
 // database declared disposable, where Resolve creates no realm, when it is
 // the database it must not be.
 func ResolvedPerRun(ctx context.Context, rawURL string) bool {
-	return IsURL(rawURL) || RealmOwner(ctx, rawURL) != nil
+	return IsURL(rawURL) || existingReference(rawURL) || RealmOwner(ctx, rawURL) != nil
 }
 
 // Resolve returns a directly connectable dev database URL for rawURL, together
@@ -606,6 +606,9 @@ func Resolve(ctx context.Context, rawURL string, opts Options) (string, func(), 
 
 // resolve is [Resolve] without the trust record.
 func resolve(ctx context.Context, rawURL string, opts Options) (string, func(), error) {
+	if existingReference(rawURL) {
+		return resolveExisting(ctx, rawURL)
+	}
 	if owner, _ := externalFor(ctx, rawURL); owner != nil {
 		return resolveExternal(ctx, owner, rawURL)
 	}
@@ -812,8 +815,11 @@ func (d DockerCLI) StartConfigured(ctx context.Context, name, image, containerPo
 	if err != nil {
 		return "", err
 	}
+	if len(volumes) > 0 && endpoint.remote {
+		return "", errors.New("project file volumes require a local container runtime")
+	}
 	args := []string{
-		// No --rm: a container that exits during init keeps its log until
+		// No --rm:  a container that exits during init keeps its log until
 		// Ptah removes it, so the readiness failure can quote why. Every exit
 		// path removes the container already; see [releaseInstance].
 		"run", "--detach",

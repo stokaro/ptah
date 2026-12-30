@@ -482,8 +482,17 @@
     "ptah": "partial",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "PostgreSQL, MySQL and MariaDB blocks with image, build, baseline, env, schema, database and timeout; other attributes are refused by name. Strict CE refuses the reference, as CE does.",
-    "evidence": "Measured 2026-10-03 against the pinned community binary v1.3.0: an atlas.hcl env with `dev = docker.postgres.dev.url` exits 1 with `Unsupported attribute; This object does not have an attribute named \"url\".`, and the block itself is accepted and dropped. The attribute names come from Atlas's public configuration reference (https://atlasgo.io/hcl/config) and from ariga/atlas#3807, not from a measured run. config/projectconfig/atlas_docker.go reads the block lazily and evaluates the reference to a `docker+<driver>://` URL whose fragment names a devdocker.Declaration carrying the build, baseline, environment and timeout; internal/devdocker/provision.go builds before the container starts, runs the baseline after the database exists, and removes the image with the container. integration/atlas_hcl_docker_block_e2e_test.go runs `ptah-compat migrate diff --env` on a block that builds its image and whose baseline creates a role, a schema and a grant; the replayed migration reads the grant back through a CHECK, and the image is gone afterwards (stokaro/ptah#4041)."
+    "note": "PostgreSQL, MySQL and MariaDB blocks with image, build, baseline, command, init, local read-only file volumes, env, schema, database and timeout. Other attributes are refused by name. Strict CE refuses the reference, as CE does.",
+    "evidence": "Measured 2026-10-03 against the pinned community binary v1.3.0: an atlas.hcl env with `dev = docker.postgres.dev.url` exits 1 with `Unsupported attribute; This object does not have an attribute named \"url\".`, and the block itself is accepted and dropped. The attribute names come from Atlas's public configuration reference (https://atlasgo.io/hcl/config) and from ariga/atlas#3807, not from a measured run. config/projectconfig/atlas_docker.go reads the block lazily and evaluates the reference to a `docker+<driver>://` URL whose fragment names a devdocker.Declaration carrying the build, baseline, environment and timeout; internal/devdocker/provision.go builds before the container starts, runs the baseline after the database exists, and removes the image with the container. integration/atlas_hcl_docker_block_e2e_test.go runs `ptah-compat migrate diff --env` on a block that builds its image and whose baseline creates a role, a schema and a grant; the replayed migration reads the grant back through a CHECK, and the image is gone afterwards (stokaro/ptah#4041). config/projectconfig/atlas_development_test.go checks server arguments, mounts, script ordering and cleanup after an initialization failure."
+  },
+  {
+    "area": "Dev databases",
+    "feature": "Existing dev database with a baseline in `atlas.hcl`",
+    "ptah": "partial",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "An empty PostgreSQL scratch database can start with a declared baseline. Strict CE mode refuses the reference.",
+    "evidence": "integration/atlas_prepared_dev_e2e_test.go exercises replay twice and verifies cleanup after each run and refusal on a nonempty database."
   },
   {
     "area": "Migration linting",

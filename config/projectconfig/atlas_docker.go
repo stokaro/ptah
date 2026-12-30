@@ -43,11 +43,15 @@ import (
 
 // atlasDockerBlockKey addresses one docker block by its two labels.
 type atlasDockerBlockKey struct {
-	typ  string
-	name string
+	existing bool
+	typ      string
+	name     string
 }
 
 func (k atlasDockerBlockKey) String() string {
+	if k.existing {
+		return "dev." + k.typ + "." + k.name
+	}
 	return "docker." + k.typ + "." + k.name
 }
 
@@ -60,7 +64,7 @@ func (e *atlasEvaluator) collectDockerBlocks(blocks []*hclsyntax.Block) error {
 			e.dockerUnaddressed = append(e.dockerUnaddressed, block)
 			continue
 		}
-		key := atlasDockerBlockKey{typ: block.Labels[0], name: block.Labels[1]}
+		key := atlasDockerBlockKey{existing: block.Type == "dev", typ: block.Labels[0], name: block.Labels[1]}
 		if _, ok := e.dockerBlocks[key]; ok {
 			return fmt.Errorf(
 				"duplicate atlas.hcl docker %q %q at %s:%d",
@@ -129,23 +133,34 @@ func (e *atlasEvaluator) resolveDockerBlock(key atlasDockerBlockKey) error {
 }
 
 func (e *atlasEvaluator) setDockerValue(key atlasDockerBlockKey, value cty.Value) {
-	names := e.dockerValues[key.typ]
+	scope, prefix := "docker", ""
+	if key.existing {
+		scope, prefix = "dev", "dev."
+	}
+	index := prefix + key.typ
+	names := e.dockerValues[index]
 	if names == nil {
 		names = make(map[string]cty.Value)
-		e.dockerValues[key.typ] = names
+		e.dockerValues[index] = names
 	}
 	names[key.name] = value
 	types := make(map[string]cty.Value, len(e.dockerValues))
 	for typ, values := range e.dockerValues {
-		types[typ] = cty.ObjectVal(values)
+		if strings.HasPrefix(typ, "dev.") != key.existing {
+			continue
+		}
+		types[strings.TrimPrefix(typ, prefix)] = cty.ObjectVal(values)
 	}
-	e.parser.ctx.Variables["docker"] = cty.ObjectVal(types)
+	e.parser.ctx.Variables[scope] = cty.ObjectVal(types)
 }
 
 // dockerBlockURL validates block, records its declaration, and returns the URL
 // a reference to it evaluates to.
 func (p atlasParser) dockerBlockURL(key atlasDockerBlockKey, block *hclsyntax.Block) (string, error) {
 	// The engine a block may start declares the attributes its block takes.
+	if key.existing {
+		return p.preparedDevURL(key, block)
+	}
 	allowed, ok := devdocker.BlockAttributes(key.typ)
 	if !ok {
 		return "", unsupported("docker."+key.typ, block.TypeRange)
@@ -174,6 +189,9 @@ func (p atlasParser) dockerBlockURL(key atlasDockerBlockKey, block *hclsyntax.Bl
 		return "", err
 	}
 	declaration := devdocker.Declaration{Build: build, Baseline: values["baseline"]}
+	if err := p.configureContainer(block, &declaration); err != nil {
+		return "", err
+	}
 	if attr, ok := block.Body.Attributes["env"]; ok {
 		if declaration.Env, err = p.stringListAttr("env", attr); err != nil {
 			return "", err
@@ -339,5 +357,5 @@ func dockerImageURL(typ, image, database, schema, name string) string {
 func atlasDockerReference(traversal hcl.Traversal) (atlasDockerBlockKey, bool) {
 	typ, typeOK := atlasTraversalAttribute(traversal, 1)
 	name, nameOK := atlasTraversalAttribute(traversal, 2)
-	return atlasDockerBlockKey{typ: typ, name: name}, typeOK && nameOK
+	return atlasDockerBlockKey{existing: traversal.RootName() == "dev", typ: typ, name: name}, typeOK && nameOK
 }

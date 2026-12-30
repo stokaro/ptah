@@ -16,9 +16,9 @@ func TestBlockAttributes_HappyPath(t *testing.T) {
 		typ  string
 		want []string
 	}{
-		{typ: "postgres", want: []string{"image", "schema", "database", "baseline", "env", "timeout"}},
-		{typ: "mysql", want: []string{"image", "schema", "baseline", "env", "timeout"}},
-		{typ: "mariadb", want: []string{"image", "schema", "baseline", "env", "timeout"}},
+		{typ: "postgres", want: []string{"image", "schema", "database", "baseline", "env", "timeout", "command", "init", "volumes"}},
+		{typ: "mysql", want: []string{"image", "schema", "baseline", "env", "timeout", "command", "init", "volumes"}},
+		{typ: "mariadb", want: []string{"image", "schema", "baseline", "env", "timeout", "command", "init", "volumes"}},
 	}
 	for _, test := range tests {
 		t.Run(test.typ, func(t *testing.T) {

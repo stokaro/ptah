@@ -1093,7 +1093,7 @@ func (p atlasParser) collectAtlasTopBlock(block *hclsyntax.Block, collected *atl
 	switch block.Type {
 	case "data":
 		collected.data = append(collected.data, block)
-	case "docker":
+	case "docker", "dev":
 		// Read once the evaluation context exists, and only where a selected
 		// env references it; see atlas_docker.go.
 		collected.docker = append(collected.docker, block)
