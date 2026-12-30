@@ -1246,24 +1246,16 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 		bracketNames:     brackets,
 	}
 	quotes := lexer.NewDollarQuotes(dialectlexer.DollarTags(lexical), body)
-	opensLineComment := func(rest string) bool {
-		return slices.ContainsFunc(lexical.LineComments, func(marker string) bool {
-			return marker != "" && strings.HasPrefix(rest, marker)
-		})
-	}
+
 	for i := 0; i < len(body); {
 		switch {
-		case opensLineComment(body[i:]):
-			i = skipLineComment(body, i)
-		case dashCommentAt(body[i:], options):
+		case lineCommentAt(body[i:], lexical, options):
 			i = skipLineComment(body, i)
 		case strings.HasPrefix(body[i:], "/*"):
 			i = skipBlockComment(body, i, dialect == "" || options.NestedBlockComments)
 		case brackets && body[i] == '[':
 			end := i + lexer.NewLexerWithOptions(body[i:], options).NextToken().End
-			for ; i < end; i++ {
-				masks.code[i] = true
-			}
+			i = masks.markCode(i, end)
 		case quoting.OpensString(body, i):
 			i = quotedEnd(quoting, body, i)
 		case body[i] == '"' || body[i] == '`':
@@ -1282,9 +1274,7 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			// inside it opens no second string that hides the rest.
 			i += lexer.NewLexerWithOptions(body[i:], options).NextToken().End
 		case wordEnd(body, i, lexical) > i:
-			for end := wordEnd(body, i, lexical); i < end; i++ {
-				masks.code[i] = true
-			}
+			i = masks.markCode(i, wordEnd(body, i, lexical))
 		case body[i] == '$':
 			end, ok := quotes.End(i)
 			// A dialect whose descriptor states DollarNames has no dollar
@@ -1292,9 +1282,7 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			if !ok || lexical.DollarNames {
 				// The sign is code, and it begins a name when the bytes after
 				// it continue one, as the lexer reads $1$b$x$b$.
-				for end := lexer.NameEnd(body, i+1); i < end; i++ {
-					masks.code[i] = true
-				}
+				i = masks.markCode(i, lexer.NameEnd(body, i+1))
 				continue
 			}
 			i = end
@@ -1433,7 +1421,19 @@ func isSQLIdentifierRune(r rune) bool {
 
 // Some engines read consecutive dashes as two minus signs unless a
 // space follows. Use the same rule as the statement lexer.
-func dashCommentAt(rest string, options lexer.Options) bool {
+func lineCommentAt(rest string, lexical descriptor.Lexical, options lexer.Options) bool {
+	if slices.ContainsFunc(lexical.LineComments, func(marker string) bool {
+		return marker != "" && strings.HasPrefix(rest, marker)
+	}) {
+		return true
+	}
 	return strings.HasPrefix(rest, "--") && (!options.RequireWhitespaceAfterDashDash ||
 		lexer.NewLexerWithOptions(rest, options).NextToken().Type == lexer.TokenComment)
+}
+
+func (m sqlMasks) markCode(start, end int) int {
+	for i := start; i < end; i++ {
+		m.code[i] = true
+	}
+	return end
 }
