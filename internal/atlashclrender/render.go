@@ -705,6 +705,7 @@ func (r *renderer) renderBody() {
 	r.renderUserTypes()
 	r.renderEnums()
 	r.renderRoles()
+	r.renderFullTextCatalogs()
 	r.renderDefinedTypes()
 	r.renderTables()
 	r.renderAfterTables()
@@ -904,6 +905,7 @@ func (r *renderer) renderTable(
 	r.reportSlotLosses("table."+table.QualifiedName(), slot)
 	r.linef(`table %s {`, quote(table.Name))
 	r.renderTableMode(table)
+	r.renderFullText(table)
 	if schema := r.schemaFor(table.Schema); schema != "" {
 		r.rawAttr(1, "schema", r.schemaRef(schema))
 	}
@@ -1417,7 +1419,9 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 	if index.Unique {
 		r.rawAttr(2, "unique", "true")
 	}
-	r.stringAttr(2, "type", index.Type)
+	if !r.renderSpecialIndex(index.Type) {
+		r.stringAttr(2, "type", index.Type)
+	}
 	if r.canonical {
 		index.Overrides = atlashcl.IndexOverrides(index.Overrides, map[string]string{"parser": slot.attributes["parser"].Text})
 	} else {
@@ -1472,7 +1476,9 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 			r.line("    }")
 		}
 	} else {
-		r.rawAttr(2, "columns", columnRefs(firstNonEmptySlice(index.Fields, indexPartNames(index.Parts))))
+		if !r.clusteredColumnstore(index.Type) {
+			r.rawAttr(2, "columns", columnRefs(firstNonEmptySlice(index.Fields, indexPartNames(index.Parts))))
+		}
 	}
 	r.line("  }")
 }

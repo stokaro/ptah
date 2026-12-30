@@ -232,6 +232,45 @@ SQL Server has no native enum object, so enum annotations render as
 [status] NVARCHAR(255) NOT NULL CHECK ([status] IN ('active', 'blocked'))
 ```
 
+## Columnstore, XML, spatial and full-text indexes
+
+Use a clustered columnstore index for the entire table. For a separate
+columnstore index, name the columns it stores.
+
+```sql
+CREATE CLUSTERED COLUMNSTORE INDEX cci ON dbo.facts;
+CREATE NONCLUSTERED COLUMNSTORE INDEX ncci ON dbo.orders (order_number);
+CREATE PRIMARY XML INDEX xi ON dbo.documents (body);
+CREATE SPATIAL INDEX si ON dbo.places (location) USING GEOGRAPHY_AUTO_GRID;
+CREATE FULLTEXT CATALOG search_docs AS DEFAULT;
+CREATE FULLTEXT INDEX ON dbo.documents (title) KEY INDEX documents_pk ON search_docs;
+```
+
+In HCL set `type = COLUMNSTORE` and omit the column list for a
+clustered index. A list of columns selects a nonclustered index.
+A primary XML index takes `type = XML` and one XML column. A spatial
+index takes `type = SPATIAL`, one spatial column and an optional
+`tessellation_scheme`. Ptah does not model secondary XML indexes,
+spatial bounding boxes or custom grid settings. A table that declares only
+ordinary indexes leaves existing special indexes alone. Naming a special
+index on the table manages this set. A same-name change is explicit.
+
+Declare a full-text catalog with `fulltext_catalog "search_docs" {}`.
+Inside the table, name a unique index or set `primary_key = true`.
+
+```hcl
+fulltext {
+  catalog     = fulltext_catalog.search_docs
+  columns     = [column.title]
+  primary_key = true
+}
+```
+
+Use a migration outside an explicit transaction for full-text index
+statements. The declaration uses the server's language and change
+tracking defaults. Ptah refuses unsupported options such as a type
+column or statistical semantics.
+
 ## Primary key and unique constraint clustering
 
 In a SQL schema file, write `CLUSTERED` or `NONCLUSTERED` after
@@ -2786,11 +2825,7 @@ before it plans the cascade; an offline render cannot make that check.
   with it, and finds a name the server chose when it runs. A view or a
   function that the same migration added over the column leaves before it, as
   the server refuses the drop under one created `WITH SCHEMABINDING`.
-- Columnstore, XML and spatial indexes are not modeled. A read names each one in a warning, and SQL written from the
-  read leaves it out. A drop of its table takes the index with it, and a change of
-  a column it reads is refused by the index's name, as the server refuses it
-  (`Msg 5074`). `ptah migrations checkpoint` refuses a history that creates a
-  columnstore index, because a database built from the checkpoint would lack it.
+- A read reports an index whose kind or metadata Ptah cannot preserve.
   See [Temporal tables](#temporal-tables) for a table whose history SQL Server
   keeps.
 - Routines have no overloads. A schema that declares two functions, or two

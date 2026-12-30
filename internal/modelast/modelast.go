@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgsystemschema"
@@ -1924,8 +1925,11 @@ func walkCommonDatabase(
 			return err
 		}
 	}
-
-	return nil
+	fulltext, err := mssqlindex.Declarations(&database, targetPlatform)
+	if err != nil {
+		return err
+	}
+	return visitDatabaseNodes(visit, fulltext...)
 }
 
 func appendPreTableStatements(

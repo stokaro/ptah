@@ -546,23 +546,24 @@ func (p *parser) topLevelAttribute(attr *hclsyntax.Attribute) error {
 // each carry a measurement of the pinned Atlas community binary, and eighteen
 // two-line arms above them buried it.
 var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
-	"schema":       (*parser).parseSchema,
-	"enum":         (*parser).parseEnum,
-	"sequence":     (*parser).parseSequence,
-	"table":        (*parser).parseTable,
-	"function":     (*parser).parseFunction,
-	"dictionary":   (*parser).parseDictionary,
-	"type_alias":   (*parser).parseDefinedType,
-	"type_table":   (*parser).parseDefinedType,
-	"procedure":    (*parser).parseProcedure,
-	"view":         (*parser).parseView,
-	"materialized": (*parser).parseMaterializedView,
-	"trigger":      (*parser).parseTrigger,
-	"role":         (*parser).parseRole,
-	"user":         (*parser).parseRole,
-	"permission":   (*parser).parsePermission,
-	"revoke":       (*parser).parseRevoke,
-	"data":         (*parser).parseManagedData,
+	"schema":           (*parser).parseSchema,
+	"enum":             (*parser).parseEnum,
+	"sequence":         (*parser).parseSequence,
+	"table":            (*parser).parseTable,
+	"function":         (*parser).parseFunction,
+	"fulltext_catalog": (*parser).parseFullTextCatalog,
+	"dictionary":       (*parser).parseDictionary,
+	"type_alias":       (*parser).parseDefinedType,
+	"type_table":       (*parser).parseDefinedType,
+	"procedure":        (*parser).parseProcedure,
+	"view":             (*parser).parseView,
+	"materialized":     (*parser).parseMaterializedView,
+	"trigger":          (*parser).parseTrigger,
+	"role":             (*parser).parseRole,
+	"user":             (*parser).parseRole,
+	"permission":       (*parser).parsePermission,
+	"revoke":           (*parser).parseRevoke,
+	"data":             (*parser).parseManagedData,
 }
 
 func (p *parser) parseTopLevelBlock(block *hclsyntax.Block) error {
@@ -929,6 +930,9 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, unlabeledCheckOrdinal
 }
 
 func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hclsyntax.Block) error {
+	if p.transactSQL() && block.Type == "fulltext" {
+		return p.parseFullText(table, block)
+	}
 	if p.transactSQL() && (block.Type == "period" || block.Type == "system_versioned") {
 		return nil
 	}
@@ -1207,7 +1211,14 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 			return schemamodel.Index{}, err
 		}
 	}
-	if len(columns) == 0 {
+	indexType := p.optionalString(block.Body.Attributes["type"])
+	if p.transactSQL() {
+		indexType, err = p.specialIndexKind(block, indexType, len(columns) > 0)
+		if err != nil {
+			return schemamodel.Index{}, err
+		}
+	}
+	if len(columns) == 0 && !p.columnstoreTableIndex(indexType) {
 		return schemamodel.Index{}, p.blockError(block, "index %q requires columns or parts", block.Labels[0])
 	}
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
@@ -1217,7 +1228,6 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	indexType := p.optionalString(block.Body.Attributes["type"])
 	operator, err := p.stringAttr(block, "ops", "index")
 	if err != nil {
 		return schemamodel.Index{}, err
@@ -2464,6 +2474,10 @@ func (p *parser) rejectUnsupportedIndexAttrs(block *hclsyntax.Block) error {
 	}
 	if p.mergeTreeStorage() {
 		attributes["granularity"] = true
+	}
+	if p.transactSQL() {
+		attributes["nonclustered"] = true
+		attributes["tessellation_scheme"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, attributes, "index")
 }

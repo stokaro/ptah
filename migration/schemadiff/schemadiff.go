@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/grantcover"
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/membershipplan"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectowner"
@@ -246,6 +247,10 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
+	diff.FullText, err = mssqlindex.Changes(desired, database, opts.Dialect)
+	if err != nil {
+		return nil, Diagnostics{}, err
+	}
 	if err := mssqlmode.Check(desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
 		return nil, Diagnostics{}, err
 	}

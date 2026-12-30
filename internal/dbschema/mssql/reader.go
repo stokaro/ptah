@@ -617,10 +617,17 @@ func (r *Reader) recordIndexes(ctx context.Context, schema *catalog.Database) er
 		return fmt.Errorf("sqlserver: read indexes: %w", err)
 	}
 	schema.Indexes = indexes
+	if err := r.readSpecialIndexes(ctx, schema); err != nil {
+		return fmt.Errorf("sqlserver: read XML, spatial and columnstore indexes: %w", err)
+	}
+	if err := r.readFullText(ctx, schema); err != nil {
+		return fmt.Errorf("sqlserver: read full-text indexes: %w", err)
+	}
 	unmodeled, err := r.readUnmodeledIndexes(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read indexes of other kinds: %w", err)
 	}
+	unmodeled = slices.DeleteFunc(unmodeled, func(object catalog.UnmodeledObject) bool { return representedIndex(schema.Indexes, object) })
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
 	return r.refuseSnapshotWithout(ctx, schema, slices.DeleteFunc(slices.Clone(unmodeled), func(object catalog.UnmodeledObject) bool {
 		return !strings.HasSuffix(object.Kind, "columnstore index")

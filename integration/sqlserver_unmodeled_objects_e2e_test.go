@@ -10,11 +10,8 @@ import (
 	"ptah.run/internal/clirun"
 )
 
-// TestSQLServerOtherIndexKindsE2E applies a schema that declares a table alone
-// to a database that has a columnstore, an XML and a spatial index on it. The
-// plan drops none, a description of the database reads back in sync, and both
-// name the indexes. Read as an index with no key columns, the columnstore one
-// was dropped, and no description could be written.
+// TestSQLServerOtherIndexKindsE2E verifies the report and the inspected SQL
+// against the same table. The spatial bounding box is outside the grammar.
 func TestSQLServerOtherIndexKindsE2E(t *testing.T) {
 	c := qt.New(t)
 	const table = "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT pk_t PRIMARY KEY, a int, b int, x xml, g geometry)"
@@ -29,10 +26,12 @@ func TestSQLServerOtherIndexKindsE2E(t *testing.T) {
 		applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
 		c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 		c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
-		c.Assert(applied.Stderr, qt.Contains, `nonclustered columnstore index "dbo.t.ix_cs"`)
+		c.Assert(applied.Stderr, qt.Contains, `spatial index "dbo.t.ix_g"`)
 	}
 
 	c.Assert(inspected.Stderr, qt.Contains, `spatial index "dbo.t.ix_g"`)
+	c.Assert(inspected.Stdout, qt.Contains, "CREATE NONCLUSTERED COLUMNSTORE INDEX [ix_cs]")
+	c.Assert(inspected.Stdout, qt.Contains, "CREATE PRIMARY XML INDEX [ix_x]")
 	c.Assert(sqlServerColumnTexts(c, database, "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.t') ORDER BY name"),
 		qt.DeepEquals, []string{"ix_b", "ix_cs", "ix_g", "ix_x", "pk_t"})
 }
@@ -47,32 +46,41 @@ func sqlServerTemporalDatabase(c *qt.C) string {
 		"INSERT INTO dbo.price (id, amount) VALUES (1, 10)", "UPDATE dbo.price SET amount = 11", "CREATE TABLE dbo.plain (id int)")
 }
 
-// TestSQLServerTemporalTable_FailurePath plans against a system-versioned table
-// under a schema that declares it as an ordinary one. The run names the table it
-// keeps and changes nothing, also where only the history table is kept.
+// Removing the period is a rebuild and must not drop the recorded rows.
 func TestSQLServerTemporalTable_FailurePath(t *testing.T) {
+	c := qt.New(t)
 	const declared = "CREATE TABLE dbo.price (id int PRIMARY KEY, amount int, vf datetime2 NOT NULL, vt datetime2 NOT NULL);\nCREATE TABLE dbo.plain (id int);\n"
-	tests := []struct {
-		name    string
-		exclude []string
-		want    string
-	}{
-		{name: "nothing left out", want: `table "dbo.price" is system-versioned (SYSTEM_VERSIONING = ON), which Ptah does not model`},
-		{name: "the table left out", exclude: []string{"--exclude", "price"}, want: `table "dbo.price_history" holds the history of the system-versioned table "dbo.price"`},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			database := sqlServerTemporalDatabase(c)
+	database := sqlServerTemporalDatabase(c)
+	refused := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", sqlServerSchemaFile(c, declared), "--auto-approve")
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+	c.Assert(refused.Stderr, qt.Contains, "price")
+	c.Assert(refused.Stderr, qt.Contains, "SYSTEM_VERSIONING")
+	c.Assert(sqlServerColumnTexts(c, database, "SELECT CAST(amount AS varchar(10)) FROM dbo.price_history"), qt.DeepEquals, []string{"10"})
+}
 
-			refused := runPtahIn(c, append([]string{"schema", "apply", "--db-url", database,
-				"--schema-file", sqlServerSchemaFile(c, declared), "--auto-approve"}, test.exclude...)...)
+func TestSQLServerTemporalTable_Read(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTemporalDatabase(c)
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	c.Assert(inspected.Stdout, qt.Contains, "PERIOD FOR SYSTEM_TIME ([vf], [vt])")
+	c.Assert(inspected.Stdout, qt.Contains, "HISTORY_TABLE = [dbo].[price_history]")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "CREATE TABLE [dbo].[price_history]")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", sqlServerSchemaFile(c, inspected.Stdout), "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+}
 
-			c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
-			c.Assert(refused.Stderr, qt.Contains, test.want)
-			c.Assert(sqlServerColumnTexts(c, database, "SELECT CAST(amount AS varchar(10)) FROM dbo.price_history"), qt.DeepEquals, []string{"10"})
-		})
-	}
+func TestSQLServerTableAndAliasTypeRead(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TYPE dbo.email FROM nvarchar(320) NULL", "CREATE TYPE dbo.id_list AS TABLE (id int NOT NULL PRIMARY KEY)")
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	c.Assert(inspected.Stdout, qt.Contains, "[email] FROM NVARCHAR(320) NULL")
+	c.Assert(inspected.Stdout, qt.Contains, "[id_list] AS TABLE ([id] INT NOT NULL, PRIMARY KEY ([id]))")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", sqlServerSchemaFile(c, inspected.Stdout), "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 }
 
 // TestSQLServerTemporalTable_HappyPath leaves both tables out of a run, which

@@ -26,6 +26,8 @@ import (
 	"ptah.run/internal/convert/features"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/schemaprep"
@@ -206,18 +208,20 @@ func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []
 	}
 
 	out := &catalog.Database{
-		Facets:       db.Facets,
-		Schemas:      SchemaEntries(db.Schemas),
-		Tables:       toDBTables(db.Tables, db.Fields, db.RLSEnabledTables, dialect, readBack),
-		Enums:        toDBEnums(db.Enums),
-		Indexes:      toDBIndexes(db.Indexes, tableByStruct, dialect, readBack),
-		Constraints:  toDBConstraints(db, tableByStruct, dialect),
-		Functions:    toDBFunctions(db.Functions),
-		DefinedTypes: slices.Clone(db.DefinedTypes),
-		Dictionaries: slices.Clone(db.Dictionaries),
-		Sequences:    toDBSequences(db.Sequences),
-		Views:        toDBViews(db.Views),
-		MatViews:     toDBMaterializedViews(db.MaterializedViews),
+		Facets:           db.Facets,
+		Schemas:          SchemaEntries(db.Schemas),
+		Tables:           toDBTables(db.Tables, db.Fields, db.RLSEnabledTables, dialect, readBack),
+		Enums:            toDBEnums(db.Enums),
+		Indexes:          toDBIndexes(db.Indexes, tableByStruct, dialect, readBack),
+		Constraints:      toDBConstraints(db, tableByStruct, dialect),
+		Functions:        toDBFunctions(db.Functions),
+		DefinedTypes:     slices.Clone(db.DefinedTypes),
+		FullTextCatalogs: slices.Clone(db.FullTextCatalogs),
+		FullTextIndexes:  slices.Clone(db.FullTextIndexes),
+		Dictionaries:     slices.Clone(db.Dictionaries),
+		Sequences:        toDBSequences(db.Sequences),
+		Views:            toDBViews(db.Views),
+		MatViews:         toDBMaterializedViews(db.MaterializedViews),
 		// The owner a document declares for a view is the owner the database
 		// it stands for holds, so a file compared with itself plans no OWNER TO.
 		ObjectOwners: toDBObjectOwners(db.Views, db.MaterializedViews),
@@ -551,6 +555,9 @@ func toDBIndexes(
 // a declared FULLTEXT or SPATIAL index compared with its own conversion read
 // as a plain one and was dropped and added again.
 func indexAccessMethod(indexType, dialect string, readBack schemaprojection.ReadBack) string {
+	if mssqlmode.Enabled(dialect) && mssqlindex.Special(indexType) {
+		return indexType
+	}
 	if described, _ := platform.Lookup(dialect); described.Conversion.IndexTypeIsMethod {
 		return indexType
 	}

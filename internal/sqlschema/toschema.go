@@ -32,6 +32,8 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/collatedkey"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
@@ -753,6 +755,17 @@ func appendStatement(
 	case *ast.DoBlockNode:
 		return appendRoleBootstrap(database, document, node, sourcePlatform)
 	case *ast.RawSQLNode:
+		if mssqlmode.Enabled(sourcePlatform) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(node.SQL)), "CREATE") && strings.Contains(strings.ToUpper(node.SQL), "FULLTEXT") {
+			catalog, index, err := mssqlindex.Parse(node.SQL)
+			if err != nil {
+				return err
+			}
+			if catalog != nil {
+				database.FullTextCatalogs = append(database.FullTextCatalogs, *catalog)
+			} else {
+				database.FullTextIndexes = append(database.FullTextIndexes, *index)
+			}
+		}
 		if chdictionary.Enabled(sourcePlatform) && strings.HasPrefix(node.SQL, "CREATE DICTIONARY ") {
 			dictionary, err := chdictionary.Parse(node.SQL)
 			if err != nil {

@@ -16,6 +16,7 @@ import (
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/mssqlplacement"
@@ -546,7 +547,10 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	// this target builds anyway. CLUSTERED is the kind of index T-SQL writes
 	// before INDEX, and is written there.
 	clustered := strings.EqualFold(node.Type, clusteredIndex)
-	if !clustered {
+	if !clustered && !mssqlindex.Special(node.Type) {
+		if strings.EqualFold(node.Type, "FULLTEXT") {
+			return fmt.Errorf("FULLTEXT index %q requires a fulltext block with the unique key", node.Name)
+		}
 		r.sink.RecordLostIndexType(node.Name, node.Type)
 	}
 	if node.IfNotExists {
@@ -554,6 +558,18 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 			sqlserverexec.UnicodeLiteral(node.Name),
 			sqlserverexec.UnicodeLiteral(node.Table),
 		)
+	}
+	if mssqlindex.Special(node.Type) {
+		sql, err := mssqlindex.Statement(node)
+		if err != nil {
+			return err
+		}
+		clause, err := placementClause(node.Facets)
+		if err != nil {
+			return err
+		}
+		r.w.WriteLinef("%s%s;", sql, clause)
+		return nil
 	}
 	parts := []string{"CREATE"}
 	if node.Unique {

@@ -761,6 +761,10 @@ attributes are rejected instead of being silently dropped.
 
 For SQL Server, `seed` names the identity start. Do not set both `seed`
 and `start`. A view with `schema_bound = true` uses `SCHEMABINDING`.
+For SQL Server indexes use `type = COLUMNSTORE`, `XML` or `SPATIAL`.
+Omit `columns` for a clustered columnstore. A table `fulltext` block
+uses `columns`, `primary_key = true` or `unique_key = index.name`, and
+optionally `catalog = fulltext_catalog.name`.
 `type_alias` declares a scalar type with `schema`, `type` and `null`.
 `type_table` declares a table type with `column` blocks and an optional
 `primary_key`. A SQL Server table can set `memory_optimized = true`

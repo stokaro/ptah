@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/mssqlindex"
 )
 
 // An index and a UNIQUE, PRIMARY KEY or CHECK constraint each have one payload
@@ -34,7 +35,7 @@ import (
 // `(lower(a))` has no column and is valid, while a part with neither is not a
 // key part at all.
 func validateIndexKeyParts(dialect string, node *ast.IndexNode) error {
-	if node == nil || hasNamedColumn(node.Columns) || indexHasEffectivePart(node.Parts) {
+	if node == nil || mssqlindex.WholeTable(dialect, node.Type) || hasNamedColumn(node.Columns) || indexHasEffectivePart(node.Parts) {
 		return nil
 	}
 	return emptyKeyPartsError(dialect, "index", node.Name, "at least one column or expression")
