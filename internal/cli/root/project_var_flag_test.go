@@ -144,16 +144,6 @@ func commandPath(cmd *cobra.Command) string {
 }
 
 func TestNativeSchemaVariablesReachTheFile(t *testing.T) {
-	checkPlan := func(c *qt.C, stdout string) { c.Assert(stdout, qt.Contains, "'example'") }
-	checkFile := func(c *qt.C, _ string) {
-		files, err := filepath.Glob(filepath.Join("migrations", "*.up.sql"))
-		c.Assert(err, qt.IsNil)
-		c.Assert(files, qt.HasLen, 1)
-		data, err := os.ReadFile(files[0])
-		c.Assert(err, qt.IsNil)
-		c.Assert(string(data), qt.Contains, "'example'")
-	}
-	checkTable := func(c *qt.C, stdout string) { c.Assert(stdout, qt.Contains, "accounts") }
 	const document = `variable "label" {
   type = string
 }
@@ -170,14 +160,14 @@ table "accounts" {
 }
 `
 	for _, test := range []struct {
-		name  string
-		args  []string
-		check func(*qt.C, string)
+		name             string
+		args             []string
+		outputGlob, want string
 	}{
-		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}, checkTable},
-		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}, checkTable},
-		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}, checkFile},
-		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}, checkPlan},
+		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}, "", "accounts"},
+		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}, "", "accounts"},
+		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}, filepath.Join("migrations", "*.up.sql"), "'example'"},
+		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}, "", "'example'"},
 	} {
 		for _, source := range []struct {
 			name      string
@@ -195,7 +185,7 @@ table "accounts" {
 				stdout, stderr, code := runRoot(c, args...)
 				c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", stdout, stderr))
 				c.Assert(stdout, qt.Contains, "accounts")
-				test.check(c, stdout)
+				c.Assert(emittedSchema(c, stdout, test.outputGlob), qt.Contains, test.want)
 			})
 		}
 	}
@@ -280,4 +270,17 @@ func walkSourceCommands(rootCmd *cobra.Command, visit func(*cobra.Command, []str
 		}
 		visit(cmd, environments)
 	})
+}
+
+func emittedSchema(c *qt.C, stdout, glob string) string {
+	c.Helper()
+	if glob == "" {
+		return stdout
+	}
+	files, err := filepath.Glob(glob)
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	data, err := os.ReadFile(files[0])
+	c.Assert(err, qt.IsNil)
+	return string(data)
 }

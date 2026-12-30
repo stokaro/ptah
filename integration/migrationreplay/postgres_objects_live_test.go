@@ -84,7 +84,7 @@ func checkPostgresDatabaseObjects(c *qt.C, db *catalog.Database) {
 	ctx := c.Context()
 	objects, err := db.FeatureObjects.All()
 	c.Assert(err, qt.IsNil)
-	classes := map[string]bool{}
+	classes := make(map[string]bool)
 	for _, o := range objects {
 		if d, ok := o.Value.(*pgobjects.Definition); ok {
 			classes[d.Class] = true
@@ -117,7 +117,7 @@ func TestPostgresObjectRehearsalLive(t *testing.T) {
 	target, err := dbschema.ConnectToDatabase(ctx, targetURL)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(target)
-	before := strings.Split(pgObjectDDL, "CREATE TYPE")[0]
+	before, _, _ := strings.Cut(pgObjectDDL, "CREATE TYPE")
 	before = strings.Replace(before, "CREATE VIEW report AS SELECT a FROM ft;", "", 1)
 	_, err = target.ExecContext(ctx, before)
 	c.Assert(err, qt.IsNil)

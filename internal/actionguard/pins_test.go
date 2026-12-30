@@ -68,7 +68,7 @@ func TestActionPins(t *testing.T) {
 	paths, err := cmd.Output()
 	c.Assert(err, qt.IsNil)
 	var external int
-	totals := map[bool]int{}
+	totals := make(map[bool]int)
 	var findings []string
 	for _, path := range actionManifests(string(paths)) {
 		body, err := os.ReadFile(filepath.Join(root, path)) //#nosec G304 -- git supplies tracked manifest paths.

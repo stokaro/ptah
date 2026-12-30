@@ -1113,22 +1113,22 @@ func indexGeneratedTables(tables []schemamodel.Table) generatedTables {
 	return lookup
 }
 
-func (lookup generatedTables) reference(structName, tableName string) *schemamodel.Table {
+func (idx generatedTables) reference(structName, tableName string) *schemamodel.Table {
 	tableName = strings.TrimSpace(tableName)
 	if tableName == "" {
-		return lookup.byStruct[structName]
+		return idx.byStruct[structName]
 	}
-	if exact := lookup.exact[tableName]; exact != nil {
+	if exact := idx.exact[tableName]; exact != nil {
 		return exact
 	}
 	ref, ok := tableref.Parse(tableName)
 	if !ok || ref.Qualified {
 		return nil
 	}
-	if owned := lookup.owned[tableOwner{structName, ref.Name}]; owned != nil {
+	if owned := idx.owned[tableOwner{structName, ref.Name}]; owned != nil {
 		return owned
 	}
-	return lookup.unique[ref.Name]
+	return idx.unique[ref.Name]
 }
 
 func addGeneratedTableDependency(

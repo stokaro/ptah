@@ -2,14 +2,16 @@ package root_test
 
 import (
 	"bytes"
-	qt "github.com/frankban/quicktest"
-	"github.com/spf13/cobra"
 	"os"
-	"ptah.run/internal/cli/atlas"
-	"ptah.run/internal/cli/root"
 	"slices"
 	"strings"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/spf13/cobra"
+
+	"ptah.run/internal/cli/atlas"
+	"ptah.run/internal/cli/root"
 )
 
 var projectProbeFlags = map[string]string{

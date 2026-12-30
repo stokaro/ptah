@@ -2,6 +2,7 @@ package root_test
 
 import (
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +15,9 @@ import (
 func TestNativeJSONFailure(t *testing.T) {
 	c := qt.New(t)
 	missing := filepath.Join(c.TempDir(), "missing.sql")
-	const bad = "postgres://test:private-value@127.0.0.1:1/db?sslmode=disable"
+	const marker = "private-value"
+	endpoint := url.URL{Scheme: "postgres", User: url.UserPassword("test", marker), Host: "127.0.0.1:1", Path: "/db", RawQuery: "sslmode=disable"}
+	bad := endpoint.String()
 	for _, args := range [][]string{
 		{"sql", "lint", "--format", "json", "--dialect", "postgres", missing},
 		{"migrations", "lint", "--format", "json", "--migrations-dir", missing},
@@ -30,7 +33,7 @@ func TestNativeJSONFailure(t *testing.T) {
 			c := qt.New(t)
 			stdout, stderr, code := runRoot(c, args...)
 			c.Assert(code, qt.Equals, 2)
-			c.Assert(stdout+stderr, qt.Not(qt.Contains), "private-value")
+			c.Assert(stdout+stderr, qt.Not(qt.Contains), marker)
 			c.Assert(stderr, qt.Contains, "error: ")
 			var report errorkind.Failure
 			c.Assert(json.Unmarshal([]byte(stdout), &report), qt.IsNil, qt.Commentf("%s", stderr))
