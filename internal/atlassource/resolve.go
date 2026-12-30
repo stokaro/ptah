@@ -603,7 +603,8 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	if err := s.ensureServerDialect(conn, opts); err != nil {
 		return err
 	}
-	state, err := opts.ReadDatabase(ctx, conn, s.Flag, s.built)
+	opts.BuiltByCaller = s.built
+	state, err := opts.ReadDatabase(ctx, conn, s.Flag)
 	if err != nil {
 		return err
 	}

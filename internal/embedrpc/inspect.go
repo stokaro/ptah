@@ -142,9 +142,11 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 				yield(embedverify.Pair{}, fmt.Errorf("read generation %s for verification on %s: %w", spec.Identity().Short(), b.engineName(), err))
 				return
 			}
-			if err := progress.Check("verification", page.GetComplete(), len(page.GetRows()), page.GetNextPageToken()); err != nil {
-				yield(embedverify.Pair{}, err)
-				return
+			if !page.GetComplete() {
+				if err := progress.Advance("verification", len(page.GetRows()), page.GetNextPageToken()); err != nil {
+					yield(embedverify.Pair{}, err)
+					return
+				}
 			}
 			for _, row := range page.GetRows() {
 				pair, err := pairOf(spec, row)
