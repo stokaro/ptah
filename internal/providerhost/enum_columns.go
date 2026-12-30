@@ -25,26 +25,35 @@ import (
 // The comparison's lowering, the validation and the schema render each call
 // it, so a plan, a validation and a render see one column.
 func (t *target) enumColumns(desired *schemamodel.Database) (*schemamodel.Database, error) {
-	if err := schemaprep.ValidateColumnTypes(desired, t.engine.GetId()); err != nil {
-		return nil, err
+	if desired == nil {
+		return nil, nil
 	}
 	columns := t.engine.GetEnumColumns()
-	if desired == nil || columns == nil || !t.offers(provider.EnumColumnsFeature) {
+	active := columns != nil && t.offers(provider.EnumColumnsFeature)
+	var form schemaprep.EnumForm
+	if active {
+		switch columns.GetForm() {
+		case protocol.EnumColumns_VALUES_TYPE:
+			form = schemaprep.EnumForm{Style: descriptor.EnumColumnType}
+		case protocol.EnumColumns_CHECK:
+			form = schemaprep.EnumForm{Style: descriptor.EnumCheck, CheckType: columns.GetCheckType()}
+		case protocol.EnumColumns_REFUSED:
+			// Check the declaration before reporting an unsupported enum.
+		default:
+			return nil, fmt.Errorf("%w: engine %s states no enum form", provider.ErrProtocol, t.engine.GetId())
+		}
+	}
+	if err := schemaprep.ValidateColumnTypesForForm(desired, t.engine.GetId(), form); err != nil {
+		return nil, err
+	}
+	if !active {
 		return desired, nil
 	}
-	var form schemaprep.EnumForm
-	switch columns.GetForm() {
-	case protocol.EnumColumns_VALUES_TYPE:
-		form = schemaprep.EnumForm{Style: descriptor.EnumColumnType}
-	case protocol.EnumColumns_CHECK:
-		form = schemaprep.EnumForm{Style: descriptor.EnumCheck, CheckType: columns.GetCheckType()}
-	case protocol.EnumColumns_REFUSED:
+	if columns.GetForm() == protocol.EnumColumns_REFUSED {
 		if err := refusedEnums(t.engine.GetId(), desired); err != nil {
 			return nil, err
 		}
 		return desired, nil
-	default:
-		return nil, fmt.Errorf("%w: engine %s states no enum form", provider.ErrProtocol, t.engine.GetId())
 	}
 	if len(desired.Enums) == 0 && !hasEnumColumn(desired) {
 		return desired, nil

@@ -74,6 +74,9 @@ func TestEnumColumns_HappyPath(t *testing.T) {
 			c.Assert(built.Fields[2], qt.DeepEquals, row.wantMood)
 			c.Assert(built.Enums, qt.DeepEquals, row.wantEnums)
 			c.Assert(lowered, qt.DeepEquals, built)
+			repeated, err := enumTarget(row.columns).enumColumns(lowered)
+			c.Assert(err, qt.IsNil)
+			c.Assert(repeated, qt.DeepEquals, built)
 			c.Assert(declared, qt.DeepEquals, enumSchema())
 		})
 	}
@@ -116,6 +119,26 @@ func TestEnumColumns_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, row.want)
 			c.Assert(built, qt.IsNil)
+		})
+	}
+}
+
+func TestEnumColumns_MismatchedLabels_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		form *protocol.EnumColumns
+	}{
+		{"check", &protocol.EnumColumns{Form: protocol.EnumColumns_CHECK, CheckType: "TEXT"}},
+		{"values", &protocol.EnumColumns{Form: protocol.EnumColumns_VALUES_TYPE}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := enumTarget(test.form)
+			db, err := target.enumColumns(enumSchema())
+			c.Assert(err, qt.IsNil)
+			db.Fields[1].Enum = []string{"a", "other"}
+			_, err = target.enumColumns(db)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 		})
 	}
 }

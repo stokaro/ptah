@@ -245,6 +245,13 @@ func quotedEnumValues(values []string, escapes *strings.Replacer) []string {
 // ValidateColumnTypes checks declarations before enum lowering stores
 // the label list alongside the target's concrete column type.
 func ValidateColumnTypes(db *schemamodel.Database, dialect string) error {
+	return ValidateColumnTypesForForm(db, dialect, EnumForm{})
+}
+
+// ValidateColumnTypesForForm also accepts the concrete columns a provider
+// has already prepared. Render and reverse planning can receive the output
+// of lowering, which retains the labels for the provider's planning request.
+func ValidateColumnTypesForForm(db *schemamodel.Database, dialect string, form EnumForm) error {
 	if db == nil {
 		return nil
 	}
@@ -269,9 +276,24 @@ func ValidateColumnTypes(db *schemamodel.Database, dialect string) error {
 			if !slices.Equal(enum.Values, field.Enum) {
 				return fmt.Errorf("%w: column %q of table %q names enum %q but lists %q. Use the declared values %q in order", ptaherr.ErrInvalidSchemaDiff, field.Name, table, enum.Name, field.Enum, enum.Values)
 			}
-		} else if !strings.EqualFold(field.Type, "ENUM") {
+		} else if !strings.EqualFold(field.Type, "ENUM") && !form.matchesLoweredColumn(field) {
 			return fmt.Errorf("%w: column %q of table %q has an enum list on //ptah:schema:field or its schema equivalent. It needs ENUM or a declared enum type, got %q", ptaherr.ErrInvalidSchemaDiff, field.Name, table, field.Type)
 		}
 	}
 	return nil
+}
+
+// Rebuild the provider's spelling from the labels. A type alone cannot
+// distinguish a plain text column from an enum stored under a CHECK.
+func (form EnumForm) matchesLoweredColumn(field schemamodel.Field) bool {
+	if form.Style != descriptor.EnumCheck && form.Style != descriptor.EnumColumnType {
+		return false
+	}
+	source := schemamodel.Field{Name: field.Name, Type: "ENUM", Enum: field.Enum}
+	want := LowerEnumColumns([]schemamodel.Field{source}, nil, form)[0]
+	if field.Type != want.Type {
+		return false
+	}
+	return form.Style == descriptor.EnumColumnType || field.Check == want.Check ||
+		strings.HasPrefix(field.Check, "(") && strings.HasSuffix(field.Check, ") AND "+want.Check)
 }
