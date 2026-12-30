@@ -257,7 +257,7 @@ func TestRepeatableRecordThroughTheServer_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		client := serveRecord(c, newRecordKeeper(), nil)
 		_, err := client.ReadRepeatables(c.Context(), &protocol.ReadRepeatablesRequest{Scope: recordScope(), MaxRows: provider.MaxRepeatableRows})
-		c.Assert(status.Code(err), qt.Equals, codes.Unimplemented)
+		c.Assert(status.Code(err), qt.Equals, codes.FailedPrecondition)
 	})
 	t.Run("a transaction the provider does not serve", func(t *testing.T) {
 		c := qt.New(t)
