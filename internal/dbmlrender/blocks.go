@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -55,7 +56,7 @@ func (b *builder) tables() []string {
 			field.Unique = field.Collate == "" && (field.Unique || unique[field.Name])
 			fmt.Fprintf(&out, "  %s\n", column(field, key, b.opts.Target))
 		}
-		if indexes := b.indexesOf(table, key, collatedColumns(fields)); len(indexes) > 0 {
+		if indexes := b.indexesOf(table, key, b.collatedColumns(fields)); len(indexes) > 0 {
 			out.WriteString("\n  Indexes {\n")
 			for _, line := range indexes {
 				fmt.Fprintf(&out, "    %s\n", line)
@@ -197,7 +198,7 @@ func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
 //
 // A UNIQUE constraint is written as a unique index, which is the only way
 // DBML says a rule over more than one column is unique.
-func (b *builder) indexesOf(table schemamodel.Table, key primaryKey, collated map[string]bool) []string {
+func (b *builder) indexesOf(table schemamodel.Table, key primaryKey, collated columnCollations) []string {
 	lines := make([]string, 0, 4)
 	for _, index := range b.indexes[table.QualifiedName()] {
 		columns, _, safe := indexColumns(index, collated)
@@ -239,7 +240,7 @@ func indexLine(index schemamodel.Index, columns []string) string {
 // indexColumns makes one decision for the document and its warnings.
 // Dropping a predicate could extend a unique constraint to every row.
 // Changing a key's equality rules could also reject legitimate rows.
-func indexColumns(index schemamodel.Index, collated map[string]bool) (columns, losses []string, safe bool) {
+func indexColumns(index schemamodel.Index, collated columnCollations) (columns, losses []string, safe bool) {
 	safe = true
 	if index.Unique && needsCollation(index, collated) {
 		losses = append(losses, uniqueCollationLoss)
@@ -298,28 +299,35 @@ func indexColumns(index schemamodel.Index, collated map[string]bool) (columns, l
 
 const uniqueCollationLoss = "unique keys that depend on column collations"
 
-func collatedColumns(fields []schemamodel.Field) map[string]bool {
-	collated := map[string]bool{}
+type columnCollations struct {
+	names map[string]bool
+	key   func(string) string
+}
+
+func (b *builder) collatedColumns(fields []schemamodel.Field) columnCollations {
+	collated := columnCollations{names: map[string]bool{}, key: identifier.ForDialect(b.opts.Target).ColumnIdentityKey}
 	for _, field := range fields {
 		if field.Collate != "" {
-			collated[field.Name] = true
+			collated.names[collated.key(field.Name)] = true
 		}
 	}
 	return collated
 }
 
-func hasCollation(columns []string, collated map[string]bool) bool {
-	return slices.ContainsFunc(columns, func(name string) bool { return collated[name] })
+func hasCollation(columns []string, collated columnCollations) bool {
+	return slices.ContainsFunc(columns, func(name string) bool { return collated.names[collated.key(name)] })
 }
 
 // DBML cannot preserve which strings compare equal. An expression can
 // inherit the collation of any column it reads, even without a COLLATE clause.
-func needsCollation(index schemamodel.Index, collated map[string]bool) bool {
-	if len(collated) == 0 {
+func needsCollation(index schemamodel.Index, collated columnCollations) bool {
+	if len(collated.names) == 0 {
 		return false
 	}
 	if len(index.Parts) == 0 {
 		return hasCollation(index.Fields, collated)
 	}
-	return slices.ContainsFunc(index.Parts, func(part schemamodel.IndexPart) bool { return part.Expr != "" || collated[part.Name] })
+	return slices.ContainsFunc(index.Parts, func(part schemamodel.IndexPart) bool {
+		return part.Expr != "" || collated.names[collated.key(part.Name)]
+	})
 }

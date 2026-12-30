@@ -16,7 +16,7 @@ func (b *builder) omittedStorage() []string {
 	for _, table := range b.selected() {
 		schemaexportloss.CountTableStorage(counts, table)
 		fields := b.fieldsOf(table)
-		collated := collatedColumns(fields)
+		collated := b.collatedColumns(fields)
 		for _, constraint := range b.constraintsOf(table, constraintUnique) {
 			if hasCollation(constraint.Columns, collated) {
 				counts[uniqueCollationLoss]++

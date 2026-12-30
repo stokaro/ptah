@@ -485,17 +485,15 @@ env is refused, because it would point every target at one database; leave both
 unset to report each target. The variables of the native flags, such as
 `PTAH_DB_URL`, `PTAH_SHADOW_DB` and `PTAH_JSON`, are not read here.
 
-With text output the exit codes match `ptah migrations drift`. The status is 0 when every
-database matches its history, 1 when one differs and every one could be
-compared, and 2 for a run that could not decide. A lock the report could not
-take, a target it could not compare, and a refused flag or setting all exit 2.
+With text output the exit codes match `ptah migrations drift`. The status is
+0 when every database matches its history, 1 when one differs and every
+target could be compared, and 2 when the command could not decide.
+A lock failure, a comparison error or a refused setting gives status 2.
+
 With a template, a completed set of reports with a target error exits 1.
 This lets `atlasexec` read every report. Check `Error` before `Drifted`.
-An invalid template fails with status 2. An interrupted run exits 130 for SIGINT and 143 for SIGTERM, as the native
-report does. Every other `ptah-compat` command gives every failure status 1,
-an interrupt included, as the community CLI does. The community CLI has no `migrate drift`, so this status
-costs it nothing, and it keeps a pipeline that reads 1 as drift from reading a
-check that never ran as drift.
+An invalid template fails with status 2. In either output mode an interrupted
+run exits 130 for SIGINT and 143 for SIGTERM.
 
 ## What it does not cover
 

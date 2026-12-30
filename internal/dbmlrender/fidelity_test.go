@@ -83,3 +83,27 @@ func TestRender_UniqueKeysOnCollatedColumns(t *testing.T) {
 	c.Assert(strings.Count(result.DBML, "unique"), qt.Equals, 1)
 	c.Assert(strings.Join(result.Warnings(), "\n"), qt.Contains, "unique keys that depend on column collations")
 }
+
+func TestRender_CollationUsesColumnIdentity(t *testing.T) {
+	for _, tt := range []struct {
+		target string
+		fields []schemamodel.Field
+		unique int
+	}{
+		{"mysql", nil, 0},
+		{"postgres", []schemamodel.Field{{StructName: "T", Name: "email", Type: "text"}}, 1},
+	} {
+		t.Run(tt.target, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables:  []schemamodel.Table{{StructName: "T", Name: "users"}},
+				Fields:  append(tt.fields, schemamodel.Field{StructName: "T", Name: "Email", Type: "text", Collate: "C"}),
+				Indexes: []schemamodel.Index{{StructName: "T", Name: "u_email", Fields: []string{"email"}, Unique: true}},
+			}
+			result, err := renderDBML(c, db, dbmlrender.Options{Target: tt.target})
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Count(result.DBML, "u_email"), qt.Equals, tt.unique, qt.Commentf("%s", result.DBML))
+			c.Assert(strings.Count(strings.Join(result.Warnings(), "\n"), "unique keys that depend on column collations"), qt.Equals, 1-tt.unique)
+		})
+	}
+}

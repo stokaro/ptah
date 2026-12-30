@@ -117,9 +117,10 @@ func driftCommands(doc migrationsdrift.Document) [][]string {
 	commands := make([][]string, len(doc.Check.Findings))
 	for _, sql := range doc.Statements {
 		targets := safety.StatementTargets(sql, doc.Dialect)
+		owner := driftIndexOwner(sql, doc.Dialect, targets)
 		for i, finding := range doc.Check.Findings {
 			if slices.ContainsFunc(targets, func(target safety.StatementTarget) bool {
-				return appliesToFinding(target, finding)
+				return appliesToFinding(target, finding, owner)
 			}) {
 				commands[i] = append(commands[i], sql)
 			}
@@ -151,10 +152,39 @@ func addDriftRebuilds(doc migrationsdrift.Document, commands [][]string) {
 	}
 }
 
+// MySQL permits the same index name on different tables. CREATE INDEX
+// and DROP INDEX identify the owner after ON, outside the index name.
+func driftIndexOwner(sql, dialect string, targets []safety.StatementTarget) string {
+	if len(targets) != 1 || !slices.Contains(strings.Fields(targets[0].Action), "INDEX") {
+		return ""
+	}
+	for _, statement := range lintscan.Split(sql, lintscan.ForDialect(dialect)) {
+		on := slices.Index(statement.Words, "ON")
+		if on < 0 {
+			continue
+		}
+		pos := on + 1
+		if pos < len(statement.Words) && statement.Words[pos] == "ONLY" {
+			pos++
+		}
+		owner, _ := lintkit.TableRefAt(statement.Words, statement.SourceWords, pos)
+		return owner.Name
+	}
+	return ""
+}
+
+func matchesDriftOwner(owner, table string) bool {
+	if owner == "" || owner == table {
+		return true
+	}
+	ref, ok := tableref.Parse(owner)
+	return ok && (ref.Name == table || ref.Schema+"."+ref.Name == table)
+}
+
 // An index and a column can both be called users.email. Match the kind
 // of statement as well as the name and read the column at its grammar
 // position so a following type name cannot select another column.
-func appliesToFinding(target safety.StatementTarget, finding migrator.DriftFinding) bool {
+func appliesToFinding(target safety.StatementTarget, finding migrator.DriftFinding, owner string) bool {
 	change := driftObject(finding)
 	for _, parts := range target.Objects {
 		name := strings.Join(parts, ".")
@@ -169,7 +199,7 @@ func appliesToFinding(target safety.StatementTarget, finding migrator.DriftFindi
 			continue
 		}
 		if change.Type == "index" {
-			if !slices.Contains(strings.Fields(target.Action), "INDEX") {
+			if !matchesDriftOwner(owner, finding.Table) || !slices.Contains(strings.Fields(target.Action), "INDEX") {
 				continue
 			}
 			if name == strings.TrimPrefix(change.Object, finding.Table+".") {
