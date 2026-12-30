@@ -483,15 +483,16 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 	return report, nil
 }
 
+func unsupportedOption(option string) error {
+	return fmt.Errorf("unsupported atlas.hcl lint option %q. Remove this option before linting", option)
+}
+
 // unparsedScope says which statements of this run no server reads.
 //
 // A dev database replays the up files, and a statement the server refuses ends the
 // run, so the parser's opinion of one it accepted adds nothing. It never runs a down
 // file. The compatibility report leaves down files out, so with a dev database that
 // surface shows none of this, which is the pinned community binary's answer too.
-func unsupportedOption(option string) error {
-	return fmt.Errorf("unsupported atlas.hcl lint option %q. Remove this option before linting", option)
-}
 func unparsedScope(opts Options) lint.UnparsedScope {
 	if opts.DevURL == "" {
 		return lint.UnparsedAll
@@ -687,9 +688,7 @@ func lintDirectory(
 	dialect := lintOptions.Dialect
 	observed := newChangeObserver(opts, dialect)
 	lintOptions.Observed = observed.observed()
-	if opts.DevURL != "" && lint.UsesDatabaseChanges(lintOptions.RuleConfigs) {
-		lintOptions.DatabaseChanges = make(map[string]lint.DatabaseChange)
-	}
+	enableObjectCapture(opts.DevURL, &lintOptions)
 	analysis, err := lint.AnalyzeFS(ctx, opts.Runtime, fsys, lintOptions)
 	if err != nil {
 		return lintOutcome{dialect: dialect}, err
@@ -2291,4 +2290,11 @@ func namedDialect(opts Options, cfg *lint.Config) string {
 		return opts.Dialect
 	}
 	return cfg.Dialect
+}
+
+// Only runs that replay a migration can compare its before and after states.
+func enableObjectCapture(devURL string, options *lint.Options) {
+	if devURL != "" && lint.UsesDatabaseChanges(options.RuleConfigs) {
+		options.DatabaseChanges = make(map[string]lint.DatabaseChange)
+	}
 }

@@ -439,23 +439,29 @@ func Provision(ctx context.Context, rawURL string, opts Options) (*Instance, err
 			return nil, fmt.Errorf("create database %q in dev database %s: %w", spec.Database, spec.Image, err)
 		}
 	}
-	for i, script := range spec.declaration.Init {
-		if err := opts.runBaseline()(ctx, spec.BaselineURL(hostPort, password), spec.Dialect, script); err != nil {
-			releaseInstance(instance, opts)
-			return nil, fmt.Errorf("run initialization script %d on dev database %s: %w", i+1, spec.Image, err)
-		}
-	}
-	if baseline := spec.declaration.Baseline; baseline != "" {
-		if err := opts.runBaseline()(ctx, spec.BaselineURL(hostPort, password), spec.Dialect, baseline); err != nil {
-			releaseInstance(instance, opts)
-			return nil, fmt.Errorf("run the baseline on dev database %s: %w", spec.Image, err)
-		}
+	if err := spec.initialize(ctx, opts, hostPort, password); err != nil {
+		releaseInstance(instance, opts)
+		return nil, err
 	}
 	recordProvisioned(instance.url)
 	if spec.fromBlock {
 		recordStartingPoint(instance.url)
 	}
 	return instance, nil
+}
+
+func (s Spec) initialize(ctx context.Context, opts Options, hostPort, password string) error {
+	for i, script := range s.declaration.Init {
+		if err := opts.runBaseline()(ctx, s.BaselineURL(hostPort, password), s.Dialect, script); err != nil {
+			return fmt.Errorf("run initialization script %d on dev database %s: %w", i+1, s.Image, err)
+		}
+	}
+	if baseline := s.declaration.Baseline; baseline != "" {
+		if err := opts.runBaseline()(ctx, s.BaselineURL(hostPort, password), s.Dialect, baseline); err != nil {
+			return fmt.Errorf("run the baseline on dev database %s: %w", s.Image, err)
+		}
+	}
+	return nil
 }
 
 func (s Spec) start(ctx context.Context, runner Runner, name, password string) (string, error) {
