@@ -420,8 +420,10 @@ Native `ptah migrations lint` keeps Ptah's fuller diagnostic prose.
 
 Default `ptah-compat migrate lint` refuses unsupported analyzer policy such as
 `force`, `allow_table`, `allow_column` and per-change `message` options.
-Commands that do not lint can use the project. Atlas `check` blocks and
-`rule "hcl"` blocks are reported as ignored settings. Web reports remain a gap.
+Commands that do not lint can use the project. Outside strict mode, `check`
+sets severity or skips known codes and takes precedence over analyzer settings.
+The first matching `allow` or `deny` in `statement` decides the outcome.
+Ptah reports `rule "hcl"` file imports as ignored. Web reports remain a gap.
 
 **Conformance status.** Partially measured with static lint, explicit Atlas dir-format latest selection, Git changeset selection, config-driven latest selection, policy-driven severity, compatibility-wrapper env policy, live SQLite dev-database replay, and Atlas Go-template output coverage.
 

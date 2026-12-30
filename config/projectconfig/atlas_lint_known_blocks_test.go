@@ -45,6 +45,8 @@ func TestParseAtlas_HonoredLintBlocksAreNotReportedInert(t *testing.T) {
 		name string
 		body string
 	}{
+		{name: "check", body: "    check \"DS102\" { error = true }"},
+		{name: "statement", body: "    statement { error = true }"},
 		{name: "naming", body: "    naming {\n      match = \"^[a-z_]+$\"\n    }"},
 		{
 			name: "naming with per-kind patterns",

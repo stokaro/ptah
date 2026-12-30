@@ -789,6 +789,9 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 		if !p.ignoreTests && scope == "env" && (block.Type == "test" || block.Type == "script") {
 			continue
 		}
+		if scope == "env.lint" && !p.strictLint && selectedLintPolicy(block.Type) {
+			continue
+		}
 		if scope == "env.lint" && p.strictLint && block.Type == "non_linear" {
 			ok = false
 		}

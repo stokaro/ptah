@@ -411,10 +411,28 @@ analyzer covers, `incompatible` to `rollout/rename`, `rollout/drop-table` and
 `rollout/drop-column`, `concurrent_index` to `locking/create-index` and
 `transaction/concurrent-index`, `nestedtx` to `transaction/explicit-transaction`,
 and `condrop` to the constraint-deletion rules plus
-`integrity/drop-untyped-constraint`. Atlas `check` blocks are rejected for now
-because Atlas check codes and Ptah rule names are not a stable one-to-one
-namespace; which Atlas code each Ptah rule reports is enumerated in
-[Lint rules](./site/src/content/docs/reference/lint-rules.md).
+`integrity/drop-untyped-constraint`. Outside strict mode, a `check` block takes
+precedence over the analyzer, regardless of order. `check "MF103" { error = true }`
+raises severity to error. Set `error = false` for a warning or `skip = true`
+to disable the rules that report the code. Unknown codes fail. See
+[Lint rules](./site/src/content/docs/reference/lint-rules.md) for rule names.
+
+A `statement` block tests the SQL against each regular expression in order.
+The first matching entry decides. A denial emits a warning unless the
+block sets `error = true`. For example:
+
+```hcl
+lint {
+  statement {
+    error = true
+    allow "temporary" { match = "(?i)CREATE TEMP " }
+    deny "create" {
+      match   = "(?i)CREATE "
+      message = "Get approval for new objects."
+    }
+  }
+}
+```
 
 `condrop` is a separate analyzer from `destructive` and from `data_depend`, not
 an alias for either. On the community binary, a migration dropping a foreign key

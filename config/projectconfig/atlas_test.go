@@ -1542,16 +1542,6 @@ func TestParseAtlasProjectConfigToleratesConstructsCEIgnores(t *testing.T) {
 			ignored: "force",
 		},
 		{
-			name: "lint check block",
-			raw: `lint {
-  check "DS102" {
-    error = true
-  }
-}
-`,
-			ignored: "check",
-		},
-		{
 			name: "lint custom rule",
 			raw: `lint {
   rule "hcl" "custom" {
@@ -1570,16 +1560,6 @@ func TestParseAtlasProjectConfigToleratesConstructsCEIgnores(t *testing.T) {
 }
 `,
 			ignored: "ownership",
-		},
-		{
-			name: "lint statement block",
-			raw: `lint {
-  statement {
-    error = true
-  }
-}
-`,
-			ignored: "statement",
 		},
 		{
 			name: "unknown migration attribute",

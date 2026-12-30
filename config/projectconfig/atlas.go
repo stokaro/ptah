@@ -1990,6 +1990,10 @@ func (p atlasParser) parseLint(block *hclsyntax.Block, cfg *Config) error {
 	if err := p.parseLintPolicyBlocks(block, cfg); err != nil {
 		return err
 	}
+	// Apply check overrides last, regardless of analyzer declaration order.
+	if err := p.selectedLintBlocks(block, cfg); err != nil {
+		return err
+	}
 	if cfg.presence.has(fieldLintLatest) &&
 		cfg.presence.has(fieldLintGitBase) &&
 		cfg.Lint.GitBase != "" {
@@ -2053,6 +2057,9 @@ func (p atlasParser) parseLintAttr(attrName string, attr *hclsyntax.Attribute, c
 func (p atlasParser) parseLintPolicyBlocks(block *hclsyntax.Block, cfg *Config) error {
 	seen := make(map[string]struct{})
 	for _, nested := range block.Body.Blocks {
+		if selectedLintPolicy(nested.Type) {
+			continue
+		}
 		if nested.Type == "non_linear" && p.strictLint {
 			if err := p.tolerateUnknownBlock("lint", nested); err != nil {
 				return err
