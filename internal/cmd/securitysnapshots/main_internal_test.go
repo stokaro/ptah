@@ -842,3 +842,23 @@ func TestCheckVersioned_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectProducts(t *testing.T) {
+	c := qt.New(t)
+	all, err := selectProducts("all")
+	c.Assert(err, qt.IsNil)
+	c.Assert(all, qt.DeepEquals, products)
+	only, err := selectProducts("postgresql")
+	c.Assert(err, qt.IsNil)
+	c.Assert(only, qt.DeepEquals, []string{"postgresql"})
+	_, err = selectProducts("postgresqul")
+	c.Assert(err, qt.ErrorMatches, "unknown snapshot engine .*")
+}
+
+func TestReadSource_SizeBoundary(t *testing.T) {
+	c := qt.New(t)
+	_, err := readSource(strings.NewReader(strings.Repeat("a", sourceLimit)))
+	c.Assert(err, qt.IsNil)
+	_, err = readSource(strings.NewReader(strings.Repeat("a", sourceLimit+1)))
+	c.Assert(err, qt.ErrorMatches, "advisory source exceeds 8 MiB")
+}

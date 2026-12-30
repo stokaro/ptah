@@ -17,7 +17,7 @@ func TestCatalogRecognizesExplicitSelectors(t *testing.T) {
 		{"docker://ydb/26", "ydb"}, {"duckdb:/tmp/example.db", "duckdb"},
 		{"duckdb://file.db", "duckdb"}, {"docker://duckdb/latest", "duckdb"},
 		{"cloudspanner", "spanner"}, {"spanner://user:secret@host/db", "spanner"},
-		{"docker://spanner/emulator", "spanner"}, {"github.com/stokaro/ptah-spanner-plugin", "spanner"},
+		{"docker://spanner/emulator", "spanner"}, {"docker://spannerpg/1.5.58", "spanner"}, {"github.com/stokaro/ptah-spanner-plugin", "spanner"},
 		{"ydbs://a:2135,[::1]:2135/local", "ydb"}, {"spanner://host:%zz/db", "spanner"},
 		{"postgres://a:1,b:2/spanner", ""}, {"1ydb://a:1,b:2/local", ""}, {"yd b://a:1,b:2/local", ""},
 		{" MongoDB ", "mongodb"}, {"mongodb://app:secret@db.example.com:27017/app", "mongodb"},

@@ -111,6 +111,11 @@ before treating that result as database capability evidence.
 
 ## Resolve a refusal
 
+For `docker://spannerpg/<tag>`, `ptah-compat` points to the Spanner provider
+when the installation is missing. This alias identifies the PostgreSQL
+interface. The installed provider must claim the dev URL to run it. Strict
+compatibility mode reports `unsupported docker image "spannerpg"`.
+
 With no manifest entry and no installed provider, an explicit selection reports
 `provider_missing`, engine ID `spanner`, the command
 `ptah providers install spanner`, and this setup page, before it connects to a

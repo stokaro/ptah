@@ -125,17 +125,28 @@ var products = []string{"postgresql", "mariadb", "clickhouse", "mysql", "sqlserv
 type fetcher func(url string) ([]byte, error)
 
 func main() {
+	engine := flag.String("engine", "all", "Select one engine or all: "+strings.Join(products, ", "))
 	inputDir := flag.String("input-dir", "", "Directory of saved pages for an offline check, each named by its URL, path-escaped")
 	flag.Parse()
+	selected, err := selectProducts(*engine)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	client := &http.Client{Timeout: 30 * time.Second}
 	now := time.Now().UTC()
 	fetchPage := func(url string) ([]byte, error) { return fetch(client, url) }
 	if *inputDir != "" {
 		fetchPage = func(url string) ([]byte, error) {
-			return os.ReadFile(filepath.Join(*inputDir, neturl.PathEscape(url)))
+			file, err := os.Open(filepath.Join(*inputDir, neturl.PathEscape(url))) // #nosec G304 -- fixed source URLs map to escaped names under the supplied directory
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = file.Close() }()
+			return readSource(file)
 		}
 	}
-	err := refreshAll(products, func(product string) error { return check(product, fetchPage, now) })
+	err = refreshAll(selected, func(product string) error { return check(product, fetchPage, now) })
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -169,7 +180,21 @@ func fetch(client *http.Client, url string) ([]byte, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("advisory source returned HTTP %d", response.StatusCode)
 	}
-	source, err := io.ReadAll(io.LimitReader(response.Body, sourceLimit+1))
+	return readSource(response.Body)
+}
+
+func selectProducts(engine string) ([]string, error) {
+	if engine == "all" {
+		return products, nil
+	}
+	if !slices.Contains(products, engine) {
+		return nil, fmt.Errorf("unknown snapshot engine %q, choose all or one of %s", engine, strings.Join(products, ", "))
+	}
+	return []string{engine}, nil
+}
+
+func readSource(reader io.Reader) ([]byte, error) {
+	source, err := io.ReadAll(io.LimitReader(reader, sourceLimit+1))
 	if err != nil {
 		return nil, err
 	}

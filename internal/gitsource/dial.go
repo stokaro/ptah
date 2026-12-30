@@ -2,11 +2,9 @@ package gitsource
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
@@ -14,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"ptah.run/internal/asciihost"
+	"ptah.run/internal/cabundle"
 )
 
 // The variables a pull reads its credential from. An environment value
@@ -93,13 +92,9 @@ func Dial(reference Reference, credentials Credentials, trust Trust) (transport.
 func dialHTTPS(reference Reference, credentials Credentials, trust Trust) (transport.Transport, transport.AuthMethod, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if trust.CAFile != "" {
-		pem, err := os.ReadFile(trust.CAFile) // #nosec G304 -- the person names the file
+		roots, err := cabundle.Load(trust.CAFile)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read the CA file: %w", err)
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
-			return nil, nil, fmt.Errorf("the CA file %s holds no certificate", trust.CAFile)
 		}
 		tlsConfig.RootCAs = roots
 	}

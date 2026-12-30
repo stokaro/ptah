@@ -220,3 +220,16 @@ func TestLoad_FailurePath_File(t *testing.T) {
 		c.Assert(pool, qt.IsNil)
 	})
 }
+
+func TestLoadWithRoots_AddsOnlyToTheCopy(t *testing.T) {
+	c := qt.New(t)
+	first, firstLeaf := authority(c, "existing")
+	second, secondLeaf := authority(c, "added")
+	roots, err := cabundle.Load(writeBundle(c, first.CertificatePEM()))
+	c.Assert(err, qt.IsNil)
+	pool, err := cabundle.LoadWithRoots(writeBundle(c, second.CertificatePEM()), roots)
+	c.Assert(err, qt.IsNil)
+	c.Assert(verifies(pool, firstLeaf), qt.IsNil)
+	c.Assert(verifies(pool, secondLeaf), qt.IsNil)
+	c.Assert(verifies(roots, secondLeaf), qt.IsNotNil)
+}
