@@ -12,6 +12,8 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"github.com/spf13/cobra"
+	"ptah.run/config/projectconfig"
 	"slices"
 	"strings"
 	"time"
@@ -393,6 +395,11 @@ func JoinSchemas(schemas []string) string {
 		fields = append(fields, schema)
 	}
 	return strings.Join(fields, ",")
+}
+
+// ProjectConnectTimeout resolves the flag and environment binding before the project default.
+func ProjectConnectTimeout(cmd *cobra.Command, value string, cfg projectconfig.Config) (time.Duration, error) {
+	return ParseConnectTimeout(EffectiveString(cmd, ConnectTimeoutFlagName, value, cfg.StringValue(projectconfig.StringMigrationConnectTimeout)))
 }
 
 // ParseConnectTimeout parses the raw string value returned by the

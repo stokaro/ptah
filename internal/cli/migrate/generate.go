@@ -1135,16 +1135,17 @@ func generateDiffPolicy(cmd *cobra.Command, projectCfg projectconfig.Config) (ge
 		return generator.DiffPolicy{}, err
 	}
 	return generator.DiffPolicy{
-		SkipChangeKinds:      projectCfg.Diff.SkipChangeKinds(),
-		ConcurrentIndex:      projectCfg.Diff.ConcurrentIndexCreate(),
-		ConcurrentIndexDrop:  projectCfg.Diff.ConcurrentIndexDrop(),
-		OnlineAlter:          projectCfg.Diff.OnlineAlterRequested(),
-		AllowTableRebuild:    rebuild,
-		RecreateMovedTables:  recreateMoved,
-		SkipCheckScan:        skipCheckScan,
-		AllowValueRounding:   allowValueRounding,
-		ValueRoundingRequest: valuerounding.Request,
-		RotateSecrets:        rotateSecrets,
+		SkipChangeKinds:               projectCfg.Diff.SkipChangeKinds(),
+		ConcurrentIndex:               projectCfg.Diff.ConcurrentIndexCreate(),
+		ConcurrentIndexCreateDisabled: projectCfg.Diff.ConcurrentIndexCreateDisabled(),
+		ConcurrentIndexDrop:           projectCfg.Diff.ConcurrentIndexDrop(),
+		OnlineAlter:                   projectCfg.Diff.OnlineAlterRequested(),
+		AllowTableRebuild:             rebuild,
+		RecreateMovedTables:           recreateMoved,
+		SkipCheckScan:                 skipCheckScan,
+		AllowValueRounding:            allowValueRounding,
+		ValueRoundingRequest:          valuerounding.Request,
+		RotateSecrets:                 rotateSecrets,
 	}, nil
 }
 

@@ -249,12 +249,12 @@ func CheckCreates(diff *difftypes.SchemaDiff, desired *schemamodel.Database, cur
 	if err != nil {
 		return err
 	}
-	return planTables(diff, desired, current, dialect).checkParents(refs, "CREATE INDEX CONCURRENTLY", "diff.concurrent_index.create")
+	return planTables(diff, desired, current, dialect).checkParents(refs, "CREATE INDEX CONCURRENTLY", "diff.concurrent_index.create", "diff.concurrent_index")
 }
 
 // CheckDrops checks only the removals that take the concurrent form.
 func CheckDrops(refs []difftypes.IndexRef, diff *difftypes.SchemaDiff, current *catalog.Database, dialect string) error {
-	return planTables(diff, nil, current, dialect).checkParents(refs, "DROP INDEX CONCURRENTLY", "diff.concurrent_index.drop")
+	return planTables(diff, nil, current, dialect).checkParents(refs, "DROP INDEX CONCURRENTLY", "diff.concurrent_index.drop", "diff.concurrent_index_drop")
 }
 
 // Policy selects the operator's requests for concurrent statements.
@@ -303,7 +303,7 @@ func StandaloneDrops(diff *difftypes.SchemaDiff, current *catalog.Database, dial
 	return refs
 }
 
-func (idx planTableIndex) checkParents(refs []difftypes.IndexRef, statement, configKey string) error {
+func (idx planTableIndex) checkParents(refs []difftypes.IndexRef, statement, configKey, yamlKey string) error {
 	var offending []string
 	for _, ref := range refs {
 		facts, known := idx.lookup(ref.TableName)
@@ -318,11 +318,41 @@ func (idx planTableIndex) checkParents(refs []difftypes.IndexRef, statement, con
 	return fmt.Errorf(
 		"%s requested by %s cannot be generated for partitioned table(s): %s; "+
 			"PostgreSQL refuses a concurrent index statement on a partitioned parent (SQLSTATE 0A000). "+
-			"Unset %s to generate the plain, transactional statement, or manage the index per partition "+
+			"Unset %s in atlas.hcl or %s in ptah.yaml to generate the plain, transactional statement, or manage the index per partition "+
 			"(CREATE INDEX ... ON ONLY the parent, CREATE INDEX CONCURRENTLY on each partition, then ALTER INDEX ... ATTACH PARTITION)",
 		statement,
 		configKey,
 		strings.Join(offending, ", "),
-		configKey,
+		configKey, yamlKey,
 	)
+}
+
+// ResolveForTarget checks only operations the filtered plan would perform.
+// A project can request concurrent builds without adding any indexes.
+func (p Policy) ResolveForTarget(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, dialect string, caps capability.Capabilities) ([]difftypes.IndexRef, error) {
+	drops, err := p.Resolve(diff, desired, current, dialect)
+	if err != nil {
+		return nil, err
+	}
+	var creates []difftypes.IndexRef
+	if p.Create {
+		creates = diff.IndexAdditions()
+	}
+	return drops, RequireCapabilities(dialect, caps, creates, drops)
+}
+
+// RequireCapabilities refuses to turn a requested concurrent operation into
+// a blocking statement. The configuration files spell their keys differently.
+func RequireCapabilities(dialect string, caps capability.Capabilities, creates, drops []difftypes.IndexRef) error {
+	if caps.Len() == 0 {
+		caps = capability.ForDialect(dialect)
+	}
+	desc, _ := platform.Lookup(dialect)
+	if len(creates) > 0 && (!desc.ConcurrentIndexes || !caps.Has(capability.CreateIndexConcurrently)) {
+		return fmt.Errorf("CREATE INDEX CONCURRENTLY requested by diff.concurrent_index.create cannot be generated for dialect %q: target capability %s is unavailable. In ptah.yaml, unset diff.concurrent_index", dialect, capability.CreateIndexConcurrently)
+	}
+	if len(drops) > 0 && (!desc.ConcurrentIndexes || !caps.Has(capability.DropIndexConcurrently)) {
+		return fmt.Errorf("DROP INDEX CONCURRENTLY requested by diff.concurrent_index.drop cannot be generated for dialect %q: target capability %s is unavailable. In ptah.yaml, unset diff.concurrent_index_drop", dialect, capability.DropIndexConcurrently)
+	}
+	return nil
 }

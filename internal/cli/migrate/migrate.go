@@ -16,7 +16,6 @@ import (
 	"ptah.run/config"
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/planext"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
@@ -38,7 +37,6 @@ import (
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
-	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingscan"
@@ -157,30 +155,6 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	secretrotation.Register(cmd)
 }
 
-// requestedPlanOptions reads what the operator asked this invocation to plan
-// that a comparison alone would not: a table rebuild, CHECK additions without
-// their scans, and the drop and create of a moved table.
-func requestedPlanOptions(cmd *cobra.Command) (planext.Options, error) {
-	rebuild, err := tablerebuild.Requested(cmd)
-	if err != nil {
-		return planext.Options{}, err
-	}
-	skipCheckScan, err := checkscan.Requested(cmd)
-	if err != nil {
-		return planext.Options{}, err
-	}
-	recreateMoved, err := movedtables.Requested(cmd)
-	if err != nil {
-		return planext.Options{}, err
-	}
-	return planext.Options{
-		AllowTableRebuild:   rebuild,
-		RecreateMovedTables: recreateMoved,
-		SkipCheckScan:       skipCheckScan,
-		Statements:          planstyle.Statements,
-	}, nil
-}
-
 func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
 	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
@@ -239,7 +213,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	connectTimeout, err := dbcli.ProjectConnectTimeout(cmd, opts.connectTimeout, projectCfg)
 	if err != nil {
 		return err
 	}
@@ -331,13 +305,21 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err := schemascope.RefuseOutsideTargetDatabase(info, result); err != nil {
 		return err
 	}
-	compareOpts, err := planCompareOptions(cmd, opts, projectCfg)
+	projectPolicy := atlasschema.ProjectDiffPolicy(projectCfg).ForDialect(info.Dialect)
+	compareOpts, err := planCompareOptions(cmd, opts, projectCfg, projectPolicy.CompareOptions())
 	if err != nil {
 		return err
 	}
 	diff, undecided, err := comparePlannedSchemas(cmd.Context(), conn, result, dbSchema, compareOpts, runtime)
 	if err != nil {
 		return fmt.Errorf("error comparing schemas: %w", err)
+	}
+	if err := projectPolicy.ReviewOtherDialects(cmd.ErrOrStderr(), diff, info.Dialect, info.Capabilities); err != nil {
+		return err
+	}
+	diff, skipped := atlasschema.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
+	if err := schemaremoval.RefuseBlocked(diff); err != nil {
+		return err
 	}
 	undecidedMode := projectCfg.Schema.Mode.UndecidedSchemaObjects()
 	if err := schemamode.RefuseDrops(runtime, undecidedMode, diff, result); err != nil {
@@ -354,11 +336,19 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	}
 
 	// 4. Display differences summary
-	planOptions, err := requestedPlanOptions(cmd)
+	policy, err := generateDiffPolicy(cmd, projectCfg)
 	if err != nil {
 		return err
 	}
-	planOptions.Capabilities = written
+	policy.ConcurrentIndex = projectPolicy.ConcurrentIndexCreate
+	policy.ConcurrentIndexCreateDisabled = projectPolicy.ConcurrentIndexCreateDisabled
+	policy.ConcurrentIndexDrop = projectPolicy.ConcurrentIndexDrop
+	policy.AllowTableRebuild = policy.AllowTableRebuild || projectPolicy.AllowsTableRebuild(info.Dialect)
+	info.Capabilities = written
+	planOptions, err := policy.PreviewOptions(diff, result, dbSchema, info)
+	if err != nil {
+		return err
+	}
 	astNodes, err := planner.GenerateSchemaDiffASTWithOptions(cmd.Context(), runtime, diff, info.Dialect, planOptions)
 
 	if err != nil {
@@ -393,10 +383,14 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		}
 	}
 	if reportFormat == "html" || reportFormat == "json" {
+		atlasschema.ReportOmitted(cmd.ErrOrStderr(), skipped)
 		if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 			return fmt.Errorf("error rendering safety report: %w", err)
 		}
 		return planDestructiveRefusal(opts, assessments)
+	}
+	for _, omitted := range skipped {
+		fmt.Fprintln(out, sqlutil.LineComment(omitted.Comment()))
 	}
 	if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 		return fmt.Errorf("error rendering safety report: %w", err)
@@ -534,8 +528,8 @@ func renderSafetyReport(w io.Writer, format string, assessments []safety.Stateme
 // planCompareOptions is what the comparison of a plan is asked beside the two
 // schemas: the extensions to leave alone, the order of an enum to change and the
 // secrets to rotate.
-func planCompareOptions(cmd *cobra.Command, opts *options, projectCfg projectconfig.Config) (*config.CompareOptions, error) {
-	compareOpts := dbcli.CompareOptionsIgnoringExtensions(cmd, opts.ignoreExtensions, projectCfg, nil)
+func planCompareOptions(cmd *cobra.Command, opts *options, projectCfg projectconfig.Config, base *config.CompareOptions) (*config.CompareOptions, error) {
+	compareOpts := dbcli.CompareOptionsIgnoringExtensions(cmd, opts.ignoreExtensions, projectCfg, base)
 	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
 		return nil, err
 	}
@@ -555,9 +549,6 @@ func comparePlannedSchemas(
 ) (*difftypes.SchemaDiff, schemadiff.Diagnostics, error) {
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, desired, current, opts, runtime)
 	if err != nil {
-		return nil, schemadiff.Diagnostics{}, err
-	}
-	if err := schemaremoval.RefuseBlocked(diff); err != nil {
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	return diff, undecided, nil

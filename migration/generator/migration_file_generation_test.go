@@ -452,3 +452,13 @@ func TestWithGeneratedTimeoutDirectives_UnsupportedDialect(t *testing.T) {
 
 	c.Assert(got, qt.Equals, sql)
 }
+
+func TestGeneratedTimeoutsForBlockingDDL(t *testing.T) {
+	for _, body := range []string{"DROP TABLE t;", "DROP INDEX t_id;", "CREATE INDEX t_id ON t(id);", "CREATE UNIQUE INDEX t_id ON t(id);"} {
+		t.Run(body, func(t *testing.T) {
+			c := qt.New(t)
+			got := withGeneratedTimeoutDirectives("-- Direction: UP\n\n"+body, "postgres")
+			c.Assert(got, qt.Contains, "-- +ptah lock_timeout=3s")
+		})
+	}
+}

@@ -281,7 +281,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	if err := devConn.SchemaWriter().DropAllTables(ctx); err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: drop all objects: %w", err)
 	}
-	mig, err := migrator.NewFSMigrator(devConn, opts.FS, opts.ProviderOptions...)
+	mig, err := migrator.NewFSMigrator(devConn, opts.FS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
 	}

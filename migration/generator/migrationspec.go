@@ -219,6 +219,8 @@ func bidirectionalPlanPolicy(policy DiffPolicy) BidirectionalPlanPolicy {
 	createMode := ConcurrentIndexAutomatic
 	if policy.ConcurrentIndex {
 		createMode = ConcurrentIndexAll
+	} else if policy.ConcurrentIndexCreateDisabled {
+		createMode = ConcurrentIndexDisabled
 	}
 	dropMode := ConcurrentIndexDisabled
 	if policy.ConcurrentIndexDrop {
@@ -427,7 +429,7 @@ func renderGeneratedDownMigrationSQL(
 		"-- Migration rollback\n-- Generated on: %s\n-- Direction: DOWN\n\n",
 		time.Now().Format(time.RFC3339),
 	) + leftOut(ctx, output.Omissions) + preamble
-	directives := generatedDirectiveOptions{skipTimeouts: plan.Reverse.RequiresNoTransaction}
+	directives := generatedDirectiveOptions{skipTimeouts: plan.Reverse.RequiresNoTransaction, indexesOnNewTables: onlyNewTableIndexes(nodes)}
 	return withGeneratedTimeoutDirectivesForOptions(
 		header+joinScriptStatements(statements, plan.Dialect),
 		plan.Dialect,
@@ -484,6 +486,7 @@ func renderGeneratedMigrationSQL(
 	}
 	header := fmt.Sprintf("-- Migration generated from schema differences\n-- Generated on: %s\n-- Direction: %s\n\n",
 		time.Now().Format(time.RFC3339), direction) + leftOut(ctx, slices.Concat(omissions, tailOmissions)) + directiveOpts.preambleBlock()
+	directiveOpts.indexesOnNewTables = onlyNewTableIndexes(nodes)
 	script = withGeneratedTimeoutDirectivesForOptions(header+joinScriptStatements(all, dialect), dialect, directiveOpts)
 	if len(tailStatements) > 0 {
 		tailScript = joinScriptStatements(tailStatements, dialect)

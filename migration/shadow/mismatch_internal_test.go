@@ -5,6 +5,8 @@ package shadow
 // qualification it applies are not observable without calling it directly.
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -269,4 +271,76 @@ func TestCollectMismatchesReportsRangeChanges(t *testing.T) {
 			c.Assert(got[0].Changes[string(pgtype.RangeChangeKind)], qt.Not(qt.Equals), "")
 		})
 	}
+}
+
+// New fields need either a finding or an explicit place among the
+// inputs to planning and diagnostics that carry no change of their own.
+func TestMismatchFieldCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		typ              reflect.Type
+		changes, context string
+	}{
+		{reflect.TypeFor[difftypes.SchemaDiff](), `Renames FeatureChanges SchemasAdded SchemasRemoved RemovalsBlocked SchemasModified
+TablesAdded TablesRemoved TablesModified EnumsAdded EnumsRemoved EnumsModified
+IndexesAdded IndexesRemoved IndexVisibilityChanged IndexesRenamed
+IndexCommentsChanged FunctionsAdded FunctionsRemoved ProceduresRemoved
+FunctionsModified SequencesAdded SequencesRemoved SequencesModified ViewsAdded
+ViewsRemoved ViewsModified MaterializedViewsAdded MaterializedViewsRemoved
+MaterializedViewsModified TriggersAdded TriggersRemoved TriggersModified
+RLSPoliciesAdded RLSPoliciesRemoved RLSPoliciesModified ObjectCommentsChanged
+RLSEnabledTablesAdded RLSEnabledTablesRemoved RLSForceChanged RolesAdded RolesRemoved
+RolesModified RoleMembershipsAdded RoleMembershipsModified RoleMembershipsRemoved
+GrantsAdded GrantsRemoved GrantOptionsAdded GrantOptionsRevoked DeniesAdded
+DeniesRemoved ConstraintsAdded ConstraintsRemoved ConstraintCommentsChanged
+ConstraintsValidated ConstraintsDisabled`, `RenamesAfterChanges TablePreparation SkippedFeatures UnmanagedOwnerPrivileges
+UnmanagedFeatures UnvalidatedTarget UndecidedExpressions IdentifierSemantics
+NameFolding RemovedTableNeeds RemovedColumnNeeds ConstraintBackedIndexRemovals
+RLSPolicyIdentityConflicts DeclaredUserTypes DeclaredTables DeclaredSchemas
+HeldSchemas DeclaredViewLikes DeclaredForeignKeys DeclaredConstraintHosts
+ObservedConstraintHosts DeclaredTableDependencies DeclaredFunctions DeclaredIndexes
+DeclaredTriggers RoutinesKept CurrentNotDescribed CurrentOutOfScope CurrentViewParts
+CurrentCreationPrivileges CurrentRemovalBlockers CurrentDatabasePath CurrentGrants
+CurrentPartialRevokes CurrentRoutinePrivileges Features UnmanagedRoleMemberships
+InvalidIndexesReplaced KeptTablesDeclared UnmanagedDenies GrantsDeniesTake
+GrantsReplaced DeniesReplaced ConnectedRole ConnectedRoleSuperuser RolesNotInherited
+CurrentOwners RebuiltTypeColumns ConnectedAccount ForeignKeysRemovedWithTables
+Matched FeatureCounts`},
+		{reflect.TypeFor[difftypes.TableDiff](), `ColumnsAdded ColumnsRemoved ColumnsModified ConstraintsAdded ConstraintsRemoved
+ CommentChange CollationChange FeatureChanges`, `TableName UndoesAddedColumns Desired Current ColumnKeyNames ServerNamedChecks CheckNameHolders`},
+	} {
+		t.Run(tc.typ.Name(), func(t *testing.T) {
+			c := qt.New(t)
+			var fields []string
+			for field := range tc.typ.Fields() {
+				fields = append(fields, field.Name)
+			}
+			c.Assert(fields, qt.ContentEquals, strings.Fields(tc.changes+" "+tc.context))
+		})
+	}
+}
+
+func TestMismatchCommentsAlongsideOtherChanges(t *testing.T) {
+	c := qt.New(t)
+	change := &difftypes.CommentChange{Current: "old", Desired: "new"}
+	diff := &difftypes.SchemaDiff{
+		TablesModified: []difftypes.TableDiff{{TableName: "items", CommentChange: change,
+			ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "id", CommentChange: change}},
+			CollationChange: &difftypes.CollationChange{Current: "x", Desired: "y"}}},
+		IndexCommentsChanged:      []difftypes.IndexCommentChange{{TableName: "items", Name: "idx", Current: "old", Desired: "new"}},
+		ConstraintCommentsChanged: []difftypes.ConstraintCommentChange{{TableName: "items", Name: "ck", Current: "old", Desired: "new"}},
+		ObjectCommentsChanged:     []difftypes.ObjectCommentChange{{Name: "list", Kind: difftypes.CommentedView, Current: "old", Desired: "new"}},
+		IndexVisibilityChanged:    []difftypes.IndexVisibilityChange{{TableName: "items", Name: "idx", Invisible: true}},
+		SchemasRemoved:            []string{"extra"},
+	}
+	rows := collectMismatches(diff)
+	c.Assert(rows, qt.HasLen, 8)
+	var messages []string
+	for _, row := range rows {
+		messages = append(messages, row.Message)
+	}
+	c.Assert(strings.Count(strings.Join(messages, "\n"), `"old" -> "new"`), qt.Equals, 5)
+	c.Assert(strings.Join(messages, "\n"), qt.Contains, "items.id")
+	c.Assert(strings.Join(messages, "\n"), qt.Contains, "items.idx")
+	c.Assert(strings.Join(messages, "\n"), qt.Contains, "items.ck")
+	c.Assert(strings.Join(messages, "\n"), qt.Contains, "extra schema extra")
 }

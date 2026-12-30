@@ -73,6 +73,7 @@ func classifierRows() []*difftypes.SchemaDiff {
 		}}}},
 		{TablesModified: []difftypes.TableDiff{{ColumnsModified: []difftypes.ColumnDiff{
 			{Changes: map[string]string{"identity": "always -> "}},
+			{Changes: map[string]string{"nullable": "false -> true"}},
 		}}}},
 		{TablesModified: []difftypes.TableDiff{{ColumnsModified: []difftypes.ColumnDiff{
 			{Changes: map[string]string{"collation": "utf8mb4_bin -> latin1_bin"},

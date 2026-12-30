@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"time"
 
 	"ptah.run/dbschema"
@@ -143,7 +144,7 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 		return fmt.Errorf("rollback verification failed: drop all objects: %w", err)
 	}
 
-	mig, err := migrator.NewFSMigrator(shadowConn, opts.FS, opts.ProviderOptions...)
+	mig, err := migrator.NewFSMigrator(shadowConn, opts.FS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
 	if err != nil {
 		return fmt.Errorf("rollback verification failed: register migrations: %w", err)
 	}
