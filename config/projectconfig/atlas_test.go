@@ -540,7 +540,9 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
 		"*[type=function]",
 		"*[type=enum|domain|composite_type|range|type]",
 		"*[type=grant|default_privilege]",
-		"*[type=extension|sequence|publication|synonym|extended_property|filegroup|partition_function|partition_scheme|workload_entity|collation|dictionary|event|operator|operator_class|operator_family|cast|conversion|text_search_configuration|text_search_dictionary|text_search_parser|text_search_template]",
+		"*[type=extension|sequence|publication|synonym|extended_property|filegroup|partition_function|partition_scheme|workload_entity|" +
+			"collation|dictionary|event|operator|operator_class|operator_family|cast|conversion|text_search_configuration|" +
+			"text_search_dictionary|text_search_parser|text_search_template|database_object]",
 	})
 	c.Assert(cfg.Format.Schema.Apply, qt.Equals, "{{ sql . }}")
 	c.Assert(cfg.Format.Schema.Clean, qt.Equals, "{{ json . }}")

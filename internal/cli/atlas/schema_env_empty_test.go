@@ -28,6 +28,7 @@ var schemaEnvVerbs = []struct {
 	args    []string
 	omitted string
 }{
+	{name: "schema lint", args: []string{"schema", "lint", "-u", "file://schema.sql", "--dev-url", "sqlite://dev.db"}, omitted: everySchema},
 	{name: "schema inspect", args: []string{"schema", "inspect", "-u", "sqlite://dev.db"}, omitted: everySchema},
 	{name: "schema apply", args: []string{"schema", "apply", "-u", "sqlite://dev.db", "--to", "file://schema.sql"}, omitted: everySchema},
 	{name: "schema diff", args: []string{"schema", "diff", "--from", "sqlite://dev.db", "--to", "file://schema.sql"}, omitted: everySchema},

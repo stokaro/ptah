@@ -77,6 +77,7 @@ var nonBooleanPtahVars = []string{
 	"PTAH_LOG_LEVEL",                         // log level name
 	"PTAH_MIGRATIONS_DIR",                    // native migration directory path
 	"PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING", // names of profile settings for a compatibility replay
+	"PTAH_LOCKS",                             // Oracle lock table identifier in SQL
 	"PTAH_MIGRATIONS_ENGINE",                 // storage engine for the revision table (ClickHouse)
 	"PTAH_OCI_BUILD_RUN",                     // build identifier recorded on a published artifact
 	"PTAH_OCI_CA_FILE",                       // PEM bundle trusted in addition to the system roots

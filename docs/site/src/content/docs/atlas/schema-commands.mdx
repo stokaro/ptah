@@ -326,8 +326,8 @@ arrives as such a value, and read as no selection it would select every schema.
 To read every schema, unset the variable. A `--schema` typed on the command line
 wins, and the variable is then not read.
 
-`migrate checkpoint` and `schema test` pass their schema names on to a native
-command as one comma-separated list. They read `--schema` with the same
+`migrate checkpoint`, `schema lint` and `schema test` pass their schema names on
+to a native command as one comma-separated list. They read `--schema` with the same
 grammar, and refuse a name that holds a comma, such as `-s '"a,b"'`, rather
 than split it into two names. `migrate checkpoint` with `--schema` left out
 reads the connection default schema, not every schema, so its refusal of a
@@ -338,12 +338,11 @@ reads the connection default schema, not every schema, so its refusal of a
 value naming no schema is refused in words that name the flag it belongs to:
 `PTAH_SCHEMAS is set but empty: give it a value, or unset it and leave --schemas out to read the connection default schema, and on YDB every directory`.
 
-Both verbs read an `atlas.hcl` environment's `schemas` when the run leaves the
-flag unset: no `--schema`, no `PTAH_SCHEMA` and, on `migrate checkpoint`, no
-`PTAH_SCHEMAS`. A variable that names no schema is refused even where the list
-would stand in, as on every other verb. Each element is one `--schema` value. Atlas CE has neither verb, so there is no CE behavior to
-match; see
-[`env.schemas`](../project-config/#envschemas) for the reason the list applies.
+`schema lint` also reads `PTAH_SCHEMAS` when both `--schema` and `PTAH_SCHEMA`
+are absent. It refuses an empty value to avoid checking a wider scope.
+If no flag or variable supplies a scope, these commands read
+[`env.schemas`](../project-config/#envschemas). Each element is one `--schema`
+value. An empty variable is refused even when the environment lists schemas.
 
 On `schema test`, an object the desired schema leaves unqualified belongs to
 the schema the dev database creates it in, which the `--dev-url` names: `main`

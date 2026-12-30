@@ -13,6 +13,7 @@ func atlasSchemaLintVerb() atlasVerb {
 	verb.native = "schema lint"
 	verb.factory = schema.NewSchemaLintCommand
 	verb.nativeProjectConfig = true
-	verb.flags = append(verb.flags, atlasargs.NativeStringArray("schema", "s", "Scope lint to these schemas", "schemas"))
+	scope := atlasargs.NativeStringArray("schema", "s", "Scope lint to these schemas", "schemas")
+	verb.flags = append(verb.flags, atlasForwardedSchemaFlag(scope))
 	return verb
 }

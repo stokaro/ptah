@@ -33,6 +33,8 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/mssqlstorage"
+	"ptah.run/internal/pgobjects"
+	"ptah.run/internal/pgsettings"
 )
 
 // `schema inspect` has two HCL output modes and both have to carry the
@@ -175,7 +177,9 @@ func TestSplitWithoutCommonLimitsKeepsUnknownFeatureNamespaces(t *testing.T) {
 		c.Assert(leadingCommentLines(data), qt.HasLen, 0, qt.Commentf("member %s", path))
 		parsed, err := atlashcl.ParseWithOptions(t.Context(), []byte(data), path, atlashcl.Options{HCL: builtintest.Runtime().HCL()})
 		c.Assert(err, qt.IsNil)
-		c.Assert(parsed.FeatureCoverage.Equal(withHCLBlockCoverage(c, schemaext.Coverage{})), qt.IsTrue)
+		want := withHCLBlockCoverage(c, schemaext.Coverage{})
+		c.Assert(parsed.FeatureCoverage.KindRecords(), qt.DeepEquals, want.KindRecords())
+		c.Assert(parsed.FeatureCoverage.Equal(want), qt.IsTrue)
 	}
 }
 
@@ -199,6 +203,12 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	c.Assert(err, qt.IsNil)
 	// It describes every index's MySQL block size, which it cannot spell.
 	combined, err = combined.Combine(must.Must(mysqlsource.BlockSizeCoverage()))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(mysqlsource.PartitionCoverage()))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(pgobjects.Coverage(schemaext.Desired)))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(pgsettings.Coverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgpolicy.CompleteCoverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
