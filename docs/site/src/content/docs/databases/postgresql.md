@@ -4741,7 +4741,12 @@ should create it.
 
 ## Event triggers, foreign data, collations and casts
 
-Declare these objects in a SQL schema or in Atlas HCL. Each kind is
+Declare these objects in a SQL schema or in Atlas HCL. Go annotations also
+support [custom collations](../../reference/go-annotations/#ptahschemacollation).
+A Go export that includes a cast, event trigger, foreign server, user mapping
+or foreign table fails and names the unsupported object.
+
+Each kind is
 managed from its first declaration. Omitting every declaration of a kind
 keeps the existing objects of that kind. Inspect the database before
 adding a declaration so that the file includes the objects you want to keep.

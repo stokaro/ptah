@@ -2,6 +2,7 @@
 package pgobjectsprovider
 
 import (
+	"ptah.run/core/annotation"
 	"ptah.run/core/hclext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -22,6 +23,7 @@ func Provider() engine.Provider {
 		ID: pgobjects.Owner, Codecs: pgobjects.Codecs(),
 		Selections:   []selectext.Extension{{Owner: pgobjects.Owner, Selections: []selectext.Selection{{Kind: pgobjects.Kind, Type: "database_object", Naming: selectext.DatabaseWide}}}},
 		SQL:          []sqlext.Extension{pgobjects.SQL()},
+		Annotations:  []annotation.Extension{pgobjects.Annotations()},
 		HCL:          []hclext.Extension{pgobjects.HCL()},
 		OffTarget:    []engine.OffTargetPolicy{{Kinds: models, Action: schemaext.OffTargetRefuse, Label: "PostgreSQL database object"}},
 		Conversions:  []engine.Conversion{{Target: target, Kinds: models, Service: service}},
