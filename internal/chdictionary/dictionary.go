@@ -100,67 +100,11 @@ func Parse(statement string) (schemaext.Dictionary, error) {
 	if err != nil {
 		return d, err
 	}
-	if !r.take("CREATE") {
-		return d, bad
+	if !r.definition(&d) {
+		return schemaext.Dictionary{}, bad
 	}
-	if r.take("OR") && !r.take("REPLACE") {
-		return d, bad
-	}
-	if !r.take("DICTIONARY") {
-		return d, bad
-	}
-	if r.take("IF") && (!r.take("NOT") || !r.take("EXISTS")) {
-		return d, bad
-	}
-	d.Name = r.ident()
-	if r.take(".") {
-		d.Schema = d.Name
-		d.Name = r.ident()
-	}
-	if d.Name == "" {
-		return d, bad
-	}
-	if r.take("UUID") {
-		if _, ok := r.quoted(); !ok {
-			return d, bad
-		}
-	}
-	d.Attributes, _ = r.group()
-	if d.Attributes == "" || !r.take("PRIMARY") || !r.take("KEY") || len(r.words) == 0 {
-		return d, bad
-	}
-	start := r.words[0].Start
-	for {
-		if r.ident() == "" {
-			return d, bad
-		}
-		if !r.take(",") {
-			break
-		}
-	}
-	if len(r.words) == 0 {
-		return d, bad
-	}
-	d.Key = strings.TrimSpace(r.sql[start:r.words[0].Start])
-	for len(r.words) > 0 {
-		var clause *string
-		switch {
-		case r.take("SOURCE"):
-			clause = &d.Source
-		case r.take("LAYOUT"):
-			clause = &d.Layout
-		case r.take("LIFETIME"):
-			clause = &d.Lifetime
-		default:
-			return schemaext.Dictionary{}, bad
-		}
-		if *clause != "" {
-			return schemaext.Dictionary{}, bad
-		}
-		*clause, _ = r.group()
-		if *clause == "" {
-			return schemaext.Dictionary{}, bad
-		}
+	if !r.clauses(&d) {
+		return schemaext.Dictionary{}, bad
 	}
 	if d.Source == "" || d.Layout == "" || d.Lifetime == "" {
 		return schemaext.Dictionary{}, bad
@@ -179,6 +123,83 @@ func Parse(statement string) (schemaext.Dictionary, error) {
 		return schemaext.Dictionary{}, bad
 	}
 	return d, nil
+}
+
+func (r *reader) definition(d *schemaext.Dictionary) bool {
+	if !r.createPrefix() {
+		return false
+	}
+	d.Name = r.ident()
+	if r.take(".") {
+		d.Schema = d.Name
+		d.Name = r.ident()
+	}
+	if d.Name == "" {
+		return false
+	}
+	if r.take("UUID") {
+		if _, ok := r.quoted(); !ok {
+			return false
+		}
+	}
+	d.Attributes, _ = r.group()
+	if d.Attributes == "" || !r.take("PRIMARY") || !r.take("KEY") || len(r.words) == 0 {
+		return false
+	}
+	start := r.words[0].Start
+	for {
+		if r.ident() == "" {
+			return false
+		}
+		if !r.take(",") {
+			break
+		}
+	}
+	if len(r.words) == 0 {
+		return false
+	}
+	d.Key = strings.TrimSpace(r.sql[start:r.words[0].Start])
+	return true
+}
+
+func (r *reader) clauses(d *schemaext.Dictionary) bool {
+	for len(r.words) > 0 {
+		var clause *string
+		switch {
+		case r.take("SOURCE"):
+			clause = &d.Source
+		case r.take("LAYOUT"):
+			clause = &d.Layout
+		case r.take("LIFETIME"):
+			clause = &d.Lifetime
+		default:
+			return false
+		}
+		if *clause != "" {
+			return false
+		}
+		*clause, _ = r.group()
+		if *clause == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *reader) createPrefix() bool {
+	if !r.take("CREATE") {
+		return false
+	}
+	if r.take("OR") && !r.take("REPLACE") {
+		return false
+	}
+	if !r.take("DICTIONARY") {
+		return false
+	}
+	if r.take("IF") && (!r.take("NOT") || !r.take("EXISTS")) {
+		return false
+	}
+	return true
 }
 
 func sourceTable(d schemaext.Dictionary) (database, table string, err error) {

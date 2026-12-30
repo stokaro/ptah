@@ -6,6 +6,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/internal/chdictionary"
 )
 
@@ -24,6 +26,24 @@ func TestDictionaryCanonical(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Contains, "CREATE OR REPLACE DICTIONARY `dd`")
 }
+func TestDictionaryDropSourcesAreIndependent(t *testing.T) {
+	c := qt.New(t)
+	first, err := chdictionary.Parse(statement)
+	c.Assert(err, qt.IsNil)
+	second := first
+	second.Name = "other"
+	second.Source = "CLICKHOUSE(TABLE 't2')"
+	drops := []ast.Node{ast.NewDropTable("t"), ast.NewDropTable("t2"), ast.NewDropTable("consumer")}
+	nodes, err := chdictionary.Arrange(drops, []difftypes.DictionaryChange{{Before: first}, {Before: second}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 5)
+	c.Assert(nodes[0], qt.Equals, drops[2])
+	c.Assert(nodes[1], qt.DeepEquals, ast.NewRawSQL("DROP DICTIONARY `dd`;"))
+	c.Assert(nodes[2], qt.Equals, drops[0])
+	c.Assert(nodes[3], qt.DeepEquals, ast.NewRawSQL("DROP DICTIONARY `other`;"))
+	c.Assert(nodes[4], qt.Equals, drops[1])
+}
+
 func TestDictionaryRefusals(t *testing.T) {
 	for _, source := range []string{"CLICKHOUSE(TABLE 't' PASSWORD 'never-print')", "URL(URL 'never-print')", "CLICKHOUSE(QUERY 'never-print')", "CLICKHOUSE(TABLE 't')); SELECT 'never-print' --"} {
 		t.Run("unsupported source", func(t *testing.T) {

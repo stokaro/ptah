@@ -66,6 +66,20 @@ func Arrange(nodes []ast.Node, changes []difftypes.DictionaryChange) ([]ast.Node
 	}
 	// Preserve the planner's order among unrelated declarations. A caller
 	// can occur earlier than its source, so defer it until that source exists.
+	// A table that supplies one dropped dictionary is not a consumer of all
+	// other dropped dictionaries. Treating every such table as a consumer
+	// creates spurious cycles when independent sources are dropped together.
+	sources := map[string]bool{}
+	for _, change := range changes {
+		if change.After.Name != "" {
+			continue
+		}
+		db, table, err := sourceTable(change.Before)
+		if err != nil {
+			return nil, err
+		}
+		sources[tableref.Canonical(db, table)] = true
+	}
 	dependencies := map[int][]int{}
 	for _, change := range changes {
 		d := change.After
@@ -87,28 +101,36 @@ func Arrange(nodes []ast.Node, changes []difftypes.DictionaryChange) ([]ast.Node
 		}
 		source := tableref.Canonical(database, table)
 		index := len(nodes)
-		for i, node := range nodes {
-			name, body, removed := relation(node)
-			if name == "" || drop != removed {
-				continue
-			}
-			if drop {
-				if name == source {
-					dependencies[i] = append(dependencies[i], index)
-				} else {
-					dependencies[index] = append(dependencies[index], i)
-				}
-				continue
-			}
-			if name == source {
-				dependencies[index] = append(dependencies[index], i)
-			}
-			if readsDictionary(body, d) {
-				dependencies[i] = append(dependencies[i], index)
-			}
-		}
+		dictionaryEdges(nodes, dependencies, index, d, source, drop, sources)
 		nodes = append(nodes, ast.NewRawSQL(sql+";"))
 	}
+	return orderNodes(nodes, dependencies)
+}
+
+func dictionaryEdges(nodes []ast.Node, dependencies map[int][]int, index int, d schemaext.Dictionary, source string, drop bool, sources map[string]bool) {
+	for i, node := range nodes {
+		name, body, removed := relation(node)
+		if name == "" || drop != removed {
+			continue
+		}
+		if drop {
+			if name == source {
+				dependencies[i] = append(dependencies[i], index)
+			} else if !sources[name] {
+				dependencies[index] = append(dependencies[index], i)
+			}
+			continue
+		}
+		if name == source {
+			dependencies[index] = append(dependencies[index], i)
+		}
+		if readsDictionary(body, d) {
+			dependencies[i] = append(dependencies[i], index)
+		}
+	}
+}
+
+func orderNodes(nodes []ast.Node, dependencies map[int][]int) ([]ast.Node, error) {
 	ordered := make([]ast.Node, 0, len(nodes))
 	visited := make([]bool, len(nodes))
 	visiting := make([]bool, len(nodes))
