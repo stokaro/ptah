@@ -333,3 +333,34 @@ func TestSchemaPlanTest_ResolvesEachFileBesideItsPlan(t *testing.T) {
 	c.Assert(out, qt.Contains, `PASS  case "add_email"`)
 	c.Assert(out, qt.Contains, `PASS  case "another"`)
 }
+
+func TestCompatSerialTestCasesStartIndependently(t *testing.T) {
+	for _, test := range []struct {
+		kind, setup string
+		command     []string
+	}{
+		{"schema", "", []string{"schema", "test", "--url", "file://users.sql"}},
+		{"plan", `schema { url = "file://users.sql" }`, []string{"schema", "plan", "test"}},
+		{"migrate", `exec { sql = "CREATE TABLE users (id INTEGER PRIMARY KEY)" }`, []string{"migrate", "test", "--dir", "file://migrations"}},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(c.TempDir())
+			c.Assert(os.WriteFile("users.sql", []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+			c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
+			var body strings.Builder
+			for _, name := range []string{"first", "second"} {
+				body.WriteString(`test "` + test.kind + `" "` + name + `" {
+  ` + test.setup + `
+  exec { sql = "INSERT INTO users VALUES (1)" }
+}
+`)
+			}
+			c.Assert(os.WriteFile("cases.test.hcl", []byte(body.String()), 0o600), qt.IsNil)
+			dev := sqliteURLFromPath(filepath.Join(c.TempDir(), "target.db"))
+			out, err := atlastest.RunCompatOutput(append(test.command, "--dev-url", dev, ".")...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "2 cases, 2 passed, 0 failed")
+		})
+	}
+}

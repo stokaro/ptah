@@ -373,7 +373,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	}
 
 	report, err := dbtest.RunSchemaTest(ctx, dbtest.SchemaOptions{Shape: opts.shape,
-		IsolateEachCase: opts.resetDevDatabase,
+		IsolateEachCase: opts.resetDevDatabase && testdb.NeedsIsolation(len(cases)),
 		Runtime:         opts.runtime,
 		Cases:           cases,
 		RootDir:         opts.rootDir,

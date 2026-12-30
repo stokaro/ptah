@@ -71,6 +71,11 @@ in the OpenMetrics text format.`,
 	flags.StringArrayVar(&selection.Include, "include", nil, "Resources to count")
 	flags.StringArrayVar(&selection.Exclude, "exclude", nil, "Resources to leave out")
 	flags.String("format", "", "Unsupported for OpenMetrics output")
+	// The flag exists only to explain an unsupported request. A template
+	// for another command must not prevent a metrics scrape.
+	if err := cmdflags.DisableEnvBinding(flags, "format"); err != nil {
+		panic(err)
+	}
 	run := inspect.RunE
 	inspect.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := resolveStatsSelection(cmd, address, schemas, &selection); err != nil {

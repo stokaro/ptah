@@ -231,7 +231,8 @@ is marked parallel.
 
 For native test commands, serial cases share an explicit `--db-url`.
 With `ptah-compat migrate test`, `schema test` and `schema plan test`,
-each case gets its own database even when it runs alone. A schema test
+a single case runs on the empty dev database you selected. With multiple
+cases, each gets its own database on that server. A schema test
 applies the desired schema there before its steps run. A failed case
 cannot leave objects or rows for the next one.
 

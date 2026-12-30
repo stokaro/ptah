@@ -2830,9 +2830,9 @@ Read the columns as follows.
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
-| `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--format` | `string` | — | — | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
-| `--schema`, `-s` | `stringSlice` | `[]` | `PTAH_SCHEMA` | — |
+| `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--url`, `-u` | `string` | — | `PTAH_URL` | — |
 
@@ -2864,7 +2864,7 @@ Read the columns as follows.
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
-| `--url`, `-u` | `stringArray` | `[]` | `PTAH_URL` | — |
+| `--url`, `-u` | `stringArray` | `[]` | — | — |
 
 </div>
 

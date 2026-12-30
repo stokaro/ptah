@@ -256,7 +256,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 
 	report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
-		IsolateEachCase: opts.resetDevDatabase,
+		IsolateEachCase: opts.resetDevDatabase && testdb.NeedsIsolation(len(cases)),
 		AtlasEnv:        opts.atlasEnv,
 		Runtime:         runtime,
 		Cases:           cases,

@@ -159,6 +159,7 @@ func TestCompatSchemaStatsInspectExplicitAliasPrecedence(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
+			c.Setenv("PTAH_FORMAT", "{{ json . }}")
 			c.Setenv(test.envURL, "unknown://unused")
 			c.Setenv(test.envSchema, "unused")
 			path := filepath.Join(c.TempDir(), "app.db")

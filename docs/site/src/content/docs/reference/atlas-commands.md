@@ -1453,7 +1453,9 @@ to configure the primary and backups. Strict CE mode refuses this command.
 Use `--env ci` to validate the local files in `schema.src` together against
 the dialect of `dev`. Without a project, pass `-u`/`--url` for each local
 source and `--dev-url` for the dialect. Ptah reads the URL without opening
-a dev database. Explicit `--schema-file`, `--root-dir` and `--dialect` work
+a dev database. Use `PTAH_SCHEMA_FILE` to select files through the
+environment. Validation ignores the connection variable `PTAH_URL`.
+Explicit `--schema-file`, `--root-dir` and `--dialect` work
 as on `ptah schema validate`. Validation exits 1 on structural errors.
 
 ### `ptah-compat schema stats inspect`
@@ -1462,7 +1464,7 @@ Pass `-u`/`--url` or set the database URL with `--env`. Choose schemas with
 `-s`/`--schema`. The native `--db-url` and `--schemas` spellings also work.
 `--include` and `--exclude` select objects as on `schema inspect`. This verb
 emits OpenMetrics and refuses `--format`, including `{{ json .Realm }}`.
-Use `schema inspect` to render an object report.
+It ignores `PTAH_FORMAT`. Use `schema inspect` to render an object report.
 
 ### `ptah-compat schema inspect`
 

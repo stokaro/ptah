@@ -2485,6 +2485,9 @@ func atlasSchemaFileFlag() atlasargs.Flag {
 // without opening the dev database. CE exposes no validation command.
 func atlasSchemaValidateVerb() atlasVerb {
 	url := atlasargs.NativeStringArray("url", "u", "Desired schema URL (repeatable)", "schema-file")
+	// PTAH_URL supplies a database connection. Validation reads local
+	// files, which already have an environment binding on --schema-file.
+	url.EnvDisabled = true
 	url.MapValue = atlasSchemaFileValue
 	dev := atlasargs.NativeString("dev-url", "", "Dev URL whose dialect validates the schema", "dialect")
 	dev.MapValue = atlasurl.DialectFromURL

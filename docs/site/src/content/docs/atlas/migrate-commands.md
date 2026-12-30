@@ -672,6 +672,10 @@ community binary registers every one of those except `--to-version`,
 distribution's `migrate apply` and adopted here under
 [#951](https://github.com/stokaro/ptah/issues/951).
 
+Use `--log` or `--format` to select the output template. Passing both is an
+error. The hidden `--context` flag accepts Atlas deployment metadata. With
+`--env`, Ptah validates its JSON before applying migrations.
+
 `--format` executes a Go template against a Ptah apply result that mirrors
 Atlas's public apply-template fields:
 `Pending`, `Applied`, `Current`, `Target`, `Start`, `End`, `Driver`, `URL`, and

@@ -257,7 +257,7 @@ func TestRunSchemaTest_InvalidCasesError(t *testing.T) {
 
 func TestIsolateEachCaseWithExplicitURL(t *testing.T) {
 	c := qt.New(t)
-	url := "sqlite://" + filepath.Join(c.TempDir(), "cases.db")
+	url := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "cases.db"))
 	insert := dbtest.Step{Name: "insert", Exec: "INSERT INTO users (id, name) VALUES (1, 'ada')"}
 	cases := []dbtest.Case{
 		{Name: "first", Steps: []dbtest.Step{insert}},

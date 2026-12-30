@@ -81,7 +81,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_CONNECT_TIMEOUT":        "string:4",
 		"PTAH_DB_URL":                 "string:12, stringArray:1",
 		"PTAH_DESCRIPTION":            "string:2",
-		"PTAH_DEV_URL":                "string:19",
+		"PTAH_DEV_URL":                "string:20",
 		"PTAH_DIALECT":                "string:10, stringArray:2",
 		"PTAH_DIR":                    "string:4",
 		"PTAH_DIR_FORMAT":             "string:5",
@@ -90,7 +90,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_EDIT":                   "bool:8",
 		"PTAH_EDITOR":                 "string:2",
 		"PTAH_ENV":                    "string:2",
-		"PTAH_EXCLUDE":                "stringArray:15",
+		"PTAH_EXCLUDE":                "stringArray:16",
 		"PTAH_EXCLUDE_TABLES":         "string:1, stringSlice:1",
 		"PTAH_EXEC_ORDER":             "string:2",
 		"PTAH_EXIT_CODE":              "bool:3",
@@ -102,7 +102,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_GIT_BASE":               "string:2",
 		"PTAH_IGNORE":                 "stringArray:2",
 		"PTAH_IGNORE_EXTENSION":       "stringArray:2",
-		"PTAH_INCLUDE":                "stringArray:13",
+		"PTAH_INCLUDE":                "stringArray:14",
 		"PTAH_JSON":                   "bool:7",
 		"PTAH_LATEST":                 "uint:2",
 		"PTAH_LIMIT":                  "uint64:2",
@@ -134,7 +134,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_RUN":                    "string:4",
 		"PTAH_RUN_ID":                 "string:2",
 		"PTAH_RUN_REFERENCE":          "string:2",
-		"PTAH_SCHEMA":                 "string:1, stringArray:1, stringSlice:7",
+		"PTAH_SCHEMA":                 "string:1, stringArray:1, stringSlice:8",
 		"PTAH_SCHEMAS":                "string:8",
 		"PTAH_SCHEMA_CMD":             "string:2",
 		"PTAH_SCHEMA_FILE":            "stringArray:9",
@@ -152,7 +152,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_TRACE":                  "bool:2",
 		"PTAH_TRUST_REPLAY_SQL":       "bool:2",
 		"PTAH_TX_MODE":                "string:5",
-		"PTAH_URL":                    "string:8, stringArray:1, stringSlice:1",
+		"PTAH_URL":                    "string:9, stringArray:1, stringSlice:1",
 		"PTAH_VAR":                    "<name>=<value>:1, stringArray:3",
 		"PTAH_VERBOSE":                "bool:2",
 		"PTAH_VERIFY_SUM":             "bool:6",
@@ -184,6 +184,11 @@ func TestVariableBindingsByCommand(t *testing.T) {
 		{compat, "migrate import", "to", "PTAH_IMPORT_DESTINATION"},
 		{compat, "schema push", "version", "PTAH_PUSH_VERSION"},
 		{compat, "schema apply", "plan", "PTAH_PLAN"},
+		{compat, "schema stats inspect", "url", "PTAH_URL"},
+		{compat, "schema stats inspect", "schema", "PTAH_SCHEMA"},
+		{compat, "schema stats inspect", "include", "PTAH_INCLUDE"},
+		{compat, "schema stats inspect", "exclude", "PTAH_EXCLUDE"},
+		{compat, "schema validate", "dev-url", "PTAH_DEV_URL"},
 	} {
 		t.Run(test.tree.Name()+" "+test.path+" "+test.flag, func(t *testing.T) {
 			c := qt.New(t)
@@ -194,6 +199,25 @@ func TestVariableBindingsByCommand(t *testing.T) {
 			c.Assert(bound, qt.IsTrue)
 			c.Assert(name, qt.Equals, test.variable)
 			c.Assert(flag.Usage, qt.Contains, "[env: "+test.variable+"]")
+		})
+	}
+}
+
+func TestCompatExplicitOnlyFlags(t *testing.T) {
+	compat := cmdrefviews.Compat(atlascompatpolicy.Full())
+	for _, test := range []struct{ path, flag string }{
+		{"schema stats inspect", "format"},
+		{"schema validate", "url"},
+		{"migrate apply", "log"},
+	} {
+		t.Run(test.path+" "+test.flag, func(t *testing.T) {
+			c := qt.New(t)
+			cmd, _, err := compat.Find(strings.Fields(test.path))
+			c.Assert(err, qt.IsNil)
+			flag := cmd.Flags().Lookup(test.flag)
+			c.Assert(flag, qt.IsNotNil)
+			_, bound := envbinding.Of("PTAH", flag)
+			c.Assert(bound, qt.IsFalse)
 		})
 	}
 }

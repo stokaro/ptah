@@ -21,11 +21,11 @@ import (
 
 func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		extra func(string) []string
+		name     string
+		rehearse bool
 	}{
-		{"direct", func(string) []string { return nil }},
-		{"rehearsed", func(dev string) []string { return []string{"--dev-url", dev} }},
+		{"direct", false},
+		{"rehearsed", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -39,7 +39,7 @@ func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 			valid := clirun.Run(c, clirun.Compat, opts, "schema", "plan", "validate", "--from", db, "--to", "file://schema.sql", "--dev-url", dev, "--file", plan)
 			c.Assert(valid.ExitCode, qt.Equals, 0, historyComment(valid))
 			args := []string{"schema", "apply", "--url", db, "--to", "file://schema.sql", "--plan", plan, "--auto-approve"}
-			args = append(args, test.extra(dev)...)
+			args = schemaApplyRehearsalArgs(args, dev, test.rehearse)
 			applied := clirun.Run(c, clirun.Compat, opts, args...)
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(readScopeTables(c, db), qt.Contains, "public.accounts")
@@ -48,6 +48,13 @@ func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 			c.Assert(kept, qt.IsTrue)
 		})
 	}
+}
+
+func schemaApplyRehearsalArgs(args []string, dev string, rehearse bool) []string {
+	if rehearse {
+		return append(args, "--dev-url", dev)
+	}
+	return args
 }
 
 func TestCompatEmptyApplyUndecidedMySQL(t *testing.T) {
