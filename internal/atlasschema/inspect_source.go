@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/schemastate"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/renderer"
@@ -839,7 +841,7 @@ func readValidatedInspectDevSchema(
 		return nil, InspectOptions{}, fmt.Errorf("restore replayed objects: %w", err)
 	}
 	if opts.withoutRevision {
-		schema = atlassource.WithoutRevisionTable(schema, devConn.Info())
+		schema = schemastate.WithoutRevisionTable(schema, devConn.Info())
 	}
 	schema, err = prepareInspectSchema(ctx, schema, devConn.Info(), opts.inspect.PrepareSchema)
 	if err != nil {

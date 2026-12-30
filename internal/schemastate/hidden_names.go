@@ -1,4 +1,4 @@
-package atlassource
+package schemastate
 
 import (
 	"cmp"

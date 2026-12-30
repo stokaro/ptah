@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/schemastate"
+
 	"ptah.run/internal/migrationwrite"
 
 	"ptah.run/catalog"
@@ -676,7 +678,7 @@ func resolveDesiredState(
 		CurrentSchema:        atlasschema.OneCurrentSchema(conn.Info()),
 		CurrentServer:        new(conn.Info()),
 		CurrentPath: func(ctx context.Context) ([]string, error) {
-			return atlassource.SearchedPath(ctx, conn)
+			return schemastate.SearchedPath(ctx, conn)
 		},
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
@@ -1135,7 +1137,7 @@ func readReplayedSchema(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("read dev database schema: %w", err)
 	}
-	return atlassource.WithoutRevisionTable(current, conn.Info()), nil
+	return schemastate.WithoutRevisionTable(current, conn.Info()), nil
 }
 
 // verifyDir returns the integrity predicate this run re-checks the locked

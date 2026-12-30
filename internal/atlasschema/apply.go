@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/internal/schemastate"
+
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
@@ -1527,7 +1529,7 @@ func loadDesiredApplySchema(
 		CurrentSchema:       OneCurrentSchema(conn.Info()),
 		CurrentServer:       new(conn.Info()),
 		CurrentPath: func(ctx context.Context) ([]string, error) {
-			return atlassource.SearchedPath(ctx, conn)
+			return schemastate.SearchedPath(ctx, conn)
 		},
 		// A --to database, or a directory replayed on the dev database,
 		// refuses the views its read holds no definition of as it becomes the
@@ -1551,11 +1553,11 @@ func loadDesiredApplySchema(
 		return loadedDesired{}, err
 	}
 	if state.NamesThere != nil {
-		held, err := atlassource.NamesSearchedBy(ctx, conn)
+		held, err := schemastate.NamesSearchedBy(ctx, conn)
 		if err != nil {
 			return loadedDesired{}, err
 		}
-		if err := atlassource.RefuseHiddenNames(state.NamesThere, held); err != nil {
+		if err := schemastate.RefuseHiddenNames(state.NamesThere, held); err != nil {
 			return loadedDesired{}, err
 		}
 	}

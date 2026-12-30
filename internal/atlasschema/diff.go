@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/schemastate"
+
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/coverage"
@@ -1904,13 +1906,13 @@ func resolveDiffSources(
 	return fromState, toState, nil
 }
 
-// refuseHiddenNames is [atlassource.RefuseHiddenNames] for a diff, whose plan
+// refuseHiddenNames is [schemastate.RefuseHiddenNames] for a diff, whose plan
 // brings the database of fromState to toState. One side at most was read as the
 // server of the other resolves names.
 func refuseHiddenNames(fromState, toState atlassource.State) error {
 	return errors.Join(
-		atlassource.RefuseHiddenNames(toState.NamesThere, fromState.Names),
-		atlassource.RefuseHiddenNames(toState.Names, fromState.NamesThere),
+		schemastate.RefuseHiddenNames(toState.NamesThere, fromState.Names),
+		schemastate.RefuseHiddenNames(toState.Names, fromState.NamesThere),
 	)
 }
 
@@ -2354,7 +2356,7 @@ func scopeDiffState(
 	// independently selectable identity survives conversion.
 	if emptySelection(databaseErr) {
 		var err error
-		desired, err = atlassource.DesiredFromRead(ctx, filteredDatabase, dialect, runtime)
+		desired, err = schemastate.DesiredFromRead(ctx, filteredDatabase, dialect, runtime)
 		if err != nil {
 			return scopedDiffState{err: err}
 		}

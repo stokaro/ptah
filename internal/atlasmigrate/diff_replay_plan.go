@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 
+	"ptah.run/internal/schemastate"
+
 	"ptah.run/internal/migrationwrite"
 
 	"ptah.run/core/difftypes"
@@ -175,7 +177,7 @@ func (p replayedDiffPlanner) plan(
 }
 
 // refuseHiddenNames refuses a desired state with a name that the replayed
-// directory finds in another schema; see [atlassource.RefuseHiddenNames].
+// directory finds in another schema; see [schemastate.RefuseHiddenNames].
 func (p replayedDiffPlanner) refuseHiddenNames(ctx context.Context, replayed *dbschema.DatabaseConnection) error {
 	if p.sourceNames == nil {
 		return nil
@@ -184,7 +186,7 @@ func (p replayedDiffPlanner) refuseHiddenNames(ctx context.Context, replayed *db
 	if err != nil {
 		return err
 	}
-	return atlassource.RefuseHiddenNames(p.sourceNames, target)
+	return schemastate.RefuseHiddenNames(p.sourceNames, target)
 }
 
 // reportHeld copies what a replay reported into diag, which may be nil.
