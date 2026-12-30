@@ -21,6 +21,8 @@ type Engine struct {
 	Name string
 	// Image is the container image, without a tag.
 	Image string
+	// Command supplies arguments to the image entrypoint.
+	Command []string
 	// ServerVersion reads a server version from a tag that can also
 	// name an extension version. An empty result leaves the default.
 	ServerVersion func(image, tag string) string
