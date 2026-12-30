@@ -1,8 +1,12 @@
 package clickhouse_test
 
 import (
+	"strings"
+	"testing"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -12,8 +16,6 @@ import (
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
-	"strings"
-	"testing"
 )
 
 const dictionarySource = "CREATE DICTIONARY dd (id UInt64, n String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 't')) LAYOUT(HASHED()) LIFETIME(300);"

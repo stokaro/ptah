@@ -1,10 +1,12 @@
 package atlashcl
 
 import (
+	"slices"
+
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/mssqltypes"
-	"slices"
 )
 
 func (p *parser) supportsDefinedTypes() bool { return mssqltypes.Enabled(p.dialect) }

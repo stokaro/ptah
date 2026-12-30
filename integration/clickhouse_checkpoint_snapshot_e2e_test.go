@@ -46,13 +46,9 @@ func TestCheckpointLeavesOutTheWorkloadEntitiesTheServerHeldE2E(t *testing.T) {
 		regexp.QuoteMeta("ptah.run/clickhouse/workload-entity "+p+"root")+`.*`)
 }
 
-// TestCheckpointRefusesWhatPtahDoesNotModelE2E checkpoints a history that
-// builds an object Ptah does not model, a dictionary, which the read does not
-// describe at all. Written from that read, the file leaves the dictionary out,
-// and the checkpoint exits 0. The checkpoint refuses instead and names the
-// object. A dictionary whose source is a ClickHouse table needs trusted replay
-// SQL.
-func TestCheckpointRefusesWhatPtahDoesNotModelE2E(t *testing.T) {
+// TestCheckpointWritesALocalDictionaryE2E exercises both the catalog read
+// and checkpoint ordering. A local dictionary needs trusted replay SQL.
+func TestCheckpointWritesALocalDictionaryE2E(t *testing.T) {
 	history := []string{
 		"CREATE TABLE src (x UInt64, v String) ENGINE = MergeTree ORDER BY x",
 		"CREATE DICTIONARY d (x UInt64, v String) PRIMARY KEY x SOURCE(CLICKHOUSE(TABLE 'src')) LAYOUT(FLAT()) LIFETIME(0)",
@@ -67,10 +63,8 @@ func TestCheckpointRefusesWhatPtahDoesNotModelE2E(t *testing.T) {
 			got := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow,
 				"--trust-replay-sql", "--dry-run")
 
-			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
-			c.Assert(got.Stderr, qt.Matches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
-				`the dictionary d \(Ptah does not model dictionaries\).*`)
-			c.Assert(got.Stdout, qt.Not(qt.Contains), "CREATE TABLE")
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Matches, "(?s).*CREATE TABLE .*src.*CREATE DICTIONARY `d`.*CLICKHOUSE.*TABLE 'src'.*")
 		})
 	}
 }

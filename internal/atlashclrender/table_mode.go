@@ -1,10 +1,11 @@
 package atlashclrender
 
 import (
+	"strconv"
+
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
-	"strconv"
 )
 
 func (r *renderer) renderTableMode(t schemamodel.Table) {

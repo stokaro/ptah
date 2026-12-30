@@ -2,10 +2,12 @@ package mssql_test
 
 import (
 	"database/sql/driver"
+	"testing"
+
 	qt "github.com/frankban/quicktest"
+
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mssql"
-	"testing"
 )
 
 func TestSQLServerDefinedTypes(t *testing.T) {

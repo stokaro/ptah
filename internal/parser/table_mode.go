@@ -2,11 +2,12 @@ package parser
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/tableref"
-	"strconv"
-	"strings"
 )
 
 func (p *Parser) nextTableWord(word string) bool {

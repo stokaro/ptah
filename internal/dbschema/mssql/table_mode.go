@@ -2,10 +2,11 @@ package mssql
 
 import (
 	"context"
-	"ptah.run/catalog"
-	"ptah.run/core/schemaext"
 	"slices"
 	"strings"
+
+	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 )
 
 // A separate read makes a missing period visible. The temporal-pair query

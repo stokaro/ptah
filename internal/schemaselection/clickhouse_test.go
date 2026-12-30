@@ -1,9 +1,11 @@
 package schemaselection_test
 
 import (
-	qt "github.com/frankban/quicktest"
-	"ptah.run/internal/schemaselection"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/schemaselection"
 )
 
 func TestClickHouseURLScope(t *testing.T) {

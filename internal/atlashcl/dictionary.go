@@ -2,6 +2,7 @@ package atlashcl
 
 import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/chdictionary"
 )

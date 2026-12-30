@@ -1,8 +1,12 @@
 package mssql_test
 
 import (
+	"strings"
+	"testing"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -11,8 +15,6 @@ import (
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
-	"strings"
-	"testing"
 )
 
 const typeDDL = "CREATE TYPE dbo.email FROM nvarchar(320); CREATE TYPE dbo.id_list AS TABLE (id int NOT NULL PRIMARY KEY);"

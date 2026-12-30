@@ -1,13 +1,15 @@
 package atlashcl
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/tableref"
-	"strconv"
-	"strings"
 )
 
 func (p *parser) readTableMode(table *schemamodel.Table, block *hclsyntax.Block) error {
