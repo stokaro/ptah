@@ -21,6 +21,7 @@ import (
 	"ptah.run/feature/pgpolicy/policyrender"
 	"ptah.run/feature/pgpublication/publicationrender"
 	"ptah.run/feature/pgtype/typerender"
+	"ptah.run/internal/pgobjects"
 )
 
 // The PostgreSQL-family registries are built once. A registry holds nothing a
@@ -28,7 +29,7 @@ import (
 // renderer built the same handlers for every statement of a plan.
 var (
 	postgresRegistry = sync.OnceValues(func() (renderer.Extensions, error) {
-		return renderer.NewExtensions(postgresFamilyHandlers(slices.Concat(pgtablerender.Handlers(), pgrolerender.Handlers())...)...)
+		return renderer.NewExtensions(postgresFamilyHandlers(slices.Concat(pgtablerender.Handlers(), pgrolerender.Handlers(), pgobjects.Handlers())...)...)
 	})
 	postgresFamilyRegistry = sync.OnceValues(func() (renderer.Extensions, error) {
 		return renderer.NewExtensions(postgresFamilyHandlers(slices.Concat(pgtablerender.DeleteColumnsHandlers(), pgtablerender.PartitionMoveHandlers())...)...)

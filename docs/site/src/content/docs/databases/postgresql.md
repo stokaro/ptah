@@ -2716,7 +2716,7 @@ Otherwise it belongs to the one declared table of that name: beside a table
 A plan refuses a grant on a table, a view or a materialized view it removes,
 with `--schemas` as without it: declare the object, or leave the grant out.
 `--schemas` compares the grants on every relation in a selected schema, including
-one Ptah does not read, such as a foreign table or the revision table. So a run
+foreign tables and the revision table. A run
 with the flag grants and revokes there as a run without it does.
 
 A live PostgreSQL plan also refuses a `REVOKE` when the catalog names a grantor
@@ -3775,7 +3775,7 @@ of each installed extension in the catalog. Declare the extension explicitly
 to install it on a database that lacks it.
 
 A foreign table can use a server backed by an extension's foreign data wrapper.
-Ptah does not manage foreign tables, so a plan to drop that extension refuses
+A plan that drops the extension while a foreign table needs it fails
 early and names the dependent table.
 
 Set the annotation's `schema` attribute, or the equivalent HCL/YAML field, to
@@ -4729,3 +4729,44 @@ should create it.
 - Targeting CockroachDB or YugabyteDB instead: [CockroachDB and YugabyteDB](../distributed/).
 - Targeting Spanner's PostgreSQL interface: [Configure the Spanner provider](../../extend/providers/spanner/).
 - Gating destructive changes before they run: [Lint and gate unsafe SQL](../../versioned/lint/).
+
+## Event triggers, foreign data, collations and casts
+
+Declare these objects in a SQL schema or in Atlas HCL. Each kind is
+managed from its first declaration. Omitting every declaration of a kind
+keeps the existing objects of that kind. Inspect the database before
+adding a declaration so that the file includes the objects you want to keep.
+
+```sql
+CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+CREATE TABLE labels (value text COLLATE ci);
+CREATE TYPE color AS ENUM ('red', 'blue');
+CREATE CAST (color AS text) WITH INOUT;
+
+CREATE EXTENSION file_fdw;
+CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;
+CREATE USER MAPPING FOR PUBLIC SERVER files;
+CREATE FOREIGN TABLE events (message text) SERVER files OPTIONS (filename '/dev/null');
+CREATE VIEW report AS SELECT message FROM events;
+
+CREATE FUNCTION audit_ddl() RETURNS event_trigger LANGUAGE plpgsql
+  AS $$ BEGIN RAISE NOTICE 'DDL started'; END $$;
+CREATE EVENT TRIGGER audit ON ddl_command_start
+  WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION audit_ddl();
+```
+
+Ptah creates a custom collation before the table that uses it, a foreign
+server before its tables and mappings, and a trigger function before the
+event trigger. Creating an event trigger requires a superuser. A plan
+replaces a changed definition with `DROP` and `CREATE`. Check the dependencies
+first. PostgreSQL refuses the drop if another object still needs it.
+
+Keep passwords outside schema files. Ptah refuses password options in a
+declaration. Inspection excludes those values and names the private options
+in the list of settings it cannot compare. Ptah refuses a change that would
+lose a known private option.
+
+During [dev database rehearsal](../../concepts/database-urls-and-dev-databases/),
+Ptah checks a view against an empty local table with the foreign table's
+columns. The run does not connect to a foreign server, install a cast or
+fire an event trigger.

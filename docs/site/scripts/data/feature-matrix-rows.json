@@ -1504,6 +1504,51 @@
   },
   {
     "area": "Schema object kinds",
+    "feature": "PostgreSQL event triggers",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "unknown",
+    "note": "Declare the event, tags and function in SQL or HCL. Dev replay records triggers without firing them.",
+    "evidence": "PostgreSQL integration test TestPostgresObjectReplayLive. See databases/postgresql for limits. The Atlas columns have no binary measurement for this combination."
+  },
+  {
+    "area": "Schema object kinds",
+    "feature": "PostgreSQL foreign servers, user mappings and foreign tables",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "unknown",
+    "note": "Dev replay substitutes empty local tables. Keep password options outside the schema.",
+    "evidence": "PostgreSQL integration test TestPostgresObjectReplayLive. See databases/postgresql for limits. The Atlas columns have no binary measurement for this combination."
+  },
+  {
+    "area": "Schema object kinds",
+    "feature": "PostgreSQL custom collations and casts",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "unknown",
+    "note": "A collation precedes its table. Casts support a source function, INOUT or binary coercion.",
+    "evidence": "PostgreSQL integration test TestPostgresDatabaseObjectsLive. See databases/postgresql for limits. The Atlas columns have no binary measurement for this combination."
+  },
+  {
+    "area": "Schema object kinds",
+    "feature": "PostgreSQL role access settings",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "unknown",
+    "note": "Declare BYPASSRLS, a connection limit or a login expiration. Security analysis includes roles that can bypass row security.",
+    "evidence": "PostgreSQL integration test TestPostgresRoleAccessLive. See databases/postgresql for limits. The Atlas columns have no binary measurement for this combination."
+  },
+  {
+    "area": "Schema object kinds",
+    "feature": "PostgreSQL lock policies for NOT NULL and materialized views",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "unknown",
+    "note": "Choose staged NOT NULL validation or a materialized view swap in project configuration.",
+    "evidence": "PostgreSQL integration test TestPostgresLockPoliciesLive. See databases/postgresql for limits. The Atlas columns have no binary measurement for this combination."
+  },
+  {
+    "area": "Schema object kinds",
     "feature": "PostgreSQL logical replication publications",
     "ptah": "yes",
     "atlas_oss": "no",

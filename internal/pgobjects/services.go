@@ -1,0 +1,241 @@
+package pgobjects
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+
+	"ptah.run/core/ast"
+	"ptah.run/core/featureplan"
+	"ptah.run/core/objectidentity"
+	"ptah.run/core/plangraph"
+	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
+)
+
+// Service compares, projects and schedules database objects.
+type Service struct{}
+
+func (Service) ReportValues(ctx context.Context, r schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
+	var result []schemaext.ValueReport
+	for _, value := range r.Values {
+		result = append(result, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: "database_objects", Value: 1}}})
+	}
+	return result, ctx.Err()
+}
+
+func (Service) ConvertFeatures(ctx context.Context, r schemaext.ConversionRequest) ([]schemaext.Value, error) {
+	result := make([]schemaext.Value, 0, len(r.Values))
+	for _, value := range r.Values {
+		d, ok := value.(*Definition)
+		if !ok {
+			return nil, fmt.Errorf("unexpected database object %T", value)
+		}
+		if err := d.Validate(); err != nil {
+			return nil, err
+		}
+		result = append(result, d.Copy())
+	}
+	return result, ctx.Err()
+}
+
+func (Service) CompareObjects(ctx context.Context, r schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
+	result := schemaext.ObjectComparisonResult{Complete: true, Desired: r.Desired, Counts: []schemaext.ObjectCount{{Kind: ChangeKind}}}
+	pairs := map[string]*Change{}
+	managed := map[string]bool{}
+	for _, side := range []struct {
+		desired bool
+		list    schemaext.Objects
+	}{{true, r.Desired.Objects}, {false, r.Current.Objects}} {
+		objects, err := side.list.All()
+		if err != nil {
+			return result, err
+		}
+		for _, o := range objects {
+			d, ok := o.Value.(*Definition)
+			if !ok || d.Ref() != o.Ref {
+				return result, fmt.Errorf("invalid database object %s", o.Ref)
+			}
+			d = d.Copy()
+			key := d.Ref().Name.Normalized
+			if d.Schema == "" && (d.Class == Collation || d.Class == Foreign) {
+				effective := d.Copy()
+				effective.Schema = r.Identifiers.DefaultSchema
+				key = effective.Ref().Name.Normalized
+			}
+			if pairs[key] == nil {
+				pairs[key] = &Change{}
+			}
+			if side.desired {
+				pairs[key].After = d
+				managed[d.Class] = true
+			} else {
+				pairs[key].Before = d
+			}
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(pairs)) {
+		change := pairs[k]
+		d := change.After
+		if d == nil {
+			d = change.Before
+		}
+		switch {
+		case change.After == nil:
+			if !managed[d.Class] || r.Desired.Coverage.Lookup(Kind, d.Ref()).State != schemaext.Complete {
+				continue
+			}
+			result.Counts[0].Removed++
+		case change.Before == nil:
+			seen := r.Current.Coverage.Lookup(Kind, d.Ref())
+			if seen.State == schemaext.Uninspected {
+				result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: Kind, Subject: d.Ref(), Reason: seen.Reason})
+				continue
+			}
+			result.Counts[0].Added++
+		default:
+			result.Counts[0].Matched++
+			change.Before.Schema = change.After.Schema
+			if d.Function != "" && len(sqlident.SplitQualified(d.Function)) == 1 && change.Before.Function == quote(cmp.Or(r.Identifiers.DefaultSchema, "public"))+"."+d.Function {
+				change.Before.Function = d.Function
+			}
+			change.After.Secret = change.Before.Secret
+			if change.Before.Equal(change.After) {
+				continue
+			}
+		}
+		if change.Before != nil && change.Before.Secret {
+			return result, fmt.Errorf("cannot replace or remove %s because its private mapping options cannot be reconstructed", k)
+		}
+		result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: d.Ref(), Value: change})
+	}
+	return result, ctx.Err()
+}
+
+func (Service) ReverseChanges(ctx context.Context, r schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
+	result := make([]schemaext.Reversal, 0, len(r.Changes))
+	for _, record := range r.Changes {
+		c, ok := record.Value.(*Change)
+		if !ok {
+			return nil, fmt.Errorf("unexpected database change %T", record.Value)
+		}
+		if err := c.Validate(); err != nil {
+			return nil, err
+		}
+		projection := schemaext.ProjectedValue{Placement: schemaext.ObjectPlacement, Kind: Kind}
+		if c.After != nil {
+			projection.Value = c.After.Copy()
+		}
+		result = append(result, schemaext.Reversal{
+			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: &Change{Before: c.After.Copy(), After: c.Before.Copy()}},
+			ForwardState: []schemaext.ProjectedValue{projection}, Strategy: "restore the previous PostgreSQL object declaration",
+		})
+	}
+	return result, ctx.Err()
+}
+
+type steps = plangraph.Contribution[featureplan.Operation]
+
+func (Service) PlanDeclarations(ctx context.Context, r featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
+	result := featureplan.DeclarationResult{Complete: true}
+	plan := steps{Owner: Owner}
+	for i, record := range r.Objects {
+		d, ok := record.Value.(*Definition)
+		if !ok {
+			return result, fmt.Errorf("unexpected database declaration %T", record.Value)
+		}
+		receipt, err := planSteps(&plan, i, record.Ref, &Change{After: d}, true)
+		if err != nil {
+			return result, err
+		}
+		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: record.Ref, Strategy: receipt.Strategy, Steps: receipt.Steps})
+	}
+	if len(plan.Steps) > 0 {
+		orderDependencies(&plan)
+		result.Contributions = []steps{plan}
+	}
+	return result, ctx.Err()
+}
+
+func (Service) PlanFeatures(ctx context.Context, r featureplan.Request) (featureplan.Result, error) {
+	result := featureplan.Result{Complete: true}
+	plan := steps{Owner: Owner}
+	for i, record := range r.Changes {
+		c, ok := record.Value.(*Change)
+		if !ok {
+			return result, fmt.Errorf("unexpected database change %T", record.Value)
+		}
+		receipt, err := planSteps(&plan, i, record.Subject, c, false)
+		if err != nil {
+			return result, err
+		}
+		result.Changes = append(result.Changes, receipt)
+	}
+	if len(plan.Steps) > 0 {
+		orderDependencies(&plan)
+		result.Contributions = []steps{plan}
+	}
+	return result, ctx.Err()
+}
+
+func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, declaration bool) (featureplan.ChangePlan, error) {
+	result := featureplan.ChangePlan{Subject: subject, Kind: ChangeKind, Strategy: "apply the PostgreSQL object declaration"}
+	if err := c.Validate(); err != nil {
+		return result, err
+	}
+	for _, d := range []*Definition{c.Before, c.After} {
+		if d == nil {
+			continue
+		}
+		if d.Ref() != subject {
+			return result, fmt.Errorf("database operation on %s cannot describe %s", subject, d.Ref())
+		}
+		op := &Operation{Object: d.Copy(), Drop: d == c.Before}
+		action := plangraph.Create
+		if op.Drop {
+			action = plangraph.Drop
+		}
+		phase := featureplan.PhaseDependent
+		if declaration {
+			phase = featureplan.PhaseDefault
+		}
+		switch d.Class {
+		case Collation:
+			phase = featureplan.PhasePrerequisite
+		case Server, Foreign:
+			phase = featureplan.PhaseType
+		}
+		id := plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("database/%06d/%s", i, action)}
+		step := plangraph.Step[featureplan.Operation]{ID: id, Payload: featureplan.Operation{Role: ast.StatementExtension, Phase: phase, Payload: op}, Transaction: plangraph.TransactionAllowed, Impact: op.Effect(), Effects: []plangraph.Effect{{Subject: subject, Action: action}}}
+		if len(result.Steps) != 0 {
+			plan.Dependencies = append(plan.Dependencies, plangraph.Dependency{Before: result.Steps[0], After: id})
+		}
+		result.Steps = append(result.Steps, id)
+		plan.Steps = append(plan.Steps, step)
+	}
+	return result, nil
+}
+
+func orderDependencies(plan *steps) {
+	for _, step := range plan.Steps {
+		op := step.Payload.Payload.(*Operation)
+		if !slices.Contains([]string{Foreign, Mapping}, op.Object.Class) {
+			continue
+		}
+		for _, candidate := range plan.Steps {
+			server := candidate.Payload.Payload.(*Operation)
+			if server.Object.Class != Server || server.Object.Name != op.Object.Server || server.Drop != op.Drop {
+				continue
+			}
+			dep := plangraph.Dependency{Before: candidate.ID, After: step.ID}
+			if op.Drop {
+				dep.Before, dep.After = dep.After, dep.Before
+			}
+			plan.Dependencies = append(plan.Dependencies, dep)
+		}
+	}
+}
+
+func (c *Change) RemovesState() bool { return c != nil && c.After == nil }

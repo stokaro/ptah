@@ -705,6 +705,9 @@ func baselineCurrentState(
 	read *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, error) {
+	if err := opts.baseline.RestorePreview(read); err != nil {
+		return nil, err
+	}
 	current := opts.baseline.WithoutEnvironment(read, devclean.DeclaredEnvironment(desired))
 	if opts.baseline.StartingPoint() == nil {
 		return current, nil

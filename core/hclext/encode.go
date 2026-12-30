@@ -637,7 +637,7 @@ func checkEncodedBlock(extension Extension, block EncodedBlock) error {
 				schemaext.ErrInvalidValue, extension.Owner, block.Type, attribute.Name)
 		}
 		names[attribute.Name] = true
-		if !writable(attribute.Value) && !ownBlockReference(extension, attribute.Value) {
+		if !writable(attribute.Value) && !ownBlockReference(extension, attribute.Value) && !declaredObjectReference(extension, block.Type, attribute) {
 			return fmt.Errorf("%w: HCL encoder of %s wrote attribute %q of block %q as %q, which the writer cannot write",
 				schemaext.ErrInvalidValue, extension.Owner, attribute.Name, block.Type, attribute.Value.Kind)
 		}
@@ -650,6 +650,20 @@ func checkEncodedBlock(extension Extension, block EncodedBlock) error {
 // scheme's reference to its partition_function. The writer writes it as
 // `<type>.<name>`, which the reader reads back as a reference of the
 // attribute's Refers type.
+// Only emit a reference to a routine or extension if the block's own
+// decoder expects one at this attribute.
+func declaredObjectReference(extension Extension, blockType string, attr EncodedAttribute) bool {
+	ref := attr.Value.Reference
+	if attr.Value.Kind != Ref || ref == nil || ref.Name == "" || (ref.Kind != "function" && ref.Kind != "extension") {
+		return false
+	}
+	return slices.ContainsFunc(extension.Blocks, func(b Block) bool {
+		return b.Site == TopLevel && b.Type == blockType && slices.ContainsFunc(b.Attributes, func(a Attribute) bool {
+			return a.Kind == Ref && a.Name == attr.Name && a.Refers == ref.Kind
+		})
+	})
+}
+
 func ownBlockReference(extension Extension, value Value) bool {
 	if value.Kind != Ref || value.Reference == nil || value.Reference.Name == "" || value.Reference.Schema != "" {
 		return false

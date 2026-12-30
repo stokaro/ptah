@@ -30,6 +30,9 @@ func (p protection) validateBase(tokens []lexer.Token) error {
 		return replay.Refuse(dialect, "SET SESSION AUTHORIZATION")
 	}
 	if isGlobalPostgresDDL(tokens) {
+		if replay.TokenSequenceAt(tokens, 1, "EVENT", "TRIGGER") {
+			return replay.Refuse(dialect, first+" EVENT TRIGGER")
+		}
 		if !p.confinedPublicationDDL(tokens) {
 			return replay.Refuse(dialect, replay.DescribeStatementObject(tokens))
 		}

@@ -969,6 +969,9 @@ func compareReplayedState(
 	if err != nil {
 		return replayedComparison{}, err
 	}
+	if err := baseline.RestorePreview(replayed); err != nil {
+		return replayedComparison{}, err
+	}
 	desired, err = selection.desiredAgainst(ctx, replayConn, schemas, replayed, desired, selected.Selections())
 	if err != nil {
 		return replayedComparison{}, fmt.Errorf("apply the selection: %w", err)

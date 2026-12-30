@@ -466,6 +466,21 @@ func (p *parser) ownerValue(block *hclsyntax.Block, label string, attribute hcle
 		text, err := p.stringAttr(block, attribute.Name, label)
 		return hclext.Value{Kind: attribute.Kind, Text: text}, err == nil, err
 	case hclext.TextList:
+		if attribute.Name == "options" && (block.Type == "foreign_table" || block.Type == "server" || block.Type == "user_mapping") {
+			value, diags := attr.Expr.Value(p.ctx)
+			if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && (value.Type().IsObjectType() || value.Type().IsMapType()) {
+				var entries []string
+				it := value.ElementIterator()
+				for it.Next() {
+					k, v := it.Element()
+					if !v.IsKnown() || v.IsNull() || v.Type() != cty.String || strings.Contains(k.AsString(), "=") {
+						return hclext.Value{}, false, p.attributeError(attr, "foreign data options require string values and keys without '='")
+					}
+					entries = append(entries, k.AsString()+"="+v.AsString())
+				}
+				return hclext.Value{Kind: attribute.Kind, Texts: entries}, true, nil
+			}
+		}
 		values, err := p.ownerTextList(block, attr)
 		return hclext.Value{Kind: attribute.Kind, Texts: values}, err == nil, err
 	case hclext.Bool:

@@ -23,7 +23,7 @@ func (r *Reader) readUnmodeledObjects(ctx context.Context, database *catalog.Dat
 			return err
 		}
 	}
-	return r.readUnmodeledInDatabase(ctx, database)
+	return r.readDatabaseObjects(ctx, database)
 }
 
 // readUnmodeledInSchema lists objects and attributes outside the model.
@@ -115,12 +115,6 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 			WHERE m.typname<>CASE WHEN strpos(t.typname,'range')>0
 			    THEN regexp_replace(t.typname,'range','multirange') ELSE t.typname || '_multirange' END
 			UNION ALL
-			SELECT 'collation', c.collname, '', c.collnamespace
-			FROM pg_catalog.pg_collation c
-			UNION ALL
-			SELECT 'foreign table', c.relname, '', c.relnamespace
-			FROM pg_catalog.pg_class c WHERE c.relkind = 'f'
-			UNION ALL
 			SELECT '` + noInheritClause + `', c.relname || '.' || k.conname, c.relname, c.relnamespace
 			FROM pg_catalog.pg_constraint k
 			JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
@@ -154,28 +148,6 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read unmodeled PostgreSQL objects in schema %q: %w", schemaName, err)
-	}
-	return nil
-}
-
-func (r *Reader) readUnmodeledInDatabase(ctx context.Context, database *catalog.Database) error {
-	const query = `
-		SELECT 'event trigger' AS kind, evtname AS name FROM pg_catalog.pg_event_trigger
-		ORDER BY kind, name`
-	rows, err := r.db.QueryContext(ctx, query)
-	if err != nil {
-		return fmt.Errorf("read unmodeled PostgreSQL database objects: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		object := catalog.UnmodeledObject{Reason: "Ptah does not compare this object kind"}
-		if err := rows.Scan(&object.Kind, &object.Name); err != nil {
-			return fmt.Errorf("read unmodeled PostgreSQL database objects: %w", err)
-		}
-		database.UnmodeledObjects = append(database.UnmodeledObjects, object)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read unmodeled PostgreSQL database objects: %w", err)
 	}
 	return nil
 }

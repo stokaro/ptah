@@ -1059,11 +1059,22 @@ reaches past the dev database:
 So a migration directory that creates its role in a `DO` block or defines a
 function replays on `docker://postgres/18/dev`.
 
+On PostgreSQL, `migrate diff` and `migrate lint` can replay a directory
+with a supported `CREATE EVENT TRIGGER`, `CREATE SERVER`, `CREATE USER MAPPING`,
+`CREATE FOREIGN TABLE` or `CREATE CAST` declaration. Schema rehearsal uses the
+same substitutes. Ptah records the definitions in memory and creates an empty
+ordinary table for each foreign table. A view can read that table without
+contacting the foreign server. An event trigger cannot fire during replay
+and a cast cannot change expression resolution. The replay does not test
+those effects or the options of a foreign data wrapper. The normal rules
+for routine definitions still apply to the trigger function.
+
 The rest of the list above still fails closed on a provisioned server. Those
 statements change the replay session or the sessions the rest of the command
 opens (`SET search_path`, `ALTER ROLE ... SET`, any `ALTER DATABASE`,
 transaction control), change how the command's later SQL runs (`ALTER SYSTEM`,
-event triggers, casts, languages), reach past the container (foreign servers,
+unmodeled event trigger or cast statements, languages), reach past the container
+(foreign servers outside the supported declarations,
 subscriptions, `dblink`, an external `COPY`, a server file function), or
 mutate a protected namespace such as `pg_catalog`. A MySQL or MariaDB event stays refused because the
 scheduler runs it during the rest of the command.
@@ -1217,7 +1228,7 @@ transaction; a MySQL or MariaDB statement that reaches the account the run
 connects as; a write to a system catalog such as `pg_catalog`, or to a MySQL
 account table such as `mysql.user`; server
 configuration such as `ALTER SYSTEM`, `SET GLOBAL` or `RECONFIGURE`; an object
-the dev database cleanup cannot remove, such as an event trigger, a YugabyteDB
+the dev database cleanup cannot remove, such as a YugabyteDB
 publication or a SQL Server ledger table; a MySQL event or a SQL Server DDL
 trigger, which would run on their own during the rest of the command; a MySQL
 statement that acts on the whole server, such as `SHUTDOWN`, `KILL` or a

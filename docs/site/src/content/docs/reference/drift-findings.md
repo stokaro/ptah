@@ -28,7 +28,7 @@ a report whose `drift` is true has at least one finding.
 
 An object of a kind Ptah does not model is not a difference and has no category.
 The report names it under `not_compared`. PostgreSQL lists aggregates,
-collations, event triggers, and foreign tables by name there, and each
+private foreign data options it cannot describe and each
 constraint with `NO INHERIT`, which is described without that clause.
 
 PostgreSQL also names rewrite rules, extended statistics, text search objects,

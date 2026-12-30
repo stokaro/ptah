@@ -1021,3 +1021,44 @@ registers `--var` and reads a schema file honors it, among them `ptah schema
 render`, `ptah schema inspect`, `ptah schema diff`, `ptah schema plan`,
 `ptah viz` and `ptah migrations generate`. The native commands also read
 `PTAH_VAR` when you omit `--var`.
+
+## PostgreSQL Database Objects
+
+For an event trigger, `execute` names a function returning `event_trigger`.
+A foreign table and a user mapping refer to the same server. Configure
+private options outside the schema. A collation can name an ICU locale.
+A cast can use `INOUT`, `BINARY` or a function that takes the source type.
+
+```hcl
+event_trigger "audit" {
+  on      = ddl_command_start
+  tags    = ["CREATE TABLE"]
+  execute = function.audit_ddl
+}
+server "files" {
+  fdw = extension.file_fdw
+}
+user_mapping "public" {
+  server = server.files
+}
+foreign_table "events" {
+  server  = server.files
+  options = { filename = "/dev/null" }
+  column "message" {
+    type = text
+  }
+}
+collation "ci" {
+  provider      = icu
+  locale        = "und-u-ks-level2"
+  deterministic = false
+}
+cast "color" {
+  target = text
+  method = INOUT
+}
+```
+
+Declare the extension, trigger function and source type in the same schema
+or supply them on the target. For the SQL declarations and dev database
+limits, see the [PostgreSQL guide](site/src/content/docs/databases/postgresql.md).
