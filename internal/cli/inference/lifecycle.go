@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"ptah.run/internal/envbinding"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -506,6 +507,7 @@ to it.`,
 	addCommonFlags(cmd, &options)
 	cmd.Flags().StringVar(&toGeneration, "to", "",
 		"Identity recorded as the active pointer's previous generation (required)")
+	envbinding.BindAs(cmd.Flags().Lookup("to"), "rollback-generation")
 	cmd.Flags().DurationVar(&window, "window", 0,
 		"How long after a cutover the previous generation stays eligible; zero for no limit")
 	addEvidenceFlags(cmd.Flags(), &evidence)

@@ -34,6 +34,7 @@ const (
 	// disabledAnnotation marks a flag as explicit-only: it takes a value from
 	// the command line and from nowhere else.
 	disabledAnnotation = "ptah.env.disabled"
+	keyAnnotation      = "ptah.env.key"
 	// installedAnnotation records the prefix a command tree's binding was
 	// installed with, so a reader can ask a command which variables its flags
 	// answer to instead of assuming one.
@@ -194,6 +195,30 @@ func Name(prefix, flagName string) string {
 	return strings.ToUpper(prefix + "_" + name)
 }
 
+// BindAs gives a flag a distinct environment key when another flag with
+// the same spelling already uses the default key for a different purpose.
+func BindAs(flag *pflag.Flag, key string) {
+	if flag.Annotations == nil {
+		flag.Annotations = make(map[string][]string)
+	}
+	flag.Annotations[keyAnnotation] = []string{key}
+}
+
+// Variable resolves keys shared by the pflag path and the Atlas argument
+// mapper. Both paths must agree even when a command forwards no arguments.
+// In particular, PTAH_PLAN names a saved plan and cannot select a rollback.
+func Variable(prefix, key string, boolean bool) string {
+	if boolean {
+		switch key {
+		case "latest":
+			key = "ls-latest"
+		case "plan":
+			key = "rollback-plan"
+		}
+	}
+	return Name(prefix, key)
+}
+
 // Disable makes a flag explicit-only even on a tree that has binding
 // installed. An approval a script could grant by exporting a variable is not
 // an approval, which is what every current caller is for.
@@ -233,5 +258,9 @@ func Of(prefix string, flag *pflag.Flag) (string, bool) {
 	if flag == nil || flag.Name == "help" || Disabled(flag) {
 		return "", false
 	}
-	return Name(prefix, flag.Name), true
+	key := flag.Name
+	if keys := flag.Annotations[keyAnnotation]; len(keys) > 0 {
+		key = keys[0]
+	}
+	return Variable(prefix, key, flag.Value != nil && flag.Value.Type() == "bool"), true
 }

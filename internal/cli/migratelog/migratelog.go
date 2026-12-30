@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/envbinding"
 	"strconv"
 	"strings"
 	"testing/fstest"
@@ -79,6 +81,7 @@ command never decides that.`,
 	flags := cmd.Flags()
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
 	flags.IntVar(&opts.limit, limitFlag, 50, "Maximum attempts to show; 0 shows every recorded attempt")
+	envbinding.BindAs(flags.Lookup(limitFlag), "log-limit")
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Output the log as JSON")
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
@@ -111,7 +114,7 @@ func runMigrateLog(cmd *cobra.Command, opts options) error {
 		return cmdutil.Fail(cmd, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required")))
 	}
 	if opts.limit < 0 {
-		return cmdutil.Fail(cmd, fmt.Errorf("--%s must not be negative", limitFlag))
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf("--%s must not be negative", limitFlag), limitFlag))
 	}
 	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
 	if err != nil {

@@ -3,6 +3,7 @@ package atlas
 import (
 	"fmt"
 	"io/fs"
+	"ptah.run/internal/envbinding"
 	"slices"
 	"strings"
 
@@ -50,7 +51,9 @@ migration and runs once. The import does not run it again when it changes.`,
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.FromURL, "from", "file://migrations", "Source migration directory URL")
+	envbinding.BindAs(flags.Lookup("from"), "import-directory")
 	flags.StringVar(&opts.ToURL, "to", "file://migrations", "Destination migration directory URL")
+	envbinding.BindAs(flags.Lookup("to"), "import-destination")
 	flags.StringVar(&opts.DirFormat, "dir-format", "atlas", "Source migration directory format: atlas, golang-migrate, goose, flyway, liquibase, or dbmate")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgsHint("name the directories with --from and --to"))
 	return cmd
