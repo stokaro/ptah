@@ -1295,7 +1295,7 @@ func (p atlasParser) parseEnv(env atlasEnvBlock, name string) (Config, error) {
 	return cfg, nil
 }
 
-func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struct{}, cfg *Config) error {
+func recordEnvBlock(block *hclsyntax.Block, seen map[string]struct{}) error {
 	// A check block is addressed by its label, so `check "migrate_apply"` and
 	// `check "schema_apply"` are two checks rather than one block written
 	// twice. The structure walk has already refused two checks with one label.
@@ -1316,7 +1316,13 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 		return unsupportedBlock(block)
 	}
 	seen[key] = struct{}{}
+	return nil
+}
 
+func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struct{}, cfg *Config) error {
+	if err := recordEnvBlock(block, seen); err != nil {
+		return err
+	}
 	switch block.Type {
 	case "data":
 		return p.parseDataPolicy(block, cfg)

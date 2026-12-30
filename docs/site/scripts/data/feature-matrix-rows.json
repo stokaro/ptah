@@ -294,7 +294,7 @@
     "atlas_oss": "no",
     "atlas_pro": "yes",
     "note": "Schema apply accepts inline HCL rows, YAML row files and literal SQL INSERT values. INSERT, UPSERT and SYNC select writes. A row limit bounds SYNC. Native data migrations compare YAML rows by key.",
-    "evidence": "ptah migrations data --help; docs/site/src/content/docs/versioned/reference-data.md (Reversibility section); https://atlasgo.io/features (declarative data management is Pro); conformance PARITY.md managed-data-workflow. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: 'Seed Data as Code' is unchecked for Starter and checked for Pro/Enterprise. internal/cli/atlas/declared_data_modes_test.go covers repeated schema apply, table selection, refusal over max_rows and inferred HCL keys."
+    "evidence": "ptah migrations data --help; docs/site/src/content/docs/versioned/reference-data.md (Reversibility section); https://atlasgo.io/features (declarative data management is Pro); conformance PARITY.md managed-data-workflow. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: 'Seed Data as Code' is unchecked for Starter and checked for Pro/Enterprise. internal/cli/atlas/declared_data_modes_test.go covers repeated schema apply, table selection, refusal over max_rows and inferred HCL keys. internal/schemaartifact/managed_policy_test.go compares pulled declarations against live SQLite rows and verifies limits."
   },
   {
     "area": "Data management",

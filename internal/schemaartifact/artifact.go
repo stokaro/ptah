@@ -185,6 +185,9 @@ func Capture(ctx context.Context, db *schemamodel.Database, checks []byte, vocab
 	if err != nil {
 		return nil, fmt.Errorf("validate canonical schema HCL: %w", err)
 	}
+	if err := checkManagedPolicies(db.ManagedData, parsed.ManagedData); err != nil {
+		return nil, err
+	}
 	roundTrip, err := atlashclrender.Render(parsed, atlashclrender.Options{HCL: hcl, CoverageVocabulary: vocabulary, Canonical: true})
 	if err != nil {
 		return nil, fmt.Errorf("re-render canonical schema HCL: %w", err)

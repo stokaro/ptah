@@ -458,10 +458,11 @@ of `--schema-file`. Ptah merges the selected sources and renders one canonical
 `schema.hcl` layer, plus a `managed-data.json` layer when the schema declares
 reference data.
 
-That second layer carries the declared rows themselves, under
-`application/vnd.stokaro.ptah.managed-data.v1+json`. A `data` block names a file
-in the working copy that declared it, and an artifact travels without that
-working copy, so the rows travel instead. A file outside the project is
+The HCL layer keeps each table's keys, comparison mode and `max_rows`
+limit. Ptah verifies them against the source before publishing. The second
+layer carries all declared rows under
+`application/vnd.stokaro.ptah.managed-data.v1+json`, including inline
+rows and rows from YAML files. A file outside the project is
 [refused](../../versioned/reference-data/#declaring-managed-data). Each value keeps the YAML tag it
 resolved to and the text that declared it: `007` and `"007"` are different
 values in the same column, and resolving them to Go values loses the
@@ -621,10 +622,9 @@ registry does not hold refuses with
 
 An artifact that declares reference rows is written as two files: the canonical
 HCL at `--out`, and `managed-data.json` beside it. Both paths are printed. The
-HCL carries the declaration and not the rows -- a `data` block names the row
-file of the working copy that published the artifact, and that path exists
-nowhere else -- so the layer beside the schema is the only account of the rows a
-consumer has. Keep the pair together: `--schema-file` reads the rows from it,
+HCL names `managed-data.json` for inline declarations and retains the
+original file name for YAML declarations. Keep the pair together.
+`--schema-file` reads every table's rows from the layer beside the HCL,
 whether you name the HCL or the directory holding it. Neither file is written
 when the other cannot be, because a canonical HCL beside a missing row layer
 reads exactly like an artifact that declares no rows.
