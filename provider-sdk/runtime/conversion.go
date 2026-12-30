@@ -14,7 +14,7 @@ import (
 // Refusal, cancellation, malformed output, or transport failure exposes no
 // partial result and never implies that an uninspected object is absent.
 func (c *Client) ConvertValues(ctx context.Context, request *protocol.ConvertValuesRequest) (*protocol.NormalizedValues, error) {
-	return callOffline(ctx, c.description, request, "convert values", provider.ValidateConversionRequest, provider.ValidateConvertedValuesReply, c.rpc.ConvertValues)
+	return callOffline(ctx, c.description, provider.CloneSharingModels(request), "convert values", provider.ValidateConversionRequest, provider.ValidateConvertedValuesReply, c.rpc.ConvertValues)
 }
 
 func (s *serverAdapter) ConvertValues(ctx context.Context, request *protocol.ConvertValuesRequest) (*protocol.NormalizedValues, error) {

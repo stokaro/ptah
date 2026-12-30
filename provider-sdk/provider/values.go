@@ -104,6 +104,13 @@ func validateNormalizedValues(checks *targetChecks, description *protocol.Descri
 	if err := validateValueInputs(checks, description, request); err != nil {
 		return err
 	}
+	return ValidateNormalizedValuesReply(description, request, result)
+}
+
+// ValidateNormalizedValuesReply checks the reply against a request that
+// ValidateValueInputs accepted with the same description. Neither input
+// may have changed since that check.
+func ValidateNormalizedValuesReply(description *protocol.Description, request *protocol.NormalizeValuesRequest, result *protocol.NormalizedValues) error {
 	if result == nil || !result.GetComplete() || len(request.GetValues()) != len(result.GetValues()) {
 		return fmt.Errorf("%w: incomplete value normalization", ErrProtocol)
 	}

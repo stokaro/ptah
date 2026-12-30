@@ -3234,6 +3234,12 @@ client and server validate each request once and call the reply-only form,
 so each side validates a request once per call. A caller that cannot vouch
 for the request calls the full validator.
 
+For value normalization, pair `provider.ValidateValueInputs` with
+`provider.ValidateNormalizedValuesReply`. Use
+`provider.ValidateNormalizedValues` to check the whole exchange. The client
+copies its input before sending it for normalization, model comparison,
+value conversion or source decoding.
+
 ## Source encoding
 
 [ADR 0037](../docs/adr/0037-a-provider-encodes-the-source-it-decodes.md)
