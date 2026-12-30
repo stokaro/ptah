@@ -52,6 +52,7 @@ func applyDropIndex(database, base *schemamodel.Database, document *Document, no
 		return fmt.Errorf("DROP INDEX %s: the index enforces %s; drop the constraint instead",
 			node.Name, index.describe(name))
 	case found:
+		document.attached.move(index.target.table, name, "")
 		index.drop()
 		return nil
 	case node.IfExists:

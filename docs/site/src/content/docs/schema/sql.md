@@ -876,6 +876,10 @@ refuses it there too. A column a database name qualifies,
 `db.public.orders.id`, is refused: PostgreSQL takes it only for the database it
 is connected to, and a schema file does not name one.
 
+PostgreSQL renames a key and its backing index together. Dropping
+a check or foreign key leaves an unrelated index of the same name.
+Dropping a materialized view frees its index names.
+
 The owner follows its column as the server's does. A `DROP TABLE` or a `DROP
 COLUMN` drops the sequences the column owns, and a `RENAME COLUMN` keeps them
 owned by the column under its new name. A sequence that `OWNED BY NONE`

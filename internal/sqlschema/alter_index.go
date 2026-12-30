@@ -56,7 +56,11 @@ func applyAlterIndex(database *schemamodel.Database, document *Document, node *a
 		return fmt.Errorf("ALTER INDEX %s RENAME TO %s: table %s already holds a constraint named %s",
 			node.Name, node.NewName, index.target.table.Name, to)
 	}
-	return index.rename(database, to)
+	if err := index.rename(database, to); err != nil {
+		return err
+	}
+	document.attached.move(index.target.table, name, to)
+	return nil
 }
 
 // holdsConstraint reports whether a constraint of the table holds name: one

@@ -59,6 +59,9 @@ file may change what an earlier one declared, such as with an `ALTER TABLE`,
 and each imported SQL file participates in the same declaration order.
 Ptah reports a repeated, unguarded table, view, or index declaration with
 the name of the later file. A file can drop a table and create it again.
+For a PostgreSQL index created `ON ONLY`, a later file can attach
+the partition indexes. The final check follows the parent's name across
+a rename and skips a dropped index.
 The script then joins the merge as one source.
 
 Sources are merged and finalized together. At source boundaries, Ptah checks
