@@ -116,6 +116,7 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 		capability.ForDialect(dialect))
 	clearColumnUniqueForNamedConstraints(database, dbSchema, tableStructNames)
 	convertRLSPolicies(database, dbSchema.RLSPolicies, tableStructNames)
+	database.DefinedTypes = slices.Clone(dbSchema.DefinedTypes)
 	database.Dictionaries = slices.Clone(dbSchema.Dictionaries)
 	convertFunctions(database, dbSchema.Functions)
 	database.FunctionDependencies = functionCalls(database.Functions)
@@ -313,6 +314,7 @@ func convertTablesAndFields(
 			// other (stokaro/ptah#1027).
 			Overrides: tableStorageOverrides(dbTable),
 		}
+		table.Mode = dbTable.Mode
 		for _, projection := range dbTable.Projections {
 			table.Projections = append(table.Projections, schemaext.TableProjection(projection))
 		}

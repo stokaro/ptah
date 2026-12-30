@@ -213,6 +213,7 @@ func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []
 		Indexes:      toDBIndexes(db.Indexes, tableByStruct, dialect, readBack),
 		Constraints:  toDBConstraints(db, tableByStruct, dialect),
 		Functions:    toDBFunctions(db.Functions),
+		DefinedTypes: slices.Clone(db.DefinedTypes),
 		Dictionaries: slices.Clone(db.Dictionaries),
 		Sequences:    toDBSequences(db.Sequences),
 		Views:        toDBViews(db.Views),
@@ -284,6 +285,7 @@ func toDBTables(
 		}
 		out = append(out, catalog.Table{
 			Facets:      table.Facets,
+			Mode:        table.Mode,
 			Projections: projections,
 			Name:        table.Name,
 			Schema:      table.Schema,

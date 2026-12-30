@@ -291,6 +291,7 @@ func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Tabl
 		// output has to describe the same table it came from
 		// (stokaro/ptah#2236).
 		Facets:      table.Facets,
+		Mode:        table.Mode,
 		Projections: table.Projections,
 		// Carried for the same reason: `db read` emits CREATE UNLOGGED TABLE,
 		// and a schema file holding that output has to describe the table it
@@ -731,6 +732,10 @@ func appendStatement(
 	case *ast.IndexNode:
 		return appendIndex(database, document, node, sourcePlatform)
 	case *ast.CreateTypeNode:
+		if node.Defined != nil {
+			database.DefinedTypes = append(database.DefinedTypes, *node.Defined)
+			return nil
+		}
 		return appendCreateType(database, document.base, node, sourcePlatform)
 	case *ast.CreateFunctionNode:
 		appendFunction(database, document, node, sourcePlatform)

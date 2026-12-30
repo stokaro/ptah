@@ -33,6 +33,12 @@ import (
 // fingerprint it already had. [Database.NotDescribed] and [Field.APIExpose]
 // spell out the reasoning.
 type Database struct {
+	// FullTextCatalogs are SQL Server full-text containers.
+	FullTextCatalogs []schemaext.FullTextCatalog `json:",omitempty"`
+	// FullTextIndexes are keyed by the qualified table name.
+	FullTextIndexes []schemaext.FullTextIndex `json:",omitempty"`
+	// DefinedTypes holds scalar aliases and table types.
+	DefinedTypes []schemaext.SQLServerType `json:",omitempty"`
 	// ReferenceKeys retains the key declarations available to foreign keys
 	// before an exclusion. Validation can consult them, but rendering and
 	// comparison see only the selected keys. Nil uses the selected keys alone.
@@ -756,6 +762,8 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 //	    RoleID int64
 //	}
 type Table struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:",omitempty"`
 	// Projections lists the stored queries declared on this table.
 	Projections []schemaext.TableProjection `json:",omitempty"`
 	// ProjectionsStated distinguishes an explicitly empty set from no declaration.

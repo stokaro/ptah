@@ -1522,6 +1522,24 @@
   },
   {
     "area": "Schema object kinds",
+    "feature": "SQL Server alias types and table types",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "SQL and HCL support scalar aliases and table types with columns and an unnamed primary key. A column dependency stops replacement.",
+    "evidence": "internal/planner/dialects/mssql TestSQLServerDefinedTypePlan and TestSQLServerDefinedTypeHCL. Atlas https://atlasgo.io/hcl/mssql."
+  },
+  {
+    "area": "Database engines",
+    "feature": "SQL Server temporal, memory-optimized and graph tables",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "The main table owns its history and retention. Table storage and graph modes are compared. An in-place change of mode is refused.",
+    "evidence": "internal/planner/dialects/mssql TestSQLServerTableModes and TestSQLServerModeChange. Atlas https://atlasgo.io/hcl/mssql."
+  },
+  {
+    "area": "Database engines",
     "feature": "SQL Server filegroups, partition functions and partition schemes",
     "ptah": "partial",
     "atlas_oss": "no",

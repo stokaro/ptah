@@ -53,6 +53,12 @@ import (
 // NotDescribed records what the read deliberately did not look at, which is a
 // different fact from an object being absent; see that field.
 type Database struct {
+	// FullTextCatalogs are SQL Server full-text containers.
+	FullTextCatalogs []schemaext.FullTextCatalog `json:"fulltext_catalogs,omitempty"`
+	// FullTextIndexes are keyed by the qualified table name.
+	FullTextIndexes []schemaext.FullTextIndex `json:"fulltext_indexes,omitempty"`
+	// DefinedTypes holds scalar aliases and table types.
+	DefinedTypes []schemaext.SQLServerType `json:"defined_types,omitempty"`
 	// Dictionaries are lookup objects read with their local source definitions.
 	Dictionaries []schemaext.Dictionary `json:"dictionaries,omitempty"`
 	// GrantDatabase is the selected database for a MySQL ON * grant.
@@ -778,6 +784,8 @@ type Schema struct {
 // drop of one finds nothing, and a parent of plain inheritance cannot be dropped
 // while a child holds it. A reader that does not ask leaves it empty.
 type Table struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:"mode,omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets  schemaext.Facets `json:"facets,omitzero"`
 	Name    string           `json:"name"`

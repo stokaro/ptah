@@ -3118,6 +3118,9 @@ func (p *Parser) atPartitionBy() bool {
 // Reading options once, then one PARTITION BY, left ORDER BY unparsed and the
 // statement refused (stokaro/ptah#1571).
 func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
+	if err := settleRowBoundaries(table); err != nil {
+		return err
+	}
 	for _, guard := range p.suffixGuards() {
 		if err := p.readGuardedTableOption(table, guard); err != nil {
 			return err
@@ -3126,6 +3129,15 @@ func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
 	for {
 		p.skipWhitespace()
 		position := p.current.Start
+		if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL {
+			handled, err := p.readTableMode(table)
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
+		}
 		if p.claimOwnerTableOption(table) {
 			continue
 		}
@@ -3203,6 +3215,9 @@ func (p *Parser) parseCreateTableSelectBody(table *ast.CreateTableNode) error {
 // parseTableElement parses a column definition or table constraint.
 func (p *Parser) parseTableElement(table *ast.CreateTableNode) error {
 	p.skipWhitespace()
+	if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL && p.current.MatchIdentifierValue("PERIOD") && p.nextTableWord("FOR") {
+		return p.readSystemPeriod(table)
+	}
 	if p.claimOwnerTableElement(table) {
 		return nil
 	}
@@ -3666,6 +3681,9 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 	p.skipWhitespace()
 	if p.current.Type == lexer.TokenIdentifier && strings.EqualFold(p.current.Value, "IDENTITY") {
 		return p.handleGeneratedIdentity(column, "ALWAYS")
+	}
+	if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL && p.current.MatchIdentifierValue("ROW") {
+		return p.readRowBoundary(column)
 	}
 
 	expression, err := p.readGenerationExpression()
@@ -10035,8 +10053,10 @@ func (p *Parser) parseCreateType() (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	p.skipWhitespace()
+	if p.target.grammar.Forms.AliasAndTableTypes {
+		return p.parseDefinedType(typeName)
+	}
 
 	if err := p.expect(lexer.TokenIdentifier, "AS"); err != nil {
 		return nil, fmt.Errorf("expected AS after type name: %w", err)

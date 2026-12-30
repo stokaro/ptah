@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/mssqlkey"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/planner/columnchange"
@@ -3124,6 +3125,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 0a3. An owner's types are created here, before tables: a column may be
 	// declared with a domain as its type. The span sits after the roles and
 	// before the routines that may name a type.
+	if len(diff.DefinedTypes) > 0 && !mssqltypes.Enabled(p.targetDialect()) {
+		return nil, fmt.Errorf("alias and table types are unsupported for %s", p.targetDialect())
+	}
+	result = append(result, mssqltypes.Creates(diff.DefinedTypes)...)
 	typeCreation := featurehost.Span{Start: len(result), End: len(result)}
 
 	// 0b. Build routine changes beside the relations they may read or be
@@ -3370,6 +3375,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 9. Drop the databases a comparison of a whole server removed, after
 	// every object in them and every key into them is gone.
+	result = append(result, mssqltypes.Drops(diff.DefinedTypes)...)
 	result = p.removeServerSchemas(result, diff)
 
 	// 10. An owner's prerequisites are dropped last, after every object that

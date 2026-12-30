@@ -705,6 +705,7 @@ func (r *renderer) renderBody() {
 	r.renderUserTypes()
 	r.renderEnums()
 	r.renderRoles()
+	r.renderDefinedTypes()
 	r.renderTables()
 	r.renderAfterTables()
 	r.renderFunctions()
@@ -902,6 +903,7 @@ func (r *renderer) renderTable(
 	slot := r.ownerSlot(hclext.Slot{Kind: hclext.SlotTable, Table: owner}, table.Facets)
 	r.reportSlotLosses("table."+table.QualifiedName(), slot)
 	r.linef(`table %s {`, quote(table.Name))
+	r.renderTableMode(table)
 	if schema := r.schemaFor(table.Schema); schema != "" {
 		r.rawAttr(1, "schema", r.schemaRef(schema))
 	}
@@ -965,7 +967,7 @@ func (r *renderer) renderTable(
 			constraints = append(constraints, schemamodel.Constraint{Table: table.Name, Type: "UNIQUE", Name: pgname.Unique(table.Name, columns, nil, nil), Columns: columns})
 			field.Unique = false
 		}
-		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field)
+		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field, table.Mode)
 	}
 	r.renderPrimaryKey(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Primary: true}, table.PrimaryKeyFacets), table, fields)
 	r.renderFieldForeignKeys(table, fields, constraints)
@@ -992,9 +994,10 @@ func (r *renderer) renderTable(
 	r.line("")
 }
 
-func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
+func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field, mode *schemaext.TableMode) {
 	r.linef(`  column %s {`, quote(field.Name))
 	r.rawAttr(2, "type", r.columnTypeExpr(field))
+	r.renderBoundary(mode, field.Name)
 	r.stringAttr(2, "api_name", field.APIName)
 	r.stringAttr(2, "openapi_name", field.APINames.OpenAPI)
 	r.stringAttr(2, "graphql_name", field.APINames.GraphQL)

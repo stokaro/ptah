@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgsystemschema"
 	"ptah.run/internal/routinebody"
@@ -643,6 +644,7 @@ func fromTableWithFieldConverter(
 	// that must not be able to reach back through a pointer into the schema
 	// this was built from (stokaro/ptah#2236).
 	createTable.Facets = newTable.Facets
+	createTable.Mode = newTable.Mode
 	createTable.Projections = newTable.Projections
 	// Raw SQL the author asked to be appended to CREATE TABLE. It is carried
 	// verbatim; see [ptah.run/core/ast.CreateTableNode.CustomSQL] for why
@@ -1941,6 +1943,14 @@ func appendPreTableStatements(
 	}
 	if err := appendSchemaStatements(visit, schemas); err != nil {
 		return err
+	}
+	if len(database.DefinedTypes) > 0 && !mssqltypes.Enabled(targetPlatform) {
+		return fmt.Errorf("alias and table types are unsupported for %s", targetPlatform)
+	}
+	for _, node := range mssqltypes.Declarations(database.DefinedTypes) {
+		if err := visit(node); err != nil {
+			return err
+		}
 	}
 
 	// A sequence may back a column DEFAULT. Its OWNED BY association is emitted

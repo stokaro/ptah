@@ -747,6 +747,8 @@ type StatementGrammar struct {
 // beside the DDL it reads on every engine. The zero value states none, and each is then
 // refused.
 type StatementForms struct {
+	// AliasAndTableTypes admits CREATE TYPE FROM and AS TABLE.
+	AliasAndTableTypes bool `json:"alias_and_table_types,omitempty"`
 	// Dictionaries allows CREATE DICTIONARY with a keyed lookup source.
 	Dictionaries bool `json:"dictionaries,omitempty"`
 	// Drops states how DROP reads each kind of object it takes beyond a table
