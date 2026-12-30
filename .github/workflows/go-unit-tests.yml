@@ -64,7 +64,11 @@ jobs:
     # Leave room for cold compilation and runner finalization. The race
     # tests have their own package timeout.
     timeout-minutes: 35
-    
+    # The CLI tests also build executables in subprocesses. They need the
+    # version and module information, but never read a debug symbol table.
+    env:
+      GOFLAGS: -ldflags=-s
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       
@@ -111,7 +115,9 @@ jobs:
             echo "unit-test split requires the census package and remaining packages" >&2
             exit 1
           fi
-          go test -v -race -ldflags="-s -w" "${migration_packages[@]}" "${unit_packages[@]}" -timeout 10m
+          # Keep each package's result and all failure diagnostics. Verbose
+          # output sends over 260,000 lines to the runner for a single run.
+          go test -race "${migration_packages[@]}" "${unit_packages[@]}" -timeout 10m
 
   # The census already took over six minutes with -race on a green run. Sharing
   # its runner with compilation and the rest of the suite exhausted the job's
