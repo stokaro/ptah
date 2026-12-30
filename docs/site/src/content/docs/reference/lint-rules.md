@@ -621,11 +621,11 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `complexity` | 4 | a routine body measures above a limit the project configured: its control flow, nesting, statements or parameters |
 | `correctness` | 4 | the statement is wrong as written: malformed, naming a column the schema does not declare, or declaring a property its body breaks |
 | `coverage` | 8 | something the linter did not read, so a clean result does not mean it was checked |
-| `data-dependent` | 5 | the statement succeeds, fails or changes values depending on the rows the table already holds |
+| `data-dependent` | 6 | the statement succeeds, fails or changes values depending on the rows the table already holds |
 | `dependency` | 4 | the statement drops or renames something another object still uses |
 | `design` | 3 | a schema choice that applies cleanly and costs later, in row padding, table bloat or rows with no key to address them by; silencing it hides advice, never a statement that fails or blocks |
 | `destructive` | 12 | the statement deletes rows, values, objects or history for good |
-| `file-form` | 4 | the migration file or its directory does not have the form the run reads |
+| `file-form` | 6 | the migration file or its directory does not have the form the run reads |
 | `integrity` | 5 | the statement removes a constraint or a NOT NULL the database enforces on the data |
 | `locking` | 17 | the statement holds a lock that blocks reads or writes while it runs |
 | `naming` | 10 | a name breaks the configured convention, or is longer than the server keeps |
@@ -639,7 +639,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-133 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/drop-column`, `rollout/drop-table`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+136 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/drop-column`, `rollout/drop-table`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -661,7 +661,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `coverage/unparsed-statement` | the SQL parser could not read a statement and no server ran it, so a clean result says nothing about it | both | — |
 | `coverage/view-storage` | the migration drops a view and creates it again on an engine whose `DROP VIEW` also drops a materialized view, so the text does not say whether stored rows go with it | both | — |
 | `data-dependent/add-not-null-column` | adding a required column without a value for existing rows can fail or block. An inline `PRIMARY KEY` requires a value, and `DEFAULT NULL` cannot supply one. Native lint skips identity, generated, serial, and auto-increment columns because the server fills them | both | `MF103` |
-| `data-dependent/add-unique-index` | a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind | both | `MF101` |
+| `data-dependent/add-unique-index` | a unique index over existing rows fails on duplicate keys, including expressions. NULLS NOT DISTINCT treats repeated nulls as duplicates | both | `MF101` |
 | `data-dependent/alter-column-type` | a column type change can truncate or reject existing values and may rewrite the table under a lock; a clause that restates the column's current type, as the dev database records it, is not reported | both | — |
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
 | `dependency/drop-column-in-use` | a dropped column still has readers. Lists affected views and routines and flags unreadable views. Excludes views dropped or replaced without that column, including simple MySQL projections with view options | both | — |
@@ -673,9 +673,11 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `destructive/drop-table` | DROP TABLE, and on MariaDB CREATE OR REPLACE TABLE, destroys the table and its rows. On the compatibility surface a rename reports here, retiring the old name without moving the rows. The native surface skips the drop that ends a table rebuild, whose copy keeps every row | both | `DS102` |
 | `destructive/remove-enum-value` | removing an enum value can invalidate rows that still hold it | both | — |
 | `destructive/truncate-table` | TRUNCATE deletes every row in the table | both | — |
+| `file-form/edited-migration` | a versioned migration in the Git base was edited or deleted | both | — |
 | `file-form/empty-migration` | the migration carries no executable statements | both | — |
 | `file-form/file-name` | the file name does not follow the migration file-name convention | both | — |
 | `file-form/missing-down` | no matching .down.sql exists, so a failed deploy cannot be rolled back mechanically | both | — |
+| `file-form/out-of-order` | a new migration sorts before the latest version in the Git base | both | — |
 | `file-form/refused-file` | a run refuses the migration directory if the file name does not match the format, another file carries its version and direction, the revision table cannot keep its version, or an up or down file has an invalid `+ptah` directive or timeout | native only | — |
 | `integrity/drop-check` | dropping a check constraint removes a value-validation guarantee | both | `CD102` |
 | `integrity/drop-foreign-key` | dropping a foreign key removes referential-integrity enforcement | both | `CD101` |
@@ -713,7 +715,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `locking/enforce-check` | enforcing a CHECK constraint revalidates every row; unenforcing one stops the server refusing the values it was there to refuse | both | `MY145` |
+| `locking/enforce-check` | enforcing an existing CHECK copies the table to validate every row and blocks writes | both | `MY145` |
 
 </div>
 
@@ -723,19 +725,20 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
+| `data-dependent/implicit-fill` | adding a required column without a default fills existing rows with the type's implicit value | both | `MY101` |
 | `locking/add-auto-increment-column` | adding an AUTO_INCREMENT column rebuilds the table in place and still blocks writes | both | `MY141` |
 | `locking/add-fulltext-index` | adding a FULLTEXT index can rebuild the table and block writes | both | `MY134` |
 | `locking/add-spatial-index` | adding a SPATIAL index can rebuild the table and block writes | both | `MY135` |
 | `locking/blocking-alter-table` | this ALTER TABLE form usually rebuilds the table and blocks writes for the duration | both | — |
 | `rewrite/add-column-before-existing` | adding a column FIRST or AFTER another cannot be instant on MySQL before 8.0.29 and MariaDB before 10.4, so the server rebuilds the table | both | `MY142` |
 | `rewrite/add-primary-key` | adding a primary key rebuilds the table in place around the new clustered index | both | `MY132` |
-| `rewrite/change-engine` | changing the storage engine copies the table and blocks writes for the duration | both | `MY138` |
-| `rewrite/change-partitioning` | a partitioning change rewrites every row and accepts no ALGORITHM or LOCK clause to soften it | both | `MY139` |
+| `rewrite/change-engine` | switching storage engines needs a copy. Rebuilding InnoDB with the current engine can run in place with writes enabled | both | `MY138` |
+| `rewrite/change-partitioning` | partitioning a table or removing its partitioning requires a copy and blocks writes on MySQL | both | `MY139` |
 | `rewrite/convert-charset` | converting a table's character set re-encodes its columns and copies the table | both | `MY136` |
 | `rewrite/drop-primary-key` | dropping a primary key without adding one in the same statement copies the table | both | `MY133` |
 | `rewrite/insert-enum-value` | inserting an ENUM member before the end renumbers the members after it and copies the table | both | `MY112` |
 | `rewrite/insert-set-member` | inserting a SET member before the end renumbers the members after it and copies the table | both | `MY122` |
-| `rewrite/modify-generated-column` | changing a STORED generated column recomputes it for every row, copying the table and blocking writes | both | `MY143` |
+| `rewrite/modify-generated-column` | changing a STORED column expression or type can copy the table and block writes | both | `MY143` |
 | `rewrite/remove-enum-value` | removing an ENUM member copies the table, and a row still holding it fails the copy in strict mode | both | `MY110` |
 | `rewrite/remove-set-member` | removing a SET member copies the table, and a row still holding it fails the copy in strict mode | both | `MY120` |
 | `rewrite/reorder-enum-values` | reordering ENUM members renumbers every row and copies the table | both | `MY111` |
@@ -744,7 +747,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `rewrite/replace-primary-key` | replacing a primary key rebuilds the table and every secondary index that stores it as a row pointer | both | `MY137` |
 | `rewrite/widen-enum` | growing an ENUM past 255 members widens each value to two bytes and copies the table | both | `MY113` |
 | `rewrite/widen-set` | growing a SET across a multiple of eight members adds a byte to each value and copies the table | both | `MY123` |
-| `side-effect/inline-reference` | an inline REFERENCES clause on a column is ignored by MySQL and enforced by MariaDB | both | `MY102` |
+| `side-effect/inline-reference` | MySQL through 9.6 ignores inline REFERENCES. MySQL 9.7 and later and MariaDB enforce it | both | `MY102` |
 
 </div>
 
@@ -784,7 +787,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `design/disable-autovacuum` | disabling autovacuum leaves dead rows for nothing to reclaim; the statement is cheap and the cost is paid later | both | `PG320` |
 | `locking/add-exclusion-constraint` | adding an EXCLUDE constraint holds an ACCESS EXCLUSIVE lock while it builds the index and validates every row | both | `PG109` |
 | `locking/add-primary-key` | adding a primary key takes an ACCESS EXCLUSIVE lock and can scan existing rows | both | `PG104` |
-| `locking/add-primary-key-on-nullable` | a primary key over nullable columns sets them NOT NULL and scans every row on top of the index build | both | `PG304` |
+| `locking/add-primary-key-on-nullable` | a primary key sets nullable columns NOT NULL. A validated CHECK can spare the scan on PostgreSQL 12 or later | both | `PG304` |
 | `locking/add-unique-constraint` | adding a unique constraint takes an ACCESS EXCLUSIVE lock and validates rows | both | `PG105` |
 | `locking/create-index` | CREATE INDEX without CONCURRENTLY blocks writes for the whole build | both | `PG101` |
 | `locking/create-trigger` | `CREATE TRIGGER`, `CREATE OR REPLACE TRIGGER`, and `CREATE CONSTRAINT TRIGGER` take a SHARE ROW EXCLUSIVE lock and can block writes | both | `PG308` |
@@ -797,7 +800,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `rewrite/add-identity-column` | adding an identity column can rewrite existing rows | both | `PG310` |
 | `rewrite/set-access-method` | changing a table's access method rewrites the table | both | `PG311` |
 | `rewrite/set-persistence` | changing LOGGED or UNLOGGED rewrites the table under heavyweight locks | both | `PG307` |
-| `rewrite/volatile-default` | a volatile DEFAULT on an added column rewrites or evaluates every existing row | both | `PG302` |
+| `rewrite/volatile-default` | volatile defaults such as nextval(), serial and identity columns fill existing rows. Stable defaults such as now() do not require a rewrite | both | `PG302` |
 | `rollout/weaken-replica-identity` | REPLICA IDENTITY FULL or NOTHING changes what logical replication can carry for the table | both | `PG314` |
 | `security/definer-without-search-path` | a statement sets SECURITY DEFINER without SET search_path. An existing routine may already pin it | both | — |
 | `security/vulnerable-extension` | `CREATE EXTENSION` or `ALTER EXTENSION ... UPDATE` installs an extension, at the version it names or the dev database's default and with what `CASCADE` adds, that a reviewed advisory affects on the dev database's server | native only | — |
@@ -815,7 +818,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `locking/set-not-null` | SET NOT NULL scans the table to validate existing rows | both | `PG303` |
+| `locking/set-not-null` | SET NOT NULL scans existing rows unless PostgreSQL 12 or later can use a validated CHECK that proves the column has no nulls | both | `PG303` |
 
 </div>
 
@@ -923,9 +926,11 @@ A YDB run reads migrations as YQL. Every rule with no dialect restriction runs t
 | `destructive/drop-table` | applies | `DROP TABLE` |
 | `destructive/remove-enum-value` | no such statement in YQL | YDB has no enum type |
 | `destructive/truncate-table` | applies | `TRUNCATE TABLE`, on lines with `truncate_table` |
+| `file-form/edited-migration` | applies | the comparison reads versioned files |
 | `file-form/empty-migration` | applies | the migration directory's files |
 | `file-form/file-name` | applies | the migration directory's files |
 | `file-form/missing-down` | applies | the migration directory's files |
+| `file-form/out-of-order` | applies | versioned files follow the same order |
 | `file-form/refused-file` | applies | the migration directory's files |
 | `integrity/drop-check` | no such statement in YQL | YDB has no `CHECK` constraint |
 | `integrity/drop-foreign-key` | no such statement in YQL | YDB has no foreign key |
@@ -1014,7 +1019,7 @@ A YDB run reads migrations as YQL. Every rule with no dialect restriction runs t
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 100 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 103 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 
@@ -1029,6 +1034,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 | `integrity/drop-untyped-constraint`, on a foreign key constraint the dev database records | `CD101` | all |
 | `integrity/drop-check` | `CD102` | all |
 | `integrity/drop-primary-key` | `CD103` | all |
+| `data-dependent/implicit-fill` | `MY101` | mysql, mariadb |
 | `data-dependent/add-not-null-column` | `MF103` | all |
 | `data-dependent/set-not-null` | `MF104` | mysql, mariadb, clickhouse, sqlserver, spanner |
 | `rollout/rename` | `BC101` | all |
@@ -1115,8 +1121,8 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `BC102` | renaming a column | `rollout/rename` (as `BC101`)<br>covered — one rule reports both object kinds, under BC101 |
 | `BC103` | dropping a table | `rollout/drop-table`<br>covered — the rollout break, not the row loss destructive/drop-table reports on the same statement, and separately suppressible: accepting the data loss is not accepting deployed clients failing. Native `ptah migrations lint` only; no apply gate |
 | `BC104` | dropping a column | `rollout/drop-column`<br>covered — as BC103, beside destructive/drop-column, and reported on the same surface; a column the migration created or added earlier is exempt from both, since no deployed client read it |
-| `MY101` | adding a non-nullable column without a DEFAULT to an existing table | `data-dependent/add-not-null-column` (as `MF103`)<br>covered — the Ptah rule applies to every dialect, under MF103 |
-| `MY102` | an inline REFERENCES clause in ADD COLUMN has no effect | `side-effect/inline-reference`<br>covered |
+| `MY101` | adding a non-nullable column without a DEFAULT to an existing table | `data-dependent/implicit-fill`<br>covered |
+| `MY102` | an inline REFERENCES clause in ADD COLUMN depends on the server version | `side-effect/inline-reference`<br>covered |
 | `MY110` | removing enum values from a column requires a table copy | `rewrite/remove-enum-value`<br>covered |
 | `MY111` | reordering enum values requires a table copy | `rewrite/reorder-enum-values`<br>covered |
 | `MY112` | inserting enum values other than at the end requires a table copy | `rewrite/insert-enum-value`<br>covered |
@@ -1134,7 +1140,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `MY136` (Pro) | changing the table character set requires a table rebuild | `rewrite/convert-charset`<br>covered — names the columns whose re-encoding forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported |
 | `MY137` (Pro) | modifying the primary key rebuilds the table and its secondary indexes | `rewrite/replace-primary-key`<br>covered — one statement that drops and adds; measured in place with writes allowed, so it subsumes MY132 rather than repeating it, and leaves CD103 to report the identity loss |
 | `MY138` (Pro) | changing the storage engine requires a table copy and blocks DML | `rewrite/change-engine`<br>covered — any ENGINE= clause, including one naming the engine the table already uses, which costs the same because it is the documented way to force a rebuild |
-| `MY139` (Pro) | partitioning or removing partitioning requires a table copy and blocks DML | `rewrite/change-partitioning`<br>covered — measured, this statement form accepts no ALGORITHM or LOCK clause at all, so the finding says there is no online-DDL negotiation rather than naming a copy |
+| `MY139` (Pro) | partitioning or removing partitioning requires a table copy and blocks DML | `rewrite/change-partitioning`<br>covered — MySQL requires a copy and at least LOCK=SHARED. The clauses precede PARTITION BY or REMOVE PARTITIONING |
 | `MY140` (Pro) | adding a STORED generated column requires a table copy and blocks DML | `rewrite/add-stored-generated-column`<br>covered |
 | `MY141` (Pro) | adding an AUTO_INCREMENT column rebuilds the table and blocks DML | `locking/add-auto-increment-column`<br>covered — the rebuild is in place and writes still stop: LOCK=NONE is refused, which is why the finding reports cost and locking separately |
 | `MY142` (Pro) | adding a column before existing columns prevents an instant operation on older versions | `rewrite/add-column-before-existing`<br>covered — reports only where the server the run plans against lacks the instant placement, read from `--server-version` or the dev database: MySQL before 8.0.29 and MariaDB before 10.4 |

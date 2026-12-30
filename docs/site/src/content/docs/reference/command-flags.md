@@ -970,6 +970,7 @@ Read the columns as follows.
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--rotate-secret` | `stringArray` | `[]` | — | — |
 | `--schema-cmd` | `string` | — | `PTAH_SCHEMA_CMD` | — |
+| `--schema-cmd-timeout` | `string` | `1m0s` | `PTAH_SCHEMA_CMD_TIMEOUT` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schema-format` | `string` | `sql` | `PTAH_SCHEMA_FORMAT` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
@@ -1119,6 +1120,7 @@ Read the columns as follows.
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--rotate-secret` | `stringArray` | `[]` | — | — |
 | `--schema-cmd` | `string` | — | `PTAH_SCHEMA_CMD` | — |
+| `--schema-cmd-timeout` | `string` | `1m0s` | `PTAH_SCHEMA_CMD_TIMEOUT` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schema-format` | `string` | `sql` | `PTAH_SCHEMA_FORMAT` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
@@ -1797,6 +1799,7 @@ Read the columns as follows.
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--rotate-secret` | `stringArray` | `[]` | — | — |
 | `--schema-cmd` | `string` | — | `PTAH_SCHEMA_CMD` | — |
+| `--schema-cmd-timeout` | `string` | `1m0s` | `PTAH_SCHEMA_CMD_TIMEOUT` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schema-format` | `string` | `sql` | `PTAH_SCHEMA_FORMAT` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
@@ -1859,6 +1862,7 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--schema-cmd` | `string` | — | `PTAH_SCHEMA_CMD` | — |
+| `--schema-cmd-timeout` | `string` | `1m0s` | `PTAH_SCHEMA_CMD_TIMEOUT` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schema-format` | `string` | `sql` | `PTAH_SCHEMA_FORMAT` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
@@ -2067,6 +2071,7 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--schema-cmd` | `string` | — | `PTAH_SCHEMA_CMD` | — |
+| `--schema-cmd-timeout` | `string` | `1m0s` | `PTAH_SCHEMA_CMD_TIMEOUT` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schema-format` | `string` | `sql` | `PTAH_SCHEMA_FORMAT` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
