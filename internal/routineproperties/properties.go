@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/renderdiag"
 )
 
@@ -22,8 +23,16 @@ func For(dialect string, procedure bool) Properties {
 	if !ok {
 		return Properties{Settings: true, DataAccess: true, Volatility: true}
 	}
-	postgres := target.Family == "postgres"
-	return Properties{Settings: postgres, DataAccess: target.Family == "mysql", Volatility: !(postgres && procedure)}
+	// A quoted body can carry SET clauses. A compound statement has
+	// a data access characteristic. Only a function with a quoted
+	// body can declare volatility in that grammar.
+	grammar := target.Grammar.Routines.Body
+	quoted := grammar == descriptor.RoutineQuotedBody
+	return Properties{
+		Settings:   quoted,
+		DataAccess: grammar == descriptor.RoutineCompoundStatement,
+		Volatility: !(quoted && procedure),
+	}
 }
 
 // Report records omissions on a routine that the target otherwise renders.

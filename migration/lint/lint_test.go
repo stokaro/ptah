@@ -83,8 +83,8 @@ ALTER TYPE mood ADD VALUE 'ambivalent';
 		"rollout/drop-column",
 		"rollout/rename",                   // RENAME COLUMN
 		"data-dependent/alter-column-type", // MODIFY COLUMN (lossy)
-		"rewrite/mutate-column",            // MODIFY COLUMN (ClickHouse mutation)
 		"locking/blocking-alter-table",     // MODIFY COLUMN (lock-heavy)
+		"rewrite/mutate-column",            // MODIFY COLUMN (ClickHouse mutation)
 		"data-dependent/add-unique-index",  // CREATE UNIQUE INDEX over existing rows
 		"locking/create-index",             // CREATE UNIQUE INDEX without CONCURRENTLY
 		"transaction/add-enum-value",       // ALTER TYPE ADD VALUE
@@ -1194,7 +1194,7 @@ ALTER TABLE users MODIFY COLUMN email VARCHAR(64);
 	// empty dialect: everything fires.
 	findings, err = lint.LintFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{})
 	c.Assert(err, qt.IsNil)
-	c.Assert(rulesOf(findings), qt.DeepEquals, []string{"locking/create-index", "data-dependent/alter-column-type", "rewrite/mutate-column", "locking/blocking-alter-table"})
+	c.Assert(rulesOf(findings), qt.DeepEquals, []string{"locking/create-index", "data-dependent/alter-column-type", "locking/blocking-alter-table", "rewrite/mutate-column"})
 }
 
 func TestAnalyzeFS_CustomRuleUsesPublicScanner(t *testing.T) {
