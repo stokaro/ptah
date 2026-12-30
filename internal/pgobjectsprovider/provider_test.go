@@ -168,3 +168,50 @@ func TestPostgresPreviewRestoresOnlyReadForeignTables(t *testing.T) {
 		c.Assert(seen[pgobjects.Foreign], qt.Equals, test.wantForeign)
 	}
 }
+
+func TestPostgresPreviewScopesCastTypesAndFunctions(t *testing.T) {
+	c := qt.New(t)
+	p := pgobjects.NewPreview(catalog.ServerInfo{Dialect: "postgres"})
+	for _, sql := range []string{
+		"CREATE CAST (paint AS text) WITH INOUT",
+		"CREATE CAST (int AS other.stage) WITH INOUT",
+		"CREATE CAST (other.score AS text) WITH INOUT",
+		"CREATE CAST (paint AS integer) WITH FUNCTION other.decode(paint)",
+		"CREATE CAST (other.score AS integer) WITH FUNCTION pg_catalog.decode(other.score)",
+		"CREATE CAST (text AS \"Case.Name\".stage) WITH INOUT",
+		"CREATE EVENT TRIGGER captured ON ddl_command_start EXECUTE FUNCTION other.watch()",
+		"CREATE EVENT TRIGGER local_watch ON ddl_command_start EXECUTE FUNCTION watch()",
+	} {
+		c.Assert(p.Rewrite(sql), qt.Equals, "SELECT 1", qt.Commentf("%s", sql))
+	}
+	for _, tc := range []struct {
+		schemas []catalog.Schema
+		want    map[string]bool
+	}{
+		{[]catalog.Schema{{Name: "public"}}, map[string]bool{"paint AS text": true, "local_watch": true}},
+		{[]catalog.Schema{{Name: "other"}}, map[string]bool{"integer AS other.stage": true, "other.score AS text": true, "other.score AS integer": true, "captured": true}},
+		{[]catalog.Schema{{Name: "Case.Name"}}, map[string]bool{"text AS \"Case.Name\".stage": true}},
+		{[]catalog.Schema{{Name: "public"}, {Name: "other"}}, map[string]bool{"paint AS text": true, "local_watch": true, "integer AS other.stage": true, "other.score AS text": true, "other.score AS integer": true, "captured": true, "paint AS integer": true}},
+	} {
+		db := &catalog.Database{Schemas: tc.schemas}
+		c.Assert(p.Restore(db), qt.IsNil)
+		c.Assert(restoredCastAndTriggerNames(c, db), qt.DeepEquals, tc.want)
+	}
+}
+
+func restoredCastAndTriggerNames(c *qt.C, db *catalog.Database) map[string]bool {
+	c.Helper()
+	objects, err := db.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	seen := make(map[string]bool)
+	for _, o := range objects {
+		d, ok := o.Value.(*pgobjects.Definition)
+		c.Assert(ok, qt.IsTrue)
+		name := d.Name
+		if d.Class == pgobjects.Cast {
+			name += " AS " + d.Target
+		}
+		seen[name] = true
+	}
+	return seen
+}
