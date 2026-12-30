@@ -553,7 +553,8 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 			return featureplan.DeclarationResult{}, err
 		}
 		step := planStep(request.Identifiers, fmt.Sprintf("%06d/000", index), operations[0], featureplan.PhaseDefault)
-		for _, common := range request.CommonSteps {
+		if len(request.CommonSteps) > 0 {
+			common := request.CommonSteps[0]
 			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: step.ID, After: common.ID})
 		}
 		contribution.Steps = append(contribution.Steps, step)

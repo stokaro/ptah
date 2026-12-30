@@ -34,8 +34,8 @@ func observedSpelling(request schemaext.NormalizationRequest, probe probe) *pgpo
 	if !ok {
 		return nil
 	}
-	ref := probe.object.Ref
-	using, withCheck := clauseSpelling(declared.Using, observed.Using, ref), clauseSpelling(declared.WithCheck, observed.WithCheck, ref)
+	using := probe.clauseSpelling(declared.Using, observed.Using)
+	withCheck := probe.clauseSpelling(declared.WithCheck, observed.WithCheck)
 	if using == declared.Using && withCheck == declared.WithCheck {
 		return nil
 	}
@@ -44,8 +44,9 @@ func observedSpelling(request schemaext.NormalizationRequest, probe probe) *pgpo
 
 // clauseSpelling is observed when it means what declared means, and declared
 // otherwise.
-func clauseSpelling(declared, observed *string, ref objectidentity.ID) *string {
-	if declared == nil || observed == nil || canonicalClause(*declared, ref) != canonicalClause(*observed, ref) {
+func (p probe) clauseSpelling(declared, observed *string) *string {
+	ref, wholeRow := p.object.Ref, p.wholeRow
+	if declared == nil || observed == nil || canonicalClause(*declared, ref, wholeRow) != canonicalClause(*observed, ref, wholeRow) {
 		return declared
 	}
 	return observed
@@ -58,8 +59,8 @@ func clauseSpelling(declared, observed *string, ref objectidentity.ID) *string {
 // rewrites anything else, such as `n = 1 + 1` into `n = (1:::INT8 + 1:::INT8)`,
 // the two stay different and the plan changes the policy, which is the safe way
 // to be wrong.
-func canonicalClause(clause string, ref objectidentity.ID) string {
-	return canonicalCondition(clauseTokens(clause, ref))
+func canonicalClause(clause string, ref objectidentity.ID, wholeRow bool) string {
+	return canonicalCondition(clauseTokens(clause, ref, wholeRow))
 }
 
 // sqlValueKeywords maps each keyword a server stores as a call, measured on
@@ -82,7 +83,7 @@ var sqlValueKeywords = map[string]string{
 // each SQL value keyword as its call, and no type annotation, no cast of a string
 // literal to text, and no prefix naming the policy's own table, with or without
 // the schema that holds it.
-func clauseTokens(clause string, ref objectidentity.ID) []string {
+func clauseTokens(clause string, ref objectidentity.ID, wholeRow bool) []string {
 	raw := ownqualifier.Tokens(clause)
 	own := ownSchemaQualifiers(raw, ref)
 	tokens := make([]string, 0, len(raw))
@@ -98,6 +99,13 @@ func clauseTokens(clause string, ref objectidentity.ID) []string {
 			i++
 		case own[i]:
 			i++
+		case wholeRow && startsOperator(raw, i+1, ".*") && namesPart(raw[i], ref.Parent):
+			name := plainName(raw[i].Value)
+			if raw[i].Type == lexer.TokenIdentifier {
+				name = strings.ToLower(name)
+			}
+			tokens = append(tokens, name)
+			i += 2
 		case startsOperator(raw, i+1, ".") && namesPart(raw[i], ref.Parent):
 			i++
 		case raw[i].Type == lexer.TokenIdentifier:

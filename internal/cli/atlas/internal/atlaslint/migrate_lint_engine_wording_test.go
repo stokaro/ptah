@@ -1,6 +1,7 @@
 package atlaslint_test
 
 import (
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -142,6 +143,46 @@ func TestWriteMigrateLintText_ReportsNoLT101ForAnotherRebuild(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(rebuildLintText(c, test.sql), qt.Not(qt.Contains), "LT101")
+		})
+	}
+}
+
+func TestMySQLImplicitFill(t *testing.T) {
+	for _, tc := range []struct{ definition, value string }{
+		{"int", "0"}, {"varchar(20)", "''"}, {"enum('Ready','done')", "'Ready'"}, {"time", "'00:00:00'"}, {"timestamp", "'0000-00-00 00:00:00'"},
+	} {
+		t.Run(tc.definition, func(t *testing.T) {
+			c := qt.New(t)
+			text := compatLintText(c, compatLintAnalysis(c, "mysql", "ALTER TABLE t ADD COLUMN d "+tc.definition+" NOT NULL;"))
+			c.Assert(text, qt.Contains, "#MY101")
+			c.Assert(strings.Join(strings.Fields(text), " "), qt.Contains, tc.value)
+			c.Assert(text, qt.Not(qt.Contains), "#MF103")
+		})
+	}
+	for _, definition := range []string{"date", "datetime", "point"} {
+		c := qt.New(t)
+		text := compatLintText(c, compatLintAnalysis(c, "mysql", "ALTER TABLE t ADD COLUMN d "+definition+" NOT NULL;"))
+		c.Assert(text, qt.Contains, "#MF103")
+	}
+	for _, definition := range []string{"text NOT NULL", "json NOT NULL", "int NOT NULL AUTO_INCREMENT UNIQUE", "int NOT NULL; UPDATE t SET d=1"} {
+		c := qt.New(t)
+		text := compatLintText(c, compatLintAnalysis(c, "mysql", "ALTER TABLE t ADD COLUMN d "+definition+";"))
+		c.Assert(text, qt.Not(qt.Contains), "#MF103")
+		c.Assert(text, qt.Not(qt.Contains), "#MY101")
+	}
+}
+
+func TestMariaDBImplicitFill(t *testing.T) {
+	for _, tc := range []struct{ definition, value string }{
+		{"date", "'0000-00-00'"}, {"datetime", "'0000-00-00 00:00:00'"}, {"point", "an empty spatial value"},
+		{"text", "''"}, {"blob", "''"}, {"json", "''"},
+	} {
+		t.Run(tc.definition, func(t *testing.T) {
+			c := qt.New(t)
+			text := compatLintText(c, compatLintAnalysis(c, "mariadb", "ALTER TABLE t ADD COLUMN d "+tc.definition+" NOT NULL;"))
+			c.Assert(text, qt.Contains, "#MY101")
+			c.Assert(strings.Join(strings.Fields(text), " "), qt.Contains, tc.value)
+			c.Assert(text, qt.Not(qt.Contains), "#MF103")
 		})
 	}
 }

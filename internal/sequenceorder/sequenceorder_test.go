@@ -91,3 +91,29 @@ func TestDependencies_OwnSequenceAddsNothing(t *testing.T) {
 
 	c.Assert(got, qt.DeepEquals, make(map[string][]string))
 }
+
+func TestDependencies_ExplicitIdentitySequence(t *testing.T) {
+	owner := map[string][]string{"t_borrow": {"app.t_owner"}}
+	tests := []struct {
+		name, spelled, options string
+		want                   map[string][]string
+	}{
+		{"quoted dot", `'app."Code.Generator"'::regclass`, `SEQUENCE NAME "app"."Code.Generator" START WITH 7`, owner},
+		{"unquoted sequence", "'app.NewCode'::regclass", "SEQUENCE NAME app.NewCode", owner},
+		{"unquoted schema", `'APP."NewCode"'::regclass`, `SEQUENCE NAME app."NewCode"`, owner},
+		{"quoted schema keeps case", `'"APP".newcode'::regclass`, "SEQUENCE NAME app.NewCode", make(map[string][]string)},
+		{"quoted sequence keeps case", `'app."NewCode"'::regclass`, "SEQUENCE NAME app.NewCode", make(map[string][]string)},
+		{"derived name belongs only to the serial table", "'t_owner_id_seq'", "SEQUENCE NAME app.NewCode", map[string][]string{"t_borrow": {"t_owner"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			columns := borrowColumns(test.spelled)
+			columns[2].IdentityOptions = test.options
+
+			got := sequenceorder.Dependencies(columns)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

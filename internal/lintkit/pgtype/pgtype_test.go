@@ -17,6 +17,10 @@ func TestCompare(t *testing.T) {
 		want     pgtype.Outcome
 	}{
 		{"integer", "integer", pgtype.Unchanged},
+		{"interval", "interval hour", pgtype.Rewrite}, {"interval", "interval year to month", pgtype.Rewrite}, {"interval hour", "interval", pgtype.InPlace},
+		{"cidr", "inet", pgtype.InPlace}, {"inet", "cidr", pgtype.Rewrite}, {"xml", "text", pgtype.InPlace}, {"bit(4)", "varbit", pgtype.InPlace}, {"bit(4)", "varbit(8)", pgtype.Rewrite},
+		{"int", "oid", pgtype.InPlace}, {"varchar(10)", "bpchar", pgtype.InPlace}, {"text", "bpchar", pgtype.InPlace}, {"bpchar", "text", pgtype.Rewrite},
+		{"interval", "interval unusual", pgtype.Unknown},
 		{"character varying(10)", "character varying(20)", pgtype.InPlace},
 		{"character varying(20)", "character varying(10)", pgtype.Rewrite},
 		{"numeric(10,2)", "numeric(12,2)", pgtype.InPlace},

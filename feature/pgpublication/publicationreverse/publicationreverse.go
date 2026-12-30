@@ -63,6 +63,23 @@ func reverse(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 		return schemaext.Reversal{}, err
 	}
 	projection := schemaext.ProjectedValue{Placement: schemaext.ObjectPlacement, Kind: pgpublication.PublicationKind}
+	var limits []string
+	if change.Before != nil {
+		// A rollback cannot restore these members without their filters. Adding
+		// them unfiltered would expose rows or columns outside the publication.
+		restoredBefore := change.Before.Copy()
+		restoredBefore.Tables = nil
+		for _, member := range change.Before.Tables {
+			if member.Filtered() {
+				limits = append(limits, fmt.Sprintf("Restore table %s in publication %q manually with its %s.", member.Qualified(), pgpublication.Name(record.Subject), pgpublication.FilterWords(member)))
+				continue
+			}
+			restoredBefore.Tables = append(restoredBefore.Tables, member)
+		}
+		copied := *change
+		copied.Before = restoredBefore
+		change = &copied
+	}
 	switch {
 	case change.Before == nil:
 		created := change.After.Observed()
@@ -73,9 +90,11 @@ func reverse(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 		return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: &pgpublication.Change{After: restored(change.Before)}},
 			ForwardState: []schemaext.ProjectedValue{projection},
 			Strategy:     "create the publication again with the members, options and owner it had",
-			Limitations:  []string{dropLimitation(pgpublication.Name(record.Subject))}}, nil
+			Limitations:  append([]string{dropLimitation(pgpublication.Name(record.Subject))}, limits...)}, nil
 	default:
-		return reverseSurvivor(record, change, projection), nil
+		result := reverseSurvivor(record, change, projection)
+		result.Limitations = append(result.Limitations, limits...)
+		return result, nil
 	}
 }
 

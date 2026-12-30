@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/pathguard"
@@ -342,6 +343,8 @@ func TestExternalSchemaCommandsPrefersFlag(t *testing.T) {
 	cmd := &cobra.Command{Use: "test"}
 	cmd.Flags().String("schema-cmd", "", "")
 	dbcli.RegisterExternalSchemaOptInFlag(cmd.Flags())
+	dbcli.RegisterSchemaCommandTimeout(cmd.Flags())
+	c.Assert(cmd.Flags().Set("schema-cmd-timeout", "120s"), qt.IsNil)
 	c.Assert(cmd.Flags().Set("schema-cmd", "go run ./flag-loader"), qt.IsNil)
 
 	cfg := projectconfig.Config{
@@ -354,6 +357,7 @@ func TestExternalSchemaCommandsPrefersFlag(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(commands, qt.HasLen, 1)
+	c.Assert(commands[0].Timeout.String(), qt.Equals, "2m0s")
 	c.Assert(commands[0].Args, qt.DeepEquals, []string{"go", "run", "./flag-loader"})
 	c.Assert(commands[0].Format, qt.Equals, "yaml")
 }
@@ -730,4 +734,44 @@ func TestLoadProjectConfig_FailurePathRefusesASnapshotOfSeveralConfigs(t *testin
 
 	c.Assert(err, qt.ErrorMatches, "test runs against one database, and the forwarded project config names 2")
 	c.Assert(got.DatabaseURL, qt.Equals, "")
+}
+
+func TestConfiguredSchemaTimeoutPrecedence(t *testing.T) {
+	c := qt.New(t)
+	cmd := &cobra.Command{Use: "test"}
+	dbcli.RegisterExternalSchemaOptInFlag(cmd.Flags())
+	dbcli.RegisterSchemaCommandTimeout(cmd.Flags())
+	cmd.SetContext(projectconfig.AllowConfiguredPrograms(t.Context()))
+	cfg, err := projectconfig.ParsePtah([]byte("external_schema:\n  program: [loader]\n  timeout: 3m\n"), "ptah.yaml", "")
+	c.Assert(err, qt.IsNil)
+	resolve := func() string {
+		commands, err := dbcli.ResolveExternalSchemaCommands(cmd, "", "sql", cfg)
+		c.Assert(err, qt.IsNil)
+		c.Assert(commands, qt.HasLen, 1)
+		return commands[0].Timeout.String()
+	}
+	c.Assert(resolve(), qt.Equals, "3m0s")
+	c.Assert(cmd.Flags().Set("schema-cmd-timeout", "45s"), qt.IsNil)
+	c.Assert(resolve(), qt.Equals, "45s")
+	c.Assert(cmd.Flags().Set("schema-cmd-timeout", "0"), qt.IsNil)
+	_, err = dbcli.ResolveExternalSchemaCommands(cmd, "", "sql", cfg)
+	c.Assert(err, qt.ErrorMatches, "--schema-cmd-timeout must be a positive duration.*")
+}
+
+func TestCompatProfileReachesReplayGuard(t *testing.T) {
+	c := qt.New(t)
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetContext(t.Context())
+	t.Setenv("PTAH_TRUST_REPLAY_SQL", "0")
+	t.Setenv(chreplayprofile.CompatEnv, "http_send_timeout,unknown")
+	c.Assert(dbcli.TrustReplaySQLDeclared(cmd), qt.IsNil)
+	profile := chreplayprofile.FromContext(cmd.Context())
+	c.Assert(profile.Keeps("http_send_timeout"), qt.IsTrue)
+	c.Assert(profile.Unlisted([]string{"http_send_timeout"}), qt.DeepEquals, []string{"unknown"})
+	c.Assert(profile.Remedy([]string{"http_send_timeout"}), qt.Equals, chreplayprofile.CompatEnv+"=http_send_timeout")
+	c.Assert(chreplayprofile.CheckURL(cmd.Context(), "clickhouse://host/db?http_send_timeout=10"), qt.ErrorMatches, chreplayprofile.CompatEnv+".*http_send_timeout.*")
+	cmd.SetContext(t.Context())
+	t.Setenv(chreplayprofile.CompatEnv, "auto")
+	c.Assert(dbcli.TrustReplaySQLDeclared(cmd), qt.IsNil)
+	c.Assert(chreplayprofile.FromContext(cmd.Context()).Keeps("http_receive_timeout"), qt.IsTrue)
 }

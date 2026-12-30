@@ -102,7 +102,9 @@ import (
 // In 2026-12-28 read_artifact returns entries only for a listing. Each
 // artifact in describe_session can report a listing_error independently.
 // In 2026-12-29 only an unanswered database connection is retryable.
-const Version = "2026-12-29"
+// In 2026-12-30 apply_patch can keep a Go schema repair and report
+// previously hidden errors in revealed. Check verification.ok separately.
+const Version = "2026-12-30"
 
 // SchemaSource names where a declared schema is read from.
 //

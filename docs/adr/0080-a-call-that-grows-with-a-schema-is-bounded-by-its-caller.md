@@ -37,12 +37,14 @@ database the more certainly. No fixed number serves both.
 A call whose work grows with a schema runs until its caller's context ends:
 `Inspect`, every offline service (`callOffline`), `AnalyzeSQL`, and an
 `Execute` that sets no statement timeout. The caller's own deadline applies
-whenever it sets one.
+whenever it sets one. An operator's SQL statement and every page of its
+result follow the same rule. Neither the work a statement requests nor the
+time the database takes to produce the next rows has a fixed upper bound.
 
 An `Execute` that sets a statement timeout keeps its bound of 30 seconds plus
 the timeout for each unit, so the provider's stop at the timeout still reaches
 the caller as a confirmed outcome. Every other call keeps `CallTimeout`: opening
-and closing a session, a lock, a transaction, a history or seed call, a
+and closing a session, a lock, a transaction, a history or seed call, closing a
 statement, and the embedding store's calls, whose bounds the embedding store
 section of the SDK README states.
 

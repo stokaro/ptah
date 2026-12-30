@@ -112,20 +112,16 @@ func recordAddedEnumValue(words, sourceWords []string, created []typeName, pendi
 	if read == 0 || slices.ContainsFunc(created, altered.names) {
 		return
 	}
-	for index := 2 + read; index+1 < len(words); index++ {
-		if words[index] != "VALUE" {
-			continue
-		}
-		value := words[index+1]
-		if value == "IF" {
-			// ADD VALUE IF NOT EXISTS 'x'
-			if index+4 < len(words) {
-				value = words[index+4]
-			}
-		}
-		if isStringLiteral(value) {
-			pending[value] = altered.written
-		}
+	at := 2 + read
+	if !hasPrefixWords(words[at:], "ADD", "VALUE") {
+		return
+	}
+	at += 2
+	if hasPrefixWords(words[at:], "IF", "NOT", "EXISTS") {
+		at += 3
+	}
+	if at < len(words) && isStringLiteral(words[at]) {
+		pending[words[at]] = altered.written
 	}
 }
 

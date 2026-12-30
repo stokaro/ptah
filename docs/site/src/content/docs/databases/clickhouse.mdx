@@ -1308,7 +1308,12 @@ These rules apply:
   replays nothing on it, such as `schema diff` between two live databases,
   accepts the flag, and it has no effect.
 
-The flag has no environment variable, and `ptah-compat` does not take it.
+The native flag has no environment binding. For a `ptah-compat` command
+that replays SQL on a dev database, set
+`PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING=http_send_timeout,http_receive_timeout`
+or use `auto`. The same guard checks the names and the URL. The variable
+conflicts with `PTAH_TRUST_REPLAY_SQL=1`. Strict compatibility mode
+(`PTAH_ATLAS_STRICT_COMPAT=1`) refuses the variable even if it is empty.
 
 ### Characters between tokens
 

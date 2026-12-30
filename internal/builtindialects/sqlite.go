@@ -152,6 +152,8 @@ func sqlite() descriptor.Dialect {
 		// refer to, and stores no comment on a table or a column. A foreign
 		// key may list its parent key's columns in any order.
 		Comparison: descriptor.Comparison{
+			ForeignKeyChecksSetNullAtWrite: true,
+
 			DeclaredRenames:                true,
 			ConstraintChangesRebuild:       true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
@@ -177,6 +179,7 @@ func sqlite() descriptor.Dialect {
 			CurrentTimeWords: []string{"CURRENT_TIMESTAMP"},
 		},
 		Preparation: descriptor.Preparation{
+			TypelessColumns:       true,
 			Enums:                 descriptor.EnumCheck,
 			EnumCheckType:         "TEXT",
 			EnumCheckQuotesColumn: true,

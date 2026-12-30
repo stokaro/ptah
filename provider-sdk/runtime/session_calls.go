@@ -21,7 +21,8 @@ import (
 type sessionCall[Q proto.Message, R proto.Message] struct {
 	feature   string
 	operation string
-	timeout   time.Duration
+	// A zero timeout leaves the deadline to the caller, including reads of later result pages.
+	timeout time.Duration
 	// transaction is the transaction the request names, empty for none.
 	transaction    string
 	validateInput  func(Q) error
@@ -50,8 +51,12 @@ func (s sessionCall[Q, R]) call(ctx context.Context, c *Client, request Q, invok
 	if err := s.validateInput(request); err != nil {
 		return zero, err
 	}
-	call, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
+	call := ctx
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		call, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 	result, err := invoke(call, proto.CloneOf(request))
 	if err != nil {
 		return zero, s.join(remoteError(call, c.description, s.operation, err))

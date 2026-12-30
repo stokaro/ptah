@@ -14,9 +14,12 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/dbschema/mysql/catalogtext"
 	"ptah.run/internal/defaultlit"
@@ -344,6 +347,9 @@ func (r *Reader) readServer(ctx context.Context, account sessionAccount) (*catal
 			return nil, fmt.Errorf("database %s: %w", database.Name, err)
 		}
 		inDatabase(part, database.Name)
+		if err := mergeDatabaseCoverage(server, part, database.Name, account.dialect()); err != nil {
+			return nil, fmt.Errorf("database %s: feature coverage: %w", database.Name, err)
+		}
 		server.Tables = append(server.Tables, part.Tables...)
 		server.Enums = append(server.Enums, part.Enums...)
 		server.Indexes = append(server.Indexes, part.Indexes...)
@@ -2391,4 +2397,30 @@ func parameterDeclaration(routineType, mode, name, dataType string) string {
 		return strings.ToUpper(mode) + " " + declaration
 	}
 	return declaration
+}
+
+// mergeDatabaseCoverage qualifies per-table exceptions before merging.
+// A subpartition in one database says nothing about a namesake in another.
+func mergeDatabaseCoverage(server, part *catalog.Database, name, dialect string) error {
+	claims := part.FeatureCoverage
+	if claims.IsZero() {
+		return nil
+	}
+	subjects := claims.SubjectRecords()
+	schema := objectidentity.NewBuilder(identifier.ForDialect(dialect)).TableParts(name, "").Schema
+	for i := range subjects {
+		if subjects[i].Subject.Schema.Empty() {
+			subjects[i].Subject.Schema = schema
+		}
+	}
+	qualified, err := schemaext.NewCoverage(claims.Representation(), claims.KindRecords(), subjects)
+	if err != nil {
+		return err
+	}
+	if server.FeatureCoverage.IsZero() {
+		server.FeatureCoverage = qualified
+		return nil
+	}
+	server.FeatureCoverage, err = server.FeatureCoverage.Merge(qualified)
+	return err
 }

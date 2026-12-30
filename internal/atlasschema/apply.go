@@ -47,6 +47,7 @@ import (
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolepassword"
@@ -116,6 +117,9 @@ type ApplyOptions struct {
 	// on this path. See [protectedtable] for which entry fences which table,
 	// and managedDataStatements for why the refusal has no yes.
 	ProtectedTables []string
+
+	// UnmatchedProtectedTables receives entries that name no declared row set.
+	UnmatchedProtectedTables func(entries []string)
 	// DevURL is the dev database used to replay migration-directory
 	// desired-state sources.
 	DevURL string
@@ -236,13 +240,16 @@ type ApplyOptions struct {
 }
 
 type ApplyPlan struct {
-	target       string
-	capabilities capability.Capabilities
-	provider     *PlanProviderBinding
-	units        []renderer.Fragment
-	annotations  []renderer.Annotation
-	transactions [][]plangraph.Transaction
-	owned        []safety.StatementAssessment
+	// Keyed by exact rendered SQL so inserting data operations cannot move a
+	// known default to another statement.
+	nonEnumDefaults map[string]bool
+	target          string
+	capabilities    capability.Capabilities
+	provider        *PlanProviderBinding
+	units           []renderer.Fragment
+	annotations     []renderer.Annotation
+	transactions    [][]plangraph.Transaction
+	owned           []safety.StatementAssessment
 	// columns holds, position for position with the planned statements, what a column
 	// modification establishes that a statement's words cannot say; see
 	// [safety.ColumnVerdicts]. It stays apart from owned because a plan marks a
@@ -324,8 +331,11 @@ type ApplyRuntimeOptions struct {
 	// ProtectedTables fences declared row sets off from this apply; see
 	// [ApplyOptions.ProtectedTables].
 	ProtectedTables []string
-	TxMode          migrator.MigrationTxMode
-	DryRun          bool
+
+	// UnmatchedProtectedTables receives entries that name no declared row set.
+	UnmatchedProtectedTables func(entries []string)
+	TxMode                   migrator.MigrationTxMode
+	DryRun                   bool
 	// ProjectEnv expands env:// desired-state references in ToURLs.
 	ProjectEnv atlassource.ProjectEnv
 	// PreparedTo is the command-bound desired source prepared before target
@@ -1083,6 +1093,10 @@ func plannedData(
 	if opts.withoutData {
 		return nil, nil, nil
 	}
+	missing := protectedtable.WarnUnmatched(opts.Diagnostics, opts.ProtectedTables, desired)
+	if opts.UnmatchedProtectedTables != nil {
+		opts.UnmatchedProtectedTables(missing)
+	}
 	return managedDataStatements(ctx, conn, opts.renderCapabilities(conn.Info()), opts.Runtime, desired, current, opts.ProjectRoots,
 		protectedtable.New(opts.ProtectedTables))
 }
@@ -1704,6 +1718,7 @@ func PrepareApply(
 		IncludeSource:             opts.IncludeSource,
 		Policy:                    opts.Policy,
 		ProtectedTables:           opts.ProtectedTables,
+		UnmatchedProtectedTables:  opts.UnmatchedProtectedTables,
 		DevURL:                    opts.DevURL,
 		Names:                     opts.Names,
 		DevServerDisposable:       opts.DevServerDisposable,
@@ -1882,7 +1897,11 @@ func (p ApplyRuntimePlan) Assessments(ctx context.Context, runtime safety.Runtim
 	if p.conn == nil {
 		return nil, errors.New("schema apply assessment requires database connection")
 	}
-	return safety.AssessUnits(ctx, runtime, p.conn.Info().Dialect, p.plan.units, p.plan.owned)
+	assessments, err := safety.AssessUnits(ctx, runtime, p.conn.Info().Dialect, p.plan.units, p.plan.owned)
+	if err == nil {
+		rebuildrating.Refine(p.conn.Info().Dialect, p.current, assessments)
+	}
+	return assessments, err
 }
 
 // HasNativeUnits reports whether SQL projection would discard an operation.

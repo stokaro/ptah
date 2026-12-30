@@ -58,20 +58,30 @@ func requestOnlineAlter(nodes []ast.Node, dialect string, caps capability.Capabi
 // statements that would block writes, and no others. Asking for INSTANT would
 // refuse a change that runs online and blocks nothing.
 func requestInPlaceAlgorithm(nodes []ast.Node) []ast.Node {
+	planned := make([]ast.Node, 0, len(nodes))
 	for _, node := range nodes {
-		alter, ok := node.(*ast.AlterTableNode)
-		if !ok {
-			continue
+		// ALTER TABLE supports the same clauses for both operations.
+		// MariaDB refuses them on standalone DROP INDEX.
+		switch index := node.(type) {
+		case *ast.IndexNode:
+			node = &ast.AlterTableNode{Name: index.Table, Operations: []ast.AlterOperation{&ast.AddIndexOperation{Index: index}}}
+		case *ast.DropIndexNode:
+			if index.Comment != "" {
+				planned = append(planned, ast.NewComment(index.Comment))
+			}
+			node = &ast.AlterTableNode{Name: index.Table, Operations: []ast.AlterOperation{
+				&ast.DropConstraintOperation{ConstraintName: index.Name, Unique: true, IfExists: index.IfExists},
+			}}
 		}
-		// A required COPY must survive the online request. LOCK=NONE then
-		// makes the server refuse the blocking operation, rather than report
-		// success while INPLACE leaves an index block-size hint unchanged.
-		if alter.Algorithm == "" {
-			alter.Algorithm = "INPLACE"
+		if alter, ok := node.(*ast.AlterTableNode); ok {
+			if alter.Algorithm == "" {
+				alter.Algorithm = "INPLACE"
+			}
+			alter.Lock = "NONE"
 		}
-		alter.Lock = "NONE"
+		planned = append(planned, node)
 	}
-	return nodes
+	return planned
 }
 
 // requestUnvalidatedConstraints splits every constraint addition PostgreSQL

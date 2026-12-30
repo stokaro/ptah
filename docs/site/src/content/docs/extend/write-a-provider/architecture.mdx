@@ -65,7 +65,9 @@ expected one.
   to the end of contract negotiation; a provider that takes longer is refused
   with `provider_start_timeout`. A call whose work grows with the schema,
   such as inspection, comparison, planning, rendering or an execution without
-  a statement timeout, runs until the caller's context ends. Every other call
+  a statement timeout, runs until the caller's context ends. The same applies
+  to `RunStatement` and each `ReadStatementRows` call. Closing a statement
+  keeps the fixed limit. Each fixed-size call
   has 30 seconds (`runtime.CallTimeout`), and provisioning a dev database has
   ten minutes (`runtime.ProvisionTimeout`).
 - **Lifetime.** The provider starts at the first connection, dev database or

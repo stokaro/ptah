@@ -3,11 +3,13 @@ package sqliteconnect
 // White-box testing required: the DSN the SQLite driver receives is built by unexported converters, and no exported result reports it.
 
 import (
+	"database/sql"
 	"regexp"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	_ "modernc.org/sqlite" // Register the SQLite driver for connection pragma checks.
 
 	"ptah.run/internal/connector"
 )
@@ -21,22 +23,22 @@ func TestConvertSQLiteURL(t *testing.T) {
 		{
 			name:     "relative file host",
 			input:    "sqlite://test.db",
-			expected: "test.db?_pragma=foreign_keys%281%29",
+			expected: "test.db?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29",
 		},
 		{
 			name:     "relative nested file",
 			input:    "sqlite://data/app.db",
-			expected: "data/app.db?_pragma=foreign_keys%281%29",
+			expected: "data/app.db?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29",
 		},
 		{
 			name:     "absolute file path",
 			input:    "sqlite:///tmp/app.db",
-			expected: "/tmp/app.db?_pragma=foreign_keys%281%29",
+			expected: "/tmp/app.db?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29",
 		},
 		{
 			name:     "memory database",
 			input:    "sqlite:///:memory:",
-			expected: ":memory:?_pragma=foreign_keys%281%29",
+			expected: ":memory:?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29",
 		},
 		{
 			// The form this repository's own tests, help text and docs use.
@@ -45,29 +47,29 @@ func TestConvertSQLiteURL(t *testing.T) {
 			// state into the next plan (stokaro/ptah#1819).
 			name:     "named memory database becomes a uri",
 			input:    "sqlite://dev?mode=memory",
-			expected: "file:dev?_pragma=foreign_keys%281%29&mode=memory",
+			expected: "file:dev?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29&mode=memory",
 		},
 		{
 			name:     "named memory database keeps a shared cache",
 			input:    "sqlite://dev?mode=memory&cache=shared",
-			expected: "file:dev?_pragma=foreign_keys%281%29&cache=shared&mode=memory",
+			expected: "file:dev?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29&cache=shared&mode=memory",
 		},
 		{
 			// A plain path stays a plain path: file: there would change how a
 			// name containing ? or # is read.
 			name:     "a file database is not rewritten",
 			input:    "sqlite://dev.db",
-			expected: "dev.db?_pragma=foreign_keys%281%29",
+			expected: "dev.db?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29",
 		},
 		{
 			name:     "uri memory database",
 			input:    "sqlite:file:memdb1?mode=memory&cache=shared",
-			expected: "file:memdb1?_pragma=foreign_keys%281%29&cache=shared&mode=memory",
+			expected: "file:memdb1?_pragma=foreign_keys%281%29&_pragma=busy_timeout%285000%29&cache=shared&mode=memory",
 		},
 		{
 			name:     "preserves explicit foreign keys pragma",
 			input:    "sqlite:///:memory:?_pragma=foreign_keys(0)",
-			expected: ":memory:?_pragma=foreign_keys%280%29",
+			expected: ":memory:?_pragma=foreign_keys%280%29&_pragma=busy_timeout%285000%29",
 		},
 	}
 
@@ -173,4 +175,29 @@ func TestParseDatabaseURL_KeepsTheQueryOfAWindowsPath(t *testing.T) {
 	c.Assert(strings.Count(dsn, "?"), qt.Equals, 1)
 	c.Assert(dsn, qt.Contains, `file:C:%5Ctmp%5Capp.db?`)
 	c.Assert(dsn, qt.Contains, "mode=ro")
+}
+
+func TestSQLiteBusyTimeout(t *testing.T) {
+	for _, test := range []struct {
+		query        string
+		milliseconds int
+	}{
+		{"", 5000},
+		{"?_pragma=busy_timeout(0)", 0},
+		{"?_pragma=BUSY_TIMEOUT%20%3D%20923", 923},
+		{"?_pragma=foreign_keys(0)&_pragma=busy_timeout(125)", 125},
+		{"?_timeout=0", 0},
+		{"?_busy_timeout=701", 701},
+	} {
+		t.Run("url"+test.query, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := sql.Open("sqlite", convertSQLiteURL("sqlite:///:memory:"+test.query))
+			c.Assert(err, qt.IsNil)
+			t.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
+			var actual int
+			err = db.QueryRowContext(t.Context(), "PRAGMA busy_timeout").Scan(&actual)
+			c.Assert(err, qt.IsNil)
+			c.Assert(actual, qt.Equals, test.milliseconds)
+		})
+	}
 }

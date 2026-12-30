@@ -868,7 +868,8 @@ func uniqueConstraintChanged(
 	dbConstraint catalog.Constraint,
 	semantics identifier.Semantics,
 ) bool {
-	return !columnSetsMatch(genConstraint.Columns, dbConstraint.ColumnNamesOrDefault(), semantics) ||
+	// Reordering columns changes the leading keys of the backing index.
+	return !sameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
 		!stringSetsEqual(genConstraint.IncludeColumns, dbConstraint.IncludeColumns) ||
 		!nullsDistinctEqual(genConstraint.NullsDistinct, dbConstraint.NullsDistinct) ||
 		deferralChanged(genConstraint, dbConstraint) ||

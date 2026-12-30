@@ -16,9 +16,11 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tablelookup"
 )
@@ -88,7 +90,7 @@ func (k *Keys) Check(
 		}
 		return uniqueReferenceError(k, dialect, target, columns)
 	case caps.Has(capability.ForeignKeysRequireIndexedReference):
-		if !tableHasIndexedKey(k, target, columns) {
+		if !tableHasIndexedKey(k, dialect, target, columns) {
 			return indexedReferenceError(dialect, target, columns)
 		}
 	case caps.Has(capability.ForeignKeysCreateBackingIndex):
@@ -99,10 +101,15 @@ func (k *Keys) Check(
 
 func tableHasUniqueKey(database *Keys, dialect string, table schemamodel.Table, columns []string) bool {
 	same := referencedKeyMatcher(dialect)
-	return tablePrimaryKeyEquals(table, columns, same) ||
-		tableFieldsHaveUniqueKey(database.fields[table.StructName], columns, same) ||
-		tableConstraintsHaveUniqueKey(database, table, columns, same) ||
-		tableIndexesHaveUniqueKey(database, table, columns, same)
+	target, _ := platform.Lookup(dialect)
+	rules := target.Comparison
+	primary := !rules.ForeignKeyRequiresImmediateKey || !table.PrimaryKeyDeferrable
+	return (primary && tablePrimaryKeyEquals(table, columns, same)) ||
+		tableFieldsHaveUniqueKey(database.fields[table.StructName], columns, same, primary) ||
+		slices.ContainsFunc(database.constraints[table.QualifiedName()], func(constraint *schemamodel.Constraint) bool {
+			return (!rules.ForeignKeyRequiresImmediateKey || !constraint.Deferrable) && same(constraint.Columns, columns)
+		}) ||
+		(!rules.ForeignKeyRequiresConstraint && tableIndexesHaveUniqueKey(database, table, columns, same))
 }
 
 // referencedKeyMatcher answers whether a key's columns are the ones a foreign key
@@ -113,7 +120,10 @@ func tableHasUniqueKey(database *Keys, dialect string, table schemamodel.Table, 
 // mismatch".
 func referencedKeyMatcher(dialect string) func(key, referenced []string) bool {
 	if !matchesKeyInAnyOrder(dialect) {
-		return slices.Equal[[]string]
+		key := identifier.ForDialect(dialect).ColumnIdentityKey
+		return func(declared, referenced []string) bool {
+			return slices.EqualFunc(declared, referenced, func(a, b string) bool { return key(a) == key(b) })
+		}
 	}
 	return func(key, referenced []string) bool {
 		return slices.Equal(slices.Sorted(slices.Values(key)), slices.Sorted(slices.Values(referenced)))
@@ -131,31 +141,17 @@ func tablePrimaryKeyEquals(table schemamodel.Table, columns []string, same func(
 			same(primaryKeyPartNames(table.PrimaryKeyParts), columns))
 }
 
-func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, same func(key, referenced []string) bool) bool {
+func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, same func(key, referenced []string) bool, primary bool) bool {
 	var primaryFields []string
 	for _, field := range fields {
 		if field.Primary {
 			primaryFields = append(primaryFields, field.Name)
 		}
-		if len(columns) == 1 && field.Name == columns[0] && field.Unique {
+		if field.Unique && same([]string{field.Name}, columns) {
 			return true
 		}
 	}
-	return same(primaryFields, columns)
-}
-
-func tableConstraintsHaveUniqueKey(
-	database *Keys,
-	table schemamodel.Table,
-	columns []string,
-	same func(key, referenced []string) bool,
-) bool {
-	for _, constraint := range database.constraints[table.QualifiedName()] {
-		if same(constraint.Columns, columns) {
-			return true
-		}
-	}
-	return false
+	return primary && same(primaryFields, columns)
 }
 
 func tableIndexesHaveUniqueKey(
@@ -181,42 +177,47 @@ func tableIndexesHaveUniqueKey(
 	return false
 }
 
-func tableHasIndexedKey(database *Keys, table schemamodel.Table, columns []string) bool {
-	if isColumnPrefix(table.PrimaryKey, columns) ||
-		(primaryKeyPartsAreFullColumns(table.PrimaryKeyParts) &&
-			isColumnPrefix(primaryKeyPartNames(table.PrimaryKeyParts), columns)) {
+func tableHasIndexedKey(database *Keys, dialect string, table schemamodel.Table, columns []string) bool {
+	fields := database.fields[table.StructName]
+	constraints := database.constraints[table.QualifiedName()]
+	primary := indexedReferencePrimaryKey(table, fields, constraints)
+	key := identifier.ForDialect(dialect).ColumnIdentityKey
+	same := func(a, b string) bool { return key(a) == key(b) }
+	serves := func(parts []string) bool {
+		if len(parts) == 0 || len(columns) == 0 {
+			return false
+		}
+		// InnoDB appends the primary columns missing from a secondary index
+		// in key order. Only the indexed-reference policy can use this suffix.
+		if len(parts) < len(columns) {
+			parts = slices.Clone(parts)
+			for _, column := range primary {
+				if !slices.ContainsFunc(parts, func(part string) bool { return same(part, column) }) {
+					parts = append(parts, column)
+				}
+			}
+		}
+		return len(parts) >= len(columns) && slices.EqualFunc(parts[:len(columns)], columns, same)
+	}
+	if serves(primary) {
 		return true
 	}
-
-	var primaryFields []string
-	for _, field := range database.fields[table.StructName] {
-		if field.Primary {
-			primaryFields = append(primaryFields, field.Name)
-		}
-		if len(columns) == 1 && field.Name == columns[0] && field.Unique {
+	for _, field := range fields {
+		if field.Unique && serves([]string{field.Name}) {
 			return true
 		}
 	}
-	if isColumnPrefix(primaryFields, columns) {
-		return true
-	}
-
-	for _, constraint := range database.constraints[table.QualifiedName()] {
-		if isColumnPrefix(constraint.Columns, columns) {
+	for _, constraint := range constraints {
+		if serves(constraint.Columns) {
 			return true
 		}
 	}
 	for _, index := range database.indexes[table.QualifiedName()] {
-		if indexHasFullColumnPrefix(*index, columns) {
+		if indexHasFullColumnPrefix(*index, dialect, len(columns), serves) {
 			return true
 		}
 	}
 	return false
-}
-
-func isColumnPrefix(keyColumns, referencedColumns []string) bool {
-	return len(referencedColumns) > 0 && len(keyColumns) >= len(referencedColumns) &&
-		slices.Equal(keyColumns[:len(referencedColumns)], referencedColumns)
 }
 
 func primaryKeyPartsAreFullColumns(parts []schemamodel.PrimaryKeyPart) bool {
@@ -254,52 +255,45 @@ func fullIndexColumnNames(index schemamodel.Index) ([]string, bool) {
 	return names, true
 }
 
-func indexHasFullColumnPrefix(index schemamodel.Index, columns []string) bool {
-	if strings.TrimSpace(index.Condition) != "" || len(columns) == 0 {
+func indexHasFullColumnPrefix(index schemamodel.Index, dialect string, count int, serves func([]string) bool) bool {
+	if strings.TrimSpace(index.Condition) != "" || indexServesNoForeignKey(index) {
 		return false
 	}
-	indexType := strings.ToUpper(strings.TrimSpace(index.Type))
-	if (indexType != "" && indexType != "BTREE") || indexServesNoForeignKey(index) {
+	method := strings.ToUpper(strings.TrimSpace(index.Type))
+	if method != "" && method != "BTREE" && (method != "HASH" || !mysqlindex.MethodSatisfiedBy(dialect, method, "BTREE")) {
 		return false
 	}
-	if len(index.Parts) == 0 {
-		return isColumnPrefix(index.Fields, columns)
+	if len(index.Parts) > count {
+		index.Parts = index.Parts[:count]
 	}
-	if len(index.Parts) < len(columns) {
-		return false
-	}
-	for i, column := range columns {
-		part := index.Parts[i]
-		if part.Name != column || strings.TrimSpace(part.Expr) != "" ||
-			strings.TrimSpace(part.Prefix) != "" || strings.TrimSpace(part.Operator) != "" {
-			return false
-		}
-	}
-	return true
+	names, valid := fullIndexColumnNames(index)
+	return valid && serves(names)
 }
 
-// uniqueReferenceError names the keys the unique-key policy takes, and each
-// unique index of table that keys the referenced columns but for a property the
-// policy refuses: a WHERE clause, or a key that is not a bare column. Such an
-// index is named with what it carries, so the message states only conditions
-// the schema holds, and a dialect whose grammar has no prefix length or
-// operator class never names one. Where no key covers the columns, PostgreSQL
-// answers CREATE TABLE with 42830, and SQLite takes the table and fails the
-// first write to it with "foreign key mismatch".
 func uniqueReferenceError(database *Keys, dialect string, table schemamodel.Table, columns []string) error {
 	order := ""
 	if !matchesKeyInAnyOrder(dialect) {
 		order = " in that order"
 	}
+	target, _ := platform.Lookup(dialect)
+	keys := "a primary key, UNIQUE constraint or unique index"
+	if target.Comparison.ForeignKeyRequiresConstraint {
+		keys = "a primary key or UNIQUE constraint"
+	}
 	var message strings.Builder
 	fmt.Fprintf(&message,
 		"%s requires referenced columns %s on table %q to be declared unique: "+
-			"a primary key, UNIQUE constraint or unique index must key exactly those columns%s",
+			"%s must key exactly those columns%s",
 		platform.NormalizeDialect(dialect),
 		strings.Join(columns, ", "),
 		table.QualifiedName(),
-		order,
+		keys, order,
 	)
+	if target.Comparison.ForeignKeyRequiresImmediateKey && (table.PrimaryKeyDeferrable || slices.ContainsFunc(database.constraints[table.QualifiedName()], func(key *schemamodel.Constraint) bool {
+		return key.Deferrable && referencedKeyMatcher(dialect)(key.Columns, columns)
+	})) {
+		message.WriteString("; a DEFERRABLE key cannot serve as a foreign key target")
+	}
 	for _, refused := range refusedUniqueIndexes(database, table, columns, referencedKeyMatcher(dialect)) {
 		message.WriteString("; " + refused)
 	}
@@ -506,4 +500,25 @@ func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, refere
 		}
 	}
 	return nil
+}
+
+func indexedReferencePrimaryKey(table schemamodel.Table, fields []*schemamodel.Field, constraints []*schemamodel.Constraint) []string {
+	if primaryKeyPartsAreFullColumns(table.PrimaryKeyParts) {
+		return primaryKeyPartNames(table.PrimaryKeyParts)
+	}
+	if len(table.PrimaryKey) > 0 {
+		return table.PrimaryKey
+	}
+	for _, constraint := range constraints {
+		if strings.EqualFold(constraint.Type, "PRIMARY KEY") {
+			return constraint.Columns
+		}
+	}
+	var primary []string
+	for _, field := range fields {
+		if field.Primary {
+			primary = append(primary, field.Name)
+		}
+	}
+	return primary
 }

@@ -182,6 +182,8 @@ func TestSQLValue_RoundTripsThroughParseValue(t *testing.T) {
 		{"statement_timeout", "30s"},
 		{"search_path", `"$user", public`},
 		{"app.tenant", "it's"},
+		{"search_path", `"a\b", public`},
+		{"search_path", `public, "a,b\O'Brien"`},
 		{"app.tenant", "a, b"},
 	} {
 		t.Run(test.name+"="+test.stored, func(t *testing.T) {
@@ -193,4 +195,29 @@ func TestSQLValue_RoundTripsThroughParseValue(t *testing.T) {
 			c.Assert(pgrole.StoredValue(test.name, value), qt.Equals, test.stored)
 		})
 	}
+}
+
+func TestBackslashSettingRoundTripAndReversal(t *testing.T) {
+	c := qt.New(t)
+	stored := `C:\users\O'Brien`
+	sql := pgrole.SQLValue("app.path", stored)
+	c.Assert(sql, qt.Equals, `E'C:\\users\\O''Brien'`)
+	value, _, err := pgrole.ParseValue(sql)
+	c.Assert(err, qt.IsNil)
+	c.Assert(pgrole.StoredValue("app.path", value), qt.Equals, stored)
+	converted, err := (pgrole.SettingsService{}).ConvertFeatures(t.Context(), schemaext.ConversionRequest{Target: "postgres", From: schemaext.Observed, To: schemaext.Desired, Values: []schemaext.Value{&pgrole.ObservedSettings{Settings: []pgrole.Setting{{Name: "app.path", Value: stored}}}}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(converted, qt.DeepEquals, []schemaext.Value{&pgrole.DesiredSettings{Settings: []pgrole.Setting{{Name: "app.path", Value: sql}}}})
+	change := &pgrole.SettingsChange{Settings: []pgrole.SettingChange{{Name: "app.path", Before: &stored, After: new("'new'")}}}
+	reversed, err := change.Reverse()
+	c.Assert(err, qt.IsNil)
+	c.Assert(*reversed.Settings[0].After, qt.Equals, sql)
+}
+
+func TestSearchPathBackslashKeepsListMembers(t *testing.T) {
+	c := qt.New(t)
+	const stored = `"a\b", public`
+	c.Assert(pgrole.SQLValue("search_path", stored), qt.Equals, `E'a\\b', 'public'`)
+	c.Assert(pgrole.Matches("search_path", `E'a\\b', public`, stored), qt.IsTrue)
+	c.Assert(pgrole.Matches("search_path", `E'a\\b, public'`, stored), qt.IsFalse)
 }

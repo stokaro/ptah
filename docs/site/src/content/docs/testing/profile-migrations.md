@@ -353,7 +353,9 @@ comparison.
 
 On MySQL and MariaDB, enable Performance Schema and the
 `wait/lock/metadata/sql/mdl` instrument. SQL Server needs permission to read
-`sys.dm_tran_locks` and `sys.dm_db_partition_stats`. Each account also
+`sys.dm_tran_locks` and `sys.dm_db_partition_stats`. On SQL Server a bulk
+update lock (`BU`) from `BULK INSERT ... WITH (TABLOCK)` counts toward
+`--profile-max-blocking` because it blocks ordinary writers. Each account also
 needs permission to create and drop disposable test databases.
 
 On PostgreSQL 18, preload `pg_stat_statements` with `track=top` and

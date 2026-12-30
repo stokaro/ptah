@@ -106,7 +106,10 @@ func TestTimescaleHypertableIntervalSpellingsPlanNothingAfterApplyE2E(t *testing
 	qt.New(t).Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 
-	for _, interval := range []string{"1 hour", "1 week", "1 month"} {
+	for _, test := range []struct{ interval, columnType string }{
+		{"1 hour", "TIMESTAMPTZ"}, {"1 week", "TIMESTAMPTZ"}, {"1 month", "TIMESTAMPTZ"}, {"100000", "BIGINT"}, {"0100000", "BIGINT"}, {"3600", "TIMESTAMPTZ"},
+	} {
+		interval := test.interval
 		t.Run(strings.ReplaceAll(interval, " ", "_"), func(t *testing.T) {
 			c := qt.New(t)
 			schemaName := fmt.Sprintf("ht_span_%d", time.Now().UnixNano())
@@ -115,6 +118,7 @@ func TestTimescaleHypertableIntervalSpellingsPlanNothingAfterApplyE2E(t *testing
 			defer dropTimescaleSchema(context.WithoutCancel(ctx), conn, schemaName)
 
 			declared := hypertableSchema(schemaName, table, "time", interval)
+			declared.Fields[0].Type = test.columnType
 
 			for _, statement := range planTimescale(c, conn, declared, schemaName) {
 				execTimescale(ctx, c, conn, statement)

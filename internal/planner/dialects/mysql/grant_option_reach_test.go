@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/planner"
 )
@@ -236,5 +237,20 @@ func TestPlan_MySQLFamilyRevokesAGrantOptionItTakesWhole(t *testing.T) {
 				c.Assert(statements, qt.DeepEquals, test.want)
 			})
 		}
+	}
+}
+
+func TestMySQLTableGrantOptionWithNamesakeRoutine_FailurePath(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{
+				GrantOptionsRevoked: []difftypes.GrantRef{t1Privilege("SELECT", "")},
+				CurrentGrants:       []difftypes.GrantRef{t1Privilege("SELECT", ""), t1Privilege("INSERT", "")},
+				FunctionsRemoved:    difftypes.FunctionChanges{{Function: schemamodel.Function{Name: "t1"}}},
+			}
+			_, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, dialect)
+			c.Assert(err, qt.ErrorMatches, "(?s).*revoke also takes it from INSERT.*")
+		})
 	}
 }

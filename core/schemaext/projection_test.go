@@ -3,6 +3,7 @@ package schemaext_test
 import (
 	"context"
 	"slices"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -139,4 +140,30 @@ func TestObjectProjectionValidatesCompleteBatchAndContext(t *testing.T) {
 		c.Assert(result.Objects.Len(), qt.Equals, 0)
 		c.Assert(result.Coverage.IsZero(), qt.IsTrue)
 	})
+}
+
+func BenchmarkProjectObjectsBatch(b *testing.B) {
+	registry, err := schemaext.NewRegistry(owned(widgetCodec(widgetKind, schemaext.Observed)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	coverage, err := schemaext.NewCoverage(schemaext.Observed, []schemaext.KindCoverage{{Model: registry.Definitions()[0], Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})}}, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, size := range []int{1000, 2000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			batch := make([]schemaext.ObjectProjection, size)
+			for i := range batch {
+				batch[i] = schemaext.ObjectProjection{Subject: widgetRef("orders", strconv.Itoa(i)), Value: &widget{ID: widgetKind, Count: 1}}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := registry.ProjectObjects(b.Context(), schemaext.ObjectState{Coverage: coverage}, batch)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

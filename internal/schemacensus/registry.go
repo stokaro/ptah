@@ -363,6 +363,7 @@ var registry = []Entry{
 	{Field: "schemamodel.EmbeddedField.Comment", Disposition: DDL},
 	{Field: "schemamodel.EmbeddedField.EmbeddedTypeName", Disposition: DDL},
 	{Field: "schemamodel.EmbeddedField.Field", Disposition: DDL},
+	{Field: "schemamodel.EmbeddedField.FieldName", Disposition: SourceOrigin, Reason: "the Go field that declares the embedding and identifies it in column conflicts"},
 	{Field: "schemamodel.EmbeddedField.Mode", Disposition: DDL},
 	{Field: "schemamodel.EmbeddedField.Name", Disposition: DDL},
 	{Field: "schemamodel.EmbeddedField.Nullable", Disposition: DDL},

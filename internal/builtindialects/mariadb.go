@@ -20,7 +20,8 @@ func mariaDB() descriptor.Dialect {
 		Aliases:           []string{"maria", "mariadb+unix", "maria+unix"},
 		Family:            "mysql",
 		Identifiers: descriptor.Identifiers{
-			IndexNamespace: "table",
+			ConstraintNamesPerType: true,
+			IndexNamespace:         "table",
 			// Measured on MariaDB 12.3: a table, a view or a sequence under a
 			// name another of them holds answers Error 1050, since a sequence
 			// is a table there. An index name is unique per table.
@@ -53,6 +54,7 @@ func mariaDB() descriptor.Dialect {
 				Steps: []descriptor.VersionStep{
 					{Min: "10.2", Preset: "MariaDB102"},
 					{Min: "10.4", Preset: "MariaDB1011"},
+					{Min: "12.1", Preset: "MariaDB121"},
 				},
 				Attribution: "measured-lines",
 				Measured:    capabilityline.MariaDBMeasured(),
@@ -137,9 +139,10 @@ func mariaDB() descriptor.Dialect {
 			NotNullConsequence: "a row holding NULL fails the rebuild under the strict SQL mode MariaDB defaults to (Data truncated for column), " +
 				"and is silently rewritten to the type's implicit default (0, '', or the zero date) when strict mode is off; " +
 				"a DEFAULT in the same clause applies to new rows only. The rebuild itself runs in place with writes allowed (ALGORITHM=INPLACE, LOCK=NONE)",
-			OnlineMeasured:   true,
-			TypeRestatements: "mytype",
-			AtlasAnalyzer:    "MY",
+			OnlineMeasured:       true,
+			TypeRestatements:     "mytype",
+			ExtendedImplicitFill: true,
+			AtlasAnalyzer:        "MY",
 			// Measured on MariaDB 11.8: ALTER ONLINE TABLE, ALTER IGNORE
 			// TABLE, ALTER ONLINE IGNORE TABLE, and WAIT 10 or NOWAIT after
 			// the table each run the DROP COLUMN that follows.

@@ -2,6 +2,7 @@ package migratetests_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -649,14 +650,6 @@ func TestCompatMigrateDrift_FailurePathRefusesASettingItDoesNotCarryOut(t *testi
 			body:    "migration {\n    dir       = \"file://migrations\"\n    skip_lock = true\n  }",
 			wantErr: "atlas migrate drift refuses migration.skip_lock = true: the report reads the revision table under the migration lock, so that a migration being applied is not reported as drift",
 		},
-		{
-			name: "format.migrate.drift",
-			body: "migration {\n    dir = \"file://migrations\"\n  }\n  format {\n    migrate {\n" +
-				"      drift = \"{{ json . }}\"\n    }\n  }",
-			wantErr: `atlas migrate drift reads the env's format.migrate.drift, set at settings.hcl:9, but Ptah ` +
-				`does not implement its behavior: Ptah prints its own drift report, and has no template data in the ` +
-				`shape Atlas documents for it`,
-		},
 	}
 	for _, setting := range settings {
 		t.Run(setting.name, func(t *testing.T) {
@@ -818,18 +811,6 @@ func TestCompatMigrateDrift_FailurePathRefusesASkipLockTheTargetsDisagreeOn(t *t
 }
 
 func TestCompatMigrateDrift_FailurePathRefusesWhatItDoesNotImplement(t *testing.T) {
-	t.Run("format", func(t *testing.T) {
-		c := qt.New(t)
-		c.Setenv(driftVariable, "1")
-		config := enterDriftProject(c)
-
-		stdout, _, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", config, "--env", "local",
-			"--format", "{{ json . }}")
-
-		c.Assert(err, qt.ErrorMatches, `atlas migrate drift accepts --format, but Ptah does not implement its `+
-			`behavior: Ptah prints its own drift report, and has no template data in the shape Atlas documents for it`)
-		c.Assert(stdout, qt.Equals, "")
-	})
 	skipLocks := []struct {
 		name string
 		args []string
@@ -979,5 +960,164 @@ func TestCompatMigrateDrift_HappyPathNotesALockNameTheEngineDoesNotTake(t *testi
 			c.Assert(stderr, qt.Equals, `note: migration locking is not supported for dialect "sqlite"; `+
 				`the advisory lock "drift_named" is not acquired and the report runs without a database lock`+"\n")
 		})
+	}
+}
+
+func TestCompatMigrateDriftReportsJSONPerTarget(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	config := enterDriftProject(c)
+	atlastest.SqliteExec(c, "b.db", "CREATE TABLE extra (id integer)")
+	args := []string{"migrate", "drift", "-c", config, "--env", "tenants", "--format", "{{ json . }}"}
+	stdout, stderr, err := atlastest.RunCompatStreams(c, args...)
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	type result struct {
+		URL, Dir, Mode, Version, Fingerprint, Error string
+		Drifted                                     bool
+		Summary                                     struct {
+			Total, Extra int
+			Types        map[string]int
+		}
+		Changes []struct {
+			Type, Kind, Object string
+			Cmds               []string
+		}
+	}
+	var first, second result
+	reader := json.NewDecoder(strings.NewReader(stdout))
+	c.Assert(reader.Decode(&first), qt.IsNil)
+	c.Assert(reader.Decode(&second), qt.IsNil)
+	c.Assert(reader.More(), qt.IsFalse)
+	c.Assert(first.URL, qt.Equals, "sqlite://a.db")
+	c.Assert(first.Mode, qt.Equals, "local")
+	c.Assert(first.Version, qt.Equals, "20240102000000")
+	c.Assert(first.Drifted, qt.IsFalse)
+	c.Assert(second.URL, qt.Equals, "sqlite://b.db")
+	c.Assert(second.Drifted, qt.IsTrue)
+	c.Assert(second.Summary.Total, qt.Equals, 1)
+	c.Assert(second.Summary.Extra, qt.Equals, 1)
+	c.Assert(second.Summary.Types["table"], qt.Equals, 1)
+	c.Assert(second.Changes, qt.HasLen, 1)
+	c.Assert(second.Changes[0].Object, qt.Equals, "extra")
+	c.Assert(second.Changes[0].Kind, qt.Equals, "extra")
+	c.Assert(second.Changes[0].Cmds, qt.HasLen, 1)
+	c.Assert(second.Changes[0].Cmds[0], qt.Contains, "DROP TABLE")
+	c.Assert(second.Fingerprint, qt.HasLen, 64)
+	repeat, _, err := atlastest.RunCompatStreams(c, args...)
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
+	c.Assert(repeat, qt.Equals, stdout)
+	atlastest.SqliteExec(c, "b.db", "CREATE TABLE another (id integer)")
+	changed, _, err := atlastest.RunCompatStreams(c, args...)
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
+	c.Assert(changed, qt.Not(qt.Contains), second.Fingerprint)
+	c.Assert(changed, qt.Contains, `"Extra":2`)
+}
+
+func TestCompatMigrateDriftReadsProjectTemplate(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	enterDriftProject(c)
+	c.Assert(os.WriteFile("format.hcl", []byte(`env "local" {
+ url = "sqlite://a.db"
+ dev = "sqlite://dev?mode=memory"
+ migration {
+ dir = "file://migrations"
+ }
+ format {
+ migrate {
+ drift = "{{ .Version }} {{ .Drifted }}"
+ }
+ }
+}
+`), 0o600), qt.IsNil)
+	args := []string{"migrate", "drift", "-c", "file://format.hcl", "--env", "local"}
+	out, stderr, err := atlastest.RunCompatStreams(c, args...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+	c.Assert(out, qt.Equals, "20240102000000 false\n")
+	out, _, err = atlastest.RunCompatStreams(c, append(args, "--format", "{{ .Pending }}")...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Equals, "0\n")
+}
+
+func TestCompatMigrateDriftMissingDevURL(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	enterDriftProject(c)
+	args := []string{"migrate", "drift", "--url", "sqlite://a.db", "--dir", "file://migrations"}
+	_, _, err := atlastest.RunCompatStreams(c, args...)
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+	c.Assert(err.Error(), qt.Contains, "--dev-url is required")
+	out, _, err := atlastest.RunCompatStreams(c, append(args, "--format", "{{ json . }}")...)
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
+	c.Assert(out, qt.Contains, "--dev-url is required")
+	c.Assert(out, qt.Not(qt.Contains), "--shadow-db")
+}
+
+func TestCompatMigrateDriftKeepsReportsBesideAFailedTarget(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	enterDriftProject(c)
+	template := strings.Replace(driftProject, `dev      = "sqlite://dev?mode=memory"`, `dev      = each.value == "a" ? "sqlite://dev?mode=memory" : "unknown://db"`, 1)
+	c.Assert(os.WriteFile("failed.hcl", []byte(template), 0o600), qt.IsNil)
+	out, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", "file://failed.hcl", "--env", "tenants", "--format", "{{ json . }}")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	reader := json.NewDecoder(strings.NewReader(out))
+	var a, b struct{ URL, Error string }
+	c.Assert(reader.Decode(&a), qt.IsNil)
+	c.Assert(reader.Decode(&b), qt.IsNil)
+	c.Assert(a.URL, qt.Equals, "sqlite://a.db")
+	c.Assert(a.Error, qt.Equals, "")
+	c.Assert(b.URL, qt.Equals, "sqlite://b.db")
+	c.Assert(b.Error, qt.Not(qt.Equals), "")
+}
+
+func TestCompatMigrateDriftSeparatesNamesakeObjects(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	config := enterDriftProject(c)
+	atlastest.SqliteExec(c, "a.db", "ALTER TABLE t1 ADD COLUMN email TEXT")
+	atlastest.SqliteExec(c, "a.db", "CREATE INDEX email ON t1(email)")
+	out, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", config, "--env", "local", "--format", "{{ json . }}")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	var report struct {
+		Changes []struct {
+			Type, Object string
+			Cmds         []string
+		}
+	}
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil)
+	c.Assert(report.Changes, qt.HasLen, 2, qt.Commentf("%s", out))
+	for _, change := range report.Changes {
+		c.Assert(change.Object, qt.Equals, "t1.email")
+		c.Assert(change.Cmds, qt.HasLen, 4, qt.Commentf("%s", out))
+		c.Assert(change.Cmds[2], qt.Contains, "DROP TABLE")
+	}
+}
+
+func TestCompatMigrateDriftMapsStatementsByObjectKind(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	enterDriftProject(c)
+	c.Assert(os.WriteFile("migrations/20240103000000_three.sql", []byte("ALTER TABLE t1 ADD COLUMN email TEXT;\nCREATE INDEX email ON t1(email);\n"), 0o600), qt.IsNil)
+	_, _, err := atlastest.RunCompatStreams(c, "migrate", "hash", "--dir", "file://migrations")
+	c.Assert(err, qt.IsNil)
+	_, _, err = atlastest.RunCompatStreams(c, "migrate", "apply", "-u", "sqlite://a.db", "--dir", "file://migrations")
+	c.Assert(err, qt.IsNil)
+	atlastest.SqliteExec(c, "a.db", "DROP INDEX email")
+	atlastest.SqliteExec(c, "a.db", "ALTER TABLE t1 DROP COLUMN email")
+	out, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-u", "sqlite://a.db", "--dir", "file://migrations", "--dev-url", "sqlite://dev?mode=memory", "--format", "{{ json . }}")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	var report struct {
+		Changes []struct {
+			Type, Object string
+			Cmds         []string
+		}
+	}
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil)
+	c.Assert(report.Changes, qt.HasLen, 2, qt.Commentf("%s", out))
+	for _, change := range report.Changes {
+		c.Assert(change.Object, qt.Equals, "t1.email")
+		c.Assert(change.Cmds, qt.HasLen, 1, qt.Commentf("%s", out))
+		c.Assert(change.Cmds[0], qt.Contains, strings.ToUpper(change.Type))
 	}
 }

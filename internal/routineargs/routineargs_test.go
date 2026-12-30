@@ -90,6 +90,12 @@ func TestInputTypes_AgreesWithTheCatalog(t *testing.T) {
 		declared string
 		identity string
 	}{
+		{name: "aliases", declared: "float, dec, varbit, nchar, bpchar, char varying, national character varying", identity: "double precision, numeric, bit varying, character, character, character varying, character varying"},
+		{name: "array syntax", declared: "integer ARRAY, integer[3], names varchar(20) ARRAY", identity: "int[], int[], varchar[]"},
+		{name: "catalog type", declared: "pg_catalog.int4", identity: "integer"},
+		{name: "mode after name", declared: "a IN integer, b OUT text", identity: "integer"},
+		{name: "comments", declared: "a integer, -- first, the id\n b /* text, other */ integer", identity: "integer, integer"},
+		{name: "dollar defaults", declared: "a text DEFAULT $$x,y$$, b text DEFAULT $tag$x,y$tag$", identity: "text, text"},
 		{name: "a bare type against a named parameter", declared: "uuid", identity: "p_id uuid"},
 		{name: "a named parameter against itself", declared: "p_id uuid", identity: "p_id uuid"},
 		{name: "a different parameter name", declared: "other uuid", identity: "p_id uuid"},
@@ -186,5 +192,26 @@ func TestResultTypes_NamesEveryResultType(t *testing.T) {
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
+	}
+}
+
+func TestFloatPrecisionSelectsTheRoutineOverload(t *testing.T) {
+	c := qt.New(t)
+	for _, tc := range []struct{ declaration, signature, inputs string }{
+		{"float(1)", "real", "real"},
+		{"float(24)", "real", "real"},
+		{"float(25)", "double precision", "double precision"},
+		{"float(53)", "double precision", "double precision"},
+		{"float", "double precision", "double precision"},
+		{"v float(24)", "v real", "real"},
+		{"IN v FLOAT (25)", "v double precision", "double precision"},
+		{"v float", "v double precision", "double precision"},
+		{"v float(24) ARRAY", "v real[]", "real[]"},
+		{"float ( 24 )[]", "real[]", "real[]"},
+		{"v float(25)[]", "v double precision[]", "double precision[]"},
+		{"float[]", "double precision[]", "double precision[]"},
+	} {
+		c.Assert(routineargs.Signature(tc.declaration), qt.Equals, tc.signature, qt.Commentf("%s", tc.declaration))
+		c.Assert(routineargs.InputTypes(tc.declaration), qt.Equals, tc.inputs, qt.Commentf("%s", tc.declaration))
 	}
 }

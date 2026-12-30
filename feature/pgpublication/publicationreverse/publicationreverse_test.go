@@ -86,3 +86,30 @@ func TestReverseChanges_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(invalid, qt.DeepEquals, schemaext.Reversal{})
 }
+
+func TestReverseFilteredMembers(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		member pgpublication.Member
+	}{
+		{"row filter", pgpublication.Member{Schema: "public", Table: "items", RowFilter: "id>0"}},
+		{"column list", pgpublication.Member{Schema: "public", Table: "items", Columns: []string{"id"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			before := held.Copy()
+			before.Tables = append(before.Tables, test.member)
+			dropped, err := reverse(c, &pgpublication.Change{Before: before})
+			c.Assert(err, qt.IsNil)
+			c.Assert(dropped.Change.Value.(*pgpublication.Change).After.Tables, qt.DeepEquals, []pgpublication.Member{orders})
+			c.Assert(dropped.Limitations, qt.HasLen, 2)
+			c.Assert(dropped.Limitations[1], qt.Contains, test.name)
+			removed, err := reverse(c, &pgpublication.Change{Before: before, After: &pgpublication.DesiredPublication{Tables: []pgpublication.Member{orders}}, DropTables: []pgpublication.Member{{Schema: "public", Table: "items"}}})
+			c.Assert(err, qt.IsNil)
+			c.Assert(removed.Change.Value, qt.IsNil)
+			c.Assert(removed.Limitations[0], qt.Contains, "public.items")
+			c.Assert(removed.Limitations[0], qt.Contains, test.name)
+			c.Assert(before.Tables, qt.HasLen, 2)
+		})
+	}
+}

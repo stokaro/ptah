@@ -100,6 +100,9 @@ Most rules, including `data-dependent/alter-column-type`, read only
   enum. PostgreSQL 16 also requires it when the same transaction creates the
   type. PostgreSQL 17 and later allow immediate use on a type created in the
   same transaction. Lint and the migrator apply the same version check.
+  `RENAME VALUE` adds no value. A literal in hand-written SQL can name a
+  pending value even when its target type is unknown. Generated apply plans
+  recognize plain defaults on known text columns.
 
 Useful controls:
 
@@ -109,6 +112,9 @@ Useful controls:
   files. `--git-base <branch>` selects the changeset from Git instead.
   Git's path quoting settings do not affect selection. Names can include
   non-ASCII characters in the file or in a parent directory.
+  `file-form/out-of-order` warns when a new migration sorts before the latest
+  version on the base branch. `file-form/edited-migration` warns on edits and
+  deletions of versioned files. Both skip repeatable migrations.
 - `--fail-on error` (default) fails only on error-severity findings;
   `--fail-on any` fails on warnings too; `--fail-on none` always exits `0`.
 - `--format json`, `--format sarif`, `--format github-actions`, and
@@ -334,7 +340,7 @@ tests substrings. Expressions support `atlas.hcl` functions such as `lower`,
 they exclude `file`, `fileset`, `getenv` and `print`.
 
 Expressions must return a boolean. An empty or invalid expression, an
-unknown name, a missing message or an unsupported dialect fails the run
+unknown field or function, a missing message or an unsupported dialect fails the run
 before it reports findings.
 
 ## Suppress a single statement inline
@@ -441,8 +447,10 @@ Both points read a statement with the same code. `ptah migrations up` refuses:
 - a dropped object of any kind but an index, a temporary object and a workload;
 - `DROP CONSTRAINT`, `DROP NOT NULL`, and row-level security turned off.
 
-`up` runs a drop that loses nothing: of a table the file created, and of a
-view, a routine or a trigger the file creates again.
+A file can drop a table or helper object it created itself. `up` also
+recognizes a generated column dropped and added back as generated when
+the target reports its generation. Replacing an ordinary column with a
+generated one still loses client data.
 [A drop that loses nothing](../../reference/lint-rules/#a-drop-that-loses-nothing)
 lists the kinds, the drops that stay refused, and the planned changes that only
 `--check-destructive` refuses.

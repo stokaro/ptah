@@ -30,19 +30,20 @@ sqlite:///:memory:
 sqlite:file:memdb1?mode=memory&cache=shared
 ```
 
-Use forward slashes in the Windows file URI. The `file:` portion keeps the
-drive-letter colon out of the URL host and lets reserved filename characters
-be percent-encoded without changing the selected file.
+Use forward slashes and `file:` on Windows so you can encode reserved
+characters and keep the drive letter out of the host.
 
-Use `sqlite://app.db?mode=ro` to prevent writes or `mode=rw` to open an
-existing file without creating it. SQLite URI options also work on plain paths.
+Use `sqlite://app.db?mode=ro` for read-only access or `mode=rw` to require
+an existing file. SQLite URI options also work on plain paths.
 
-Ptah adds `_pragma=foreign_keys(1)` unless you supply a `foreign_keys` pragma.
-File databases use a connection pool. Each connection gets the URL's pragmas.
+Local connections wait up to five seconds for a busy database. Choose
+`_pragma=busy_timeout(1500)` for 1,500 milliseconds or `0` for immediate
+failure. The driver accepts `_busy_timeout` and `_timeout` too.
 
-Ptah keeps one connection open for `sqlite://:memory:`, `mode=memory` and
-unnamed temporary databases such as `sqlite:file:?cache=shared`. Each new
-connection would open a separate database.
+Ptah adds `_pragma=foreign_keys(1)` unless you set `foreign_keys`. Each
+pooled connection gets the file URL's pragmas. For `sqlite://:memory:`,
+`mode=memory` and unnamed temporary databases such as
+`sqlite:file:?cache=shared`, Ptah keeps one connection to the same database.
 
 Two in-memory URLs share a database only if both use the same shared-cache
 name, as in `sqlite:file:memdb1?mode=memory&cache=shared`. Ptah refuses a dev

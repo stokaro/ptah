@@ -3,6 +3,7 @@ package schemadiff
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -727,6 +728,7 @@ func resolveColumnSpellings(
 	}
 
 	var probes []dbexprprobe.ColumnSpellingProbe
+	var skipped []dbexprprobe.ColumnSpellingRefusal
 	for _, table := range desired.Tables {
 		liveColumns, exists := held[exprkey.TableParts(semantics, table.Schema, table.Name)]
 		if !exists {
@@ -745,21 +747,31 @@ func resolveColumnSpellings(
 		}
 		if ok {
 			probes = append(probes, probe)
+			continue
+		}
+		for _, field := range fields {
+			skipped = append(skipped, dbexprprobe.ColumnSpellingRefusal{
+				Key:    exprkey.Column(conn.Info().Dialect, table.Schema, table.Name, field.Name),
+				Schema: table.Schema, Table: table.Name, Column: field.Name,
+				Reason: errColumnProbeIncomplete,
+			})
 		}
 	}
 	if len(probes) == 0 {
-		return nil, nil, nil
+		return nil, skipped, nil
 	}
 	spellings, refusals, err := dbexprprobe.ResolveColumnSpellings(ctx, conn, probes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("compare schemas: %w", err)
 	}
-	return spellings, refusals, nil
+	return spellings, append(skipped, refusals...), nil
 }
 
-// warnUnspelledColumns raises one warning for the columns the server refused
-// to spell whose type or default diff changes, and writes it now, for the
-// reason [warnUnspelledGeneratedColumns] gives.
+var errColumnProbeIncomplete = errors.New("Ptah could not render a complete temporary table")
+
+// warnUnspelledColumns reports changed types or defaults that Ptah could
+// not ask the server to spell or that the server refused to spell. It writes
+// the warning now for the reason [warnUnspelledGeneratedColumns] gives.
 //
 // Only a changed column is named. Compared as written, a type or a default can
 // read as a change it is not, and the warning says that the change may be
@@ -784,10 +796,13 @@ func warnUnspelledColumns(
 		}
 		warned = true
 		column := qualifiedColumnName(refusal.Schema, refusal.Table, refusal.Column)
+		reason := fmt.Sprintf("the server refused the temporary table that spells them: %v", refusal.Reason)
+		if errors.Is(refusal.Reason, errColumnProbeIncomplete) {
+			reason = refusal.Reason.Error()
+		}
 		_ = rundiag.Warn(ctx, stream, rundiag.UnspelledColumns, rundiag.Record{
-			Key: refusal.Key,
-			Line: fmt.Sprintf("column %s has its type and default compared as written, not in the form the server stores: "+
-				"the server refused the temporary table that spells them: %v", column, refusal.Reason),
+			Key:   refusal.Key,
+			Line:  fmt.Sprintf("column %s has its type and default compared as written, not in the form the server stores: %s", column, reason),
 			Attrs: []slog.Attr{slog.String("column", column), slog.String("reason", refusal.Reason.Error())},
 		})
 	}
@@ -889,6 +904,8 @@ func typeAndDefaultOnly(field schemamodel.Field) schemamodel.Field {
 	field.ForeignKeyMatch, field.ForeignKeyNotEnforced = "", false
 	field.GeneratedExpression, field.GeneratedKind = "", ""
 	field.IdentityGeneration = ""
+	field.AutoInc = false
+	field.IdentityStart, field.IdentityIncrement, field.IdentityOptions = "", "", ""
 	field.Comment = ""
 	return field
 }

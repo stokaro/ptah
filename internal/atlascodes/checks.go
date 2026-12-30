@@ -157,10 +157,9 @@ var checks = []Check{
 
 	{
 		Code: "MY101", Meaning: "adding a non-nullable column without a DEFAULT to an existing table",
-		RelatedRules: []string{"data-dependent/add-not-null-column"}, Status: StatusCovered,
-		Note: "the Ptah rule applies to every dialect, under MF103",
+		PtahRules: []string{"data-dependent/implicit-fill"}, Status: StatusCovered,
 	},
-	{Code: "MY102", Meaning: "an inline REFERENCES clause in ADD COLUMN has no effect", PtahRules: []string{"side-effect/inline-reference"}, Status: StatusCovered},
+	{Code: "MY102", Meaning: "an inline REFERENCES clause in ADD COLUMN depends on the server version", PtahRules: []string{"side-effect/inline-reference"}, Status: StatusCovered},
 
 	// MySQL removes an enum value by restating the whole member list in a
 	// MODIFY COLUMN, which is why destructive/remove-enum-value does not answer
@@ -231,7 +230,7 @@ var checks = []Check{
 	{
 		Code: "MY139", Meaning: "partitioning or removing partitioning requires a table copy and blocks DML", Pro: true,
 		PtahRules: []string{"rewrite/change-partitioning"}, Status: StatusCovered,
-		Note: "measured, this statement form accepts no ALGORITHM or LOCK clause at all, so the finding says there is no online-DDL negotiation rather than naming a copy",
+		Note: "MySQL requires a copy and at least LOCK=SHARED. The clauses precede PARTITION BY or REMOVE PARTITIONING",
 	},
 	{
 		Code: "MY140", Meaning: "adding a STORED generated column requires a table copy and blocks DML", Pro: true,

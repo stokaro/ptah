@@ -179,6 +179,11 @@ func ConstraintSubject(table objectidentity.ID, kind, name string, semantics ide
 		return objectidentity.ID{}, false
 	}
 	subject := objectidentity.NewBuilder(semantics).ConstraintParts(table.Schema.Source, table.Name.Source, name)
+	// MySQL permits a UNIQUE and a FOREIGN KEY of the same name on
+	// one table. A typed setting must follow the constraint it describes.
+	if category := strings.ToUpper(strings.TrimSpace(kind)); semantics.ConstraintNamesPerType && category != "" {
+		subject.Signature = objectidentity.NewParts(objectidentity.Part{Source: category, Normalized: category})
+	}
 	subject.Database, subject.Namespace = table.Database, table.Namespace
 	subject.Catalog, subject.Schema, subject.Parent = table.Catalog, table.Schema, table.Name
 	return subject, !subject.Name.Empty()

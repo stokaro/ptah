@@ -27,11 +27,11 @@ import (
 //
 //	                                         INSTANT   INPLACE   COPY   LOCK=NONE
 //	DROP PRIMARY KEY, ADD PRIMARY KEY (…)     refused   ok        ok     ok      rewrite/replace-primary-key
-//	ENGINE=…                                  refused   refused   ok     refused rewrite/change-engine
-//	PARTITION BY … / REMOVE PARTITIONING      syntax    syntax    syntax syntax  rewrite/change-partitioning
+//	ENGINE=… (switch engines)                 refused   refused   ok     refused rewrite/change-engine
+//	PARTITION BY … / REMOVE PARTITIONING      copy      shared    copy   none  rewrite/change-partitioning
 //	ADD COLUMN … GENERATED … STORED           refused   refused   ok     refused rewrite/add-stored-generated-column
 //	ADD COLUMN … AUTO_INCREMENT               refused   ok        ok     refused locking/add-auto-increment-column
-//	MODIFY … GENERATED … STORED               refused   refused   ok     refused rewrite/modify-generated-column
+//	MODIFY … GENERATED … STORED (new expr)    refused   refused   ok     refused rewrite/modify-generated-column
 //	ADD CONSTRAINT … CHECK (…)                refused   refused   ok     refused locking/add-check
 //	ALTER CONSTRAINT … ENFORCED               refused   refused   ok     refused locking/enforce-check (MySQL only)
 //	DROP SYSTEM VERSIONING                    refused   ok        ok     refused destructive/drop-system-versioning (MariaDB only)
@@ -60,24 +60,11 @@ import (
 // plans against, and a run that names no server plans against the newest
 // line, where the key holds and the rule stays quiet.
 
-// atlasGapGeneratedStored reports a STORED generated column in a MySQL MODIFY
-// or CHANGE clause.
-//
-// It is separate from scanAddStoredGeneratedColumn, which answers for the ADD
-// side: modifying an existing generated column and adding one are different
-// statements with the same cost, and rewrite/modify-generated-column must not fire on the ADD that rewrite/add-stored-generated-column
-// already reports.
+// Match AS and STORED only inside the modified column's own clause.
 func atlasGapGeneratedStored(w []string) bool {
-	if !lintkit.IsAlterTable(w) {
-		return false
-	}
-	if !lintkit.HasWordSeq(w, "GENERATED", "ALWAYS", "AS") && !lintkit.HasWordSeq(w, "AS") {
-		return false
-	}
-	if !lintkit.HasWordSeq(w, "STORED") {
-		return false
-	}
-	return lintkit.HasWordSeq(w, "MODIFY") || lintkit.HasWordSeq(w, "CHANGE")
+	return lintkit.IsAlterTable(w) && lintkit.AnyAlterClause(w, func(clause []string) bool {
+		return (lintkit.HasWordPrefix(clause, "MODIFY") || lintkit.HasWordPrefix(clause, "CHANGE")) && lintkit.HasWordSeq(clause, "AS", "(") && slices.Contains(clause, "STORED")
+	})
 }
 
 // atlasGapAutoIncrementColumn reports an ADD COLUMN carrying AUTO_INCREMENT.
@@ -133,8 +120,7 @@ func clauseHasWord(w []string, from int, word string) bool {
 //
 // `ENGINE=InnoDB` on a table that is already InnoDB is the documented way to
 // force a rebuild, so the clause is reported whether or not the engine name
-// changes: the cost is the same, and the statement alone cannot tell the two
-// apart without the current engine from schema state.
+// changes. The statement alone cannot tell which algorithm the server needs.
 func atlasGapStorageEngine(w []string) bool {
 	return lintkit.IsAlterTable(w) && clauseHeadIs(w, "ENGINE")
 }
@@ -171,8 +157,7 @@ func atlasGapPartitioning(w []string) bool {
 	return lintkit.HasWordSeq(w, "PARTITION", "BY") || lintkit.HasWordSeq(w, "REMOVE", "PARTITIONING")
 }
 
-// atlasGapCheckEnforcement reports a CHECK constraint being enforced or
-// unenforced. MySQL only; MariaDB has no such syntax.
+// atlasGapCheckEnforcement reports turning on an existing CHECK in MySQL.
 //
 // ENFORCED has to sit in a clause that alters or adds a constraint. It is not a
 // reserved word, so `ADD COLUMN enforced BOOLEAN` is an ordinary column add and
@@ -353,7 +338,7 @@ func atlasGapMySQLRules() []lintkit.Rule {
 		{
 			Rule: lintext.Rule{
 				Name:     "rewrite/change-engine",
-				Title:    "storage engine change copies the table",
+				Title:    "ENGINE clause rebuilds the table",
 				Severity: lintext.Warning,
 				Targets:  []string{"mysql", "mariadb"},
 			},
@@ -361,10 +346,7 @@ func atlasGapMySQLRules() []lintkit.Rule {
 				if !atlasGapStorageEngine(stmt.Words) {
 					return false, ""
 				}
-				return true, "changing the storage engine copies the whole table row by row and blocks writes for " +
-					"the duration: measured on MySQL 8.4.11 and MariaDB 11.8.9, ALGORITHM=INPLACE is refused, only " +
-					"COPY is accepted, and LOCK=NONE is refused with it; note that ENGINE= naming the engine the " +
-					"table already uses costs the same, because it is the documented way to force a rebuild"
+				return true, "switching storage engines requires a table copy and may block writes. Rebuilding InnoDB with ENGINE=InnoDB can use ALGORITHM=INPLACE and LOCK=NONE. Pin both to refuse a blocking copy"
 			},
 		},
 		{
@@ -378,10 +360,9 @@ func atlasGapMySQLRules() []lintkit.Rule {
 				if !atlasGapPartitioning(stmt.Words) {
 					return false, ""
 				}
-				return true, "partitioning a table, or removing its partitioning, rewrites every row into the new " +
-					"layout; measured on MySQL 8.4.11 and MariaDB 11.8.9 this statement form does not accept an " +
-					"ALGORITHM or LOCK clause at all, so there is no online-DDL negotiation to ask for and no way " +
-					"to keep writes going through it -- use an external online-DDL tool on a large table"
+				return true, "partitioning a table or removing its partitioning requires a table copy. " +
+					"MySQL requires at least LOCK=SHARED and blocks writes. Put ALGORITHM and LOCK before the partition clause. " +
+					"MariaDB 11.8 accepts ALGORITHM=COPY with LOCK=NONE"
 			},
 		},
 		{
@@ -432,7 +413,7 @@ func atlasGapMySQLRules() []lintkit.Rule {
 			Rule: lintext.Rule{
 				Name:     "rewrite/modify-generated-column",
 				Subsumes: []string{"locking/blocking-alter-table"},
-				Title:    "generated column modified with a table copy",
+				Title:    "stored column change may copy the table",
 				Severity: lintext.Warning,
 				Targets:  []string{"mysql", "mariadb"},
 			},
@@ -440,9 +421,7 @@ func atlasGapMySQLRules() []lintkit.Rule {
 				if !atlasGapGeneratedStored(stmt.Words) {
 					return false, ""
 				}
-				return true, "changing a STORED generated column recomputes and rewrites its value for every " +
-					"existing row, which copies the table and blocks writes: measured on MySQL 8.4.11 and " +
-					"MariaDB 11.8.9, both INSTANT and INPLACE are refused and LOCK=NONE with them"
+				return true, "if the expression or type of a STORED generated column changes, the server may recompute every row, copy the table and block writes. A comment alone can be instant"
 			},
 		},
 		{
@@ -479,11 +458,6 @@ func atlasGapMySQLRules() []lintkit.Rule {
 			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
 				if !atlasGapCheckEnforcement(stmt.Words) {
 					return false, ""
-				}
-				if lintkit.HasWordSeq(stmt.Words, "NOT", "ENFORCED") {
-					return true, "unenforcing a CHECK constraint stops the server validating new rows against it, " +
-						"so values the constraint was there to refuse start being accepted; the constraint stays " +
-						"in the schema, which makes the change invisible to a reader comparing column definitions"
 				}
 				return true, "enforcing a CHECK constraint revalidates every existing row against it, and a row " +
 					"that fails the predicate fails the migration; measured on MySQL 8.4.11 both INSTANT and " +

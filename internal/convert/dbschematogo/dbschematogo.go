@@ -123,10 +123,11 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 	convertMaterializedViews(database, dbSchema.MatViews)
 	convertTriggers(database, dbSchema.Triggers)
 	convertRoles(database, dbSchema.Roles, membershipsFor(dbSchema.RoleMemberships, dialect))
-	database.Grants = convertGrants(dbSchema.Grants, replayedColumnSequences(dbSchema.Tables))
+	replayed := replayedColumnSequences(dbSchema.Tables)
+	database.Grants = convertGrants(dbSchema.Grants, replayed)
 	database.RevokedGrants = append(
 		revokedPublicExecute(dbSchema.Grants, dialect),
-		revokedOwnerPrivileges(dbSchema.Grants, replayedColumnSequences(dbSchema.Tables))...,
+		revokedOwnerPrivileges(dbSchema.Grants, replayed)...,
 	)
 	database.DeniedGrants = convertDeniedGrants(dbSchema.Grants)
 	convertRLSEnabledTables(database, dbSchema.Tables, tableStructNames)
@@ -1249,7 +1250,30 @@ func firstString(values []string) string {
 	return values[0]
 }
 
-// convertGrants describes live grant rows as declarations.
+// replayedColumnSequences maps a column's owned sequence to the name its
+// shorthand creates on replay. A table rename keeps the original sequence
+// name, but a fresh SERIAL declaration derives the name from the new table.
+// An explicit SEQUENCE NAME recreates the original sequence. Leave grants
+// and revoked owner privileges on that catalog name.
+func replayedColumnSequences(tables []catalog.Table) map[string]string {
+	replayed := make(map[string]string)
+	for _, table := range tables {
+		for _, column := range table.Columns {
+			if column.OwnedSequence == "" {
+				continue
+			}
+			if _, _, named := pgname.SplitIdentitySequence(column.IdentityOptions); named {
+				continue
+			}
+			replayed[catalog.QualifyTableName(table.Schema, column.OwnedSequence)] =
+				catalog.QualifyTableName(table.Schema, pgname.Sequence(table.Name, column.Name))
+		}
+	}
+	return replayed
+}
+
+// convertGrants describes live grant rows as declarations. A grant on
+// a column's sequence follows [replayedColumnSequences].
 //
 // A row marked [catalog.Grant.IsPartialRevoke] is skipped, because it
 // is not a grant: it SUBTRACTS a privilege from a broader grant, and only
@@ -1268,32 +1292,6 @@ func firstString(values []string) string {
 // [ptah.run/internal/clickhouserbac.ValidateLive] refuses to compare a
 // managed role carrying one at all rather than leaving this function to
 // approximate it.
-// replayedColumnSequences maps each sequence a read column owns, by the target
-// a grant names it with, to the name the description's replay gives it.
-//
-// The description writes such a column as its serial type or identity clause,
-// which creates the sequence under the name PostgreSQL gives it, [pgname.Sequence].
-// The database may hold another one: renaming the table or the column leaves
-// the sequence's name as it was, so products.id can own items_id_seq. A
-// description that named items_id_seq in a grant did not replay, because the
-// replay creates products_id_seq (stokaro/ptah#4064). The comparator keys a
-// grant on such a sequence by its column, so the two names compare equal.
-func replayedColumnSequences(tables []catalog.Table) map[string]string {
-	replayed := make(map[string]string)
-	for _, table := range tables {
-		for _, column := range table.Columns {
-			if column.OwnedSequence == "" {
-				continue
-			}
-			replayed[catalog.QualifyTableName(table.Schema, column.OwnedSequence)] =
-				catalog.QualifyTableName(table.Schema, pgname.Sequence(table.Name, column.Name))
-		}
-	}
-	return replayed
-}
-
-// convertGrants describes the grants of a read. replayed renames a grant on a
-// column's sequence; see [replayedColumnSequences].
 func convertGrants(dbGrants []catalog.Grant, replayed map[string]string) []schemamodel.Grant {
 	grants := make([]schemamodel.Grant, 0, len(dbGrants))
 	for _, dbGrant := range dbGrants {

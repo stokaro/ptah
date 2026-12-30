@@ -113,8 +113,11 @@ func (a ownerAnswer) bind(rules []Rule, dialect string) []Rule {
 			}
 			findings := slices.Clone(a.findings[file.Name][name])
 			switch name {
-			case "locking/add-fulltext-index", "locking/add-spatial-index":
-				return slices.DeleteFunc(findings, file.indexOnNewTable)
+			case "locking/add-fulltext-index", "locking/add-spatial-index", "locking/create-index", "locking/add-foreign-key",
+				"locking/add-check", "locking/add-unique-constraint", "locking/add-primary-key", "locking/add-primary-key-on-nullable",
+				"locking/set-not-null", "locking/create-trigger", "rewrite/add-stored-generated-column", "rewrite/add-identity-column",
+				"rewrite/volatile-default", "rewrite/set-persistence", "rewrite/add-primary-key", "rewrite/alter-column-type":
+				return slices.DeleteFunc(findings, file.emptyTableHazard)
 			}
 			return findings
 		}
@@ -123,7 +126,11 @@ func (a ownerAnswer) bind(rules []Rule, dialect string) []Rule {
 				if !reads {
 					return nil
 				}
-				return slices.Clone(a.subjects[file.Name][name])
+				indexes := slices.Clone(a.subjects[file.Name][name])
+				if name == "locking/create-index" {
+					return slices.DeleteFunc(indexes, func(i int) bool { return file.emptyTableAt(i, name) })
+				}
+				return indexes
 			}
 		}
 	}
@@ -205,18 +212,37 @@ func reportSubjects(subjects []lintext.Subject) []Subject {
 
 // The host knows which earlier statements created a table, including
 // renames and conditional creates. The engine's index rule sees syntax only.
-func (f *File) indexOnNewTable(finding Finding) bool {
+func (f *File) emptyTableHazard(finding Finding) bool {
 	if finding.Context == nil {
 		return false
 	}
-	i := finding.Context.StatementIndex
+	return f.emptyTableAt(finding.Context.StatementIndex, finding.Rule)
+}
+
+func (f *File) emptyTableAt(i int, rule string) bool {
 	if i < 0 || i >= len(f.Statements) {
 		return false
 	}
 	stmt := &f.Statements[i]
 	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
-	if on := slices.Index(stmt.Words, "ON"); lintkit.CreatesIndex(stmt.Words) && on >= 0 {
-		table, _ = lintkit.TableRefAt(stmt.Words, stmt.sourceWords, on+1)
+	if on := slices.Index(stmt.Words, "ON"); (lintkit.CreatesIndex(stmt.Words) || rule == "locking/create-trigger") && on >= 0 {
+		table, _ = lintkit.TableRefAt(stmt.Words, stmt.sourceWords, skipWords(stmt.Words, on+1, "ONLY"))
 	}
-	return table.Normalized != "" && f.ownsTable(i, table)
+	if rule == "locking/add-foreign-key" {
+		found := false
+		for j, word := range stmt.Words {
+			if word != "REFERENCES" {
+				continue
+			}
+			parent, _ := lintkit.TableRefAt(stmt.Words, stmt.sourceWords, j+1)
+			if !f.ownsTable(i, parent) {
+				return false
+			}
+			found = true
+		}
+		if !found {
+			return false
+		}
+	}
+	return table.Normalized != "" && f.emptyTable(i, table)
 }

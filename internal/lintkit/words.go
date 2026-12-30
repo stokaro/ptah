@@ -40,22 +40,14 @@ func ContainsWord(w []string, want string) bool {
 // Anchored on the statement, for the reason destructive/remove-enum-value is: a routine body is words,
 // and a scan that walked them would answer for the body rather than about it.
 func RoutineDefinitionKind(w []string) (string, bool) {
-	var rest []string
-	switch {
-	case HasWordPrefix(w, "CREATE", "OR", "REPLACE"):
-		rest = w[3:]
-	case HasWordPrefix(w, "CREATE"):
-		rest = w[1:]
-	default:
-		return "", false
+	_, kind := CreatedObjectKind(w)
+	if HasWordPrefix(w, "ALTER") && len(w) > 1 && slices.Contains(w, "AS") {
+		kind = w[1]
 	}
-	if len(rest) == 0 {
-		return "", false
-	}
-	switch rest[0] {
+	switch kind {
 	case "FUNCTION":
 		return "function", true
-	case "PROCEDURE":
+	case "PROCEDURE", "PROC":
 		return "procedure", true
 	default:
 		return "", false
@@ -472,6 +464,30 @@ func SetNotNullColumns(w, sourceWords []string) []string {
 		}
 	}
 	return columns
+}
+
+// CreatesTableFromQuery reports when a table's creation can supply rows.
+// SELECT can appear without AS. Other query forms need the top-level AS
+// that introduces the query, outside generated column definitions.
+func CreatesTableFromQuery(w []string) bool {
+	if slices.Contains(w, "SELECT") {
+		return true
+	}
+	at := topLevelWord(w, "AS")
+	if at < 0 {
+		return false
+	}
+	for i := at + 1; i < len(w); i++ {
+		switch w[i] {
+		case "(":
+			continue
+		case "TABLE", "VALUES", "WITH", "EXECUTE":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // CreatedTableRef returns the normalized reference of the table a CREATE

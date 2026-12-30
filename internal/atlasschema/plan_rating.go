@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/rebuildrating"
 	"ptah.run/migration/risk"
 	"ptah.run/migration/safety"
 )
@@ -94,6 +95,14 @@ func (p ApplyRuntimePlan) Rating(ctx context.Context) (PlanRating, error) {
 	statements, err := p.plannedStatements(ctx, runtime)
 	if err != nil {
 		return PlanRating{}, err
+	}
+	assessments := make([]safety.StatementAssessment, len(statements))
+	for i, stmt := range statements {
+		assessments[i] = safety.StatementAssessment{Statement: stmt.SQL, Severity: stmt.Severity, Reason: stmt.Reason}
+	}
+	rebuildrating.Refine(p.conn.Info().Dialect, p.current, assessments)
+	for i, a := range assessments {
+		statements[i].Severity, statements[i].Reason = a.Severity, a.Reason
 	}
 	return ratingOf(statements, p.conn.Info().Dialect), nil
 }

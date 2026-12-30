@@ -85,11 +85,11 @@ func WriteMigrateStatusFormat(w io.Writer, format string, opts MigrateStatusOpti
 	if err != nil {
 		return err
 	}
-	return renderAtlasGoTemplate(w, atlasMigrateVerbTemplateWording, format, result, migrateStatusWithheldHelpers...)
+	return renderAtlasGoTemplate(w, atlasMigrateVerbTemplateWording, format, result, migrateStatusHelpers)
 }
 
 func ValidateMigrateStatusTemplate(format string) error {
-	return validateAtlasGoTemplate(atlasMigrateVerbTemplateWording, format, migrateStatusWithheldHelpers...)
+	return validateAtlasGoTemplate(atlasMigrateVerbTemplateWording, format, migrateStatusHelpers)
 }
 
 func NewMigrateStatus(opts MigrateStatusOptions) (MigrateStatus, error) {

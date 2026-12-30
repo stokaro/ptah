@@ -107,7 +107,7 @@ func viewReplaceLegality(previousBody, nextBody string) viewReplaceVerdict {
 	verdict := viewReplaceAppendsColumns
 	for i, item := range previous {
 		switch {
-		case item == next[i]:
+		case item.sameSource(next[i]):
 		case item.column == next[i].column && (item.unnamed || next[i].unnamed):
 			// The server prints an expression in its own spelling, so two
 			// texts that differ may still be one expression.
@@ -194,6 +194,7 @@ func isLoneStar(projection string) bool {
 // two properties PostgreSQL compares when replacing a view: the output column
 // name, and whatever determines that column's type.
 type viewSelectItem struct {
+	qualifier string
 	// column is the output column name PostgreSQL records for the item.
 	column string
 	// source is the item's type-determining text: "col:" plus the referenced
@@ -204,6 +205,13 @@ type viewSelectItem struct {
 	// unnamed marks an expression without an alias, whose column name is the
 	// one PostgreSQL derives ([derivedColumnName]).
 	unnamed bool
+}
+
+// An unqualified reference may be the server's shorthand. Distinct
+// qualifiers can select different types even when the column names agree.
+func (item viewSelectItem) sameSource(other viewSelectItem) bool {
+	return item.column == other.column && item.source == other.source && item.unnamed == other.unnamed &&
+		(item.qualifier == "" || other.qualifier == "" || item.qualifier == other.qualifier)
 }
 
 // viewProjection parses a view body into its top-level select list and the
@@ -332,7 +340,9 @@ func parseViewSelectItem(text string) (viewSelectItem, bool) {
 		if name == "" {
 			name = column
 		}
-		return viewSelectItem{column: name, source: "col:" + column}, true
+		parts := splitTopLevel(expression, '.')
+		qualifier := normalizeExpression(strings.Join(parts[:len(parts)-1], "."))
+		return viewSelectItem{column: name, source: "col:" + column, qualifier: qualifier}, true
 	}
 
 	unnamed := alias == ""

@@ -44,6 +44,17 @@ var policyCycleShapes = []struct {
 			CREATE POLICY pb ON public.b USING (EXISTS (SELECT 1 FROM public.a WHERE a.who = current_user));`,
 	},
 	{
+		name: "a default calls a routine that queries its table",
+		setup: `CREATE TABLE public.t(id int, n int);
+CREATE FUNCTION public.next_n() RETURNS int LANGUAGE sql
+ BEGIN ATOMIC SELECT coalesce(max(n),0)+1 FROM public.t; END;
+ALTER TABLE public.t ALTER n SET DEFAULT public.next_n();`,
+	}, {
+		name: "a check calls a routine accepting the table's row type",
+		setup: `CREATE TABLE public.t(id int, n int);
+CREATE FUNCTION public.ok(public.t) RETURNS bool LANGUAGE sql IMMUTABLE AS 'select $1.id > 0';
+ALTER TABLE public.t ADD CHECK (public.ok(t.*));`,
+	}, {
 		name: "a table that its own policy reads, beside a cycle across schemas",
 		setup: `
 			CREATE SCHEMA app;
@@ -96,7 +107,7 @@ func TestWriterDropDatabaseRealm_LivePostgresDropsAPolicyCycle(t *testing.T) {
 // schema alone, which takes the same order: the first two shapes keep their
 // whole cycle in public.
 func TestWriterDropAllTables_LivePostgresDropsAPolicyCycle(t *testing.T) {
-	for _, shape := range policyCycleShapes[:2] {
+	for _, shape := range policyCycleShapes[:4] {
 		t.Run(shape.name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)

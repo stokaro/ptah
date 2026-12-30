@@ -32,6 +32,11 @@ func TestRenderedPlanPlannedStatements(t *testing.T) {
 			},
 		},
 		{
+			name: "recovery notes stay on the next statement", dialect: "postgres",
+			fragments: []string{"-- first;\n", "-- second\n", "-- third\n", "SELECT 1; SELECT 2;"},
+			want:      []planner.PlannedStatement{{SQL: "-- first;\n-- second\n-- third\nSELECT 1", Node: 3}, {SQL: "SELECT 2", Node: 3}},
+		},
+		{
 			name:      "a comment-only piece joins the next statement and takes its node",
 			dialect:   "postgres",
 			fragments: []string{"-- note\n", "CREATE TABLE a (id int);\n"},

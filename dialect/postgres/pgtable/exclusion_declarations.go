@@ -50,7 +50,8 @@ func (ExclusionService) PlanDeclarations(ctx context.Context, request featurepla
 			return exclusionDeclarationRefusal(err, i), ctx.Err()
 		}
 		contribution.Steps = append(contribution.Steps, step)
-		for _, common := range request.CommonSteps {
+		if len(request.CommonSteps) > 0 {
+			common := request.CommonSteps[len(request.CommonSteps)-1]
 			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: common.ID, After: step.ID})
 		}
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: object.Ref, Strategy: exclusionCreationStrategy, Steps: []plangraph.StepID{step.ID}})

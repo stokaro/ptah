@@ -91,9 +91,13 @@ func resolvedTableScope(scopes map[string]string, key, fallback string) string {
 // from the deduplicated table.
 func reconcileTableOwners(sources []*Database) error {
 	owners := compositeTableOwners(sources)
+	embeddings := make(map[embeddingGroup][]EmbeddedField)
 	for sourceIndex, source := range sources {
 		sourceTables, err := sourceTableIdentities(source)
 		if err != nil {
+			return err
+		}
+		if err := validateSourceEmbeddings(source, sourceTables, embeddings); err != nil {
 			return err
 		}
 		sourceScope := ""
@@ -147,9 +151,11 @@ func compositeTableOwners(sources []*Database) map[string]string {
 
 func sourceTableIdentities(source *Database) (map[string]string, error) {
 	identities := make(map[string]string, len(source.Tables))
+	unnamedOwner := slices.ContainsFunc(source.Fields, func(field Field) bool { return field.StructName == "" }) ||
+		slices.ContainsFunc(source.EmbeddedFields, func(field EmbeddedField) bool { return field.StructName == "" })
 	for _, table := range source.Tables {
 		structName := strings.TrimSpace(table.StructName)
-		if structName == "" {
+		if structName == "" && !unnamedOwner {
 			continue
 		}
 		qualifiedName := table.QualifiedName()
@@ -434,7 +440,7 @@ func (v compositeDefinitionValidator) embeddedFields() error {
 	return validateNamedDefinitions(
 		v.database.EmbeddedFields,
 		func(field EmbeddedField) string {
-			return v.resolver.resolve(field.StructName, "") + "\x00" + field.EmbeddedTypeName
+			return embeddingIdentity(v.resolver.resolve(field.StructName, ""), field)
 		},
 		canonicalEmbeddedFieldDefinition,
 		func(field EmbeddedField, _ string) error {
@@ -1192,4 +1198,59 @@ func dialectScopesOverlap(a, b []string) bool {
 		return true
 	}
 	return slices.ContainsFunc(a, func(dialect string) bool { return dialectscope.Includes(b, dialect) })
+}
+
+func embeddingIdentity(scope string, field EmbeddedField) string {
+	return scope + "\x00" + field.EmbeddedTypeName + "\x00" + field.FieldName
+}
+
+type embeddingGroup struct{ table, helper string }
+
+// Compare the whole set of embeddings for one table and type before
+// rebinding the sources. A different Go field name in another source
+// cannot turn a conflicting definition into an extra column.
+func validateSourceEmbeddings(db *Database, tables map[string]string, seen map[embeddingGroup][]EmbeddedField) error {
+	groups := make(map[embeddingGroup][]EmbeddedField)
+	var order []embeddingGroup
+	for _, field := range db.EmbeddedFields {
+		table, ok := tables[field.StructName]
+		if !ok {
+			continue
+		}
+		key := embeddingGroup{table, unscopedGoTypeIdentity(field.EmbeddedTypeName)}
+		if len(groups[key]) == 0 {
+			order = append(order, key)
+		}
+		field.EmbeddedTypeName = key.helper
+		groups[key] = append(groups[key], canonicalEmbeddedFieldDefinition(field))
+	}
+	for _, key := range order {
+		fields := groups[key]
+		slices.SortStableFunc(fields, func(a, b EmbeddedField) int { return strings.Compare(a.FieldName, b.FieldName) })
+		if previous, ok := seen[key]; ok && !equivalentDefinitions(previous, fields) {
+			return fmt.Errorf("conflicting embedded field %q definitions on table %q", key.helper, key.table)
+		}
+		seen[key] = fields
+	}
+	return nil
+}
+
+// validateEmbeddedColumns uses the same expansion as finalization so a
+// nested inline field or a default JSON column name participates too.
+func validateEmbeddedColumns(db *Database) error {
+	type destination struct{ owner, column string }
+	names := make(map[destination]string)
+	for _, field := range db.EmbeddedFields {
+		if field.FieldName == "" {
+			continue
+		}
+		for _, column := range appendEmbeddedColumns(nil, field, db.Fields, db.EmbeddedFields) {
+			key := destination{field.StructName, column.Name}
+			if prior, ok := names[key]; ok && prior != field.FieldName {
+				return fmt.Errorf("embedded fields %q and %q on struct %q both produce column %q", prior, field.FieldName, unscopedGoTypeIdentity(field.StructName), column.Name)
+			}
+			names[key] = field.FieldName
+		}
+	}
+	return nil
 }

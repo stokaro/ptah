@@ -39,7 +39,12 @@ SQL:
   an FK-participating table has no declared engine, Ptah emits
   `ENGINE=InnoDB` explicitly instead of trusting the session default.
 - `SET NULL` requires nullable local columns. Explicit foreign-key names are
-  limited to 64 characters; generated names are shortened deterministically.
+  limited to 64 characters. Ptah shortens generated names deterministically.
+  MySQL and MariaDB through 12.0 require a foreign key name to be unique
+  within its database. MariaDB 12.1 and later check each table separately.
+  Without a server version, Ptah uses the database scope. A `UNIQUE` and
+  a foreign key on the same table can have the same name. Ptah compares
+  each constraint separately.
 - A foreign key may reference a table in another database, such as
   `REFERENCES crm.customers (id)` on a table of `shop`. A read of `shop`
   keeps the name `crm`: `db read` and SQL output write
@@ -55,9 +60,17 @@ SQL:
   the drop. A table the run's `--exclude` leaves out is the exception to both
   rules: the plan never drops it, so a key into it, qualified or not, is
   planned once and then compared with the key the server holds.
-- A nonunique referenced key must be a complete leftmost BTREE prefix.
-  FULLTEXT, SPATIAL, HASH, parser-backed, expression, and prefix indexes do not
-  qualify.
+- When the server permits a nonunique referenced key, its columns must
+  start a BTREE index in order. InnoDB appends the primary key columns
+  missing from a secondary index. With `PRIMARY KEY (id)`, `KEY (a)` can
+  support a reference to `(a, id)`. A target that requires a unique key
+  still requires one. MySQL InnoDB stores `USING HASH` as a BTREE.
+  MariaDB rejects that form for a reference. `FULLTEXT`, `SPATIAL`,
+  parser-backed, expression and prefix indexes do not qualify.
+- Column names in a reference follow the server's case rules.
+  Ptah recognizes type aliases such as `BOOL` and `TINYINT(1)`. It
+  checks character sets and collations when both ends declare them.
+  If one end inherits an unknown default, the server checks the pair.
 - A routine that states no security mode runs with its definer's rights, as
   the server applies to one created by hand: a declaration that omits
   `security` is `SQL SECURITY DEFINER`. Declare `security="INVOKER"` for a
@@ -102,7 +115,9 @@ SQL:
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and
   the first stays, measured on MySQL 8.4 and MariaDB 11.8. A function and a
-  procedure of one name are two routines.
+  procedure of one name are two routines, even when their names differ
+  only in case. A routine change leaves the grants on a table of that
+  name in place.
 - An index declaring `SPATIAL` or `FULLTEXT` is compared against the access
   method the server reports, so a plain index of the same name over the same
   column is a difference rather than a match. An index declaring **no** type
@@ -201,6 +216,17 @@ SQL:
   `MODIFY COLUMN`. A key column is restated `NOT NULL` without `PRIMARY KEY`,
   because both engines refuse a `MODIFY COLUMN ... PRIMARY KEY` on a table that
   has a key (`ERROR 1068`); the same holds for a key column whose type changes.
+  On MySQL, removing `AUTO_INCREMENT` from either end of a foreign key
+  requires dropping the key first. The plan restores it after the change.
+- Ptah compares a numeric default by value. For example, `DEFAULT 0` on
+  `DECIMAL(12,2) UNSIGNED` matches `0.00`. It also recognizes bit strings
+  stored for integer defaults on `BIT`, two-digit years, compact dates,
+  the midnight stored for a date on `DATETIME` and trailing zeros in
+  fractional seconds. A case-insensitive `ENUM` collation lets the server
+  store the declared member's spelling.
+- Function names in a binary default such as `DEFAULT (UUID_TO_BIN(UUID()))`
+  compare without regard to case. A quoted string remains a literal.
+  `UTC_TIMESTAMP()` differs from `CURRENT_TIMESTAMP`.
 - An expression default is compared as the operations its operators group,
   by the precedence both engines share, and read back as an expression on
   every column type. MySQL 26.10 stores `(2 * 3 + 1)` as ``((2 * 3) + 1)``,
@@ -622,8 +648,10 @@ SQL:
   `ERROR 3813 (HY000): Column check constraint ... references other column`
   on MySQL 8.4 and 26.7, and so is the same check on a column that
   `ALTER TABLE` adds or modifies. Ptah refuses such a file when it reads it for
-  MySQL, and the message says to write the check at table level. MariaDB
-  accepts it.
+  MySQL, including when backquotes surround the column name. The message
+  says to write the check at table level. A unit in `EXTRACT(YEAR FROM d)`
+  or `TIMESTAMPDIFF(DAY, d, NOW())` and the type in `CONVERT(d, DATE)`
+  refer to no column. MariaDB accepts checks that read another column.
 - Both engines accept `CONSTRAINT` without a name before `PRIMARY KEY`,
   `UNIQUE`, `FOREIGN KEY` and `CHECK`, as in
   `CONSTRAINT FOREIGN KEY (p_id) REFERENCES p(id)`. Ptah reads such a clause as
@@ -1023,6 +1051,17 @@ the new partitioning needs exist and the foreign keys into the table are
 dropped. A change of the key beside another change of the table removes the
 partitioning first and partitions the table again last; a change of the key
 alone is one `PARTITION BY`.
+
+A URL without a database reads partitioning for each table in its own
+database. Adding partitioning to an existing table then produces the
+same plan as a connection to that database.
+
+With `diff.online_alter`, the algorithm and lock come before the
+partition clause. Both engines refuse `ALGORITHM=INPLACE` for
+`PARTITION BY` and `REMOVE PARTITIONING`. MySQL also accepts algorithm
+and lock clauses before individual partition operations. MariaDB has
+no such syntax for those operations, so Ptah refuses the online request.
+For a planned table copy, MariaDB can accept `ALGORITHM=COPY, LOCK=NONE`.
 
 Migration lint rates each of these statements: `destructive/drop-partition`
 reports `DROP PARTITION` and `TRUNCATE PARTITION`, which `ptah migrations up`
@@ -1752,6 +1791,13 @@ and `ORDER BY k` orders by `a`, so the two compare as different views.
 The server stores some expressions in a spelling of its own too, and a
 comparison reads each the way the server stores it:
 
+- MySQL stores `DATE(d)` as `cast(d as date)`, `WHERE active` as
+  `WHERE 0 <> active` and `LIMIT 5 OFFSET 2` as `LIMIT 2,5`.
+  It writes the default separator and sort direction for `GROUP_CONCAT`.
+  The comparison keeps changes to a separator, a literal or the grouping
+  of an expression.
+- Ptah reads `COUNT(*) c` and `id x` as aliases. It compares a star over
+  another declared view by column order when it can read every output name.
 - MySQL writes a minus before a number or a column with the operand in
   parentheses, `ABS(-3)` as `abs(-(3))`. MariaDB writes `abs(-3)`.
 - Both servers store `COUNT(*)` as `count(0)`, `SUBSTRING(s FROM 2)` and
@@ -1793,11 +1839,10 @@ every apply:
   in the schema, two declared databases hold a table of its name, or the
   column belongs to a common table expression or to a derived table without a
   column list. Then the comparison cannot say which table holds the column.
-- A name given without `AS` to an expression of a derived table with a column
-  list, as in `FROM (SELECT a k FROM t) AS d (c)`.
+- A star over another view when the comparison cannot determine its output
+  names, for example when that view selects an expression without an alias.
 - An operand MySQL writes in parentheses outside a condition or a whole
-  select-list expression: each subtraction of a chain, `a - b - c` as
-  `((a - b) - c)`, the operands of a `CASE`, as in
+  select-list expression, such as the operands of a `CASE` in
   `sum((case when (a > 1) then (b - x) else 0 end))`, and an `ORDER BY`
   expression, `ORDER BY 1 + id` as `order by (1 + t.id)`.
 - A select list that names another expression after a column of the `USING`
@@ -2578,6 +2623,12 @@ the name the schema gives it, and grants the same rows of `mysql.procs_priv` aga
 A parameter or result with its own character set or collation is written with
 `CHARSET` and `COLLATE`. A parameter name that needs quoting, such as a reserved
 word, is written between backquotes.
+
+Ptah refuses `REAL`, `ZEROFILL` and national character types such as
+`NCHAR`, `NVARCHAR` and `NATIONAL CHARACTER` in routine signatures.
+The catalog spelling cannot reliably identify the declaration. This
+applies to function results and to parameters of both functions and
+procedures, including `IN`, `OUT` and `INOUT`.
 
 Routine comparison uses the connected database's character set defaults and recognizes the server's
 spellings for type aliases, decimal scale, and character, bit and binary

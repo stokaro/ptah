@@ -330,14 +330,7 @@ func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform
 		column.SetIdentityOptions(field.IdentityOptions)
 	}
 
-	// Set default values (using potentially overridden values)
-	switch {
-	case field.DefaultSet || field.Default != "":
-		column.SetDefault(field.Default)
-	case field.DefaultExpr != "":
-		column.SetDefaultExpression(field.DefaultExpr)
-	}
-	nameDefault(column, field)
+	setColumnDefault(column, field)
 
 	// Set check constraint (using potentially overridden value)
 	if field.Check != "" {
@@ -433,16 +426,7 @@ func FromFieldWithoutForeignKeys(field schemamodel.Field, enums []schemamodel.En
 		column.SetIdentityOptions(field.IdentityOptions)
 	}
 
-	// Set default value (using potentially overridden value)
-	if field.DefaultSet || field.Default != "" {
-		column.SetDefault(field.Default)
-	}
-
-	// Set default expression (using potentially overridden value)
-	if field.DefaultExpr != "" {
-		column.SetDefaultExpression(field.DefaultExpr)
-	}
-	nameDefault(column, field)
+	setColumnDefault(column, field)
 
 	// Set check constraint (using potentially overridden value)
 	if field.Check != "" {
@@ -2547,6 +2531,9 @@ func placedSchemas(database schemamodel.Database, targetPlatform string) ([]stri
 	}
 	defaultSchema := identifier.ForDialect(targetPlatform).DefaultSchema
 	var named []string
+	if describe(targetPlatform).Comparison.DeclaredSchemas {
+		named = objectSchemas(database, targetPlatform, defaultSchema)
+	}
 	for _, object := range objects {
 		if placed, ok := object.Value.(schemaext.SchemaPlacement); ok {
 			if schema := placed.PlacementSchema(object.Ref); schema != defaultSchema {
@@ -2660,4 +2647,54 @@ func nameDefault(column *ast.ColumnNode, field schemamodel.Field) {
 	if column.Default != nil {
 		column.Default.ConstraintName = field.DefaultConstraintName
 	}
+}
+
+// setColumnDefault gives CREATE TABLE and ADD COLUMN the same default,
+// including an explicitly empty string.
+func setColumnDefault(column *ast.ColumnNode, field schemamodel.Field) {
+	switch {
+	case field.DefaultSet || field.Default != "":
+		column.SetDefault(field.Default)
+	case field.DefaultExpr != "":
+		column.SetDefaultExpression(field.DefaultExpr)
+	}
+	nameDefault(column, field)
+}
+
+// objectSchemas collects the namespaces that a render on an empty database
+// must create. Names in a separate schema field are already unquoted.
+func objectSchemas(db schemamodel.Database, dialect, defaultSchema string) []string {
+	var names []string
+	add := func(name string) {
+		if name != "" && name != defaultSchema {
+			names = append(names, name)
+		}
+	}
+	qualified := func(name string) {
+		if ref, ok := tableref.Parse(name); ok && ref.Qualified {
+			add(ref.Schema)
+		}
+	}
+	for _, table := range db.Tables {
+		add(table.Schema)
+	}
+	if schemaprep.EmitsStandaloneEnumDefinitions(dialect) {
+		for _, enum := range db.Enums {
+			add(enum.Schema)
+		}
+	}
+	for _, sequence := range db.Sequences {
+		add(sequence.Schema)
+	}
+	for _, view := range db.Views {
+		qualified(view.Name)
+	}
+	for _, view := range db.MaterializedViews {
+		qualified(view.Name)
+	}
+	for _, routine := range db.Functions {
+		qualified(routine.Name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }

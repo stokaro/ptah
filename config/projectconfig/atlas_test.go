@@ -1562,16 +1562,6 @@ func TestParseAtlasProjectConfigToleratesConstructsCEIgnores(t *testing.T) {
 			ignored: "rule",
 		},
 		{
-			name: "lint non linear block",
-			raw: `lint {
-  non_linear {
-    error = true
-  }
-}
-`,
-			ignored: "non_linear",
-		},
-		{
 			name: "lint ownership block",
 			raw: `lint {
   ownership "github" {
@@ -1626,16 +1616,16 @@ func TestParseAtlasProjectConfigRejectsUnsupportedConstructs(t *testing.T) {
 		err  string
 	}{
 		{
-			name: "lint destructive allow table",
+			name: "unknown lint analyzer child",
 			raw: `lint {
   destructive {
-    allow_table {
+    invalid_child {
       match = "deprecated_.+"
     }
   }
 }
 `,
-			err: `unsupported atlas\.hcl construct "allow_table" at atlas\.hcl:3`,
+			err: `unsupported atlas\.hcl construct "invalid_child" at atlas\.hcl:3`,
 		},
 		{
 			name: "lint duplicate destructive block",
@@ -2023,14 +2013,11 @@ func TestAtlasParserDistinguishesFailureClasses(t *testing.T) {
 	// The third class, for contrast: an unknown NAME still has its own message
 	// and must not be reported as either of the two above.
 	//
-	// The position matters. Unknown names are now tolerated at every level, so
-	// this uses a nested block inside a lint analyzer -- `destructive` decodes
-	// only `error`, and a block body under it is refused structurally rather
-	// than tolerated, which keeps a name-class refusal reachable.
-	unknown := "env \"local\" {\n  lint {\n    destructive {\n      allow_table {\n        match = \"x\"\n      }\n    }\n  }\n  url = \"sqlite://m.db\"" + envBody
+	// A misspelled analyzer option remains unsupported.
+	unknown := "env \"local\" {\n  lint {\n    destructive {\n      invalid_child {\n        match = \"x\"\n      }\n    }\n  }\n  url = \"sqlite://m.db\"" + envBody
 	_, err := projectconfig.ParseAtlas([]byte(unknown), "atlas.hcl", "local")
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(err, qt.ErrorMatches, `unsupported atlas\.hcl construct "allow_table" .*`)
+	c.Assert(err, qt.ErrorMatches, `unsupported atlas\.hcl construct "invalid_child" .*`)
 }
 
 // TestAtlasHCLSchemaPathNamesTheRuleItBreaks pins the fourth failure class:
@@ -2379,4 +2366,26 @@ func TestAtlasSensitiveAllowStrict(t *testing.T) {
 	c := qt.New(t)
 	_, err := projectconfig.ParseAtlasWithOptions([]byte("env \"local\" {\n schema {\n mode {\n sensitive = ALLOW\n }\n }\n}"), "atlas.hcl", projectconfig.AtlasLoadOptions{Context: t.Context(), EnvName: "local", StrictSensitiveMode: true})
 	c.Assert(err, qt.ErrorMatches, `.*There is no variable named "ALLOW".*`)
+}
+
+func TestCloudDatabasesIsLazy(t *testing.T) {
+	c := qt.New(t)
+	const src = `data "cloud_databases" "staging" {
+ repo="payments"
+ env="staging"
+}
+env "dev" {
+ url="sqlite://p.db"
+}
+env "prod" {
+ migration {
+ to_version=data.cloud_databases.staging.targets[0].current_version
+ }
+}`
+	_, err := projectconfig.ParseAtlas([]byte(src), "atlas.hcl", "dev")
+	c.Assert(err, qt.IsNil)
+	_, err = projectconfig.ParseAtlas([]byte(src), "atlas.hcl", "prod")
+	c.Assert(err, qt.ErrorMatches, "(?s).*Atlas Cloud.*data.sql.*")
+	_, err = projectconfig.ParseAtlasWithOptions([]byte(src), "atlas.hcl", projectconfig.AtlasLoadOptions{EnvName: "dev", RejectCloudDatabases: true})
+	c.Assert(err, qt.ErrorMatches, `unsupported atlas\.hcl construct "data.cloud_databases" .*`)
 }

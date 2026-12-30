@@ -118,7 +118,7 @@ func (c *SettingsChange) Reverse() (*SettingsChange, error) {
 		if setting.Before != nil {
 			value, _, err := ParseValue(SQLValue(setting.Name, *setting.Before))
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("role setting %q: %w", setting.Name, err)
 			}
 			reversed.After = &value
 		}

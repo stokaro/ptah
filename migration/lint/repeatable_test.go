@@ -165,3 +165,21 @@ func revisionVersionOf(analysis lint.Analysis, name string) string {
 	}
 	return ""
 }
+
+func TestRepeatableReportsMissingInputs(t *testing.T) {
+	for _, tc := range []struct{ name, dialect, sql, rule string }{
+		{"routine", "", "CREATE FUNCTION f(tbl text) RETURNS void AS $$ BEGIN EXECUTE tbl; END $$ LANGUAGE plpgsql;", "security/dynamic-sql-from-value"},
+		{"schema", "postgres", "DROP TABLE IF EXISTS zz;", "destructive/drop-table"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{"R__f.sql": tc.sql}), lint.Options{Dialect: tc.dialect, DirFormat: migrationfile.DirFormatPtah})
+			c.Assert(err, qt.IsNil)
+			missing := make(map[string]string)
+			for _, input := range analysis.UnmetInputs() {
+				missing[input.Rule] = input.File
+			}
+			c.Assert(missing[tc.rule], qt.Equals, "R__f.sql")
+		})
+	}
+}

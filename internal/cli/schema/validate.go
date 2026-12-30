@@ -75,7 +75,7 @@ Validation is per target, because a declaration valid for one dialect can be
 invalid for another. Pass --dialect once per target to check; repeated values
 are each reported under their own name.
 
-Exits 0 when nothing is wrong and prints nothing. Exits 1 and prints one line
+Exits 0 for a valid schema. Warnings go to standard error. Exits 1 and prints one line
 per problem otherwise, so a pre-commit hook can use the status alone.`,
 		SilenceErrors: true,
 		// Wrapped so the expected-negative status survives: WrapRunE maps an
@@ -187,6 +187,9 @@ func runSchemaValidate(cmd *cobra.Command, opts schemaValidateOptions) error {
 		})
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
+		}
+		for _, warning := range schemavalidate.SetNullWarnings(database, dialect) {
+			fmt.Fprintln(cmd.ErrOrStderr(), warning)
 		}
 		problems = append(problems, found...)
 	}

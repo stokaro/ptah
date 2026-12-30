@@ -11,8 +11,13 @@
 package routineargs
 
 import (
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 )
 
 // Signature reduces a routine's argument list to the form both sides of a
@@ -63,22 +68,32 @@ var routineModesInIdentity = map[string]bool{"variadic": true, "inout": true, "o
 // arguments compare unequal -- which surfaces as an add and a remove rather
 // than as a silent mismatch.
 var routineTypeAliases = map[string]string{
-	"int":         "integer",
-	"int4":        "integer",
-	"int2":        "smallint",
-	"int8":        "bigint",
-	"serial":      "integer",
-	"bigserial":   "bigint",
-	"bool":        "boolean",
-	"varchar":     "character varying",
-	"char":        "character",
-	"timestamptz": "timestamp with time zone",
-	"timetz":      "time with time zone",
-	"timestamp":   "timestamp without time zone",
-	"time":        "time without time zone",
-	"decimal":     "numeric",
-	"float8":      "double precision",
-	"float4":      "real",
+	"float":                      "double precision",
+	"dec":                        "numeric",
+	"varbit":                     "bit varying",
+	"nchar":                      "character",
+	"bpchar":                     "character",
+	"char varying":               "character varying",
+	"national character":         "character",
+	"national char":              "character",
+	"national character varying": "character varying",
+	"national char varying":      "character varying",
+	"int":                        "integer",
+	"int4":                       "integer",
+	"int2":                       "smallint",
+	"int8":                       "bigint",
+	"serial":                     "integer",
+	"bigserial":                  "bigint",
+	"bool":                       "boolean",
+	"varchar":                    "character varying",
+	"char":                       "character",
+	"timestamptz":                "timestamp with time zone",
+	"timetz":                     "time with time zone",
+	"timestamp":                  "timestamp without time zone",
+	"time":                       "time without time zone",
+	"decimal":                    "numeric",
+	"float8":                     "double precision",
+	"float4":                     "real",
 }
 
 // quotedTypeNames maps the typname of a built-in type, the name a declaration
@@ -157,25 +172,17 @@ func normalizeRoutineArgument(argument string) string {
 	// expression may contain anything, including commas already handled by the
 	// top-level split, so the whole tail goes.
 	text, _, _ = CutDefault(text)
-	mode := ""
-	lowered := strings.ToLower(text)
-	for _, candidate := range routineArgumentModes {
-		if !strings.HasPrefix(lowered, candidate+" ") {
-			continue
-		}
-		if routineModesInIdentity[candidate] {
-			mode = strings.ToUpper(candidate) + " "
-		}
-		text = strings.TrimSpace(text[len(candidate):])
-		break
+	mode, rest := splitArgumentMode(text)
+	if routineModesInIdentity[mode] {
+		return strings.ToUpper(mode) + " " + normalizeRoutineType(rest)
 	}
-	return mode + normalizeRoutineType(text)
+	return normalizeRoutineType(rest)
 }
 
 // normalizeRoutineType strips a type modifier and maps an alias, leaving any
 // leading parameter name alone because the catalog keeps it.
 func normalizeRoutineType(text string) string {
-	text = WithoutTypeModifiers(text)
+	text = WithoutTypeModifiers(arraySuffix(text))
 	dimensions := 0
 	for strings.HasSuffix(text, "[]") {
 		dimensions++
@@ -189,15 +196,43 @@ func normalizeRoutineType(text string) string {
 	// The last word is the type unless the whole argument IS a type, which is
 	// how an unnamed argument arrives. Multi-word types such as `double
 	// precision` are already canonical and are left whole.
+	for i := range fields {
+		suffix := strings.ToLower(strings.Join(fields[i:], " "))
+		if mapped, ok := routineTypeAliases[suffix]; ok {
+			return strings.TrimSpace(strings.ToLower(strings.Join(fields[:i], " "))+" "+mapped) + array
+		}
+	}
 	head := strings.Join(fields[:len(fields)-1], " ")
 	tail := strings.ToLower(fields[len(fields)-1])
 	if spelled, ok := quotedTypeSpelling(fields[len(fields)-1]); ok {
 		tail = spelled
-	} else if mapped, ok := routineTypeAliases[tail]; ok {
-		tail = mapped
+	} else if name, ok := strings.CutPrefix(tail, "pg_catalog."); ok {
+		if spelled, found := builtInTypeSpelling(name); found {
+			tail = spelled
+		}
 	}
 	joined := strings.TrimSpace(head + " " + tail)
 	return strings.ToLower(joined) + array
+}
+
+// PostgreSQL chooses a floating-point type from the precision. Resolve it
+// before dropping ordinary modifiers so overloads keep their identities.
+var floatPrecision = regexp.MustCompile(`(?is)^(.*\s)?float\s*\(\s*(\d+)\s*\)\s*((?:\[\])*)$`)
+
+func floatType(text string) (string, bool) {
+	parts := floatPrecision.FindStringSubmatch(text)
+	if parts == nil {
+		return "", false
+	}
+	bits, err := strconv.Atoi(parts[2])
+	if err != nil || bits < 1 || bits > 53 {
+		return text, true
+	}
+	name := "double precision"
+	if bits <= 24 {
+		name = "real"
+	}
+	return parts[1] + name + parts[3], true
 }
 
 // WithoutTypeModifiers removes unquoted parenthesized modifiers from a routine
@@ -210,6 +245,9 @@ func normalizeRoutineType(text string) string {
 // never a TABLE result list or a default expression. Unbalanced input is kept
 // unchanged so it cannot compare equal to a valid catalog type.
 func WithoutTypeModifiers(text string) string {
+	if resolved, ok := floatType(strings.TrimSpace(text)); ok {
+		return resolved
+	}
 	var result strings.Builder
 	var quote byte
 	depth := 0
@@ -302,31 +340,41 @@ func isWordByte(character byte) bool {
 // the argument list's own structure.
 func topLevel(text string, visit func(index int) bool) {
 	depth := 0
-	var quote byte
-	for i := 0; i < len(text); i++ {
-		character := text[i]
-		switch {
-		case quote != 0:
-			if character == quote {
-				quote = 0
-			}
-		case character == '\'' || character == '"':
-			quote = character
-		case character == '(' || character == '[':
+	l := lexer.NewLexerWithOptions(text, dialectlexer.Options("postgres"))
+	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
+		switch token.Value {
+		case "(", "[":
 			depth++
-		case character == ')' || character == ']':
+		case ")", "]":
 			depth--
-		case depth == 0:
-			if !visit(i) {
+		default:
+			if depth == 0 && token.Type != lexer.TokenComment && token.Type != lexer.TokenString && !visit(token.Start) {
 				return
 			}
 		}
 	}
 }
 
+func stripArgumentComments(text string) string {
+	if !strings.Contains(text, "--") && !strings.Contains(text, "/*") {
+		return text
+	}
+	l := lexer.NewLexerWithOptions(text, dialectlexer.Options("postgres"))
+	var out strings.Builder
+	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
+		if token.Type == lexer.TokenComment {
+			out.WriteByte(' ')
+		} else {
+			out.WriteString(token.Value)
+		}
+	}
+	return out.String()
+}
+
 // splitTopLevel splits an argument list on its top-level commas, so
 // `numeric(10,2)` and `DEFAULT 'a,b'` stay one argument each.
 func splitTopLevel(text string) []string {
+	text = stripArgumentComments(text)
 	parts := make([]string, 0)
 	start := 0
 	topLevel(text, func(index int) bool {
@@ -431,12 +479,27 @@ func AsSet(reported string) string {
 	return "SETOF " + trimmed
 }
 
-// splitArgumentMode takes a leading argument mode off an argument.
+var arrayEnding = regexp.MustCompile(`(?i)(?:\s+ARRAY\s*|\s*\[\s*\d*\s*\])+$`)
+
+// PostgreSQL identifies an array by element type, regardless of its bounds.
+func arraySuffix(text string) string {
+	return arrayEnding.ReplaceAllString(text, "[]")
+}
+
+// A mode may precede the name or follow it.
 func splitArgumentMode(text string) (mode, rest string) {
 	lowered := strings.ToLower(text)
 	for _, candidate := range routineArgumentModes {
 		if strings.HasPrefix(lowered, candidate+" ") {
 			return candidate, strings.TrimSpace(text[len(candidate):])
+		}
+	}
+	if name, rest, ok := strings.Cut(text, " "); ok {
+		rest = strings.TrimSpace(rest)
+		for _, candidate := range routineArgumentModes {
+			if strings.HasPrefix(strings.ToLower(rest), candidate+" ") {
+				return candidate, name + " " + strings.TrimSpace(rest[len(candidate):])
+			}
 		}
 	}
 	return "", text
@@ -453,6 +516,10 @@ var multiWordTypeStarts = map[string]bool{
 // withoutParameterName drops a leading parameter name from an argument that
 // has one.
 func withoutParameterName(text string) string {
+	text = arraySuffix(text)
+	if parts := floatPrecision.FindStringSubmatch(text); parts != nil && parts[1] == "" {
+		return text
+	}
 	fields := strings.Fields(text)
 	if len(fields) < 2 || multiWordTypeStarts[strings.ToLower(fields[0])] {
 		return text

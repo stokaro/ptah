@@ -33,6 +33,18 @@ func TestParse_RefusesAlternativeKeysOnOneEntry_FailurePath(t *testing.T) {
 			wantErr: `(?s).*function "f" sets both parameters and params.*`,
 		},
 		{
+			name: "column defaults", document: "tables: {t: {columns: {n: {type: int, default: '', default_expr: now}}}}",
+			wantErr: `(?s).*line 1: column "n" sets both default and default_expr.*`,
+		},
+		{
+			name: "unknown column dialect", document: "tables: {t: {columns: {n: {type: int, platform: {postgresq: {type: TEXT}}}}}}",
+			wantErr: `(?s).*line 1: .*postgresq.*`,
+		},
+		{
+			name: "unknown table dialect", document: "tables: {t: {platform: {postgresq: {unlogged: true}}}}",
+			wantErr: `(?s).*line 1: .*postgresq.*`,
+		},
+		{
 			name: "column nullability", document: "tables: {t: {columns: {a: {type: int, nullable: true, not_null: true}}}}",
 			wantErr: `(?s).*column "a" sets both nullable and not_null.*`,
 		},

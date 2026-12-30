@@ -113,25 +113,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// author wrote and the database will not have.
 	r.sink.RecordLostComment(renderdiag.TableKind, node.Name, node.Comment)
 	for _, column := range node.Columns {
-		r.sink.RecordLostComment(
-			renderdiag.ColumnKind,
-			renderdiag.ColumnName(node.Name, column.Name),
-			column.Comment,
-		)
-		// AUTOINCREMENT carries no generation mode, start or step, so a
-		// declared value reaches the output nowhere.
-		r.sink.RecordLostIdentity(renderdiag.ColumnName(node.Name, column.Name), renderdiag.Identity{
-			Generation: column.IdentityGeneration,
-			Start:      column.IdentityStart,
-			Increment:  column.IdentityIncrement,
-			Options:    column.IdentityOptions,
-		})
-		// UNIQUE, AUTOINCREMENT and COLLATE are written; the rest of the
-		// column's properties are not.
-		r.sink.RecordLostColumnProperties(
-			renderdiag.ColumnName(node.Name, column.Name),
-			renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
-		)
+		r.recordColumnOmissions(node.Name, column)
 	}
 
 	guard := ""
@@ -217,6 +199,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	for _, operation := range node.Operations {
 		switch op := operation.(type) {
 		case *ast.AddColumnOperation:
+			r.recordColumnOmissions(node.Name, op.Column)
 			line, err := renderColumn(op.Column, r.capabilities())
 			if err != nil {
 				return fmt.Errorf("render added column %s: %w", op.Column.Name, err)
@@ -339,7 +322,9 @@ func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 	return unsupportedFeaturef("upsert rendering is not implemented")
 }
 
-func (r *Renderer) renderEnum(_ *ast.EnumNode) error {
+// A standalone enum node cannot supply inline values to a column.
+func (r *Renderer) renderEnum(node *ast.EnumNode) error {
+	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Kind: "CREATE TYPE", Name: node.Name})
 	return nil
 }
 
@@ -1118,4 +1103,27 @@ func partOperatorClasses(node *ast.IndexNode) []string {
 func (r *Renderer) renderObjectComment(node *ast.ObjectCommentNode) error {
 	r.notSupported("COMMENT ON "+string(node.Object), node.Name)
 	return nil
+}
+
+// recordColumnOmissions applies the same checks to CREATE TABLE and ADD COLUMN.
+func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
+	r.sink.RecordLostComment(
+		renderdiag.ColumnKind,
+		renderdiag.ColumnName(table, column.Name),
+		column.Comment,
+	)
+	// AUTOINCREMENT carries no generation mode, start or step, so a
+	// declared value reaches the output nowhere.
+	r.sink.RecordLostIdentity(renderdiag.ColumnName(table, column.Name), renderdiag.Identity{
+		Generation: column.IdentityGeneration,
+		Start:      column.IdentityStart,
+		Increment:  column.IdentityIncrement,
+		Options:    column.IdentityOptions,
+	})
+	// UNIQUE, AUTOINCREMENT and COLLATE are written; the rest of the
+	// column's properties are not.
+	r.sink.RecordLostColumnProperties(
+		renderdiag.ColumnName(table, column.Name),
+		renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
+	)
 }

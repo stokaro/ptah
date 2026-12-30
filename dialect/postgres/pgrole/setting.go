@@ -111,7 +111,7 @@ const (
 // DEFAULT alone is [ValueDefault].
 //
 // It refuses anything else rather than pass text it does not understand into
-// a statement: an escape string (E'...'), a backslash in a string literal, a
+// a statement: an escape other than a doubled backslash, a backslash in a plain string literal, a
 // dollar-quoted string, an operator, a number in another radix or with digit
 // separators, an empty value and an unclosed quote.
 func ParseValue(written string) (string, ValueForm, error) {
@@ -169,12 +169,21 @@ func valueElement(text string) (element, rest string, err error) {
 		}
 		word := text[:end]
 		if (word == "E" || word == "e") && end < len(text) && text[end] == '\'' {
-			return "", "", fmt.Errorf("an escape string, which a setting does not take; write a plain literal")
+			return escapeStringElement(text)
 		}
 		return word, text[end:], nil
 	default:
 		return "", "", fmt.Errorf("unexpected %q", string(first))
 	}
+}
+
+// escapeStringElement reads an E-prefixed literal with doubled backslashes.
+func escapeStringElement(text string) (element, rest string, err error) {
+	contents, remainder, closed := cutDoubled(text[1:], '\'')
+	if !closed || !strings.Contains(contents, `\\`) || strings.Contains(strings.ReplaceAll(contents, `\\`, ""), `\`) {
+		return "", "", fmt.Errorf("an escape string must use doubled backslashes")
+	}
+	return text[:len(text)-len(remainder)], remainder, nil
 }
 
 // number reads a numeric constant with an optional sign: digits with an

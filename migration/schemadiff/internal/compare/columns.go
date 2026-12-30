@@ -1124,8 +1124,7 @@ func columnDefaultChange(
 	// sequence and declares a plain type, `id bigserial` against `id bigint`, is
 	// drift: the declared column has no default, and [ColumnSequencesLeaving] drops
 	// the sequence with it.
-	skipImplicitSequenceDefault := genDefault == "" &&
-		(declaresColumnSequence(genCol) || (dbCol.IsAutoIncrement && dbCol.OwnedSequence == "") || identityMatchesLiveSerial(genCol, dbCol, dialect))
+	skipImplicitSequenceDefault := genDefault == "" && implicitSequenceDefault(genCol, dbCol, dialect)
 	// A default the server spells as the catalog reports it is the same
 	// default: '2020-01-01'::timestamp with time zone is stored with its time
 	// and zone filled in. A spelling that differs proves nothing: after ALTER
@@ -1156,12 +1155,19 @@ func columnDefaultChange(
 		if normalize.IsDefaultExpr(dbDefault) {
 			idxName = "default_expr"
 		}
+		if comparisonOf(dialect).DoubleQuotedStrings && mysqlStoredLiteralEqual(genCol, dbCol, genDefault, dbDefault) {
+			return "", ""
+		}
 		if !sameColumnDefault(genCol, genDefault, dbDefault, genType, dialect, ctx) {
 			return idxName, fmt.Sprintf("%s -> %s", dbDefault, shownDefault(genCol, genDefault, genType))
 		}
 	}
 
 	return "", ""
+}
+
+func implicitSequenceDefault(field schemamodel.Field, column catalog.Column, dialect string) bool {
+	return declaresColumnSequence(field) || (column.IsAutoIncrement && column.OwnedSequence == "") || identityMatchesLiveSerial(field, column, dialect)
 }
 
 // storedAsDeclared reports whether a column of a dialect with type affinity
@@ -1338,7 +1344,10 @@ func mysqlDefaultForms(genCol schemamodel.Field, declared, reported, typeName, d
 		if declaresLiteral(genCol) && strings.HasSuffix(strings.ToLower(typeName), "blob") {
 			declared = defaultlit.AsReadEscaped("text", declared)
 		}
-		return binaryDefault(declared, dialect), binaryDefault(reported, dialect), true
+		left, right = binaryDefault(declared, dialect), binaryDefault(reported, dialect)
+		// Bytes use a hexadecimal key. A function still needs the same
+		// expression comparison as a DEFAULT on any other column.
+		return left, right, declaresLiteral(genCol) || left != declared || right != reported
 	}
 	if declaresLiteral(genCol) && strings.EqualFold(typeName, "json") {
 		declared, reported = literalsAsRead(declared, reported, "text", dialect)

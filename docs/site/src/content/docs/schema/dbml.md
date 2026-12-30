@@ -89,7 +89,15 @@ A `Ref` may come before its tables. Either endpoint can use a table
 alias, such as `U.id` for `Table users as U`. Inline references accept
 `>`, `-` and `<`. With `[ref: < posts.author]` on `users.id`, the foreign
 key belongs to `posts.author`. A table's `headercolor: #3498DB` affects
-only the diagram.
+only the diagram. Ptah reports it and enum value notes as unapplied.
+A table header such as `Table users [note: 'All users']` sets the table comment.
+The names `note`, `indexes` and `checks` can also name columns. A column can
+use a qualified type such as `app.status` or a type with quoted arguments
+such as `enum('a','b')`.
+
+Write an index expression in backticks, alone or with other keys, as in
+``Indexes { (tenant_id, `lower(email)`) [unique] }``. A primary key needs
+column names. In quoted names and enum values, double a literal double quote.
 
 A **literal default and an expression default stay apart** in both directions.
 `default: 'now()'` is the six-character string; ``default: `now()` `` is the
@@ -107,6 +115,16 @@ constraint, DEFERRABLE, MATCH FULL or PARTIAL, NOT ENFORCED, INCLUDE columns or
 NULLS NOT DISTINCT. A UNIQUE constraint over columns is written as a unique
 index, the only way DBML says a rule over more than one column is unique, so it
 reads back as an index.
+
+Ptah skips indexes with predicates so that a partial unique index cannot
+become a unique index over every row. It also skips unique indexes when
+dropping a prefix length, operator class or key collation could change
+which values count as equal. A unique key on a column with a collation
+is omitted too. A unique expression index is omitted if any column of
+its table has a collation, since the expression can inherit it. The export warns about these losses, index
+sort order, generated column expressions and column collations. An expression
+default or index expression with a backtick or line break cannot fit between
+DBML backticks. Ptah warns and skips the default or the entire index.
 
 DBML has no spelling for YDB's native objects, such as topics, coordination
 nodes and secrets, or for its table settings, such as TTL, changefeeds, column
@@ -170,7 +188,10 @@ a directive that pulls in another describes a schema it has not read, and
 carrying on would hand back a model missing whatever that file declared —
 silently, and looking complete.
 
-An **unsupported setting** on a column, an index or a reference is refused
+**`TablePartial` and `~name`** add columns that Ptah cannot expand. Declare
+the columns directly on each table.
+
+An **unsupported setting** on a table, enum value, column, index or reference is refused
 rather than ignored. A property Ptah does not implement is one it would apply
 differently than the document reads, and dropping the difference quietly is how
 a declared property disappears from a database.

@@ -91,7 +91,7 @@ func unmetInputs(files []File, opts Options, rules []Rule) []UnmetInput {
 	var unmet []UnmetInput
 	for i := range files {
 		file := &files[i]
-		if !file.Selected || file.Version == 0 {
+		if !file.Selected || (file.Version == 0 && !file.Repeatable) {
 			continue
 		}
 		for _, rule := range rules {

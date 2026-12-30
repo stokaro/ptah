@@ -1638,3 +1638,19 @@ func TestCaptureVerifiedMigrationDirSeparatesPublicationAndReplaySources(t *test
 	_, err = fs.Stat(snapshots.replay, "atlas.sum")
 	c.Assert(err, qt.IsNil)
 }
+
+func TestStagedArtifactDigest_RejectsChangedBytes(t *testing.T) {
+	c := qt.New(t)
+	writer := openTestWriter(c, c.TempDir())
+	want := []byte("SELECT 1;\n")
+	name, err := stageRootedFile(writer.dir, stagedMigrationPattern, want, publishedFileMode)
+	c.Assert(err, qt.IsNil)
+	digest, err := stagedArtifactDigest(writer.dir, name, want)
+	c.Assert(err, qt.IsNil)
+	c.Assert(digest, qt.Equals, contentDigest(want))
+
+	c.Assert(os.WriteFile(filepath.Join(writer.path, name), []byte("SELECT 2;\n"), 0o600), qt.IsNil)
+	digest, err = stagedArtifactDigest(writer.dir, name, want)
+	c.Assert(err, qt.ErrorMatches, "staged contents differ from the generated artifact")
+	c.Assert(digest, qt.Equals, "")
+}

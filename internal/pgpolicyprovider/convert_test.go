@@ -21,6 +21,9 @@ func TestConvertFeatures_HappyPath(t *testing.T) {
 		value    schemaext.Value
 		want     schemaext.Value
 	}{
+		{name: "a projected role stays symbolic", from: schemaext.Desired, to: schemaext.Observed,
+			value: &pgpolicy.DesiredPolicy{Roles: []pgpolicy.RoleSelector{{Keyword: pgpolicy.CurrentUser}}, Using: new("true")},
+			want:  &pgpolicy.ObservedPolicy{UnresolvedRoles: true, Command: pgpolicy.CommandAll, Roles: []pgpolicy.RoleSelector{{Keyword: pgpolicy.CurrentUser}}, Using: new("true"), Composition: pgpolicy.Permissive}},
 		{name: "a declaration taking every default", from: schemaext.Desired, to: schemaext.Observed,
 			value: &pgpolicy.DesiredPolicy{Using: new("tenant_id = 1"), Comment: "c", StructName: "Order"},
 			want: &pgpolicy.ObservedPolicy{Command: pgpolicy.CommandAll, Roles: []pgpolicy.RoleSelector{public}, Using: new("tenant_id = 1"),
@@ -55,9 +58,6 @@ func TestConvertFeatures_HappyPath(t *testing.T) {
 	}
 }
 
-// TestConvertFeatures_FailurePath pins the projections that have no answer: a
-// role keyword nobody resolved, which the catalog records as the role it
-// resolved to when the policy was created, and a target without row security.
 func TestConvertFeatures_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -65,8 +65,6 @@ func TestConvertFeatures_FailurePath(t *testing.T) {
 		want    error
 		message string
 	}{
-		{name: "an unresolved role keyword", target: "postgres", want: schemaext.ErrInvalidValue,
-			message: `.*a policy TO CURRENT_USER has no observation until a server resolves the keyword`},
 		{name: "a target without row security", target: "rowless", want: ptaherr.ErrUnsupportedFeature, message: `.*`},
 	}
 

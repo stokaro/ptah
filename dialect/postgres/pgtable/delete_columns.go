@@ -174,3 +174,8 @@ func DeleteColumnsCoverage(representation schemaext.Representation, knowledge sc
 func HoldsDeleteColumns(subject objectidentity.ID) bool {
 	return subject.Kind == objectidentity.KindConstraint && !subject.Parent.Empty() && !subject.Name.Empty()
 }
+
+// SetsOnDelete reports whether the selected action applies to column.
+func (d *DesiredDeleteColumns) SetsOnDelete(column string) bool {
+	return len(d.Columns) == 0 || slices.Contains(d.Columns, column)
+}

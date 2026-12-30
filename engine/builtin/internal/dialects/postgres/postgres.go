@@ -1035,6 +1035,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 		return nil
 	}
 	if column, key, addsKey := addedColumnPrimaryKey(node); addsKey && r.dialect == platform.Postgres {
+		r.recordColumnOmissions(node.Name, column.Column)
 		if err := r.writeAddColumnWithPrimaryKey(node.Name, column, key); err != nil {
 			return err
 		}
@@ -1052,6 +1053,7 @@ func (r *Renderer) renderAlterTableStatements(node *ast.AlterTableNode, operatio
 	for _, operation := range operations {
 		switch op := operation.(type) {
 		case *ast.AddColumnOperation:
+			r.recordColumnOmissions(node.Name, op.Column)
 			if err := r.writeAddColumn(node.Name, op); err != nil {
 				return err
 			}
@@ -2391,26 +2393,8 @@ func (r *Renderer) writeSequenceSeed(tableName string, op *ast.ModifyColumnOpera
 // COLLATE where the descriptor states Columns.Collations, and reports it lost
 // on the other engines it serves.
 func (r *Renderer) recordLostColumnProperties(node *ast.CreateTableNode) {
-	writesCollations := r.writesColumnCollations()
 	for _, column := range node.Columns {
-		lostCollation := column.Collate
-		if writesCollations {
-			lostCollation = ""
-		}
-		r.sink.RecordLostColumnProperties(
-			renderdiag.ColumnName(node.Name, column.Name),
-			renderdiag.ColumnProperties{
-				Collate:       lostCollation,
-				AutoIncrement: column.AutoInc && !r.generatesItsOwnValues(column),
-				// The one remedy in this group. It matters more than it looks:
-				// the table-level AUTO_INCREMENT option already tells the
-				// author to move the start onto identity_start, and on a column
-				// rendered as a plain integer that is advice about a key this
-				// target was not generating at all (stokaro/ptah#2969).
-				AutoIncrementRemedy: "declare the column type as SERIAL or BIGSERIAL, " +
-					"or give it an identity clause with identity_generation",
-			},
-		)
+		r.recordColumnOmissions(node.Name, column)
 	}
 }
 
@@ -4356,4 +4340,26 @@ func (r *Renderer) generatedKind(column *ast.ColumnNode) (string, error) {
 	default:
 		return "", fmt.Errorf("%s does not support %s generated columns; column %q declares one", r.dialect, column.GeneratedKind, column.Name)
 	}
+}
+
+// recordColumnOmissions applies the same checks to CREATE TABLE and ADD COLUMN.
+func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
+	lostCollation := column.Collate
+	if r.writesColumnCollations() {
+		lostCollation = ""
+	}
+	r.sink.RecordLostColumnProperties(
+		renderdiag.ColumnName(table, column.Name),
+		renderdiag.ColumnProperties{
+			Collate:       lostCollation,
+			AutoIncrement: column.AutoInc && !r.generatesItsOwnValues(column),
+			// The one remedy in this group. It matters more than it looks:
+			// the table-level AUTO_INCREMENT option already tells the
+			// author to move the start onto identity_start, and on a column
+			// rendered as a plain integer that is advice about a key this
+			// target was not generating at all (stokaro/ptah#2969).
+			AutoIncrementRemedy: "declare the column type as SERIAL or BIGSERIAL, " +
+				"or give it an identity clause with identity_generation",
+		},
+	)
 }

@@ -322,7 +322,8 @@ func TestRun_TimesOut(t *testing.T) {
 	})
 
 	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
-	c.Assert(err.Error(), qt.Contains, "timed out")
+	c.Assert(err.Error(), qt.Contains, "timed out after 200ms")
+	c.Assert(err.Error(), qt.Contains, "--schema-cmd-timeout")
 }
 
 func TestRun_PreservesCallerCancellation(t *testing.T) {

@@ -2480,6 +2480,23 @@ contacted, which is the part that matters: `--dev-url` is scratch space and the
 run **cleans** it, so an unscoped invocation that answered would drop tables in
 a database the pinned binary never connects to.
 
+In default mode `--git-base` warns when a new migration sorts before the
+latest version on the base branch, or a versioned file was edited or deleted.
+Repeatable migrations are exempt. In `atlas.hcl`, use this policy to fail on
+out-of-order versions and warn on edits or deletions.
+
+```hcl
+lint {
+  non_linear {
+    error   = true
+    on_edit = WARN
+  }
+}
+```
+
+`on_edit` also accepts `ERROR` and `IGNORE`. Strict compatibility leaves
+the block unrecognized and skips these history checks.
+
 Two environment variables relax these requirements. They relax **different**
 ones, and neither implies the other:
 
@@ -2513,7 +2530,12 @@ suggested-fix layout. Ptah-only diagnostics remain visibly labeled and do not
 link to unproven Atlas analyzer codes. Native `ptah migrations lint` keeps
 Ptah's more detailed diagnostic prose and remediation guidance.
 
-An added `NOT NULL` column prints `MF103` with its type spelled as the
+On MySQL, `MY101` reports the implicit fill for a required column without a
+default, such as zero for an integer or the first label of an enum. A full
+backfill in the same file clears this warning. Date, datetime and spatial
+types keep `MF103`. Text, JSON and auto-increment columns get neither warning.
+
+On PostgreSQL and SQLite an added `NOT NULL` column prints `MF103` with its type spelled as the
 community binary spells it. On PostgreSQL that is the name the engine reports:
 `int` prints `integer`, `varchar(20)` prints `character varying(20)` and
 `int[]` prints `integer[]`. On SQLite it is the declared name without its
@@ -3424,9 +3446,12 @@ it, with that binary's error, such as `function "upper" not defined`.
 or `upper`, `migrate status` has no `add`, `indent_ln` or `upper`, and `migrate
 diff` has `sql` alone.
 [`PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`](../../reference/extension-variables/#ptah_atlas_template_extensions)
-gives every verb the whole set. Some helpers that binary defines are not
-implemented here: `join`, `lower`, `maxWidth`, `repeat`, `sub` and `underline`
-on `migrate lint`, and `default` on `migrate status`.
+gives every verb the shared set. The color helpers `cyan`, `green`, `red`
+and `yellow` accept a format string and arguments, such as `{{ yellow "%d" 3 }}`.
+With no arguments they keep literal percent signs. `redBgWhiteFg` joins its
+arguments as plain text. On `migrate lint`, use `lower`, `join`, `maxWidth`,
+`repeat`, `sub` and `underline` to lay out diagnostics. On `migrate status`,
+`{{ default . }}` prints the standard text report.
 
 **`ptah-compat migrate apply --format`**
 

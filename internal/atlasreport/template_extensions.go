@@ -1,6 +1,9 @@
 package atlasreport
 
 import (
+	"fmt"
+	"maps"
+	"strings"
 	"text/template"
 
 	"ptah.run/internal/envbool"
@@ -42,18 +45,55 @@ func ResolveTemplateExtensions() (bool, error) {
 	return templateExtensions.Resolve()
 }
 
-// The shared helpers the community binary does not define on a verb that has
-// the rest of [atlasTemplateFuncs]; see [TemplateExtensionsEnvVar].
-var (
-	migrateLintWithheldHelpers   = []string{"indent_ln", "json_merge", "upper"}
-	migrateStatusWithheldHelpers = []string{"add", "indent_ln", "upper"}
-)
+type templateHelpers struct {
+	withheld []string
+	extra    template.FuncMap
+}
 
-// verbTemplateFuncs is [atlasTemplateFuncs] without the helpers withheld names,
-// or all of it when [TemplateExtensionsEnvVar] is on.
-func verbTemplateFuncs(withheld []string) (template.FuncMap, error) {
+var migrateLintHelpers = templateHelpers{
+	withheld: []string{"indent_ln", "json_merge", "upper"},
+	extra: template.FuncMap{
+		"lower":     strings.ToLower,
+		"sub":       func(a, b int) int { return a - b },
+		"repeat":    strings.Repeat,
+		"join":      strings.Join,
+		"underline": fmt.Sprint,
+		"maxWidth":  lintLines,
+	},
+}
+
+var migrateStatusHelpers = templateHelpers{
+	withheld: []string{"add", "indent_ln", "upper"},
+	extra: template.FuncMap{"default": func(status MigrateStatus) string {
+		var text strings.Builder
+		writeMigrateStatusReport(&text, status)
+		return text.String()
+	}},
+}
+
+// Atlas counts bytes in words, ignoring the spaces between them.
+// A first word wider than the limit leaves the first line empty.
+func lintLines(value string, width int) []string {
+	var lines []string
+	var line []string
+	size := 0
+	for word := range strings.FieldsSeq(value) {
+		if size+len(word) > width {
+			lines = append(lines, strings.Join(line, " "))
+			line = line[:0]
+			size = 0
+		}
+		line = append(line, word)
+		size += len(word)
+	}
+	return append(lines, strings.Join(line, " "))
+}
+
+// Verb-specific names stay local even when the shared extensions are on.
+func verbTemplateFuncs(helpers templateHelpers) (template.FuncMap, error) {
 	funcs := atlasTemplateFuncs()
-	if len(withheld) == 0 {
+	maps.Copy(funcs, helpers.extra)
+	if len(helpers.withheld) == 0 {
 		return funcs, nil
 	}
 	extended, err := ResolveTemplateExtensions()
@@ -63,7 +103,7 @@ func verbTemplateFuncs(withheld []string) (template.FuncMap, error) {
 	if extended {
 		return funcs, nil
 	}
-	for _, name := range withheld {
+	for _, name := range helpers.withheld {
 		delete(funcs, name)
 	}
 	return funcs, nil

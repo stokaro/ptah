@@ -50,8 +50,13 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 			},
 			want: "table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows " +
 				"of public.t would be lost; the comparison reads a table in another schema as another table. To keep " +
-				"the rows, move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the " +
+				"the rows, move the table before the plan runs: ALTER TABLE \"public\".\"t\" SET SCHEMA \"app\". To drop the " +
 				"table and create the new one, pass --recreate-moved-tables",
+		},
+		{
+			name: "a quoted mixed-case PostgreSQL name", dialect: platform.Postgres,
+			diff: difftypes.SchemaDiff{TablesAdded: difftypes.TableChanges{createdTable("app", "Order-Items")}, TablesRemoved: difftypes.TableRemovals{{Name: "Order-Items"}}},
+			want: `ALTER TABLE "public"."Order-Items" SET SCHEMA "app"`,
 		},
 		{
 			name:    "a SQL Server table declared in another schema",
@@ -61,7 +66,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 				TablesAdded:         difftypes.TableChanges{createdTable("app", "t")},
 				TablesRemoved:       difftypes.TableRemovals{{Name: "dbo.t"}},
 			},
-			want: "move the table before the plan runs: ALTER SCHEMA app TRANSFER dbo.t",
+			want: "move the table before the plan runs: ALTER SCHEMA \\[app\\] TRANSFER \\[dbo\\].\\[t\\]",
 		},
 		{
 			name:    "a SQL Server table whose name differs in case under a case-insensitive collation",
@@ -71,7 +76,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 				TablesAdded:         difftypes.TableChanges{createdTable("app", "T")},
 				TablesRemoved:       difftypes.TableRemovals{{Name: "dbo.t"}},
 			},
-			want: "the plan drops table dbo.t and creates table app.T, .*ALTER SCHEMA app TRANSFER dbo.t",
+			want: "the plan drops table dbo.t and creates table app.T, .*ALTER SCHEMA \\[app\\] TRANSFER \\[dbo\\].\\[t\\]",
 		},
 		{
 			name:    "a MySQL table declared in another database",
@@ -80,7 +85,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 				TablesAdded:   difftypes.TableChanges{createdTable("shop", "t")},
 				TablesRemoved: difftypes.TableRemovals{{Name: "legacy.t"}},
 			},
-			want: "move the table before the plan runs: RENAME TABLE legacy.t TO shop.t",
+			want: "move the table before the plan runs: RENAME TABLE `legacy`.`t` TO `shop`.`t`",
 		},
 		{
 			name:    "a target that states no move",
@@ -100,7 +105,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 				TablesAdded:   difftypes.TableChanges{createdTable("app", "t")},
 				TablesRemoved: difftypes.TableRemovals{{Name: "t"}},
 			},
-			want: "To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app\\.",
+			want: "To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE \"public\".\"t\" SET SCHEMA \"app\"\\.",
 		},
 		{
 			name:    "a surface that asks with a variable",

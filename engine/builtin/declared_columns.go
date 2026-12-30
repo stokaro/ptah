@@ -30,6 +30,9 @@ var removesTrailingSpaces = descriptortable.New(func(described descriptor.Dialec
 // writes that this pipeline replaces with a DIFFERENT constraint, which is
 // worse than dropping it.
 func validateDeclaredColumns(dialect string, database *schemamodel.Database) error {
+	if err := schemaprep.ValidateColumnTypes(database, dialect); err != nil {
+		return err
+	}
 	defaults := newRelativeTimeCheck(dialect, database)
 	for _, field := range database.Fields {
 		if err := validateUniqueExpression(dialect, field); err != nil {

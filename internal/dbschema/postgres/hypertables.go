@@ -65,7 +65,7 @@ const hypertableQuery = `
 		h.hypertable_name,
 		d.column_name,
 		d.column_type::text,
-		d.time_interval::text,
+		COALESCE(d.time_interval::text, d.integer_interval::text),
 		h.num_dimensions
 	FROM ` + hypertableCatalog + ` h
 	LEFT JOIN ` + dimensionCatalog + ` d

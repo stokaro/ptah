@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -58,7 +59,7 @@ import (
 func uniqueIndexStatements(file *File) []int {
 	var indexes []int
 	seen := -1
-	for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
+	for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect)) {
 		if site.Statement == seen {
 			continue
 		}
@@ -101,27 +102,57 @@ func droppedIndexNames(file *File, index int) map[string]bool {
 	return dropped
 }
 
-// addedColumn is a column an earlier statement of the file added, with
-// whether the clause gave it a DEFAULT.
-type addedColumn struct {
-	hasDefault bool
+// A constant is proof of duplicate values only if every key part is
+// constant. A generated expression can return a different value per row.
+func addedValue(dialect string, column lintkit.AddedColumn, words []string) uniqueRisk {
+	clause := words[column.Name+1 : column.End]
+	if lintkit.HasWordSeq(clause, "AS", "IDENTITY") || slices.Contains(clause, "AUTO_INCREMENT") {
+		return uniqueProven
+	}
+	if slices.Contains(clause, "GENERATED") || lintkit.HasWordSeq(clause, "AS", "(") {
+		return uniqueUnknown
+	}
+	at := slices.Index(clause, "DEFAULT")
+	if at < 0 {
+		// A required MySQL column can receive an implicit value such as
+		// zero on every existing row. A missing DEFAULT cannot prove NULL.
+		if fillsRequiredColumns(lintOf(dialect)) && column.Constraints(words).NotNull {
+			return uniqueUnknown
+		}
+		return uniqueAllNull
+	}
+	if at+1 >= len(clause) {
+		return uniqueUnknown
+	}
+	value := clause[at+1]
+	if at+2 < len(clause) && !lintkit.ColumnConstraintWord(clause[at+2]) {
+		return uniqueUnknown
+	}
+	if value == "NULL" {
+		return uniqueAllNull
+	}
+	if _, err := strconv.ParseFloat(value, 64); err == nil || strings.HasPrefix(value, "'") || value == "TRUE" || value == "FALSE" {
+		return uniqueSameDefault
+	}
+	return uniqueUnknown
 }
 
 // columnsAddedBefore lists the columns added to table by the statements
 // before index, keyed by normalized name.
-func columnsAddedBefore(file *File, index int, table lintkit.TableReference) map[string]addedColumn {
-	added := make(map[string]addedColumn)
+func columnsAddedBefore(file *File, index int, table lintkit.TableReference) map[string]uniqueRisk {
+	added := make(map[string]uniqueRisk)
 	for i := 0; i < index && i < len(file.Statements); i++ {
 		stmt := &file.Statements[i]
 		w := stmt.Words
+		if writesRows(stmt, table) {
+			clear(added)
+		}
 		if !lintkit.IsAlterTable(w) || lintkit.AlterTableReference(w, stmt.sourceWords).Normalized != table.Normalized {
 			continue
 		}
 		for _, column := range lintkit.AddedColumns(w, lintOf(file.dialect).BareAddColumnList) {
-			start := column.Name + 1
-			clause := w[start:column.End]
-			added[lintkit.NormalizeIdent(w[start-1])] = addedColumn{
-				hasDefault: slices.Contains(clause, "DEFAULT") || slices.Contains(clause, "GENERATED"),
+			if !column.Guarded && stmt.runsWith(&file.Statements[index]) {
+				added[lintkit.NormalizeIdent(w[column.Name])] = addedValue(file.dialect, column, w)
 			}
 		}
 	}
@@ -150,30 +181,43 @@ const (
 )
 
 func classifyUniqueRisk(file *File, site lintkit.UniqueIndexSite) uniqueRisk {
-	if file.ownsTable(site.Statement, site.Table) {
+	if file.emptyTable(site.Statement, site.Table) {
 		return uniqueNoRows
+	}
+	if site.Expressions {
+		return uniqueUnknown
 	}
 	if provenUnique(file, site) {
 		return uniqueProven
 	}
-	if site.InlineDefault {
-		return uniqueSameDefault
+	if site.InlineColumn.End > 0 {
+		risk := addedValue(file.dialect, site.InlineColumn, file.Statements[site.Statement].Words)
+		if risk == uniqueAllNull && site.NullsNotDistinct {
+			return uniqueUnknown
+		}
+		return risk
 	}
 	added := columnsAddedBefore(file, site.Statement, site.Table)
-	allNull := !site.NullsNotDistinct
+	risk := uniqueAllNull
 	for _, column := range site.Columns {
 		entry, ok := added[lintkit.NormalizeIdent(column)]
-		switch {
-		case !ok:
-			allNull = false
-		case entry.hasDefault:
-			return uniqueSameDefault
+		if !ok || entry == uniqueUnknown {
+			return uniqueUnknown
+		}
+		if entry == uniqueProven {
+			return uniqueProven
+		}
+		if entry == uniqueAllNull && !site.NullsNotDistinct {
+			return uniqueAllNull
+		}
+		if entry == uniqueSameDefault {
+			risk = entry
 		}
 	}
-	if allNull && len(site.Columns) > 0 {
-		return uniqueAllNull
+	if risk == uniqueAllNull && site.NullsNotDistinct {
+		return uniqueUnknown
 	}
-	return uniqueUnknown
+	return risk
 }
 
 // provenUnique reports whether the baseline holds a unique index or primary
@@ -288,7 +332,7 @@ func uniqueIndexAddedRule() Rule {
 				return nil
 			}
 			var findings []Finding
-			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
+			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect)) {
 				risk := classifyUniqueRisk(file, site)
 				if riskIsSettled(risk) {
 					continue
@@ -317,7 +361,7 @@ func indexMadeUniqueRule() Rule {
 				return nil
 			}
 			var findings []Finding
-			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
+			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect)) {
 				replaced, renamed, ok := replacedIndex(file, site)
 				if !ok {
 					continue
@@ -381,7 +425,7 @@ func uniqueFinding(file *File, site lintkit.UniqueIndexSite, code, title, messag
 // a_table_name_that_is_rather_l_a_column_name_that_is_long_to_key.
 func serverIndexName(file *File, site lintkit.UniqueIndexSite) string {
 	label := map[string]string{"ADD UNIQUE": "key", "CREATE UNIQUE INDEX": "idx"}[site.Spelled]
-	if site.Name != "" || label == "" || len(site.Columns) == 0 || file.baseline.Unread() ||
+	if site.Expressions || site.Name != "" || label == "" || len(site.Columns) == 0 || file.baseline.Unread() ||
 		namingOf(file.dialect) != descriptor.ConstraintNamingTableColumnsSuffix {
 		return ""
 	}

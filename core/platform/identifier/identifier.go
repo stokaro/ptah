@@ -122,14 +122,16 @@ const (
 // first schema of the path that has it, and prints back without a schema
 // every relation the path reaches.
 type Semantics struct {
-	DefaultSchema    string         `json:"default_schema,omitempty"`
-	SearchPath       []string       `json:"search_path,omitempty"`
-	IndexNamespace   IndexNamespace `json:"index_namespace,omitempty"`
-	IndexNames       Comparison     `json:"index_names,omitempty"`
-	TableNames       Comparison     `json:"table_names,omitempty"`
-	ColumnNames      Comparison     `json:"column_names,omitempty"`
-	CatalogCollation string         `json:"catalog_collation,omitempty"`
-	ResolvedNames    []ResolvedName `json:"resolved_names,omitempty"`
+	// ConstraintNamesPerType separates same-named constraints by kind.
+	ConstraintNamesPerType bool           `json:"constraint_names_per_type,omitempty"`
+	DefaultSchema          string         `json:"default_schema,omitempty"`
+	SearchPath             []string       `json:"search_path,omitempty"`
+	IndexNamespace         IndexNamespace `json:"index_namespace,omitempty"`
+	IndexNames             Comparison     `json:"index_names,omitempty"`
+	TableNames             Comparison     `json:"table_names,omitempty"`
+	ColumnNames            Comparison     `json:"column_names,omitempty"`
+	CatalogCollation       string         `json:"catalog_collation,omitempty"`
+	ResolvedNames          []ResolvedName `json:"resolved_names,omitempty"`
 	// SchemaSeparator is the one character that separates nested schemas in
 	// a normalized schema spelling, or empty where schemas do not nest. An
 	// executable provider's engine declares it, such as / for a YDB directory
@@ -240,14 +242,15 @@ func newSemanticsTable(registry *descriptor.Registry) *semanticsTable {
 // catalog to answer and so cannot be stated offline.
 func FromDescriptor(described descriptor.Dialect) (Semantics, error) {
 	semantics := Semantics{
-		DefaultSchema:         described.DefaultSchema,
-		IndexNamespace:        IndexNamespace(described.Identifiers.IndexNamespace),
-		IndexNames:            Comparison(described.Identifiers.IndexNames),
-		TableNames:            Comparison(described.Identifiers.TableNames),
-		ColumnNames:           Comparison(described.Identifiers.ColumnNames),
-		UnquotedFold:          Fold(described.Identifiers.UnquotedFold),
-		BareChars:             described.Identifiers.BareChars,
-		TrailingSpacesIgnored: described.Names.TrailingSpacesIgnored,
+		DefaultSchema:          described.DefaultSchema,
+		ConstraintNamesPerType: described.Identifiers.ConstraintNamesPerType,
+		IndexNamespace:         IndexNamespace(described.Identifiers.IndexNamespace),
+		IndexNames:             Comparison(described.Identifiers.IndexNames),
+		TableNames:             Comparison(described.Identifiers.TableNames),
+		ColumnNames:            Comparison(described.Identifiers.ColumnNames),
+		UnquotedFold:           Fold(described.Identifiers.UnquotedFold),
+		BareChars:              described.Identifiers.BareChars,
+		TrailingSpacesIgnored:  described.Names.TrailingSpacesIgnored,
 	}
 	if semantics.UnquotedFold != "" {
 		semantics.LetterFirst = described.Identifiers.LetterFirst
@@ -343,7 +346,7 @@ func (s Semantics) Clone() Semantics {
 func (s Semantics) IsZero() bool {
 	return s.DefaultSchema == "" &&
 		len(s.SearchPath) == 0 &&
-		s.IndexNamespace == "" &&
+		!s.ConstraintNamesPerType && s.IndexNamespace == "" &&
 		s.IndexNames == "" &&
 		s.TableNames == "" &&
 		s.ColumnNames == "" &&
@@ -363,6 +366,7 @@ func (s Semantics) IsZero() bool {
 func (s Semantics) Equal(other Semantics) bool {
 	return s.DefaultSchema == other.DefaultSchema &&
 		slices.Equal(s.SearchPath, other.SearchPath) &&
+		s.ConstraintNamesPerType == other.ConstraintNamesPerType &&
 		s.IndexNamespace == other.IndexNamespace &&
 		s.IndexNames == other.IndexNames &&
 		s.TableNames == other.TableNames &&

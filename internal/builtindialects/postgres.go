@@ -206,6 +206,8 @@ func postgres() descriptor.Dialect {
 		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
+			ForeignKeyChecksSetNullAtWrite: true, ForeignKeyRequiresImmediateKey: true, ForeignKeyTypeComparison: "postgres",
+
 			DeclaredRenames: true,
 			TypeAttributes:  descriptor.TypeAttributes{GeneratedIdentity: true, Collation: true, Nullability: true},
 			// A bare name folds to lower case and a quoted one keeps its case,

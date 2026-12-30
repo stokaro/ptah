@@ -1054,12 +1054,14 @@ flags. Strict mode removes the verb and refuses the variable.
 The report reads `atlas_schema_revisions` and a directory in the Atlas layout,
 as `migrate apply` writes them. With `--env`, it reads `url`, `dev` and the
 `migration` block from `atlas.hcl`, and an env with `for_each` is reported
-target by target. The run exits 0 when every database matches its history, 1
+target by target. With text output the run exits 0 when every database matches its history, 1
 when one drifted and every one could be compared, and 2 for a run that could
 not decide, a lock it could not take and a refused flag among them, as
 `ptah migrations drift` does. The community binary has no `migrate drift`, so the
 flags follow the [Atlas documentation](https://atlasgo.io/versioned/drift-detection),
-and the output is Ptah's text report.
+and the default output is Ptah's text report. With a template, a target
+error in the completed reports gives status 1 so `atlasexec` can read them. Check
+`Error` before `Drifted`.
 
 | Flag | Behavior |
 | --- | --- |
@@ -1070,7 +1072,7 @@ and the output is Ptah's text report.
 | `--exclude` | Leaves matching objects out of the comparison; repeats. |
 | `--lock-timeout`, `--lock-name` | The migration lock wait and name (native `--migration-lock-timeout`, `--migration-lock-name`). On a dialect with no advisory lock, a stderr note names the lock the report did not acquire. |
 | `--no-cache` | Accepted; every run computes the expected state. |
-| `--format` | Refused, as `format.migrate.drift` in `atlas.hcl` is: the report has no template data in the shape Atlas documents. |
+| `--format` | Go template for each target. Overrides `format.migrate.drift` in `atlas.hcl`. Use `{{ json . }}` for `atlasexec`. |
 | `--skip-lock` | Refused, as `migration.skip_lock = true` is: the report reads the history under the migration lock. `--skip-lock=false`, `PTAH_SKIP_LOCK=false` and `skip_lock = false` are accepted. |
 
 Over an env with `for_each`, each target reads the `dir` its instance names.
@@ -1585,8 +1587,8 @@ plan's, one by one, or the apply is refused.
   extensions are ignored, an empty directory is refused, a subdirectory is
   refused rather than descended into, and a file that declares an object an
   earlier file already declared is refused (`read state from "2_b.sql": table
-  "users" already exists`) unless its declaration carries `IF NOT EXISTS` or
-  `OR REPLACE`;
+  "users" already exists`) unless the file drops it first or the declaration
+  carries `IF NOT EXISTS` or `OR REPLACE`;
 - one directly connectable database URL;
 - one migration directory (a `file://` directory containing `atlas.sum`)
   replayed on the required `--dev-url` dev database;

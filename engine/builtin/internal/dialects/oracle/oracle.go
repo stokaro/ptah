@@ -182,12 +182,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// new is that the loss is now reported rather than silent.
 	r.sink.RecordDroppedTableOptions(node.Name, node.Options)
 	for _, column := range node.Columns {
-		// UNIQUE, the identity clause and the collation are written; the
-		// rest is not.
-		r.sink.RecordLostColumnProperties(
-			renderdiag.ColumnName(node.Name, column.Name),
-			renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
-		)
+		r.recordColumnOmissions(node.Name, column)
 	}
 	guard := ""
 	if node.IfNotExists {
@@ -422,6 +417,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	for _, operation := range node.Operations {
 		switch op := operation.(type) {
 		case *ast.AddColumnOperation:
+			r.recordColumnOmissions(node.Name, op.Column)
 			line, err := renderColumn(op.Column, r.capabilities())
 			if err != nil {
 				return fmt.Errorf("render added column %s: %w", op.Column.Name, err)
@@ -554,7 +550,11 @@ func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 	return unsupportedFeaturef("upsert rendering is not implemented")
 }
 
-func (r *Renderer) renderEnum(_ *ast.EnumNode) error { return nil }
+// A standalone enum node cannot supply inline values to a column.
+func (r *Renderer) renderEnum(node *ast.EnumNode) error {
+	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Kind: "CREATE TYPE", Name: node.Name})
+	return nil
+}
 
 // renderComment writes a comment node -- a planner's note or warning -- as a
 // plain line comment. An empty comment is a separator line.
@@ -1209,4 +1209,14 @@ func partOperatorClasses(node *ast.IndexNode) []string {
 func (r *Renderer) renderObjectComment(node *ast.ObjectCommentNode) error {
 	r.notSupported("COMMENT ON "+string(node.Object), node.Name)
 	return nil
+}
+
+// recordColumnOmissions applies the same checks to CREATE TABLE and ADD COLUMN.
+func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
+	// UNIQUE, the identity clause and the collation are written; the
+	// rest is not.
+	r.sink.RecordLostColumnProperties(
+		renderdiag.ColumnName(table, column.Name),
+		renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
+	)
 }

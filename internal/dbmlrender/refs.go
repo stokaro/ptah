@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/tableref"
 )
 
 // references renders one Ref per foreign key, sorted by the line itself so the
@@ -88,7 +89,7 @@ func constraintReference(table schemamodel.Table, constraint schemamodel.Constra
 // referenceLine writes one `Ref`. One column on each side is written
 // `table.column`; more are written `table.(a, b)`, DBML's composite form.
 func referenceLine(name, from string, fromColumns []string, to string, toColumns []string, onDelete, onUpdate string) string {
-	label := ""
+	label := ":"
 	if name != "" {
 		label = " " + quote(name) + ":"
 	}
@@ -133,9 +134,8 @@ func parseForeign(declaration string) (table, column string, ok bool) {
 // splitQualified separates a `schema.table` spelling, leaving a bare name in
 // the default schema.
 func splitQualified(name string) (schema, table string) {
-	dot := strings.Index(name, ".")
-	if dot <= 0 {
-		return "", name
+	if parsed, ok := tableref.Parse(name); ok {
+		return parsed.Schema, parsed.Name
 	}
-	return name[:dot], name[dot+1:]
+	return "", name
 }

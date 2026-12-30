@@ -205,9 +205,9 @@ func movedTableError(created, dropped, defaultSchema, target, request, prepare s
 	move := fmt.Sprintf("%smove the table to %s before the plan runs", prepare, schema)
 	if described, ok := platform.Lookup(target); ok && described.Schemas.MoveTable != "" {
 		statement := strings.NewReplacer(
-			"{table}", from,
-			"{schema}", schema,
-			"{name}", tableref.Canonical("", createdName),
+			"{table}", sqlident.QualifiedIdent(target, droppedSchema, droppedName),
+			"{schema}", sqlident.Ident(target, createdSchema),
+			"{name}", sqlident.Ident(target, createdName),
 		).Replace(described.Schemas.MoveTable)
 		move = prepare + "move the table before the plan runs: " + statement
 	}

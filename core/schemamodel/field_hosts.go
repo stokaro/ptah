@@ -12,6 +12,9 @@ func ValidateFieldHosts(database *Database) error {
 	if database == nil || len(database.Fields) == 0 {
 		return nil
 	}
+	if _, err := sourceTableIdentities(database); err != nil {
+		return fmt.Errorf("%w: %w", ptaherr.ErrInvalidSchemaDiff, err)
+	}
 	hosts := declaredFieldHosts(database)
 	addEmbeddedFieldHosts(hosts, database)
 	for _, field := range database.Fields {

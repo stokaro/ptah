@@ -10,6 +10,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/feature/pgdefaultprivilege/internal/privilegetarget"
+	"ptah.run/internal/pgreservedrole"
 )
 
 // Service compares captured default-privilege objects. Its zero value is ready
@@ -75,6 +77,11 @@ func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectCompa
 // comparePair compares one identity and counts it. It reports false when it
 // changed the identity without knowing whether the database holds it.
 func comparePair(p pair, roles []string, request schemaext.ObjectComparisonRequest, result *schemaext.ObjectComparisonResult, count *schemaext.ObjectCount) bool {
+	// Reading a reserved grantee establishes a declared privilege. Absence of
+	// the declaration does not authorize taking that privilege away.
+	if p.desired == nil && pgreservedrole.Is(p.identity.Grantee) {
+		return true
+	}
 	desiredKnowledge := pairKnowledge(request.Desired.Coverage, p, request)
 	if !canComparePrivilegeDeclaration(request.Desired.Coverage, p.desired, desiredKnowledge) {
 		if p.desired != nil {
@@ -97,7 +104,7 @@ func comparePair(p pair, roles []string, request schemaext.ObjectComparisonReque
 	}
 	var desired []declaration
 	if p.desired != nil {
-		desired = append(desired, declaration{Identity: p.identity, Desired: p.desired})
+		desired = append(desired, declaration{Identity: p.identity, Desired: privilegetarget.Canonical(p.identity, p.desired, request.Capabilities)})
 	}
 	var observed []observedRow
 	if p.observed != nil {

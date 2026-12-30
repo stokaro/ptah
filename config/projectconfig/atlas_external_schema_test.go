@@ -41,6 +41,7 @@ env "dev" {
 		raw := []byte(`data "external_schema" "app" {
   program     = ["python3", "export.py", "--dialect", "postgres"]
   format      = "yaml"
+  timeout     = "90s"
   working_dir = "loaders"
   env         = ["APP_ENV=ci", "EMPTY="]
 }
@@ -55,6 +56,7 @@ env "dev" {
 		c.Assert(err, qt.IsNil)
 		c.Assert(cfg.ExternalSchema.Program, qt.DeepEquals, []string{"python3", "export.py", "--dialect", "postgres"})
 		c.Assert(cfg.ExternalSchema.Format, qt.Equals, "yaml")
+		c.Assert(cfg.ExternalSchema.Timeout.String(), qt.Equals, "1m30s")
 		c.Assert(cfg.ExternalSchema.WorkingDir, qt.Equals, "loaders")
 		c.Assert(cfg.ExternalSchema.Env, qt.DeepEquals, []string{"APP_ENV=ci", "EMPTY="})
 		c.Assert(cfg.ExternalSchema.Origin, qt.Equals, projectconfig.AtlasFileName)

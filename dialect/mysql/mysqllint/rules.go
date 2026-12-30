@@ -2,6 +2,8 @@ package mysqllint
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 
 	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
@@ -34,17 +36,15 @@ func mysqlRules() []lintkit.Rule {
 		{
 			Rule: lintext.Rule{
 				Name:     "side-effect/inline-reference",
-				Title:    "inline reference ignored on a column",
+				Title:    "inline reference depends on the server version",
 				Severity: lintext.Warning,
 				Targets:  []string{"mysql", "mariadb"},
 			},
-			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
+			Statement: func(file *lintkit.File, stmt *lintext.Statement) (bool, string) {
 				if !scanInlineColumnReference(stmt.Words) {
 					return false, ""
 				}
-				return true, "an inline REFERENCES clause on a column means different things on the " +
-					"two engines: MySQL ignores it and creates no foreign key, MariaDB enforces it; " +
-					"write an explicit FOREIGN KEY constraint so both build the same relationship"
+				return true, inlineReferenceMessage(file)
 			},
 		},
 		{
@@ -240,4 +240,22 @@ func scanAddIndexKind(w []string, kind string) bool {
 func scanPinnedOnlineDDL(w []string) bool {
 	algorithm, lock := alterOnlineOptions(w)
 	return algorithm == "INPLACE" || algorithm == "INSTANT" || lock == "NONE"
+}
+
+func inlineReferenceMessage(file *lintkit.File) string {
+	const advice = ". Write an explicit FOREIGN KEY for consistent enforcement"
+	major, minor, _ := strings.Cut(file.Target.Version, ".")
+	series, _, _ := strings.Cut(minor, ".")
+	m, err := strconv.Atoi(major)
+	n, e := strconv.Atoi(series)
+	switch {
+	case file.Target.Name == "mariadb":
+		return "MariaDB enforces inline REFERENCES" + advice
+	case err != nil || e != nil:
+		return "MySQL through 9.6 ignores inline REFERENCES. MySQL 9.7 and later build the foreign key and its index" + advice
+	case m < 9 || m == 9 && n < 7:
+		return "this MySQL version ignores inline REFERENCES and creates no foreign key" + advice
+	default:
+		return "this MySQL version builds a foreign key and its index for inline REFERENCES" + advice
+	}
 }

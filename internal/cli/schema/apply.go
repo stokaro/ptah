@@ -757,26 +757,27 @@ func runSchemaApplyOnLockedSession(
 		return "", err
 	}
 	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
-		RecheckTarget:       !opts.dryRun && !opts.autoApprove,
-		Runtime:             opts.runtime,
-		ProjectRoots:        opts.rowRoots,
-		DevURL:              opts.devURL,
-		Names:               dbcli.URLNames(cmd, applyDBURLFlag, applyDevURLFlag, opts.devURL),
-		DevServerDisposable: opts.devServerDisposable,
-		ToURLs:              opts.toURLs,
-		Desired:             desired,
-		DesiredFor:          opts.desiredFor,
-		Exclude:             opts.exclude,
-		ExcludeSources:      opts.excludeSources,
-		HistoryTables:       historyTables,
-		Schemas:             opts.schemaList,
-		Include:             opts.include,
-		IncludeSource:       opts.includeSource,
-		Policy:              policy,
-		ProtectedTables:     opts.protectedTables,
-		TxMode:              txMode,
-		DryRun:              opts.dryRun,
-		Diagnostics:         cmd.ErrOrStderr(),
+		RecheckTarget:            !opts.dryRun && !opts.autoApprove,
+		Runtime:                  opts.runtime,
+		ProjectRoots:             opts.rowRoots,
+		DevURL:                   opts.devURL,
+		Names:                    dbcli.URLNames(cmd, applyDBURLFlag, applyDevURLFlag, opts.devURL),
+		DevServerDisposable:      opts.devServerDisposable,
+		ToURLs:                   opts.toURLs,
+		Desired:                  desired,
+		DesiredFor:               opts.desiredFor,
+		Exclude:                  opts.exclude,
+		ExcludeSources:           opts.excludeSources,
+		HistoryTables:            historyTables,
+		Schemas:                  opts.schemaList,
+		Include:                  opts.include,
+		IncludeSource:            opts.includeSource,
+		Policy:                   policy,
+		ProtectedTables:          opts.protectedTables,
+		UnmatchedProtectedTables: func(entries []string) { run.evidence.UnmatchedProtectedTables = entries },
+		TxMode:                   txMode,
+		DryRun:                   opts.dryRun,
+		Diagnostics:              cmd.ErrOrStderr(),
 		// The native surface warns before its confirmation prompt about the
 		// tables of a schema it reads only because the URL pins no
 		// search_path; see [schemascope.UndescribedRemovals].
@@ -829,8 +830,7 @@ func runSchemaApplyOnLockedSession(
 	if err := plan.PreflightExecution(sqlText); err != nil {
 		return "", err
 	}
-	info := conn.Info()
-	if err := atlasschema.PreflightApplyTransaction(info.Dialect, info.Capabilities, txMode, statements); err != nil {
+	if err := plan.PreflightSQLTransaction(statements); err != nil {
 		return "", err
 	}
 	if err := mysqldefiner.Check(ctx, conn, "", statements); err != nil {

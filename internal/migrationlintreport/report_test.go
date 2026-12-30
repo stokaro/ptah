@@ -550,3 +550,69 @@ func TestBuild_GitBasePreservesQuotedPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestGitBaseHistoryChanges(t *testing.T) {
+	c := qt.New(t)
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "migrations")
+	c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+	runGit(c, repo, "init")
+	runGit(c, repo, "config", "commit.gpgsign", "false")
+	runGit(c, repo, "config", "user.email", "ptah@example.com")
+	runGit(c, repo, "config", "user.name", "Ptah Test")
+	writeLintTestFile(c, dir, "1.sql", "CREATE TABLE a(id int);")
+	writeLintTestFile(c, dir, "3.sql", "CREATE TABLE b(id int);")
+	writeLintTestFile(c, dir, "4R_r.sql", "SELECT 1;")
+	runGit(c, repo, "add", ".")
+	runGit(c, repo, "commit", "-m", "base")
+	writeLintTestFile(c, dir, "1.sql", "CREATE TABLE a(id int,memo text);")
+	writeLintTestFile(c, dir, "2.sql", "CREATE TABLE c(id int);")
+	writeLintTestFile(c, dir, "4.sql", "CREATE TABLE d(id int);")
+	writeLintTestFile(c, dir, "4R_r.sql", "SELECT 2;")
+	c.Assert(os.Remove(filepath.Join(dir, "3.sql")), qt.IsNil)
+	runGit(c, repo, "add", ".")
+	runGit(c, repo, "commit", "-m", "changes")
+	opts := migrationlintreport.Options{
+		Runtime: selectedRuntime(c), Dir: dir, DirFormat: string(migrationfile.DirFormatAtlas),
+		Dialect: "sqlite", GitBase: "HEAD~1", GitDir: repo, FailOn: migrationlintreport.FailOnNone,
+		Changed: migrationlintreport.ChangedOptions{GitBase: true, GitDir: true}, AtlasRevisionTable: true,
+	}
+	report, err := migrationlintreport.Build(t.Context(), opts, projectconfig.Config{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(findingRules(report.Findings), qt.DeepEquals, []string{"file-form/edited-migration", "file-form/out-of-order", "file-form/edited-migration"})
+	c.Assert(report.Findings[0].Message, qt.Contains, "edited")
+	c.Assert(report.Findings[1].Message, qt.Contains, "before version 3")
+	c.Assert(report.Findings[2].Message, qt.Contains, "deleted")
+	opts.Disabled = []string{"file-form/edited-migration"}
+	report, err = migrationlintreport.Build(t.Context(), opts, projectconfig.Config{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(findingRules(report.Findings), qt.DeepEquals, []string{"file-form/out-of-order"})
+
+	// The base branch also shipped a version after the fork.
+	runGit(c, repo, "checkout", "-b", "released", "HEAD~1")
+	writeLintTestFile(c, dir, "5.sql", "CREATE TABLE e(id int);")
+	runGit(c, repo, "add", ".")
+	runGit(c, repo, "commit", "-m", "release")
+	runGit(c, repo, "checkout", "-")
+	opts.GitBase = "released"
+	opts.Compatibility = migrationlint.CompatibilityProfileAtlas
+	opts.Atlas = &migrationlintreport.AtlasVocabulary{}
+	report, err = migrationlintreport.Build(t.Context(), opts, projectconfig.Config{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(findingRules(report.Findings), qt.DeepEquals, []string{"file-form/out-of-order", "file-form/out-of-order"})
+	c.Assert(report.Findings[1].Message, qt.Contains, "before version 5")
+
+	opts.Disabled = nil
+	opts.Atlas.Only = func(string) bool { return true }
+	report, err = migrationlintreport.Build(t.Context(), opts, projectconfig.Config{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Findings, qt.HasLen, 0)
+}
+
+func TestLintRejectsUnsupportedPolicy(t *testing.T) {
+	c := qt.New(t)
+	for _, option := range []string{"destructive.allow_table", "destructive.allow_column", "destructive.force", "incompatible.drop_column"} {
+		_, err := migrationlintreport.Build(t.Context(), migrationlintreport.Options{Runtime: selectedRuntime(c)}, projectconfig.Config{Lint: projectconfig.LintConfig{UnsupportedAnalyzerOption: option}})
+		c.Assert(err, qt.ErrorMatches, ".*unsupported atlas.hcl lint option.*"+option+".*")
+	}
+}

@@ -544,3 +544,57 @@ func mergedTables(w, source []string, parent lintkit.TableReference) []tableLink
 	}
 	return links
 }
+
+// emptyTable is stronger than ownership. A query may create a populated
+// table and an earlier backfill can introduce duplicates or nulls.
+func (f *File) emptyTable(index int, ref lintkit.TableReference) bool {
+	if !f.ownsTable(index, ref) {
+		return false
+	}
+	if f.own == nil {
+		f.own = ownTablesOf(f)
+	}
+	span, ok := f.own.at(f, index, f.own.name(f, index, ref))
+	if !ok {
+		return true
+	}
+	start := span.after
+	if len(span.makers) > 0 {
+		start = span.makers[0]
+	}
+	if lintkit.CreatesTableFromQuery(f.Statements[start].Words) {
+		return false
+	}
+	for n := start + 1; n < index; n++ {
+		if writesRows(&f.Statements[n], ref) || n <= span.after && writesAnyRows(f.Statements[n].Words) {
+			return false
+		}
+	}
+	return true
+}
+
+func writesAnyRows(words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool {
+		switch w {
+		case "INSERT", "UPDATE", "MERGE", "COPY", "REPLACE", "LOAD", "UPSERT":
+			return true
+		}
+		return false
+	})
+}
+
+func writesRows(stmt *Statement, table lintkit.TableReference) bool {
+	w := stmt.Words
+	if len(w) == 0 {
+		return false
+	}
+	switch w[0] {
+	case "INSERT", "UPDATE", "MERGE", "COPY", "REPLACE", "UPSERT":
+		i := skipWords(w, 1, "INTO", "ONLY", "IGNORE")
+		ref, _ := lintkit.TableRefAt(w, stmt.sourceWords, i)
+		return ref.Name == "" || lintkit.LastComponent(ref.Normalized) == lintkit.LastComponent(table.Normalized)
+	case "WITH", "LOAD":
+		return writesAnyRows(w)
+	}
+	return false
+}

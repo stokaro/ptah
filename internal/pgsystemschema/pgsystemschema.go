@@ -49,6 +49,9 @@ var stated = descriptortable.New(func(described descriptor.Dialect) descriptor.S
 var everyMember = descriptortable.NewIndex(func(dialects []descriptor.Dialect) descriptor.SystemSchemas {
 	var union descriptor.SystemSchemas
 	for _, described := range dialects {
+		if described.Family != platform.Postgres {
+			continue
+		}
 		union.Catalog = appendMissing(union.Catalog, described.SystemSchemas.Catalog)
 		union.Reserved = appendMissing(union.Reserved, described.SystemSchemas.Reserved)
 		union.Implicit = appendMissing(union.Implicit, described.SystemSchemas.Implicit)
@@ -185,7 +188,10 @@ func IsPostgresFamilySystemSchema(dialect, name string) bool {
 // exactly that block, and refusing to read back what Ptah wrote would be the
 // worse fault.
 func IsUncreatableSchema(dialect, name string) bool {
-	return IsPostgresFamilySystemSchema(dialect, name) || slices.Contains(added(dialect).Implicit, name)
+	if dialect == AnyMember || platform.IsPostgresFamily(dialect) {
+		return IsPostgresFamilySystemSchema(dialect, name) || slices.Contains(added(dialect).Implicit, name)
+	}
+	return slices.Contains(added(dialect).Implicit, name)
 }
 
 // ValidateDeclaredPostgresSystemSchemas refuses schema declarations that ask a

@@ -253,6 +253,9 @@ type PlanFileOptions struct {
 	// [ApplyOptions.ProtectedTables]. A plan is refused rather than saved,
 	// because a saved plan is applied later by whoever holds it.
 	ProtectedTables []string
+
+	// UnmatchedProtectedTables receives entries that name no declared row set.
+	UnmatchedProtectedTables func(entries []string)
 	// ProjectRoots bounds the files a desired state may make this process read;
 	// see [ApplyOptions.ProjectRoots].
 	ProjectRoots []string
@@ -412,18 +415,19 @@ func PreparePlanFileReportingUndecided(
 	reportPlanDevURLProvisionsNothing(opts.Diagnostics, opts.DevURL)
 
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
-		Runtime:          opts.Runtime,
-		ToURLs:           opts.ToURLs,
-		ToSources:        opts.ToSources,
-		Exclude:          opts.Exclude,
-		Include:          opts.Include,
-		ExcludeSources:   opts.ExcludeSources,
-		IncludeSource:    opts.IncludeSource,
-		HistoryTables:    opts.HistoryTables,
-		UnmatchedExclude: opts.UnmatchedExclude,
-		Schemas:          opts.Schemas,
-		Policy:           opts.Policy,
-		ProtectedTables:  opts.ProtectedTables,
+		Runtime:                  opts.Runtime,
+		ToURLs:                   opts.ToURLs,
+		ToSources:                opts.ToSources,
+		Exclude:                  opts.Exclude,
+		Include:                  opts.Include,
+		ExcludeSources:           opts.ExcludeSources,
+		IncludeSource:            opts.IncludeSource,
+		HistoryTables:            opts.HistoryTables,
+		UnmatchedExclude:         opts.UnmatchedExclude,
+		Schemas:                  opts.Schemas,
+		Policy:                   opts.Policy,
+		ProtectedTables:          opts.ProtectedTables,
+		UnmatchedProtectedTables: opts.UnmatchedProtectedTables,
 		// Carried so the dev URL's schema decides which schema an unqualified
 		// desired-state file is loaded into, which is what `schema apply` does
 		// with the same value. A literal that drops it leaves the flag accepted,

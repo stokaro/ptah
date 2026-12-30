@@ -274,6 +274,9 @@ type OwnerRefusal struct {
 
 // PlanReport is the machine-readable record of one `schema plan` run.
 type PlanReport struct {
+	// UnmatchedProtectedTables lists entries that name no declared row set.
+	UnmatchedProtectedTables []string `json:"unmatched_protected_tables,omitempty"`
+
 	// ContractVersion is [PlanReportContractVersion].
 	ContractVersion int `json:"contract_version"`
 	// Command is [PlanReportCommand].
@@ -339,6 +342,9 @@ type PlanReport struct {
 
 // PlanEvidence is what a caller saw of one `schema plan` run.
 type PlanEvidence struct {
+	// UnmatchedProtectedTables lists entries that name no declared row set.
+	UnmatchedProtectedTables []string
+
 	// Plan is the computed plan, and nil when planning did not finish.
 	Plan *PlanFile
 	// Document is the plan's canonical bytes, [MarshalPlanFile] of Plan.
@@ -359,10 +365,11 @@ type PlanEvidence struct {
 // NewPlanReport classifies one plan run from its evidence.
 func NewPlanReport(evidence PlanEvidence) PlanReport {
 	report := PlanReport{
-		ContractVersion:  PlanReportContractVersion,
-		Command:          PlanReportCommand,
-		Undecided:        evidence.Undecided.Clone(),
-		UnmatchedExclude: slices.Clone(evidence.UnmatchedExclude),
+		UnmatchedProtectedTables: slices.Clone(evidence.UnmatchedProtectedTables),
+		ContractVersion:          PlanReportContractVersion,
+		Command:                  PlanReportCommand,
+		Undecided:                evidence.Undecided.Clone(),
+		UnmatchedExclude:         slices.Clone(evidence.UnmatchedExclude),
 	}
 	if evidence.Err != nil {
 		report.Error = errorkind.NewReport(evidence.Err)
@@ -395,6 +402,9 @@ func NewPlanReport(evidence PlanEvidence) PlanReport {
 
 // ApplyReport is the machine-readable record of one `schema apply` run.
 type ApplyReport struct {
+	// UnmatchedProtectedTables lists entries that name no declared row set.
+	UnmatchedProtectedTables []string `json:"unmatched_protected_tables,omitempty"`
+
 	// ContractVersion is [ApplyReportContractVersion].
 	ContractVersion int `json:"contract_version"`
 	// Command is [ApplyReportCommand].
@@ -491,6 +501,9 @@ type ApplyFailure struct {
 
 // ApplyEvidence is what a caller saw of one `schema apply` run.
 type ApplyEvidence struct {
+	// UnmatchedProtectedTables lists entries that name no declared row set.
+	UnmatchedProtectedTables []string
+
 	// PlanName and PlanDigest identify the plan file the run read, and are
 	// empty for a plan computed from a desired schema.
 	PlanName   string
@@ -533,16 +546,17 @@ type ApplyEvidence struct {
 // the request that begins a transaction carries none.
 func NewApplyReport(evidence ApplyEvidence) ApplyReport {
 	report := ApplyReport{
-		ContractVersion: ApplyReportContractVersion,
-		Command:         ApplyReportCommand,
-		PlanName:        evidence.PlanName,
-		PlanDigest:      evidence.PlanDigest,
-		Units:           evidence.Units,
-		Annotations:     slices.Clone(evidence.Annotations),
-		Undecided:       evidence.Undecided.Clone(),
-		NotPlanned:      slices.Clone(evidence.NotPlanned),
-		Outcome:         evidence.Completed,
-		ApplyLog:        evidence.ApplyLog,
+		UnmatchedProtectedTables: slices.Clone(evidence.UnmatchedProtectedTables),
+		ContractVersion:          ApplyReportContractVersion,
+		Command:                  ApplyReportCommand,
+		PlanName:                 evidence.PlanName,
+		PlanDigest:               evidence.PlanDigest,
+		Units:                    evidence.Units,
+		Annotations:              slices.Clone(evidence.Annotations),
+		Undecided:                evidence.Undecided.Clone(),
+		NotPlanned:               slices.Clone(evidence.NotPlanned),
+		Outcome:                  evidence.Completed,
+		ApplyLog:                 evidence.ApplyLog,
 	}
 	if evidence.Err == nil {
 		return report

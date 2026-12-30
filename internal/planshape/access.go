@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/internal/mysqlindex"
+	"ptah.run/internal/pgname"
 )
 
 // access is what a step of a plan depends on. Two steps keep the order the planner
@@ -434,6 +435,7 @@ func (how arrangement) columnAccess(use *access, table string, column *ast.Colum
 	}
 	use.read(tableResource(table))
 	use.write(columnResource(table, column.Name))
+	columnSequenceAccess(use, table, column)
 	expression := column.Check + " " + column.GeneratedExpression
 	if column.Default != nil {
 		expression += " " + column.Default.Expression
@@ -527,5 +529,22 @@ func (how arrangement) constraintAccess(use *access, fact constraintFact) {
 			use.read(columnResource(fact.refTable, column), keyedResource(fact.refTable, column))
 		}
 	default:
+	}
+}
+
+// columnSequenceAccess keeps the planner's order when one table creates a
+// sequence that another table's default reads. PostgreSQL resolves nextval
+// when it creates the default. The bare name is conservative across schemas,
+// as it is for tableResource.
+func columnSequenceAccess(use *access, table string, column *ast.ColumnNode) {
+	if sequence, ok := pgname.ColumnSequence(unqualified(table), column.Name, column.Type, column.IdentityGeneration, column.IdentityOptions); ok {
+		// ColumnSequence already removed the qualifier and quotes. Parsing
+		// this name again would split a dot inside a quoted identifier.
+		use.write("sequence " + strings.ToLower(sequence))
+	}
+	if column.Default != nil {
+		if sequence, ok := pgname.NextvalSequence(column.Default.Expression); ok {
+			use.read("sequence " + bare(sequence))
+		}
 	}
 }

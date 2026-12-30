@@ -1169,7 +1169,7 @@ func prepareColumnNode(
 	if err != nil {
 		return nil, err
 	}
-	if !cloned.Nullable && setsNull {
+	if !cloned.Nullable && setsNull && !checksSetNullAtWrite(dialect) {
 		return nil, invalidASTForeignKeyError(
 			dialect,
 			fmt.Sprintf("column %q uses SET NULL but is NOT NULL", cloned.Name),
@@ -1195,7 +1195,7 @@ func validateCreateTableForeignKeyColumns(dialect string, node *ast.CreateTableN
 			if err != nil {
 				return err
 			}
-			if !column.Nullable && setsNull {
+			if !column.Nullable && setsNull && !checksSetNullAtWrite(dialect) {
 				return invalidASTForeignKeyError(
 					dialect,
 					fmt.Sprintf(
@@ -2506,8 +2506,12 @@ func validateRoutineIdentityCollisions(dialect string, functions []schemamodel.F
 		// is what let this check and the comparator key the same routine two
 		// ways in the first place. The name is folded by mysqlroutine before it
 		// arrives, so the builder is asked to fold nothing on top of it.
+		kind := objectidentity.KindFunction
+		if function.IsProcedure() && platform.NormalizeDialect(dialect) != platform.Oracle {
+			kind = objectidentity.KindProcedure
+		}
 		key := routineIdentities.
-			SchemaScopedParts(objectidentity.KindFunction, ref.Schema, mysqlroutine.IdentityKey(ref.Name)).
+			SchemaScopedParts(kind, ref.Schema, mysqlroutine.IdentityKey(ref.Name)).
 			Key()
 		previous, collides := seen[key]
 		if collides && previous != function.Name {
@@ -3246,7 +3250,7 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 				fmt.Sprintf("field %q has no owning table for struct %q", field.Name, field.StructName),
 			)
 		}
-		if err := reserveExplicitForeignKeyName(v.explicitNames, v.dialect, *owner, field.ForeignKeyName); err != nil {
+		if err := reserveExplicitForeignKeyName(v.explicitNames, v.dialect, v.caps, *owner, field.ForeignKeyName); err != nil {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
@@ -3312,7 +3316,7 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 				fmt.Sprintf("constraint %q has no owning table", constraint.Name),
 			)
 		}
-		if err := reserveExplicitForeignKeyName(v.explicitNames, v.dialect, *owner, constraint.Name); err != nil {
+		if err := reserveExplicitForeignKeyName(v.explicitNames, v.dialect, v.caps, *owner, constraint.Name); err != nil {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		columns := constraint.ForeignColumnsOrDefault()
@@ -3401,6 +3405,7 @@ func isEmbeddedHelperStruct(embeddedFields []schemamodel.EmbeddedField, structNa
 func reserveExplicitForeignKeyName(
 	reserved map[string]map[string]struct{},
 	dialect string,
+	caps capability.Capabilities,
 	table schemamodel.Table,
 	name string,
 ) error {
@@ -3410,7 +3415,8 @@ func reserveExplicitForeignKeyName(
 	if err := validateExplicitForeignKeyName(dialect, name); err != nil {
 		return err
 	}
-	scope, normalizedName := foreignKeyNameScope(dialect, table, name)
+	scope := schemaprep.ForeignKeyNameScope(table, dialect, caps)
+	normalizedName := schemaprep.ForeignKeyNameKey(name, dialect)
 	if reserved[scope] == nil {
 		reserved[scope] = make(map[string]struct{})
 	}
@@ -3445,23 +3451,6 @@ func validateExplicitForeignKeyName(dialect, name string) error {
 	return fmt.Errorf("foreign-key name %q exceeds the %s identifier limit of %s", name, normalizedDialect, limit)
 }
 
-func foreignKeyNameScope(dialect string, table schemamodel.Table, name string) (scope, normalizedName string) {
-	normalizedDialect := platform.NormalizeDialect(dialect)
-	switch normalizedDialect {
-	case platform.MySQL, platform.MariaDB:
-		return "database constraint namespace", strings.ToLower(name)
-	case platform.SQLServer:
-		schema := table.Schema
-		if schema == "" {
-			schema = identifier.ForDialect(dialect).DefaultSchema
-		}
-		schema = strings.ToLower(schema)
-		return fmt.Sprintf("schema %q constraint namespace", schema), strings.ToLower(name)
-	default:
-		return fmt.Sprintf("table %q constraint namespace", table.QualifiedName()), name
-	}
-}
-
 type foreignKeyBinding struct {
 	owner    string
 	target   string
@@ -3486,13 +3475,13 @@ func validateSchemaForeignKeyColumns(
 	if schemamodel.ColumnsComeFromElsewhere(fields, owner) || schemamodel.ColumnsComeFromElsewhere(fields, target) {
 		return nil
 	}
-	if missing := firstMissingTableColumn(fields, owner, localColumns); missing != "" {
+	if missing := firstMissingTableColumn(dialect, fields, owner, localColumns); missing != "" {
 		return invalidSchemaForeignKeyError(
 			dialect,
 			fmt.Sprintf("table %q has no local foreign-key column %q", owner.QualifiedName(), missing),
 		)
 	}
-	if missing := firstMissingTableColumn(fields, target, referencedColumns); missing != "" {
+	if missing := firstMissingTableColumn(dialect, fields, target, referencedColumns); missing != "" {
 		return invalidSchemaForeignKeyError(
 			dialect,
 			fmt.Sprintf("referenced table %q has no column %q", target.QualifiedName(), missing),
@@ -3502,8 +3491,8 @@ func validateSchemaForeignKeyColumns(
 		return err
 	}
 	for i, localColumn := range localColumns {
-		localField := tableColumn(fields, owner, localColumn)
-		referencedField := tableColumn(fields, target, referencedColumns[i])
+		localField := tableColumn(dialect, fields, owner, localColumn)
+		referencedField := tableColumn(dialect, fields, target, referencedColumns[i])
 		if err := validateForeignKeyColumnCompatibility(
 			dialect,
 			owner,
@@ -3712,7 +3701,7 @@ func validateMySQLForeignKeyTextMetadata(
 		referencedColumnCharset,
 		effectiveTableMetadata(target, dialect, "charset"),
 	)
-	if localCharset != referencedCharset {
+	if localCharset != "" && referencedCharset != "" && localCharset != referencedCharset {
 		return incompatibleForeignKeyTextMetadataError(
 			dialect,
 			"character sets",
@@ -3729,7 +3718,7 @@ func validateMySQLForeignKeyTextMetadata(
 		referenced.Collate,
 		effectiveTableMetadata(target, dialect, "collate"),
 	)
-	if localCollation != referencedCollation {
+	if localCollation != "" && referencedCollation != "" && localCollation != referencedCollation {
 		return incompatibleForeignKeyTextMetadataError(
 			dialect,
 			"collations",
@@ -3765,7 +3754,11 @@ func effectiveColumnMetadata(columnValue, tableValue string) string {
 	if value == "" {
 		value = strings.TrimSpace(tableValue)
 	}
-	return strings.ToLower(value)
+	value = strings.ToLower(value)
+	if value == "utf8" || strings.HasPrefix(value, "utf8_") {
+		return "utf8mb3" + strings.TrimPrefix(value, "utf8")
+	}
+	return value
 }
 
 func incompatibleForeignKeyTextMetadataError(
@@ -3808,6 +3801,9 @@ func normalizeForeignKeyColumnType(fieldType, dialect string) string {
 
 func normalizeForeignKeyColumnTypeAlias(fieldType, dialect string) string {
 	if dialect == platform.MySQL || dialect == platform.MariaDB {
+		if fieldType == "BOOL" || fieldType == "BOOLEAN" {
+			return "TINYINT"
+		}
 		fieldType = stripMySQLIntegerDisplayWidth(fieldType)
 	}
 	switch {
@@ -3840,9 +3836,17 @@ func foreignKeyColumnTypesCompatible(localType, referencedType, dialect string) 
 	if localType == referencedType {
 		return !mysqlFamilyForeignKeyTypeUnsupported(localType, dialect)
 	}
-	if dialect == platform.Postgres {
-		family := postgresForeignKeyTypeFamily(localType)
-		return family != "" && family == postgresForeignKeyTypeFamily(referencedType)
+	target, _ := platform.Lookup(dialect)
+	switch target.Comparison.ForeignKeyTypeComparison {
+	case "postgres":
+		local, referenced := postgresForeignKeyTypeFamily(localType), postgresForeignKeyTypeFamily(referencedType)
+		return local != "" && (local == referenced || local == "integer" && referenced == "NUMERIC")
+	case "integer-width":
+		return postgresForeignKeyTypeFamily(localType) == "integer" && postgresForeignKeyTypeFamily(referencedType) == "integer"
+	case "oracle":
+		local, _, _ := strings.Cut(localType, "(")
+		referenced, _, _ := strings.Cut(referencedType, "(")
+		return local == referenced && slices.Contains([]string{"VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "NUMBER"}, local)
 	}
 	if dialect != platform.MySQL && dialect != platform.MariaDB {
 		return false
@@ -3864,8 +3868,22 @@ func postgresForeignKeyTypeFamily(fieldType string) string {
 		return "integer"
 	}
 	base, modifier, hasModifier := strings.Cut(fieldType, "(")
-	if strings.TrimSpace(base) == "VARCHAR" && (!hasModifier || strings.HasSuffix(modifier, ")")) {
-		return "varchar"
+	if hasModifier {
+		_, suffix, ok := strings.Cut(modifier, ")")
+		if !ok {
+			return ""
+		}
+		base = strings.TrimSpace(base) + suffix
+	}
+	switch base {
+	case "VARCHAR", "TEXT":
+		return "text"
+	case "TIMESTAMP WITHOUT TIME ZONE", "TIME WITHOUT TIME ZONE":
+		return strings.TrimSuffix(base, " WITHOUT TIME ZONE")
+	case "TIMESTAMP WITH TIME ZONE", "TIME WITH TIME ZONE":
+		return strings.TrimSuffix(base, " WITH TIME ZONE") + "TZ"
+	case "NUMERIC", "CHAR", "TIMESTAMP", "TIMESTAMPTZ", "TIME", "TIMETZ", "BIT", "BIT VARYING":
+		return base
 	}
 	return ""
 }
@@ -3910,24 +3928,26 @@ func stripMySQLIntegerDisplayWidth(fieldType string) string {
 	return fieldType
 }
 
-func tableColumn(fields []schemamodel.Field, table schemamodel.Table, column string) schemamodel.Field {
+func tableColumn(dialect string, fields []schemamodel.Field, table schemamodel.Table, column string) schemamodel.Field {
+	key := identifier.ForDialect(dialect).ColumnIdentityKey
 	for _, field := range fields {
-		if field.StructName == table.StructName && field.Name == column {
+		if field.StructName == table.StructName && key(field.Name) == key(column) {
 			return field
 		}
 	}
 	return schemamodel.Field{}
 }
 
-func firstMissingTableColumn(fields []schemamodel.Field, table schemamodel.Table, columns []string) string {
+func firstMissingTableColumn(dialect string, fields []schemamodel.Field, table schemamodel.Table, columns []string) string {
 	available := make(map[string]struct{})
+	key := identifier.ForDialect(dialect).ColumnIdentityKey
 	for _, field := range fields {
 		if field.StructName == table.StructName {
-			available[field.Name] = struct{}{}
+			available[key(field.Name)] = struct{}{}
 		}
 	}
 	for _, column := range columns {
-		if _, found := available[column]; !found {
+		if _, found := available[key(column)]; !found {
 			return column
 		}
 	}
@@ -4066,12 +4086,17 @@ func prepareForeignKeyConstraints(constraints []schemamodel.Constraint, dialect 
 	return hasForeignKeys, nil
 }
 
+func checksSetNullAtWrite(dialect string) bool {
+	target, _ := platform.Lookup(dialect)
+	return target.Comparison.ForeignKeyChecksSetNullAtWrite
+}
+
 func validateForeignKeyNullability(dialect string, owner schemamodel.Table, local schemamodel.Field, onDelete, onUpdate string, facets schemaext.Facets) error {
 	setsNull, err := pgtable.DeleteSetsColumnNull(onDelete, facets, local.Name)
 	if err != nil {
 		return err
 	}
-	if (onUpdate == "SET NULL" || setsNull) && !local.Nullable {
+	if (onUpdate == "SET NULL" || setsNull) && !local.Nullable && !checksSetNullAtWrite(dialect) {
 		return invalidSchemaForeignKeyError(
 			dialect,
 			fmt.Sprintf(

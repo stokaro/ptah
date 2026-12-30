@@ -20,6 +20,7 @@ import (
 func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	want := map[string]struct {
 		analyzed, notNull, byType, rebuilds, online, declared bool
+		extendedFill                                          bool
 		dynamicSQL, types, atlas                              string
 		listed                                                []string
 	}{
@@ -27,7 +28,7 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			listed: []string{"type", "view", "materialized_view", "trigger", "sequence"}},
 		"mysql": {analyzed: true, dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY",
 			listed: []string{"view", "trigger"}},
-		"mariadb":     {analyzed: true, dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY"},
+		"mariadb":     {analyzed: true, dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY", extendedFill: true},
 		"clickhouse":  {analyzed: true, notNull: true, byType: true},
 		"sqlite":      {analyzed: true, rebuilds: true, declared: true, listed: []string{"view", "trigger"}},
 		"sqlserver":   {analyzed: true, dynamicSQL: "exec", notNull: true, types: "restated"},
@@ -49,6 +50,7 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			c.Assert(lint.DynamicSQL != "", qt.Equals, lint.InjectionAdvice != "")
 			c.Assert(lint.NotNullConsequence != "", qt.Equals, row.notNull)
 			c.Assert(lint.NotNullByType, qt.Equals, row.byType)
+			c.Assert(lint.ExtendedImplicitFill, qt.Equals, row.extendedFill)
 			c.Assert(lint.SetNotNullRebuilds, qt.Equals, row.rebuilds)
 			c.Assert(lint.OnlineMeasured, qt.Equals, row.online)
 			c.Assert(lint.TypeRestatements, qt.Equals, row.types)

@@ -414,7 +414,10 @@ Ptah ships native linting, SARIF, inline suppression, severity config, and `ptah
 
 Native `ptah migrations lint` keeps Ptah's fuller diagnostic prose.
 
-Atlas check-level policy (`check` blocks), custom rules in Atlas `rule "hcl"` files, the `force` and `allow_table` analyzer options, and web reports remain gaps. `ptah-compat migrate lint` reports a `check` block, a `rule "hcl"` block, `force` and `allow_table` in `atlas.hcl` as ignored settings, and lints without them.
+Default `ptah-compat migrate lint` refuses unsupported analyzer policy such as
+`force`, `allow_table`, `allow_column` and per-change `message` options.
+Commands that do not lint can use the project. Atlas `check` blocks and
+`rule "hcl"` blocks are reported as ignored settings. Web reports remain a gap.
 
 **Conformance status.** Partially measured with static lint, explicit Atlas dir-format latest selection, Git changeset selection, config-driven latest selection, policy-driven severity, compatibility-wrapper env policy, live SQLite dev-database replay, and Atlas Go-template output coverage.
 

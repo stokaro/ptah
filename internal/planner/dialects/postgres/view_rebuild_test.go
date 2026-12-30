@@ -321,6 +321,15 @@ func TestViewRebuild_HappyPath(t *testing.T) {
 		exact          []string
 	}{
 		{
+			name:     "a different joined table supplies the same output name",
+			live:     rebuildState{skuType: liveSKU, objects: []rebuildObject{{name: "v", body: "SELECT a.id, b.code FROM a JOIN b ON a.id = b.id"}}},
+			declared: rebuildState{skuType: declaredSKU, objects: []rebuildObject{{name: "v", body: "SELECT a.id, a.code FROM a JOIN b ON a.id = b.id"}}},
+			annotated: []string{`DROP VIEW IF EXISTS "v" CASCADE`, `CREATE VIEW "v" AS
+SELECT a.id, a.code FROM a JOIN b ON a.id = b.id`},
+			exact: []string{`DROP VIEW "v"`, `CREATE VIEW "v" AS
+SELECT a.id, a.code FROM a JOIN b ON a.id = b.id`},
+		},
+		{
 			name:     "a view that reads a changed materialized view",
 			live:     rebuildState{skuType: liveSKU, objects: []rebuildObject{orderTotals, orderReport}},
 			declared: rebuildState{skuType: declaredSKU, objects: []rebuildObject{orderTotalsChanged, orderReport}},

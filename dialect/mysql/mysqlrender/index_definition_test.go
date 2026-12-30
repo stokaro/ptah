@@ -248,3 +248,24 @@ func TestValidateIndexParts_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlinePartitionOptions(t *testing.T) {
+	registry := must.Must(mysqlrender.Registry())
+	for _, tc := range []struct {
+		action string
+		names  []string
+		want   string
+	}{
+		{mysqlast.RemovePartitioning, nil, "LOCK=NONE REMOVE PARTITIONING"},
+		{mysqlast.DropPartition, []string{"p0"}, "LOCK=NONE, DROP PARTITION"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := renderer.ExtensionContext{Target: "mysql", Capabilities: capability.ForDialect("mysql"), Parent: &ast.AlterTableNode{Name: "t", Algorithm: "INPLACE", Lock: "NONE"}}
+			sql, err := registry.Render(ctx, ast.AlterExtension, &mysqlast.AlterPartitioning{Action: tc.action, Names: tc.names})
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.HasLen, 1)
+			c.Assert(sql[0], qt.Contains, "ALGORITHM=INPLACE, "+tc.want)
+		})
+	}
+}

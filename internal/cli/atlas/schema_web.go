@@ -186,7 +186,7 @@ func unionWithRemovedTables(to, from *schemamodel.Database, removed []string) *s
 	present := make(map[string]bool, len(to.Tables))
 	structs := make(map[string]bool, len(to.Tables))
 	for _, table := range to.Tables {
-		present[table.Name] = true
+		present[table.QualifiedName()] = true
 		structs[table.StructName] = true
 	}
 
@@ -199,22 +199,37 @@ func unionWithRemovedTables(to, from *schemamodel.Database, removed []string) *s
 	union.Tables = slices.Clone(to.Tables)
 	union.Fields = slices.Clone(to.Fields)
 	union.Indexes = slices.Clone(to.Indexes)
+	wanted := make(map[string]bool, len(removed))
 	for _, name := range removed {
-		for _, table := range from.Tables {
-			if table.Name != name || present[name] || structs[table.StructName] {
-				continue
-			}
-			union.Tables = append(union.Tables, table)
-			for _, field := range from.Fields {
-				if field.StructName == table.StructName {
-					union.Fields = append(union.Fields, field)
-				}
-			}
-			for _, index := range from.Indexes {
-				if index.StructName == table.StructName {
-					union.Indexes = append(union.Indexes, index)
-				}
-			}
+		wanted[name] = true
+	}
+	remap := make(map[string]string)
+	for _, table := range from.Tables {
+		name := table.QualifiedName()
+		if !wanted[name] || present[name] {
+			continue
+		}
+		present[name] = true
+		// A struct identifier belongs to one source. Independent reads can
+		// assign the same one to tables in different schemas.
+		original := table.StructName
+		for n := 1; structs[table.StructName]; n++ {
+			table.StructName = fmt.Sprintf("%s_removed_%d", original, n)
+		}
+		structs[table.StructName] = true
+		remap[original] = table.StructName
+		union.Tables = append(union.Tables, table)
+	}
+	for _, field := range from.Fields {
+		if next, found := remap[field.StructName]; found {
+			field.StructName = next
+			union.Fields = append(union.Fields, field)
+		}
+	}
+	for _, index := range from.Indexes {
+		if next, found := remap[index.StructName]; found {
+			index.StructName = next
+			union.Indexes = append(union.Indexes, index)
 		}
 	}
 	return &union

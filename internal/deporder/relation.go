@@ -87,7 +87,12 @@ func ReferencesRelation(body, relation string, semantics identifier.Semantics) b
 // RelationMatcher answers [ReferencesRelation] for several names without
 // lexing the same SQL for every edge of a dependency graph.
 func RelationMatcher(body string, semantics identifier.Semantics) func(string) bool {
-	names := codeNames(body, "")
+	return RelationMatcherForDialect(body, "", semantics)
+}
+
+// RelationMatcherForDialect uses the target's comment and quoting rules.
+func RelationMatcherForDialect(body, dialect string, semantics identifier.Semantics) func(string) bool {
+	names := codeNames(body, dialect)
 	resolution := sessionResolution(semantics)
 	return func(relation string) bool {
 		ref, ok := tableref.Parse(relation)

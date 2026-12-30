@@ -243,7 +243,7 @@ func refuse(target string, subject objectidentity.ID, change *pgextension.Change
 			Message: fmt.Sprintf("cannot move PostgreSQL extension %q from version %q back to version %q; an extension carries update scripts "+
 				"in one direction only, and the server answers \"has no update path\" rather than downgrading",
 				extension, change.Before.Version, strings.TrimSpace(change.After.Version))}
-	case change.Schema != "" && !change.Before.Relocatable:
+	case change.Schema != "" && !change.Before.RelocationUnknown && !change.Before.Relocatable:
 		return &schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: string(pgextension.ChangeKind), Object: extension,
 			Message: fmt.Sprintf("cannot move PostgreSQL extension %q from schema %q to schema %q; the extension is not relocatable "+
 				"and the server answers \"does not support SET SCHEMA\"", extension, change.Before.Schema, change.Schema)}

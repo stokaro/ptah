@@ -1130,6 +1130,11 @@ refuses an argument that no case holds exactly, such as an `int32`, a pointer
 or a slice, before it sends the statement, so a provider never receives a value
 widened from the type its caller chose.
 
+The caller controls how long a script step or check can run. `RunStatement`
+and each `ReadStatementRows` call use its deadline and stop on cancellation.
+A database can still enforce its own statement timeout. Closing the statement
+uses the SDK's fixed call limit.
+
 A provider that lists `sessions.typed-arguments` receives each argument in
 `RunStatementRequest.typed_arguments` instead, with the type its caller bound
 it at: the scalar at its width, such as `INT32` for an `int32`, whether the type
@@ -2017,6 +2022,11 @@ object is representable only when its model belongs to that engine alone.
 An explicit export target must name an encoding engine or one of its aliases.
 Without a target, Ptah selects the provider's sole encoding engine and refuses
 an ambiguous choice.
+
+Go and YAML platform overrides can name a built-in engine, a published
+provider engine in the catalog or a target or alias registered for this run.
+Select the provider for a private engine so Ptah can recognize its name.
+An unknown platform fails at the declaration.
 
 A provider can also claim the group of its own engine in a table's `platform`
 key, where the common syntax holds platform properties. The claim is a

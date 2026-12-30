@@ -114,6 +114,7 @@ The supported attributes map to Ptah settings as follows:
 | `lint.destructive.error` | severity of the lint rules the Atlas `destructive` analyzer covers |
 | `lint.concurrent_index.error` | `locking/create-index` and `transaction/concurrent-index` lint rule severity |
 | `lint.condrop.error` | the constraint-deletion lint rules and `integrity/drop-untyped-constraint` severity |
+| `lint.non_linear.error`, `lint.non_linear.on_edit` | Set severity for out-of-order versions and edited or deleted migrations under `--git-base` in the default mode. |
 | `lint.data_depend.error` | severity of the lint rules the Atlas `data_depend` analyzer covers |
 | `lint.incompatible.error` | `rollout/rename`, `rollout/drop-table` and `rollout/drop-column` lint rule severity |
 | `lint.nestedtx.error` | `transaction/explicit-transaction` lint rule severity |
@@ -124,6 +125,7 @@ The supported attributes map to Ptah settings as follows:
 | `format.schema.diff` | `ptah-compat schema diff --format` default |
 | `format.migrate.apply` | `ptah-compat migrate apply --format` default |
 | `format.migrate.diff` | `ptah-compat migrate diff --format` default |
+| `format.migrate.drift` | Template for each target of `ptah-compat migrate drift` when `PTAH_ATLAS_MIGRATE_DRIFT=1` |
 | `format.migrate.lint` | `ptah-compat migrate lint --format` default |
 | `format.migrate.status` | `ptah-compat migrate status --format` default |
 | `diff.skip.drop_table` | Drop-table suppression for local schema diff/apply planning |
@@ -185,7 +187,9 @@ supported.
 
 An Atlas HCL `data "external_schema"` block names a `program` as an argument
 list. Ptah runs it directly and reads its output when an environment's `src`
-selects the block's `.url`. Ptah also accepts `format`, `working_dir` and `env`.
+selects the block's `.url`. Ptah also accepts `format`, `working_dir`, `env`
+and `timeout`. The timeout covers execution and parsing. Set a positive
+duration such as `timeout = "2m"` to override the 60-second default.
 
 **Review the project before running `ptah-compat`.** Like Atlas, it runs
 the selected program without asking for permission. Native `ptah` requires
@@ -305,7 +309,7 @@ community binary does, so strict mode refuses them as ignored names.
 
 `format` blocks configure the same Atlas Go-template output strings accepted by
 the matching commands. Ptah supports `schema.inspect`, `schema.apply`,
-`schema.diff`, `migrate.apply`, `migrate.diff`, `migrate.lint`, and
+`schema.diff`, `migrate.apply`, `migrate.diff`, `migrate.drift`, `migrate.lint`, and
 `migrate.status` for the command-specific output contracts documented in the
 Atlas-compatible command reference. Any other name inside `env.format.migrate`
 or `env.format.schema`, including a nested block, is accepted and reported as
@@ -422,9 +426,16 @@ into an error while `destructive { error = true }` leaves it a warning. Ptah's
 fallback for the ANSI `ALTER TABLE ... DROP CONSTRAINT <name>` form — the exact statement the community binary attributes to
 `condrop`.
 
-Analyzer `force` options, allow-list blocks such as `allow_table` /
-`allow_column`, custom `rule` blocks, and policy families without a matching
-Ptah lint engine fail explicitly.
+Commands outside migration lint can load analyzer `force`, `allow_table`,
+`allow_column` and per-change `message` options. In the default mode migration
+lint refuses a policy with any of these options because it cannot enforce
+them. Strict compatibility refuses nested analyzer blocks at load time and
+treats `force` as an ignored attribute.
+
+With `--git-base`, `non_linear { error = true }` makes an out-of-order version
+or an edit or deletion of a versioned file an error. Set `on_edit = WARN`,
+`ERROR` or `IGNORE` in the same block to override edits and deletions alone.
+Strict compatibility keeps the community handling of an unknown block.
 
 `lint.log` is an Atlas Go-template string that renders the `ptah-compat migrate
 lint` output. It is parsed into the same format IR as `format.migrate.lint`, so
@@ -595,6 +606,11 @@ This lazy behavior also applies to `hcl_schema`, `external_schema`,
 the cloud identity the command runs as. An unknown source type fails during
 structural validation even when unreferenced.
 
+The default mode accepts an unused `data "cloud_databases"` block. A
+reference to it fails because it requires Atlas Cloud. Query the staging
+revision table with `data "sql"` or promote an artifact with `ptah oci tag`.
+Strict compatibility rejects the declaration.
+
 A referenced `composite_schema` merges its parts as repeated `--schema-file`
 sources merge, with each labeled part checked against the schema its label
 names. Strict CE mode refuses the block, referenced or not, as the community
@@ -664,7 +680,8 @@ data "sql" "tenants" {
 and returns standard output as a string without trimming it. An optional
 `working_dir` resolves relative to the process working directory when absent
 and relative to the `atlas.hcl` directory when supplied as a relative path.
-The caller's cancellation applies, execution is capped at 60 seconds, standard
+The caller can cancel execution. The default limit is 60 seconds. Set
+`timeout` to a positive duration such as `"2m"` to change it. Standard
 output is capped at 64 MiB, and failures include a sanitized bounded tail of
 standard error.
 

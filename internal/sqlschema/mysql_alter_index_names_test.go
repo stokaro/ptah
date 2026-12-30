@@ -83,6 +83,10 @@ func TestRead_AlterTableUnnamedIndexNames_HappyPath(t *testing.T) {
 			want: []string{"a(a)", "a_2(a,b)", "b(b)", "b_2(b,a)"},
 		},
 		{
+			name: "number taken by a column key",
+			sql:  "CREATE TABLE c (b INT, KEY a (b), a INT UNIQUE); ALTER TABLE c ADD UNIQUE (a,b);",
+			want: []string{"a(b)", "a_3(a,b)"},
+		}, {
 			name: "indexes and a UNIQUE share the namespace",
 			sql: "CREATE TABLE c (id int PRIMARY KEY, a int);\n" +
 				"ALTER TABLE c ADD INDEX (a), ADD KEY (a), ADD UNIQUE (a);",

@@ -11,6 +11,7 @@ package sequenceorder
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/tableref"
@@ -25,10 +26,9 @@ type Column struct {
 	// Schema is the schema of the column's table as declared, blank for the
 	// default schema, and TableName the table's name.
 	Schema, TableName string
-	// Name, Type, IdentityGeneration and Default are the column's name, its
-	// declared type, its identity generation (blank for none) and its default
-	// expression (blank for none).
-	Name, Type, IdentityGeneration, Default string
+	// Name and Type describe the column. Its identity options may specify
+	// the name another column's Default references.
+	Name, Type, IdentityGeneration, IdentityOptions, Default string
 }
 
 // creator is a table that creates a sequence with one of its columns, and
@@ -45,8 +45,8 @@ type creator struct {
 // DEFAULT nextval('t_owner_id_seq')) ahead of t_owner (id serial) with
 // `relation "t_owner_id_seq" does not exist`.
 //
-// The sequence's name is the one PostgreSQL gives a sequence it names itself,
-// table_column_seq truncated to the identifier limit. A default names it as
+// The sequence takes the explicit name in an identity clause or the name
+// PostgreSQL derives from the table and column. A default names it as
 // its author wrote it, and a document names the default schema or leaves it
 // out as it pleases, on the table and on the default alike, so a name with no
 // exact match pairs with the one creator of that name a default-schema
@@ -60,7 +60,7 @@ func Dependencies(columns []Column) map[string][]string {
 	dependencies := make(map[string][]string)
 	var creators []creator
 	for _, column := range columns {
-		if sequence, ok := pgname.ColumnSequence(column.TableName, column.Name, column.Type, column.IdentityGeneration); ok {
+		if sequence, ok := pgname.ColumnSequence(column.TableName, column.Name, column.Type, column.IdentityGeneration, column.IdentityOptions); ok {
 			creators = append(creators, creator{table: column.Table, schema: column.Schema, sequence: sequence})
 		}
 	}
@@ -72,7 +72,9 @@ func Dependencies(columns []Column) map[string][]string {
 		if !ok {
 			continue
 		}
-		ref, parsed := tableref.Parse(spelled)
+		// Fold unquoted regclass components before Parse removes quotes.
+		// A quoted "NewCode" and an unquoted NewCode name different sequences.
+		ref, parsed := tableref.Parse(strings.Join(pgname.Tokens(spelled), " "))
 		if !parsed {
 			continue
 		}

@@ -36,11 +36,26 @@ type mysqlForeignKeyState struct {
 	added   bool
 }
 
+// A backing index serves only foreign keys on its own table. Select
+// that state once per node and keep rollback order across all tables.
+type mysqlTableKeys struct {
+	indexes     []mysqlIndexCandidate
+	foreignKeys []mysqlForeignKeyState
+}
+
+func (s *mysqlForeignKeyIndexSimulation) keysFor(table string) *mysqlTableKeys {
+	key := s.tableIdentity(table)
+	if s.tables[key] == nil {
+		s.tables[key] = new(mysqlTableKeys)
+	}
+	return s.tables[key]
+}
+
 type mysqlForeignKeyIndexSimulation struct {
-	dialect           string
-	semantics         identifier.Semantics
-	indexes           []mysqlIndexCandidate
-	foreignKeys       []mysqlForeignKeyState
+	dialect   string
+	semantics identifier.Semantics
+	tables    map[string]*mysqlTableKeys
+	*mysqlTableKeys
 	reverseRemovals   []difftypes.IndexRef
 	reverseRemovalSet map[difftypes.IndexRef]struct{}
 	autoRemovalSet    map[difftypes.IndexRef]struct{}
@@ -68,14 +83,21 @@ func addMySQLFamilyForeignKeyBackingIndexRemovals(
 	simulation := mysqlForeignKeyIndexSimulation{
 		dialect:           platform.NormalizeDialect(dialect),
 		semantics:         semantics,
-		indexes:           mysqlCurrentKeyCandidates(current, semantics, described.IndexNaming),
-		foreignKeys:       mysqlCurrentForeignKeys(current),
+		tables:            make(map[string]*mysqlTableKeys),
 		reverseRemovals:   reverseDiff.IndexRemovals(),
 		reverseRemovalSet: mysqlIndexIdentitySet(reverseDiff.IndexRemovals(), semantics),
 		autoRemovalSet:    make(map[difftypes.IndexRef]struct{}),
 		createdTables:     make(map[string]struct{}),
 		addedColumns:      make(map[string]map[string]struct{}),
 		indexNaming:       described.IndexNaming,
+	}
+	for _, candidate := range mysqlCurrentKeyCandidates(current, semantics, described.IndexNaming) {
+		group := simulation.keysFor(candidate.ref.TableName)
+		group.indexes = append(group.indexes, candidate)
+	}
+	for _, key := range mysqlCurrentForeignKeys(current) {
+		group := simulation.keysFor(key.ref.TableName)
+		group.foreignKeys = append(group.foreignKeys, key)
 	}
 	for _, node := range forwardNodes {
 		if err := simulation.applyNode(node); err != nil {
@@ -89,13 +111,17 @@ func addMySQLFamilyForeignKeyBackingIndexRemovals(
 func (s *mysqlForeignKeyIndexSimulation) applyNode(node ast.Node) error {
 	switch typed := node.(type) {
 	case *ast.CreateTableNode:
+		s.mysqlTableKeys = s.keysFor(typed.Name)
 		return s.createTable(typed)
 	case *ast.IndexNode:
+		s.mysqlTableKeys = s.keysFor(typed.Table)
 		s.addIndex(mysqlIndexCandidateFromNode(typed, s.indexNaming))
 	case *ast.DropIndexNode:
+		s.mysqlTableKeys = s.keysFor(typed.Table)
 		s.removeIndex(difftypes.IndexRef{Name: typed.Name, TableName: typed.Table})
 		return s.validateForeignKeyCoverage()
 	case *ast.AlterTableNode:
+		s.mysqlTableKeys = s.keysFor(typed.Name)
 		removes, err := s.applyAlterTable(typed)
 		if err != nil || !removes {
 			return err
@@ -108,7 +134,7 @@ func (s *mysqlForeignKeyIndexSimulation) applyNode(node ast.Node) error {
 }
 
 func (s *mysqlForeignKeyIndexSimulation) createTable(node *ast.CreateTableNode) error {
-	s.dropTableState(node.Name)
+	*s.mysqlTableKeys = mysqlTableKeys{}
 	s.createdTables[s.tableIdentity(node.Name)] = struct{}{}
 	for _, column := range node.Columns {
 		s.addColumnKeys(node.Name, column)
@@ -197,6 +223,8 @@ func (s *mysqlForeignKeyIndexSimulation) renameColumn(table, oldName, newName st
 
 func (s *mysqlForeignKeyIndexSimulation) renameTable(oldName, newName string) {
 	oldIdentity := s.tableIdentity(oldName)
+	delete(s.tables, oldIdentity)
+	s.tables[s.tableIdentity(newName)] = s.mysqlTableKeys
 	for position := range s.indexes {
 		if s.tableIdentity(s.indexes[position].ref.TableName) == oldIdentity {
 			s.indexes[position].ref.TableName = newName
@@ -223,20 +251,10 @@ func (s *mysqlForeignKeyIndexSimulation) dropTables(node *ast.DropTableNode) {
 		tables = []string{node.Name}
 	}
 	for _, table := range tables {
-		s.dropTableState(table)
+		delete(s.tables, s.tableIdentity(table))
 		delete(s.createdTables, s.tableIdentity(table))
 		delete(s.addedColumns, s.tableIdentity(table))
 	}
-}
-
-func (s *mysqlForeignKeyIndexSimulation) dropTableState(table string) {
-	tableIdentity := s.tableIdentity(table)
-	s.indexes = slices.DeleteFunc(s.indexes, func(candidate mysqlIndexCandidate) bool {
-		return s.tableIdentity(candidate.ref.TableName) == tableIdentity
-	})
-	s.foreignKeys = slices.DeleteFunc(s.foreignKeys, func(foreignKey mysqlForeignKeyState) bool {
-		return s.tableIdentity(foreignKey.ref.TableName) == tableIdentity
-	})
 }
 
 // applyAlterTable applies one ALTER TABLE and reports whether it removes an index or a

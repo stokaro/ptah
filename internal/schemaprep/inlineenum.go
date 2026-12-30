@@ -1,10 +1,13 @@
 package schemaprep
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/sqlident"
@@ -55,9 +58,6 @@ func inlineEnumStyle(dialect string) descriptor.EnumStyle {
 // slice is field's or an enum's own and is not to be changed.
 func EnumColumnValues(field schemamodel.Field, enums []schemamodel.Enum) (values []string, declared bool) {
 	if enum := namedEnum(field, enums); enum != nil {
-		if len(field.Enum) > 0 {
-			return field.Enum, true
-		}
 		return enum.Values, true
 	}
 	if strings.EqualFold(field.Type, "ENUM") && len(field.Enum) > 0 {
@@ -240,4 +240,60 @@ func quotedEnumValues(values []string, escapes *strings.Replacer) []string {
 		quoted = append(quoted, "'"+escapes.Replace(value)+"'")
 	}
 	return quoted
+}
+
+// ValidateColumnTypes checks declarations before enum lowering stores
+// the label list alongside the target's concrete column type.
+func ValidateColumnTypes(db *schemamodel.Database, dialect string) error {
+	return ValidateColumnTypesForForm(db, dialect, EnumForm{})
+}
+
+// ValidateColumnTypesForForm also accepts the concrete columns a provider
+// has already prepared. Render and reverse planning can receive the output
+// of lowering, which retains the labels for the provider's planning request.
+func ValidateColumnTypesForForm(db *schemamodel.Database, dialect string, form EnumForm) error {
+	if db == nil {
+		return nil
+	}
+	target := describe(dialect)
+	for _, original := range db.Fields {
+		field := withOverrides(original, dialect)
+		typeless := target.preparation.TypelessColumns || target.generatedColumnTypesDerived && strings.TrimSpace(field.GeneratedExpression) != ""
+		if (typeless || strings.TrimSpace(field.Type) != "") && len(field.Enum) == 0 {
+			continue
+		}
+		table := field.StructName
+		for _, host := range db.Tables {
+			if host.StructName == field.StructName {
+				table = host.QualifiedName()
+				break
+			}
+		}
+		if !typeless && strings.TrimSpace(field.Type) == "" {
+			return fmt.Errorf("%w: column %q of table %q needs a type for %s", ptaherr.ErrInvalidSchemaDiff, field.Name, table, dialect)
+		}
+		if enum := namedEnum(field, db.Enums); enum != nil {
+			if !slices.Equal(enum.Values, field.Enum) {
+				return fmt.Errorf("%w: column %q of table %q names enum %q but lists %q. Use the declared values %q in order", ptaherr.ErrInvalidSchemaDiff, field.Name, table, enum.Name, field.Enum, enum.Values)
+			}
+		} else if !strings.EqualFold(field.Type, "ENUM") && !form.matchesLoweredColumn(field) {
+			return fmt.Errorf("%w: column %q of table %q has an enum list on //ptah:schema:field or its schema equivalent. It needs ENUM or a declared enum type, got %q", ptaherr.ErrInvalidSchemaDiff, field.Name, table, field.Type)
+		}
+	}
+	return nil
+}
+
+// Rebuild the provider's spelling from the labels. A type alone cannot
+// distinguish a plain text column from an enum stored under a CHECK.
+func (form EnumForm) matchesLoweredColumn(field schemamodel.Field) bool {
+	if form.Style != descriptor.EnumCheck && form.Style != descriptor.EnumColumnType {
+		return false
+	}
+	source := schemamodel.Field{Name: field.Name, Type: "ENUM", Enum: field.Enum}
+	want := LowerEnumColumns([]schemamodel.Field{source}, nil, form)[0]
+	if field.Type != want.Type {
+		return false
+	}
+	return form.Style == descriptor.EnumColumnType || field.Check == want.Check ||
+		strings.HasPrefix(field.Check, "(") && strings.HasSuffix(field.Check, ") AND "+want.Check)
 }

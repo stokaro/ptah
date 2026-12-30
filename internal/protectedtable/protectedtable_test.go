@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/protectedtable"
 )
 
@@ -105,6 +106,8 @@ func TestSetFencesTheTableAnEntryNames(t *testing.T) {
 			entry, fenced := protectedtable.New(tt.entries).Entry(tt.schema, tt.table)
 
 			c.Assert(fenced, qt.IsTrue)
+			missing := protectedtable.WarnUnmatched(nil, []string{tt.want, "absent"}, &schemamodel.Database{ManagedData: []schemamodel.ManagedData{{Schema: tt.schema, Table: tt.table}}})
+			c.Assert(missing, qt.DeepEquals, []string{"absent"})
 			// The entry comes back in the words the caller wrote, because that
 			// is what a refusal quotes back at them.
 			c.Assert(entry, qt.Equals, tt.want)

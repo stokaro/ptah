@@ -41,7 +41,7 @@ func TestExclusionDeclarations_PreservesEveryIdentity(t *testing.T) {
 	c.Assert(result.Contributions, qt.HasLen, 1)
 	contribution := result.Contributions[0]
 	c.Assert(contribution.Steps, qt.HasLen, 2)
-	c.Assert(contribution.Dependencies, qt.HasLen, 4)
+	c.Assert(contribution.Dependencies, qt.HasLen, 2)
 	for i, step := range contribution.Steps {
 		c.Assert(result.Declarations[i].Subject, qt.DeepEquals, request.Objects[i].Ref)
 		c.Assert(result.Declarations[i].Steps, qt.DeepEquals, []plangraph.StepID{step.ID})
@@ -51,9 +51,7 @@ func TestExclusionDeclarations_PreservesEveryIdentity(t *testing.T) {
 		c.Assert(operation.Name, qt.Equals, request.Objects[i].Ref.Name.Source)
 		c.Assert(operation.Change.After.Comment, qt.Equals, operation.Name)
 		c.Assert(step.Effects, qt.DeepEquals, []plangraph.Effect{{Subject: step.Payload.Parent, Action: plangraph.Read}, {Subject: request.Objects[i].Ref, Action: plangraph.Create}})
-		for j, common := range request.CommonSteps {
-			c.Assert(contribution.Dependencies[i*len(request.CommonSteps)+j], qt.DeepEquals, plangraph.Dependency{Before: common.ID, After: step.ID})
-		}
+		c.Assert(contribution.Dependencies[i], qt.DeepEquals, plangraph.Dependency{Before: request.CommonSteps[1].ID, After: step.ID})
 		operation.Change.After.Comment = "mutated"
 	}
 	c.Assert(request.Objects[0].Value.(*pgtable.DesiredExclusion).Comment, qt.Equals, "first")

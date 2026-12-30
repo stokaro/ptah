@@ -29,6 +29,9 @@ import (
 // the pinned community binary's.
 const Flag = "retain-clickhouse-profile-setting"
 
+// CompatEnv lets the Atlas adapter select settings without adding a flag.
+const CompatEnv = "PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING"
+
 // Auto is the value of [Flag] that chooses every setting the session changes.
 // The replay keeps those it can, and the guard refuses the others by name, as
 // it does for a setting the operator names.
@@ -73,6 +76,7 @@ type Selection struct {
 	names  []string
 	auto   bool
 	choice bool
+	compat bool
 	report *reporter
 }
 
@@ -95,21 +99,36 @@ type reporter struct {
 // managed profile holds, those at the server's default and those the guard
 // accepts by itself among them.
 func With(ctx context.Context, names []string, out io.Writer) (context.Context, error) {
+	return withSettings(ctx, names, out, false)
+}
+
+// WithCompat selects settings for an Atlas command. Its diagnostics must
+// name the variable because the compatibility CLI has no native flag.
+func WithCompat(ctx context.Context, names []string, out io.Writer) (context.Context, error) {
+	return withSettings(ctx, names, out, true)
+}
+
+// Option names the setting on the surface that selected it.
+func (s Selection) Option() string {
+	if s.compat {
+		return CompatEnv
+	}
+	return "--" + Flag
+}
+
+func withSettings(ctx context.Context, names []string, out io.Writer, compat bool) (context.Context, error) {
+	selection := Selection{choice: true, compat: compat, auto: slices.Contains(names, Auto), report: &reporter{out: out, written: make(map[string]bool)}}
 	var chosen []string
 	for _, name := range names {
 		if strings.TrimSpace(name) == "" {
-			return ctx, fmt.Errorf("--%s takes the name of a ClickHouse setting", Flag)
+			return ctx, fmt.Errorf("%s takes the name of a ClickHouse setting", selection.Option())
 		}
 		if name != Auto && !slices.Contains(chosen, name) {
 			chosen = append(chosen, name)
 		}
 	}
-	return context.WithValue(ctx, contextKey{}, Selection{
-		names:  chosen,
-		auto:   slices.Contains(names, Auto),
-		choice: true,
-		report: &reporter{out: out, written: make(map[string]bool)},
-	}), nil
+	selection.names = chosen
+	return context.WithValue(ctx, contextKey{}, selection), nil
 }
 
 // CheckURL refuses rawURL, the URL of a dev or shadow database, where the
@@ -125,20 +144,20 @@ func CheckURL(ctx context.Context, rawURL string) error {
 	}
 	dialect, err := atlasurl.DialectFromURL(rawURL)
 	if err != nil || dialect != platform.ClickHouse {
-		return fmt.Errorf("--%s requires the URL of a ClickHouse dev or shadow database", Flag)
+		return fmt.Errorf("%s requires the URL of a ClickHouse dev or shadow database", selection.Option())
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("read the ClickHouse dev or shadow URL for --%s: invalid URL", Flag)
+		return fmt.Errorf("read the ClickHouse dev or shadow URL for %s: invalid URL", selection.Option())
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return fmt.Errorf("read the ClickHouse dev or shadow URL for --%s: invalid query parameters", Flag)
+		return fmt.Errorf("read the ClickHouse dev or shadow URL for %s: invalid query parameters", selection.Option())
 	}
 	for _, name := range slices.Sorted(maps.Keys(query)) {
 		setting := strings.ToLower(name)
 		if selection.named(setting) || selection.Keeps(setting) {
-			return fmt.Errorf("--%s requires %q to come from the settings profile; remove it from the dev or shadow URL", Flag, name)
+			return fmt.Errorf("%s requires %q to come from the settings profile; remove it from the dev or shadow URL", selection.Option(), name)
 		}
 	}
 	return nil
@@ -183,7 +202,7 @@ func (s Selection) Unlisted(changed []string) []string {
 	})
 }
 
-// Remedy returns the flag that keeps those of the refused settings a replay can
+// Remedy returns the option that keeps those of the refused settings a replay can
 // keep, ready to paste, or an empty string where none can be kept or the
 // command takes no such flag.
 func (s Selection) Remedy(refused []string) string {
@@ -191,7 +210,11 @@ func (s Selection) Remedy(refused []string) string {
 	if !s.choice || len(kept) == 0 {
 		return ""
 	}
-	return "--" + Flag + " " + strings.Join(kept, ",")
+	sep := " "
+	if s.compat {
+		sep = "="
+	}
+	return s.Option() + sep + strings.Join(kept, ",")
 }
 
 // Report prints the effective values the replay guard read for the settings it

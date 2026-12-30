@@ -88,7 +88,7 @@ func TestSchemaApplyTransactionPreflightE2E_FailurePath(t *testing.T) {
 			setup:       txPreflightEnumSetup,
 			desired:     txPreflightEnumDesired,
 			config:      "{}\n",
-			wantNamed:   "it uses 'archived'",
+			wantNamed:   "it may use 'archived'",
 			witness:     txPreflightArchivedLabel,
 			witnessName: "probe_status",
 		},
@@ -284,4 +284,42 @@ func txPreflightCount(c *qt.C, ctx context.Context, target txPreflightTarget, qu
 // stdout and the diagnostic on stderr.
 func txPreflightCommentf(result clirun.Result) qt.Comment {
 	return qt.Commentf("exit %d\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Stdout, result.Stderr)
+}
+
+// A text default and an enum label can have the same spelling. PostgreSQL
+// can store both changes in one transaction because the default uses text.
+func TestSchemaApplyTransactionPreflightE2E_TextDefault(t *testing.T) {
+	const desired = `CREATE TYPE probe_status AS ENUM ('draft', 'archived');
+CREATE TABLE messages (id integer PRIMARY KEY, state probe_status, note text DEFAULT 'archived');
+`
+	for _, binary := range []clirun.Target{clirun.Ptah, clirun.Compat} {
+		t.Run(filepath.Base(string(binary)), func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+			defer cancel()
+			target := newTxPreflightTarget(c, ctx, []string{
+				"CREATE TYPE probe_status AS ENUM ('draft')",
+				"CREATE TABLE messages (id integer PRIMARY KEY, state probe_status, note text)",
+			})
+			work := writeTxPreflightWorkdir(c, desired, "{}\n")
+			file := filepath.Join(work, "desired.sql")
+			args := textDefaultApplyArgs(c, ctx, binary, target.url, file)
+			applied := clirun.Run(c, binary, clirun.Options{Dir: work}, args...)
+			comment := txPreflightCommentf(applied)
+			c.Assert(applied.ExitCode, qt.Equals, 0, comment)
+			c.Assert(txPreflightCount(c, ctx, target, txPreflightArchivedLabel, "probe_status"), qt.Equals, 1, comment)
+			var note string
+			c.Assert(target.db.QueryRowContext(ctx, "INSERT INTO messages (id) VALUES (1) RETURNING note").Scan(&note), qt.IsNil)
+			c.Assert(note, qt.Equals, "archived")
+		})
+	}
+}
+
+func textDefaultApplyArgs(c *qt.C, ctx context.Context, binary clirun.Target, url, file string) []string {
+	c.Helper()
+	if binary == clirun.Compat {
+		return []string{"schema", "apply", "--url", url, "--to", "file://" + file,
+			"--dev-url", newAtlasPreflightDevURL(c, ctx), "--auto-approve"}
+	}
+	return []string{"schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve"}
 }

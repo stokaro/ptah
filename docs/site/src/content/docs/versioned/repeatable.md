@@ -87,7 +87,10 @@ and `--mysqldump-to` run even for repeatable work alone.
 
 `ptah migrations lint` treats repeatable files as unversioned up migrations.
 `file-form/missing-down` and `file-form/file-name` skip them. `--latest N`
-excludes them and `--git-base` selects changed files.
+excludes them and `--git-base` selects changed files. A repeatable can
+run again after an edit, so the version history checks skip it. The report
+still names any missing inputs, such as a routine body or the starting
+schema for an enabled check.
 
 Byte order puts digits before upper case and upper case before lower case, and
 compares character by character: `10` runs before `9`. Pad a numeric prefix,

@@ -196,24 +196,24 @@ bytes.
 
 ## Writing back to the directory
 
-The verbs that write a migration directory — `migrate diff`, `migrate new`, and
-native `ptah migrations generate`, `ptah migrations create`,
-`ptah migrations checkpoint` and `ptah migrations data` — bind it the
-same way and keep the binding. They open the directory and its parent once,
-before staging, and every staged file, published migration, `atlas.sum` or
-`ptah.sum`, journal, commit marker, rollback quarantine and cleanup entry is
-named as a direct child of one of those two handles. A migration directory that
-does not exist yet is created through the bound parent, so it is materialized
-where the run looked rather than where the pathname points by then. Recovery of
-an interrupted batch runs through the same handles.
+Before staging, `ptah migrations generate`, `ptah migrations create`,
+`ptah migrations checkpoint` and `ptah migrations data` open the migration
+directory and its parent once. The same applies to `ptah-compat migrate diff`
+and `ptah-compat migrate new`. If the directory is missing, Ptah creates it
+through the open parent. Staging, publication, cleanup and
+recovery use direct children of these handles for migrations, checksums,
+journals, commit markers and rollback quarantine.
 
-Both commits inside that boundary are conditional on what the run observed. A
-migration file is created exclusively, so a name taken since the version was
-chosen is reported rather than overwritten. The integrity file is a replacement
-by construction and cannot use the same rule, so its commit is bound to the
-checksum state captured immediately before it: a rival that wrote its own
-`atlas.sum` or `ptah.sum` in between is reported, and its bytes are left in
-place.
+`ptah migrations generate` rereads each staged migration and safety report.
+If any bytes differ from the generated output, publication stops before any
+file gets its final name. The recovery journal records each verified file's
+checksum.
+
+Ptah creates migration files exclusively. If another writer takes a name,
+Ptah reports the conflict and leaves the file intact. Ptah replaces an
+integrity file only if it still matches the state captured before the write.
+A concurrent change to `atlas.sum` or `ptah.sum` stops publication and leaves
+the other writer's bytes intact.
 
 `atlas.sum` and `ptah.sum` take the same path. Writing `ptah.sum` by pathname
 and unconditionally lets a checkpoint or data migration land in one directory

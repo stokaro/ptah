@@ -65,6 +65,8 @@ type Result struct {
 	// surface reports the same difference.
 	Introduced []agentgate.Diagnostic `json:"introduced"`
 	Resolved   []agentgate.Diagnostic `json:"resolved"`
+	// Revealed holds failures of unchanged inputs hidden by a load error.
+	Revealed []agentgate.Diagnostic `json:"revealed,omitempty"`
 	// RolledBack reports that the write was undone. When it is true the artifact
 	// holds what it held before and ResultDigest equals BaseDigest.
 	RolledBack bool `json:"rolled_back"`
@@ -177,6 +179,9 @@ func (ops applyOps) applyLocked(ctx context.Context, plan *Plan, verifier Verifi
 		Verification:       verification,
 		Introduced:         verification.Introduced(baseline),
 		Resolved:           verification.Resolved(baseline),
+	}
+	if err := result.classifyRepair(ctx, verifier, plan.scope); err != nil {
+		return nil, withRollback(agentdiag.Errorf(agentdiag.CodeVerificationUnavailable, "verify unchanged schema: %w", err), rollback(plan, undo, integrity))
 	}
 	if introduced := errorsAmong(result.Introduced); len(introduced) > 0 {
 		return undoAndReport(plan, undo, integrity, result, introduced)
@@ -549,4 +554,61 @@ func restoreContent(parent *pathguard.OpenedDirectory, base string, content []by
 	default:
 		return publish(parent, base, content, mode, fsdurable.ExpectFile(info))
 	}
+}
+
+type repairVerifier interface {
+	RepairedGo(context.Context, *agentworkspace.Scope, map[string][]byte, agentgate.Report) (agentgate.Report, error)
+}
+
+// classifyRepair separates a failure exposed by fixing an earlier load
+// error from one caused by the patch. A new failure on a changed file
+// still rolls the patch back. So does a failure we cannot attribute.
+func (r *Result) classifyRepair(ctx context.Context, verifier Verifier, scope *agentworkspace.Scope) error {
+	probe, ok := verifier.(repairVerifier)
+	if !ok || r.Class != agentpolicy.ClassSchema || len(r.Introduced) == 0 {
+		return nil
+	}
+	changed := make([]string, 0, len(r.Files))
+	for _, file := range r.Files {
+		if file.Operation != Update || !strings.HasSuffix(file.Path, ".go") {
+			return nil
+		}
+		changed = append(changed, file.Path)
+	}
+	if !slices.ContainsFunc(r.Baseline.Errors(), func(d agentgate.Diagnostic) bool {
+		return d.Gate == agentgate.GateSchemaLoad && slices.Contains(changed, d.Path)
+	}) {
+		return nil
+	}
+	var remaining agentgate.Report
+	if slices.ContainsFunc(r.Introduced, func(d agentgate.Diagnostic) bool {
+		return d.Gate == agentgate.GateSchemaValidate || d.Gate == agentgate.GateSchemaRender
+	}) {
+		var err error
+		original := make(map[string][]byte, len(r.Files))
+		for _, file := range r.Files {
+			original[file.Path] = file.before
+		}
+		remaining, err = probe.RepairedGo(ctx, scope, original, r.Baseline)
+		if err != nil {
+			return err
+		}
+	}
+	r.Introduced = slices.DeleteFunc(r.Introduced, func(d agentgate.Diagnostic) bool {
+		switch d.Gate {
+		case agentgate.GateSchemaLoad:
+			if d.Path == "" || slices.Contains(changed, d.Path) {
+				return false
+			}
+		case agentgate.GateSchemaValidate, agentgate.GateSchemaRender:
+			if !slices.ContainsFunc(remaining.Errors(), func(old agentgate.Diagnostic) bool { return old.Key() == d.Key() }) {
+				return false
+			}
+		default:
+			return false
+		}
+		r.Revealed = append(r.Revealed, d)
+		return true
+	})
+	return nil
 }

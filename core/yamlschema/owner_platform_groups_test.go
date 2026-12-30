@@ -27,7 +27,7 @@ const platformGroupSource = `tables:
         count: 9007199254740993
         shade: teal
     overrides:
-      other: {comment: kept}
+      postgres: {comment: kept}
   floors:
     columns:
       id: {type: INTEGER}
@@ -55,21 +55,19 @@ func TestOwnerPlatformGroup_HappyPath(t *testing.T) {
 	c.Assert(fragment.Node.Content[1].Value, qt.Equals, "9007199254740993")
 	c.Assert(fragment.Node.Content[1].Tag, qt.Equals, "!!int")
 	c.Assert(fragment.Node.Range.Start.Line, qt.Equals, 8)
-	c.Assert(db.Tables[1].Overrides, qt.DeepEquals, map[string]map[string]string{"mysql": {"engine": "InnoDB"}, "other": {"comment": "kept"}},
+	c.Assert(db.Tables[1].Overrides, qt.DeepEquals, map[string]map[string]string{"mysql": {"engine": "InnoDB"}, "postgres": {"comment": "kept"}},
 		qt.Commentf("the claimed group is the owner's; every other group stays"))
 	c.Assert(db.Tables[0].Overrides, qt.DeepEquals, map[string]map[string]string{"mysql": {"engine": "MyISAM"}})
 }
 
-// TestOwnerPlatformGroup_KeepsTheGroupWithoutAnOwner is the control: a run that
-// selects no owner of the group keeps it in the overrides, so the removal above
-// belongs to the claim.
-func TestOwnerPlatformGroup_KeepsTheGroupWithoutAnOwner(t *testing.T) {
+// Only a registered owner can claim a group that names no known platform.
+func TestOwnerPlatformGroup_UnknownPlatformWithoutOwner_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	db, err := yamlschema.Parse(t.Context(), yamlext.None(), []byte(platformGroupSource))
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(db.Tables[1].Overrides["paint"], qt.DeepEquals, map[string]string{"count": "9007199254740993", "shade": "teal"})
+	c.Assert(err, qt.ErrorMatches, `.*line 8: unknown platform "paint"`)
+	c.Assert(db, qt.IsNil)
 }
 
 func TestOwnerPlatformGroup_GroupUnderOverridesIsNotDropped(t *testing.T) {

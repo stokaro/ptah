@@ -82,7 +82,7 @@ func convertSettings(from schemaext.Representation, value schemaext.Value) (sche
 			for _, setting := range s.Settings {
 				spelled, _, err := ParseValue(SQLValue(setting.Name, setting.Value))
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("role setting %q: %w", setting.Name, err)
 				}
 				desired.Settings = append(desired.Settings, Setting{Name: setting.Name, Value: spelled})
 			}
@@ -262,7 +262,7 @@ func (SettingsService) ReverseChanges(ctx context.Context, request schemaext.Rev
 		}
 		inverse, err := change.Reverse()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", record.Subject.Path(), err)
 		}
 		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
 			Strategy: "restore the role settings the role held before"})

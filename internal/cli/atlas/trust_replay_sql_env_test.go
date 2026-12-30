@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/replaytrust"
@@ -113,6 +114,19 @@ func TestCompatReplayCommandsTakeNoTrustFlag(t *testing.T) {
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(out+err.Error(), qt.Contains, "unknown flag: --trust-replay-sql")
+		})
+	}
+}
+
+func TestCompatReplayProfileRejectsBlankNames(t *testing.T) {
+	for _, test := range trustDeclarationCompatCases {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			envbooltest.Unset(replaytrust.EnvVar)(t)
+			t.Setenv(chreplayprofile.CompatEnv, "http_send_timeout,")
+			out, err := atlastest.RunCompatCommand(t, test.args(t.TempDir())...)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(out+err.Error(), qt.Contains, chreplayprofile.CompatEnv+" takes the name")
 		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -95,6 +96,10 @@ type AtlasLoadOptions struct {
 	IgnoreRepoStorage bool
 	// StrictSensitiveMode requires Atlas CE expression evaluation for ALLOW.
 	StrictSensitiveMode bool
+	// StrictLint retains the community policy for nested lint options.
+	StrictLint bool
+	// RejectCloudDatabases refuses data.cloud_databases at declaration under strict compatibility.
+	RejectCloudDatabases bool
 	// RejectArtifactMigrationDir refuses a `migration.dir` naming an
 	// `oci://`, `s3://`, `gs://` or `azureblob://` location, in the pinned
 	// community binary's own words, when a command opens the directory. That
@@ -307,6 +312,8 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
 	p.strictSensitiveMode = opts.StrictSensitiveMode
+	p.strictLint = opts.StrictLint
+	p.rejectCloudDatabases = opts.RejectCloudDatabases
 	p.ignoreVersionedExtensions = opts.IgnoreVersionedExtensions
 	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
 	p.addressCandidates = addressCandidates(body)
@@ -404,6 +411,8 @@ type atlasParser struct {
 	// ignoreRepoStorage is [AtlasLoadOptions.IgnoreRepoStorage].
 	ignoreRepoStorage         bool
 	strictSensitiveMode       bool
+	strictLint                bool
+	rejectCloudDatabases      bool
 	ignoreVersionedExtensions bool
 	// rejectArtifactMigrationDir is
 	// [AtlasLoadOptions.RejectArtifactMigrationDir].
@@ -515,7 +524,7 @@ type IgnoredAtlasConstruct struct {
 	Kind string
 	// Path is the dotted path of the construct below its env block, or below
 	// the top of the file for one outside every env: `migration.skip_lock`
-	// for `env { migration { skip_lock = true } }`, `format.migrate.drift`
+	// for `env { migration { skip_lock = true } }`, `format.migrate.custom`
 	// for a template under `format { migrate { ... } }`. A construct written
 	// directly in an env or at the top of the file has its name as its path.
 	// A command that reads a name Atlas CE ignores matches the path, because
@@ -745,6 +754,7 @@ func mergeAtlasEnv(base, instance Config) Config {
 		base.Lint.RuleConfigs = cloneLintRuleConfigs(base.Lint.RuleConfigs)
 		maps.DeleteFunc(base.Lint.RuleConfigs, func(_ string, value LintRuleConfig) bool { return value.Match == "" })
 		base.Lint.Naming = nil
+		base.Lint.UnsupportedAnalyzerOption = ""
 	}
 	return Merge(base, instance)
 }
@@ -819,7 +829,9 @@ func (p atlasParser) ignoredConstructs(selected []atlasEnvBlock) []IgnoredAtlasC
 //
 // The same probe run against lint.naming, lint.statement, lint.non_linear,
 // lint.ownership, lint.check, lint.rule, destructive.allow_table and
-// schema.mode.sensitive stays silent, so those are tolerated. At env scope it
+// schema.mode.sensitive stays silent. The default policy lets commands that
+// do not lint load analyzer options. Lint refuses unsupported policy rather
+// than reporting success without applying it. At env scope the probe
 // also stays silent for baseline, dir, driver, log, plan, project, registry, to
 // and vars, measured with an object value against a nonsense sibling as the
 // control -- a name CE decodes at all refuses an object, so silence on the
@@ -2010,6 +2022,12 @@ func (p atlasParser) parseLintAttr(attrName string, attr *hclsyntax.Attribute, c
 func (p atlasParser) parseLintPolicyBlocks(block *hclsyntax.Block, cfg *Config) error {
 	seen := make(map[string]struct{})
 	for _, nested := range block.Body.Blocks {
+		if nested.Type == "non_linear" && p.strictLint {
+			if err := p.tolerateUnknownBlock("lint", nested); err != nil {
+				return err
+			}
+			continue
+		}
 		if rules, ok := lintnames.AtlasAnalyzerRules(nested.Type); ok {
 			cfg.presence.mark(fieldLintAnalyzers)
 			if err := p.parseSingleLintBlock(nested, seen, func() error {
@@ -2170,32 +2188,77 @@ func (p atlasParser) parseLintAnalyzer(block *hclsyntax.Block, cfg *Config, rule
 		return unsupportedBlock(block)
 	}
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
-		attr := block.Body.Attributes[attrName]
-		switch attrName {
-		case "error":
-			value, err := p.boolAttr(attrName, attr)
-			if err != nil {
-				return err
-			}
-			severity := "warning"
-			if value {
-				severity = "error"
-			}
-			for _, rule := range rules {
-				setLintRuleSeverity(cfg, rule, severity)
-			}
-		case "force":
-			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
-				return err
-			}
-		default:
-			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
-				return err
-			}
+		if err := p.parseLintAnalyzerAttr(block.Type, block.Body.Attributes[attrName], cfg, rules); err != nil {
+			return err
 		}
 	}
-	if len(block.Body.Blocks) > 0 {
-		return unsupportedBlock(block.Body.Blocks[0])
+	for _, child := range block.Body.Blocks {
+		if !p.deferredLintOption(block.Type, child) {
+			return unsupportedBlock(child)
+		}
+		if err := p.tolerateUnknownBlock("lint."+block.Type, child); err != nil {
+			return err
+		}
+		cfg.Lint.UnsupportedAnalyzerOption = block.Type + "." + child.Type
+	}
+	return nil
+}
+
+func (p atlasParser) parseLintAnalyzerAttr(analyzer string, attr *hclsyntax.Attribute, cfg *Config, rules []string) error {
+	switch attr.Name {
+	case "error":
+		value, err := p.boolAttr(attr.Name, attr)
+		if err != nil {
+			return err
+		}
+		severity := "warning"
+		if value {
+			severity = "error"
+		}
+		for _, rule := range rules {
+			setLintRuleSeverity(cfg, rule, severity)
+		}
+		return nil
+	case "force":
+		if !p.strictLint {
+			cfg.Lint.UnsupportedAnalyzerOption = analyzer + ".force"
+		}
+	case "on_edit":
+		if analyzer == "non_linear" {
+			return p.parseOnEdit(attr, cfg)
+		}
+	}
+	return p.tolerateUnknownAttr("lint.analyzer", attr.Name, attr)
+}
+
+// deferredLintOption keeps the structural pass and the selected policy in agreement.
+func (p atlasParser) deferredLintOption(analyzer string, child *hclsyntax.Block) bool {
+	if p.strictLint {
+		return false
+	}
+	if _, ok := lintnames.AtlasAnalyzerRules(analyzer); !ok {
+		return false
+	}
+	return child.Type == "allow_table" || child.Type == "allow_column" || child.Body.Attributes["message"] != nil
+}
+
+// Sorted attributes put on_edit after the block-wide error setting.
+func (p atlasParser) parseOnEdit(attr *hclsyntax.Attribute, cfg *Config) error {
+	value, err := p.scopedEnumOrStringAttr("on_edit", attr, "WARN", "ERROR", "IGNORE")
+	if err != nil {
+		return err
+	}
+	const rule = "file-form/edited-migration"
+	switch value {
+	case "WARN":
+		setLintRuleSeverity(cfg, rule, "warning")
+	case "ERROR":
+		setLintRuleSeverity(cfg, rule, "error")
+	case "IGNORE":
+		cfg.Lint.DisabledRules = append(cfg.Lint.DisabledRules, rule)
+		cfg.presence.mark(fieldLintDisabledRules)
+	default:
+		return wrongValueType("on_edit", attr, "one of WARN, ERROR, IGNORE")
 	}
 	return nil
 }
@@ -2420,6 +2483,7 @@ func (p atlasParser) parseMigrateFormat(block *hclsyntax.Block, cfg *Config) err
 		"apply":  {destination: &cfg.Format.Migrate.Apply, presence: fieldFormatMigrateApply},
 		"diff":   {destination: &cfg.Format.Migrate.Diff, presence: fieldFormatMigrateDiff},
 		"lint":   {destination: &cfg.Format.Migrate.Lint, presence: fieldFormatMigrateLint},
+		"drift":  {destination: &cfg.Format.Migrate.Drift, presence: fieldFormatMigrateDrift},
 		"status": {destination: &cfg.Format.Migrate.Status, presence: fieldFormatMigrateStatus},
 	})
 }
@@ -2438,13 +2502,8 @@ type atlasFormatField struct {
 	presence    configField
 }
 
-// parseFormatAttributes decodes the four template names of one format.* block.
-//
-// Every other name goes to the tolerance path rather than being refused. The
-// pinned community binary v1.3.0 decodes only the four each block lists and
-// ignores the rest, including nested blocks -- measured in the `format` entry
-// of [atlasEnvBodyStructure] -- so refusing them turned a project file that
-// binary reads into an exit 1.
+// parseFormatAttributes decodes the templates the command supports.
+// Other names follow the tolerance policy for unknown Atlas settings.
 func (p atlasParser) parseFormatAttributes(
 	block *hclsyntax.Block,
 	scope string,
@@ -2968,6 +3027,7 @@ func externalSchemaMarkerName(value string) (string, bool) {
 // shell, format is the stdout format, working_dir is the program's working
 // directory, and env holds extra KEY=VALUE entries.
 type externalSchemaDataSource struct {
+	timeout    time.Duration
 	program    []string
 	format     string
 	workingDir string
@@ -3026,6 +3086,13 @@ func (p atlasParser) parseExternalSchemaAttr(
 			return err
 		}
 		source.workingDir = value
+		return nil
+	case "timeout":
+		timeout, err := p.programTimeout(attr)
+		if err != nil {
+			return err
+		}
+		source.timeout = timeout
 		return nil
 	case "env":
 		values, err := p.stringListAttr(attrName, attr)
@@ -3149,12 +3216,14 @@ func (p atlasParser) applyExternalSchemaSource(cfg *Config, source externalSchem
 		Program:    slices.Clone(source.program),
 		Format:     source.format,
 		WorkingDir: p.resolveExternalSchemaWorkingDir(source.workingDir),
+		Timeout:    source.timeout,
 		Env:        slices.Clone(source.env),
 		Origin:     AtlasFileName,
 	}
 	cfg.presence.mark(fieldExternalSchemaProgram)
 	cfg.presence.mark(fieldExternalSchemaFormat)
 	cfg.presence.mark(fieldExternalSchemaWorkingDir)
+	cfg.presence.mark(fieldExternalSchemaTimeout)
 	cfg.presence.mark(fieldExternalSchemaEnv)
 	cfg.SchemaSources = nil
 	// The scope map describes entries of that list, so it goes with it. An

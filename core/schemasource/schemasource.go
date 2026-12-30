@@ -136,6 +136,14 @@ func Run(ctx context.Context, formats Formats, cmd Command) (*schemamodel.Databa
 		defer cancel()
 	}
 
+	db, err := readSchemaProgram(runCtx, formats, cmd, format)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("schema command %q timed out after %s. Set --schema-cmd-timeout or external_schema.timeout: %w", cmd.Args[0], timeout, err)
+	}
+	return db, err
+}
+
+func readSchemaProgram(runCtx context.Context, formats Formats, cmd Command, format string) (*schemamodel.Database, error) {
 	stdout, err := run(runCtx, cmd)
 	if err != nil {
 		return nil, err

@@ -48,7 +48,7 @@ func TestAtlasSchemaApplyTransactionPreflightE2E_FailurePath(t *testing.T) {
 			name:        "an enum value added and used in one plan",
 			setup:       txPreflightEnumSetup,
 			desired:     txPreflightEnumDesired,
-			wantNamed:   "it uses 'archived'",
+			wantNamed:   "it may use 'archived'",
 			witness:     txPreflightArchivedLabel,
 			witnessName: "probe_status",
 		},

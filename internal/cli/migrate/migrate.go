@@ -40,6 +40,7 @@ import (
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
+	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemamode"
@@ -139,6 +140,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterProjectEnvFlag(flags)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterURLScopedDatabaseSchemasFlag(flags, &opts.schemas)
 	dbcli.RegisterIgnoreExtensionFlag(flags, &opts.ignoreExtensions)
@@ -366,6 +368,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return fmt.Errorf("error assessing migration safety: %w", err)
 	}
+	rebuildrating.Refine(info.Dialect, dbSchema, assessments)
 	if opts.attach {
 		report, err := planartifact.NewReport(
 			cmd.Context(), runtime,

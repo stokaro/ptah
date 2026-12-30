@@ -73,6 +73,9 @@ type Statement struct {
 	Line int
 	// SQL is the statement as written.
 	SQL string
+	// NonEnumDefault marks a plain literal default whose generated column
+	// definition establishes a built-in type.
+	NonEnumDefault bool
 }
 
 // Finding names one statement that keeps a file out of a transaction, and what
@@ -138,7 +141,7 @@ func Analyze(dialect string, caps capability.Capabilities, statements []Statemen
 			findings = append(findings, refusedStatementFinding(statement, refusal))
 			continue
 		}
-		if usesPendingValue(words, pending) {
+		if !statement.NonEnumDefault && usesPendingValue(words, pending) {
 			findings = append(findings, enumValueFinding(dialect, statement, pending))
 			continue
 		}
@@ -195,7 +198,7 @@ func enumValueFinding(dialect string, statement Statement, pending map[string]st
 		Statement: statement,
 		Reason:    ReasonEnumValueUsed,
 		Message: fmt.Sprintf(
-			"it uses %s, a value an earlier statement in the same transaction adds to the enum type %s, "+
+			"it may use %s, a value an earlier statement in the same transaction adds to the enum type %s, "+
 				"and a new enum value is not usable until the transaction that added it commits",
 			value, typeName),
 		Remedy: "mark the file `-- +ptah no_transaction`, or add the value in an earlier migration",

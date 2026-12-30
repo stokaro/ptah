@@ -742,7 +742,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		// the real apply refuses turns a CI gate into a false green. The cheap
 		// local policy check keeps running first, so the error a user sees when
 		// both would fail does not depend on whether --dry-run was passed.
-		if err := validateAtlasSchemaApplyDiffPolicy(txMode, conn.Info(), statements); err != nil {
+		if err := atlasTransactionDiagnostic(plan.PreflightSQLTransaction(statements)); err != nil {
 			return "", err
 		}
 		if err := mysqldefiner.Check(cmd.Context(), conn, "", statements); err != nil {
@@ -1427,7 +1427,10 @@ func validateAtlasSchemaApplyDiffPolicy(
 	if len(statements) == 0 {
 		return nil
 	}
-	err := atlasschema.PreflightApplyTransaction(info.Dialect, info.Capabilities, txMode, statements)
+	return atlasTransactionDiagnostic(atlasschema.PreflightApplyTransaction(info.Dialect, info.Capabilities, txMode, statements))
+}
+
+func atlasTransactionDiagnostic(err error) error {
 	var refusal *atlasschema.TransactionPreflightError
 	if !errors.As(err, &refusal) {
 		return err

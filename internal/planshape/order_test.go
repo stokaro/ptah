@@ -866,3 +866,27 @@ func TestAlignRollback_AColumnBecomesLongAfterItsKeysGo_HappyPath(t *testing.T) 
 		})
 	}
 }
+
+func TestApply_KeepsSequenceCreatorBeforeNextval(t *testing.T) {
+	tests := []struct{ name, owner, options, sequence string }{
+		{"implicit name", "z", "", "z_id_seq"},
+		{"unquoted name folds to lowercase", "app.z", "SEQUENCE NAME app.FreshCode", "app.freshcode"},
+		{"bare name in default", "app.z", `SEQUENCE NAME "app"."Custom.Seq"`, `"Custom.Seq"`},
+		{"quoted dot in qualified name", "app.z", `SEQUENCE NAME "app"."Custom.Seq"`, `app."Custom.Seq"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			owner := &ast.CreateTableNode{Name: tc.owner, Columns: []*ast.ColumnNode{{
+				Name: "id", Type: "bigint", IdentityGeneration: "BY_DEFAULT", IdentityOptions: tc.options,
+			}}}
+			borrower := &ast.CreateTableNode{Name: "a", Columns: []*ast.ColumnNode{{
+				Name: "id", Type: "bigint", Default: &ast.DefaultValue{Expression: "nextval('" + tc.sequence + "'::regclass)"},
+			}}}
+
+			got := planshape.Apply(platform.Postgres, []ast.Node{owner, borrower}, &difftypes.SchemaDiff{})
+
+			c.Assert(got, qt.DeepEquals, []ast.Node{owner, borrower})
+		})
+	}
+}

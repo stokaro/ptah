@@ -546,11 +546,6 @@ var comparisons = descriptortable.New(func(described descriptor.Dialect) descrip
 // validateDeclaredBeforeComparison applies every refusal a declaration must
 // meet before anything is compared, and returns nil when there is nothing to
 // validate.
-//
-// They live together in one function rather than inline because each is a
-// separate claim about a separate feature, and the list grows: keeping them
-// here means the comparison entry point reads as its own sequence of steps
-// rather than as one long guarded block.
 func validateDeclaredBeforeComparison(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -559,41 +554,7 @@ func validateDeclaredBeforeComparison(
 	if desired == nil {
 		return nil
 	}
-	if err := schemamodel.ValidateFieldHosts(desired); err != nil {
-		return err
-	}
-	if err := validateUnqualifiedNames(desired, info); err != nil {
-		return err
-	}
-	// The server's own default schema, where a bare table name lands: a
-	// search path set to another schema makes `accounts` and
-	// `public.accounts` two tables, and the static default would call them one.
-	defaultSchema := info.IdentifierSemantics.Normalize(info.Dialect).DefaultSchema
-	if err := schemaprep.ValidateTableSpellings(desired, defaultSchema); err != nil {
-		return err
-	}
-	// Read for the dialect the server answered with, so a MariaDB server
-	// keeps a CHECK name per table where a MySQL server keeps it per schema.
-	// A plan holding both names fails at the second CHECK, partway through an
-	// apply, and a compatibility diff would probe them on its dev database.
-	if err := schemaprep.ValidateCheckNamesAs(desired, info.Dialect, info.IdentifierSemantics.Normalize(info.Dialect)); err != nil {
-		return err
-	}
-	// A primary key name the server's grammar has no place for would be
-	// dropped by the plan's CREATE TABLE, whichever source produced the
-	// desired state: a schema file, --schema-cmd or an external schema.
-	if err := schemaprep.ValidatePrimaryKeyNames(desired, info.Dialect); err != nil {
-		return err
-	}
-	// A constraint naming a table the desired state does not declare would
-	// be planned as an ALTER TABLE of that table, which the server refuses
-	// partway through an apply, after the statements before it have run. The
-	// render refuses the same constraints by the same predicate.
-	if err := schemaprep.ValidateConstraintTables(desired); err != nil {
-		return err
-	}
-	// So does a second key over one column list, where the server holds one.
-	if err := schemaprep.ValidateKeyColumnLists(desired, info.Dialect); err != nil {
+	if err := validateComparedTables(desired, info); err != nil {
 		return err
 	}
 	if err := pgreservedrole.ValidateDeclared(info.Dialect, desired.Roles); err != nil {
@@ -667,6 +628,47 @@ func validateDeclaredBeforeComparison(
 		return err
 	}
 	return validateKeysIntoComparedSchemas(desired, database, info.Dialect, info.Schema)
+}
+
+func validateComparedTables(desired *schemamodel.Database, info catalog.ServerInfo) error {
+	if err := schemamodel.ValidateFieldHosts(desired); err != nil {
+		return err
+	}
+	if err := schemaprep.ValidateColumnTypes(desired, info.Dialect); err != nil {
+		return err
+	}
+	if err := validateUnqualifiedNames(desired, info); err != nil {
+		return err
+	}
+	// The server's own default schema, where a bare table name lands: a
+	// search path set to another schema makes `accounts` and
+	// `public.accounts` two tables, and the static default would call them one.
+	names := info.IdentifierSemantics.Normalize(info.Dialect)
+	if err := schemaprep.ValidateTableSpellings(desired, names.DefaultSchema); err != nil {
+		return err
+	}
+	// Read for the dialect the server answered with, so a MariaDB server
+	// keeps a CHECK name per table where a MySQL server keeps it per schema.
+	// A plan holding both names fails at the second CHECK, partway through an
+	// apply, and a compatibility diff would probe them on its dev database.
+	if err := schemaprep.ValidateCheckNamesAs(desired, info.Dialect, names); err != nil {
+		return err
+	}
+	// A primary key name the server's grammar has no place for would be
+	// dropped by the plan's CREATE TABLE, whichever source produced the
+	// desired state: a schema file, --schema-cmd or an external schema.
+	if err := schemaprep.ValidatePrimaryKeyNames(desired, info.Dialect); err != nil {
+		return err
+	}
+	// A constraint naming a table the desired state does not declare would
+	// be planned as an ALTER TABLE of that table, which the server refuses
+	// partway through an apply, after the statements before it have run. The
+	// render refuses the same constraints by the same predicate.
+	if err := schemaprep.ValidateConstraintTables(desired); err != nil {
+		return err
+	}
+	// So does a second key over one column list, where the server holds one.
+	return schemaprep.ValidateKeyColumnLists(desired, info.Dialect)
 }
 
 // validateKeysIntoComparedSchemas refuses a foreign key into a schema the

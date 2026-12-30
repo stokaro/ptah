@@ -6,10 +6,9 @@ import (
 	"strings"
 )
 
-// SystemSchemas states the schemas a PostgreSQL-family engine owns beyond
-// the ones every member of the family owns, information_schema and the pg_
-// namespaces, which internal/pgsystemschema holds. The reader takes that base
-// set and adds these lists. The zero value adds nothing, as on PostgreSQL.
+// SystemSchemas lists schemas the engine owns. PostgreSQL-family engines
+// also own information_schema and the pg_ namespaces. The zero value adds
+// no names beyond the family defaults.
 //
 // A name in Catalog, Reserved or Implicit is matched exactly, so a quoted
 // lookalike in another case is a schema of the user's unless the engine

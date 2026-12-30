@@ -1712,15 +1712,15 @@ func TestLintFS_IndexesOnNewTables(t *testing.T) {
 }
 
 func TestLintFS_AddColumnLists(t *testing.T) {
-	for _, tt := range []struct{ name, dialect, sql string }{
-		{name: "bare", dialect: "sqlserver", sql: "ALTER TABLE t ADD a DECIMAL(6,2) NULL, b INT NOT NULL;"},
-		{name: "parenthesized", dialect: "mysql", sql: "ALTER TABLE t ADD COLUMN (a DECIMAL(6,2), b INT NOT NULL);"},
-		{name: "implicit column", dialect: "mariadb", sql: "ALTER TABLE t ADD (a DECIMAL(6,2), b INT NOT NULL);"},
+	for _, tt := range []struct{ name, dialect, sql, rule string }{
+		{name: "bare", dialect: "sqlserver", sql: "ALTER TABLE t ADD a DECIMAL(6,2) NULL, b INT NOT NULL;", rule: "data-dependent/add-not-null-column"},
+		{name: "parenthesized", dialect: "mysql", sql: "ALTER TABLE t ADD COLUMN (a DECIMAL(6,2), b INT NOT NULL);", rule: "data-dependent/implicit-fill"},
+		{name: "implicit column", dialect: "mariadb", sql: "ALTER TABLE t ADD (a DECIMAL(6,2), b INT NOT NULL);", rule: "data-dependent/implicit-fill"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			got := lintOneDialect(c, tt.dialect, tt.sql+"\nALTER TABLE t DROP COLUMN b;")
-			c.Assert(got, qt.Contains, "data-dependent/add-not-null-column")
+			c.Assert(got, qt.Contains, tt.rule)
 			c.Assert(got, qt.Not(qt.Contains), "destructive/drop-column")
 		})
 	}

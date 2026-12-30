@@ -2197,6 +2197,11 @@ Analyzing planned statements (3 in total):
   -- 1 diagnostic
 ```
 
+For a whole MySQL or MariaDB server, use a server URL with no database
+name for both `--from` and `--dev-url`. The same scope applies to
+`schema plan validate` and `schema plan lint`. A single dev database
+cannot rehearse a change that creates or drops databases.
+
 The plan is verified first, exactly as `schema plan validate` verifies it, so a
 plan that does not describe the `--from`/`--to` transition is refused and
 nothing is analyzed. The analysis itself is the one `ptah-compat migrate lint`
@@ -2363,6 +2368,8 @@ matches each name to the spelling the server holds.
 self-contained HTML document and opens it with whatever the desktop opens HTML
 with. On a diff the document carries the comparison: every table is marked
 added, changed or removed, and one both sides agree on is left plain.
+On a whole database, the diagram matches tables by schema and name. A
+dropped `archive.items` stays visible beside `public.items`.
 
 ```bash
 ptah-compat schema diff \

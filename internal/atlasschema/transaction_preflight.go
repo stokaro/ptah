@@ -2,6 +2,7 @@ package atlasschema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform/capability"
@@ -44,6 +45,24 @@ func PreflightApplyTransaction(
 	txMode migrator.MigrationTxMode,
 	statements []string,
 ) error {
+	return preflightSQLTransaction(dialect, caps, txMode, statements, nil)
+}
+
+// PreflightSQLTransaction keeps column types for the exact generated plan.
+// Edited SQL has no reliable link to the nodes that rendered the plan.
+func (p ApplyRuntimePlan) PreflightSQLTransaction(statements []string) error {
+	original, err := p.Statements()
+	if err != nil {
+		return err
+	}
+	var defaults map[string]bool
+	if slices.Equal(original, statements) {
+		defaults = p.plan.nonEnumDefaults
+	}
+	return preflightSQLTransaction(p.plan.target, p.plan.capabilities, p.txMode, statements, defaults)
+}
+
+func preflightSQLTransaction(dialect string, caps capability.Capabilities, txMode migrator.MigrationTxMode, statements []string, defaults map[string]bool) error {
 	if txMode == migrator.MigrationTxModeNone {
 		return nil
 	}
@@ -53,7 +72,7 @@ func PreflightApplyTransaction(
 		if executable == "" {
 			continue
 		}
-		prepared = append(prepared, txrequire.Statement{Index: len(prepared), SQL: executable})
+		prepared = append(prepared, txrequire.Statement{Index: len(prepared), SQL: executable, NonEnumDefault: defaults[statement]})
 	}
 	result := txrequire.Analyze(dialect, caps, prepared)
 	if !result.RequiresAutocommit() {
@@ -137,14 +156,14 @@ func checkTransactionAvailable(mode migrator.MigrationTxMode, conn *dbschema.Dat
 
 // preflightUnitTransaction retains unit indexes while judging only SQL text.
 // Owner requirements judge native units separately against the same mode.
-func preflightUnitTransaction(dialect string, caps capability.Capabilities, mode migrator.MigrationTxMode, units []renderer.Fragment) error {
+func preflightUnitTransaction(dialect string, caps capability.Capabilities, mode migrator.MigrationTxMode, units []renderer.Fragment, defaults map[string]bool) error {
 	if mode == migrator.MigrationTxModeNone {
 		return nil
 	}
 	var statements []txrequire.Statement
 	for i, unit := range units {
 		if unit.Native == nil && strings.TrimSpace(sqlutil.StripCommentsForDialect(unit.SQL, dialect)) != "" {
-			statements = append(statements, txrequire.Statement{Index: i, SQL: unit.SQL})
+			statements = append(statements, txrequire.Statement{Index: i, SQL: unit.SQL, NonEnumDefault: defaults[unit.SQL]})
 		}
 	}
 	result := txrequire.Analyze(dialect, caps, statements)

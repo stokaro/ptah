@@ -307,7 +307,7 @@ name. A plan that adds `archived` to an existing enum and a column
 defaulting to it stops with exit code `2`:
 
 ```text illustration
-error: the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived', a value an earlier statement in the same transaction adds to the enum type "probe_status", and a new enum value is not usable until the transaction that added it commits; rerun with --tx-mode none, which commits each statement as it runs
+error: the planned changes cannot run inside a transaction: statement 2 of 2: it may use 'archived', a value an earlier statement in the same transaction adds to the enum type "probe_status", and a new enum value is not usable until the transaction that added it commits; rerun with --tx-mode none, which commits each statement as it runs
 SQL: ALTER TABLE "messages" ADD COLUMN "archive_state" probe_status NOT NULL DEFAULT 'archived'
 ```
 
@@ -544,6 +544,7 @@ Against a database whose password the URL gets wrong, the plan reports:
 | `plan_path` | Where `--save` or `--output` wrote the file |
 | `plan` | The plan file itself, with each statement's `sql`, `severity`, `reason` and [`effects`](../../reference/statement-effects/), the plan-level `destructive` flag, and the `name` and fingerprints that identify it |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects) |
+| `unmatched_protected_tables` | Entries of `--protected-table` that matched no declared row set, in the order of the warnings on standard error |
 | `unmatched_exclude` | The exclude selectors that matched no object on either side, as written and in the order the warning on standard error names them. Such a selector left nothing out of the plan. A `refused` plan lists them too when the refusal came after the selection |
 | `command` | `schema plan` |
 | `refusal` | Why planning refused; see below |
@@ -579,6 +580,7 @@ the saved SQL plan format.
 | `units` | The planned operations in order. Each entry has `sql` or a `native` summary with its kind, subject, severity, reason, and access assessment, and [`effects`](../../reference/statement-effects/) where Ptah describes it |
 | `annotations` | Non-executable notes with `text` and a zero-based `before` position in `units`. A position equal to the unit count is a trailing note |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects). Absent with `--plan` |
+| `unmatched_protected_tables` | Entries of `--protected-table` that matched no declared row set. Absent with `--plan` |
 | `not_planned` | A sentence for each index and generated column whose expression the comparison could not decide, as on [Oracle](../../databases/oracle/#indexes). Absent with `--plan` |
 | `command` | `schema apply` |
 | `refusal` | Why the apply refused; see below |
@@ -700,7 +702,7 @@ names both tables and the statement that moves the table on the engine, so the
 rows stay:
 
 ```text
-error: ... table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the table and create the new one, pass --recreate-moved-tables
+error: ... table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE "public"."t" SET SCHEMA "app". To drop the table and create the new one, pass --recreate-moved-tables
 ```
 
 Two tables have the same name when the engine reads their own names as one
@@ -709,10 +711,10 @@ and on PostgreSQL `public.t` and `app."T"` do not. Columns are not compared.
 
 | Engine | Statement that moves the table |
 | --- | --- |
-| PostgreSQL, CockroachDB, YugabyteDB | `ALTER TABLE public.t SET SCHEMA app` |
-| SQL Server | `ALTER SCHEMA app TRANSFER dbo.t` |
-| MySQL | `RENAME TABLE db1.t TO db2.t` |
-| ClickHouse | `RENAME TABLE db1.t TO db2.t` |
+| PostgreSQL, CockroachDB, YugabyteDB | `ALTER TABLE "public"."t" SET SCHEMA "app"` |
+| SQL Server | `ALTER SCHEMA [app] TRANSFER [dbo].[t]` |
+| MySQL | `` RENAME TABLE `db1`.`t` TO `db2`.`t` `` |
+| ClickHouse | `` RENAME TABLE `db1`.`t` TO `db2`.`t` `` |
 
 On another engine the error asks you to move the table yourself. After the
 move, the next plan finds the table where the schema declares it and plans

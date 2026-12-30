@@ -347,9 +347,18 @@ keeps its value, and `NOT DEFERRABLE` clears the timing. The name has to belong
 to a foreign key; the reader refuses any other constraint, as PostgreSQL does.
 
 A deferrable key on a column is read as the table's key over the column, as
-PostgreSQL reports it. A key that defers is a different key from one that
-does not, so changing the clause plans a drop and an add. A foreign key
-cannot reference a deferrable key; PostgreSQL refuses it.
+PostgreSQL reports it. Changing the timing or reordering the columns of a
+`UNIQUE` constraint plans a replacement.
+
+On PostgreSQL a foreign key needs a matching key that is not `DEFERRABLE`.
+If the same columns also have a nondeferrable key, that key can satisfy the
+reference. On Oracle a unique index alone is insufficient. Declare a primary
+key or a `UNIQUE` constraint.
+
+PostgreSQL also accepts some differences between column types. A `varchar`
+column can reference a `text` key, and `integer` can reference `numeric`.
+The reverse reference from `numeric` to `integer` is refused. Ptah keeps
+each column's declared type.
 
 A render for a target without the clause refuses the constraint rather than
 write one that checks at once:
@@ -883,9 +892,9 @@ CREATE TABLE refunds (id integer DEFAULT nextval('orders_id_seq') PRIMARY KEY);
 
 PostgreSQL resolves the name when it creates the default, so `refunds` created
 first fails with `relation "orders_id_seq" does not exist`. The sequence is
-known by the name PostgreSQL gives it, `<table>_<column>_seq` cut to 63 bytes.
-A sequence an identity column names with `SEQUENCE NAME`, or one declared on
-its own, orders no table.
+known by the name an identity column declares with `SEQUENCE NAME` or the
+name PostgreSQL derives, `<table>_<column>_seq` cut to 63 bytes. A sequence
+declared on its own adds no dependency between tables.
 
 `ALTER TABLE ... REPLICA IDENTITY`, which `pg_dump` writes for a table whose
 replica identity is not the default, is refused by name. Ptah does not model a
@@ -1026,7 +1035,7 @@ error: error parsing schema file: read SQL schema file schema.sql:3:14: unsuppor
 A database built from a file with `SET search_path TO app` by a reader that
 did not follow the path holds the tables in `public`. Planned against it, the file would create
 `app.t` and drop `public.t` with its rows, so the plan is refused and names
-the statement that moves each table, `ALTER TABLE public.t SET SCHEMA app`.
+the statement that moves each table, `ALTER TABLE "public"."t" SET SCHEMA "app"`.
 Run it, and the same for each other object of the file, before the first
 apply; see
 [A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
@@ -1385,9 +1394,12 @@ like a table, a `CREATE OR REPLACE VIEW` under the name of a table, or a
 constraint added under a name the table already uses is refused, as PostgreSQL
 refuses it with `already exists` or `is not a view`. Two `PRIMARY KEY` or
 `UNIQUE` constraints that one `CREATE TABLE` writes identically, name and
-definition alike, are read as one, as the server keeps one. A schema directory
-refuses an object that a later file declares again in its own words. Its files
-compare two names the way the server of the dialect does, as one file does:
+definition alike, are read as one, as the server keeps one.
+
+A schema directory refuses an object that a later file declares again while the name is in use.
+A later file may drop a view, materialized view or index and then create it
+again. A drop after the duplicate declaration cannot free the name in time.
+The files compare names the way the server of the dialect does, as one file does:
 ClickHouse and PostgreSQL keep `W` and `w` apart, SQLite folds ASCII letters,
 MySQL and MariaDB compare index names without case, and MySQL compares trigger
 names without case too.

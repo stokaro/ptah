@@ -266,6 +266,7 @@ type Extension struct {
 // value is unselected and refused by the frontend; [None] selects no owner.
 // A Set is safe for concurrent use.
 type Set struct {
+	platforms  []string
 	selected   bool
 	extensions []Extension
 	owners     map[string]int
@@ -762,4 +763,16 @@ type Runtime interface {
 // whatever the source declares unmanaged.
 func Unlimited(claim func() (schemaext.Coverage, error)) func(limits []coverage.Object) (schemaext.Coverage, error) {
 	return func([]coverage.Object) (schemaext.Coverage, error) { return claim() }
+}
+
+// WithPlatforms returns a copy that recognizes these target names and aliases
+// in platform overrides. It grants no ownership of the properties they hold.
+func (s Set) WithPlatforms(names ...string) Set {
+	s.platforms = slices.Clone(names)
+	return s
+}
+
+// Platforms returns the target names and aliases supplied by [Set.WithPlatforms].
+func (s Set) Platforms() []string {
+	return slices.Clone(s.platforms)
 }

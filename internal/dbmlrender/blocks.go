@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -52,10 +53,10 @@ func (b *builder) tables() []string {
 		}
 		fmt.Fprintf(&out, "Table %s {\n", qualified(table.Schema, table.Name))
 		for _, field := range fields {
-			field.Unique = field.Unique || unique[field.Name]
+			field.Unique = field.Collate == "" && (field.Unique || unique[field.Name])
 			fmt.Fprintf(&out, "  %s\n", column(field, key, b.opts.Target))
 		}
-		if indexes := b.indexesOf(table, key); len(indexes) > 0 {
+		if indexes := b.indexesOf(table, key, b.collatedColumns(fields)); len(indexes) > 0 {
 			out.WriteString("\n  Indexes {\n")
 			for _, line := range indexes {
 				fmt.Fprintf(&out, "    %s\n", line)
@@ -177,7 +178,7 @@ func columnSettings(field schemamodel.Field, key primaryKey, dialect string) []s
 // and `default: `now()“ is the call. A renderer that emitted one for the other
 // would change what the column does.
 func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
-	if field.DefaultExpr != "" {
+	if field.DefaultExpr != "" && expressible(field.DefaultExpr) {
 		return "default: `" + field.DefaultExpr + "`", true
 	}
 	if field.DefaultSet || field.Default != "" {
@@ -197,13 +198,16 @@ func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
 //
 // A UNIQUE constraint is written as a unique index, which is the only way
 // DBML says a rule over more than one column is unique.
-func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
+func (b *builder) indexesOf(table schemamodel.Table, key primaryKey, collated columnCollations) []string {
 	lines := make([]string, 0, 4)
 	for _, index := range b.indexes[table.QualifiedName()] {
-		lines = append(lines, indexLine(index))
+		columns, _, safe := indexColumns(index, collated)
+		if safe {
+			lines = append(lines, indexLine(index, columns))
+		}
 	}
 	for _, constraint := range b.constraintsOf(table, constraintUnique) {
-		if inlineUniqueColumn(table, constraint) == "" {
+		if inlineUniqueColumn(table, constraint) == "" && !hasCollation(constraint.Columns, collated) {
 			lines = append(lines, uniqueLine(constraint))
 		}
 	}
@@ -215,11 +219,7 @@ func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
 }
 
 // indexLine renders one index entry.
-func indexLine(index schemamodel.Index) string {
-	columns := make([]string, 0, len(index.Fields))
-	for _, field := range index.Fields {
-		columns = append(columns, quote(field))
-	}
+func indexLine(index schemamodel.Index, columns []string) string {
 	settings := make([]string, 0, 3)
 	if index.Unique {
 		settings = append(settings, "unique")
@@ -235,4 +235,104 @@ func indexLine(index schemamodel.Index) string {
 		return line
 	}
 	return line + " [" + strings.Join(settings, ", ") + "]"
+}
+
+// indexColumns makes one decision for the document and its warnings.
+// Dropping a predicate could extend a unique constraint to every row.
+// Changing a key's equality rules could also reject legitimate rows.
+func indexColumns(index schemamodel.Index, collated columnCollations) (columns, losses []string, safe bool) {
+	safe = true
+	if index.Unique && needsCollation(index, collated) {
+		losses = append(losses, uniqueCollationLoss)
+		safe = false
+	}
+	if index.Condition != "" {
+		safe = false
+		losses = append(losses, "indexes with predicates")
+	}
+	if index.NullsDistinct != nil {
+		clause := "NULLS DISTINCT"
+		if !*index.NullsDistinct {
+			clause = "NULLS NOT DISTINCT"
+		}
+		losses = append(losses, clause+" on indexes")
+	}
+	if len(index.Parts) == 0 {
+		for _, field := range index.Fields {
+			if field == "" {
+				safe = false
+				losses = append(losses, "index keys without a name or expression")
+				continue
+			}
+			columns = append(columns, quote(field))
+		}
+		return columns, losses, safe && len(columns) > 0
+	}
+	for _, part := range index.Parts {
+		losses = appendPartLosses(losses, part)
+		if index.Unique && (part.Operator != "" || part.Prefix != "" || part.Collation != "") {
+			safe = false
+		}
+		switch {
+		case part.Expr != "" && expressible(part.Expr):
+			columns = append(columns, "`"+part.Expr+"`")
+		case part.Expr != "":
+			safe = false
+			losses = append(losses, "index expressions DBML cannot quote")
+		case part.Name != "":
+			columns = append(columns, quote(part.Name))
+		default:
+			safe = false
+			losses = append(losses, "index keys without a name or expression")
+		}
+	}
+	return columns, losses, safe && len(columns) > 0
+}
+
+func appendPartLosses(losses []string, part schemamodel.IndexPart) []string {
+	if part.Desc || part.NullsOrder != "" {
+		losses = append(losses, "index sort order")
+	}
+	if part.Operator != "" {
+		losses = append(losses, "index operator classes")
+	}
+	if part.Prefix != "" {
+		losses = append(losses, "index prefix lengths")
+	}
+	return losses
+}
+
+const uniqueCollationLoss = "unique keys that depend on column collations"
+
+type columnCollations struct {
+	names map[string]bool
+	key   func(string) string
+}
+
+func (b *builder) collatedColumns(fields []schemamodel.Field) columnCollations {
+	collated := columnCollations{names: make(map[string]bool), key: identifier.ForDialect(b.opts.Target).ColumnIdentityKey}
+	for _, field := range fields {
+		if field.Collate != "" {
+			collated.names[collated.key(field.Name)] = true
+		}
+	}
+	return collated
+}
+
+func hasCollation(columns []string, collated columnCollations) bool {
+	return slices.ContainsFunc(columns, func(name string) bool { return collated.names[collated.key(name)] })
+}
+
+// DBML cannot preserve which strings compare equal. An expression can
+// inherit the collation of any column it reads, even without a COLLATE clause.
+func needsCollation(index schemamodel.Index, collated columnCollations) bool {
+	if len(collated.names) == 0 {
+		return false
+	}
+	if len(index.Parts) == 0 {
+		return hasCollation(index.Fields, collated)
+	}
+	return slices.ContainsFunc(index.Parts, func(part schemamodel.IndexPart) bool {
+		return part.Expr != "" || collated.names[collated.key(part.Name)]
+	})
 }

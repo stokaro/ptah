@@ -203,3 +203,22 @@ func TestOnlineAlter_MySQLAsksOnEveryStatementShape(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlineAlter_SecondaryIndexes(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			diff := onlineAlterDiff()
+			diff.SetIndexAdditions(difftypes.IndexChanges{
+				{TableName: "users", Index: schemamodel.Index{Name: "ix", TableName: "users", Fields: []string{"nickname"}}},
+				{TableName: "users", Index: schemamodel.Index{Name: "ft", TableName: "users", Fields: []string{"nickname"}, Type: "FULLTEXT"}},
+			})
+			diff.SetIndexRemovals([]difftypes.IndexRef{{TableName: "users", Name: "old"}})
+			sql, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), must.Must(builtin.New()), diff, dialect, planext.Options{Capabilities: capability.ForDialect(dialect), OnlineAlter: true})
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "ADD FULLTEXT INDEX")
+			c.Assert(sql, qt.Contains, "DROP INDEX")
+			c.Assert(strings.Count(sql, "ALGORITHM=INPLACE, LOCK=NONE;"), qt.Equals, 4, qt.Commentf("%s", sql))
+		})
+	}
+}

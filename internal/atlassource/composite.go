@@ -80,6 +80,7 @@ func classifyCompositePart(part projectconfig.CompositeSchemaPart, env ProjectEn
 				Args:    slices.Clone(external.Program),
 				Format:  external.Format,
 				Dir:     external.WorkingDir,
+				Timeout: external.Timeout,
 				Env:     slices.Clone(external.Env),
 				Secrets: slices.Clone(external.Secrets),
 			},

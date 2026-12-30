@@ -528,8 +528,10 @@ func releasedConstraints(
 		added[identity(add.TableName, add.Name, add.Identity)] = struct{}{}
 	}
 	addedNames := make(map[string]struct{})
-	for _, name := range constraintscope.AdditionNames(diff) {
-		addedNames[semantics.IndexIdentityKey(name)] = struct{}{}
+	for _, add := range diff.ConstraintsAdded {
+		if add.TableName == "" && add.Identity.Table == "" {
+			addedNames[semantics.IndexIdentityKey(add.Name)] = struct{}{}
+		}
 	}
 	var released []difftypes.ConstraintRemovalInfo
 	for _, info := range diff.ConstraintsRemoved {

@@ -34,6 +34,11 @@
 //		Column("email", "VARCHAR(255)").NotNull().Unique().End().
 //		Build()
 //
+// A standalone enum requires a target that creates named enum types.
+// On an engine that stores labels on each column, RenderSQLReportingOmissions
+// reports the skipped type. Use a schemamodel.Database to lower the enum to
+// the form each target supports.
+//
 // NewSchema builds a statement list, so tables, indexes, enums, and comments
 // arrive in one AST in the order they were added:
 //

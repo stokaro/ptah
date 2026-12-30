@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
+	"ptah.run/internal/pgsystemschema"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/sqlident"
@@ -66,7 +67,7 @@ func (p *Planner) planSchemaPreconditions(result []ast.Node, diff *difftypes.Sch
 		defaultSchema = described.DefaultSchema
 	}
 	for _, schema := range schemas {
-		if schema == defaultSchema || (!p.describes() && slices.Contains(diff.HeldSchemas, schema)) {
+		if schema == defaultSchema || pgsystemschema.IsUncreatableSchema(p.targetDialect(), schema) || (!p.describes() && slices.Contains(diff.HeldSchemas, schema)) {
 			continue
 		}
 		guarded = append(guarded, schemaprecondition.Node(schema, diff.DeclaredSchemas, semantics))

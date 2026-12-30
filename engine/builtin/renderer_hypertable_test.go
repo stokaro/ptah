@@ -103,3 +103,18 @@ func TestRender_AnAggregateComesBetweenItsTableAndTheViewsThatReadIt(t *testing.
 	c.Assert([]bool{table >= 0, hypertable > table, aggregate > hypertable, view > aggregate}, qt.DeepEquals, []bool{true, true, true, true},
 		qt.Commentf("script:\n%s", script))
 }
+
+func TestRender_HypertableUsesRangeColumnType(t *testing.T) {
+	for _, tc := range []struct{ columnType, interval, expected string }{
+		{"TIMESTAMPTZ", "3600", "by_range('time', INTERVAL '3600')"},
+		{"BIGINT", "0100000", "by_range('time', 100000)"},
+	} {
+		c := qt.New(t)
+		db := hypertableDocumentDeclaringTheExtension()
+		db.Tables[0].Facets = must.Must(schemaext.NewFacets(&tsschema.DesiredHypertable{Column: "time", ChunkInterval: tc.interval}))
+		db.Fields[0].Type = tc.columnType
+		sql, err := builtin.GetOrderedCreateStatements(db, platform.Postgres)
+		c.Assert(err, qt.IsNil)
+		c.Assert(strings.Join(sql, "\n"), qt.Contains, tc.expected)
+	}
+}

@@ -25,6 +25,12 @@ func (s sessionAccount) bodyOperation(
 		database = schema
 	}
 	for _, statement := range bodyStatements(stmt, tokens, reading, definition.Kind) {
+		// statementStarts already includes the inner statements. Repeating
+		// the search on overlapping CASE arms beginning with IF() visits
+		// every subset of those arms.
+		if isMySQLCompoundStatement(statement) {
+			continue
+		}
 		if operation := s.operation(stmt, statement, reading, database); operation != "" {
 			return operation
 		}

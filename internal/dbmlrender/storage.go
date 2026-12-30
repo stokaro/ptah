@@ -15,17 +15,44 @@ func (b *builder) omittedStorage() []string {
 	counts := make(map[string]int)
 	for _, table := range b.selected() {
 		schemaexportloss.CountTableStorage(counts, table)
-		for _, field := range b.fieldsOf(table) {
-			schemaexportloss.CountColumnIdentity(counts, field)
-			if b.losesOwnType(field) {
-				counts["the engine's own types under a portable name"]++
+		fields := b.fieldsOf(table)
+		collated := b.collatedColumns(fields)
+		for _, constraint := range b.constraintsOf(table, constraintUnique) {
+			if hasCollation(constraint.Columns, collated) {
+				counts[uniqueCollationLoss]++
 			}
+		}
+		for _, field := range fields {
+			b.countColumnLosses(counts, field)
 		}
 		for _, index := range b.indexes[table.QualifiedName()] {
 			schemaexportloss.CountIndexStorage(counts, index)
+			_, losses, _ := indexColumns(index, collated)
+			for _, loss := range losses {
+				counts[loss]++
+			}
 		}
 	}
 	return schemaexportloss.Descriptions(counts)
+}
+
+func (b *builder) countColumnLosses(counts map[string]int, field schemamodel.Field) {
+	schemaexportloss.CountColumnIdentity(counts, field)
+	if field.Collate != "" {
+		counts["column collations"]++
+		if field.Unique {
+			counts[uniqueCollationLoss]++
+		}
+	}
+	if field.GeneratedExpression != "" || field.GeneratedKind != "" {
+		counts["generated column expressions and kinds"]++
+	}
+	if field.DefaultExpr != "" && !expressible(field.DefaultExpr) {
+		counts["expression defaults DBML cannot quote"]++
+	}
+	if b.losesOwnType(field) {
+		counts["the engine's own types under a portable name"]++
+	}
 }
 
 // losesOwnType reports whether field has a type of the target's own under a

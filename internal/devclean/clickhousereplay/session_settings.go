@@ -179,7 +179,7 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 	profile := chreplayprofile.FromContext(ctx)
 	confined := !scope.Server && !scope.TrustedSQL
 	if !profile.Empty() && !confined {
-		return nil, &replay.SessionRefusal{Reason: "--" + chreplayprofile.Flag + " keeps a setting only for a replay " +
+		return nil, &replay.SessionRefusal{Reason: profile.Option() + " keeps a setting only for a replay " +
 			"the guard confines to one database: neither trust the SQL nor declare the server disposable"}
 	}
 	unknown, err := unknownSettings(ctx, session, profile, settings)
@@ -208,13 +208,13 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 	}
 	var reasons []string
 	if len(refused) != 0 {
-		reasons = append(reasons, changedSettingsReason(refused, rejected))
+		reasons = append(reasons, changedSettingsReason(profile, refused, rejected))
 		if remedy := profile.Remedy(names); confined && remedy != "" {
 			reasons = append(reasons, "where the profile sets it and is not yours to change, replay under the profile's value with "+remedy)
 		}
 	}
 	if len(unknown) != 0 {
-		reasons = append(reasons, "--"+chreplayprofile.Flag+" names settings the server does not have: "+
+		reasons = append(reasons, profile.Option()+" names settings the server does not have: "+
 			strings.Join(unknown, ", ")+"; check the spelling, which is the one system.settings lists")
 	}
 	if len(reasons) != 0 {
@@ -227,7 +227,7 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 // changedSettingsReason says why the guard refuses the settings refused prints,
 // and what the operator can change. rejected names those of them the operator
 // chose to keep and the replay cannot.
-func changedSettingsReason(refused, rejected []string) string {
+func changedSettingsReason(profile chreplayprofile.Selection, refused, rejected []string) string {
 	reason := "the dev session changes settings from the server's defaults, which the " +
 		"dev URL's query string or a settings profile of the connection's user sets, not the history, and the " +
 		"clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound " +
@@ -264,7 +264,7 @@ func unknownSettings(
 	}
 	var text string
 	if err := session.QueryRowContext(ctx, knownSettingsQuery, strings.Join(unlisted, "\n")).Scan(&text); err != nil {
-		return nil, fmt.Errorf("read which settings of --%s the server has: %w", chreplayprofile.Flag,
+		return nil, fmt.Errorf("read which settings of %s the server has: %w", profile.Option(),
 			clickhousereadfailure.Annotate(err, clickhousereadfailure.UnknownURL()))
 	}
 	known := strings.Split(text, "\n")

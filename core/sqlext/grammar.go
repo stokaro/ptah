@@ -67,8 +67,7 @@ type FileDeclarations struct {
 	// Guards are the objects the file declares under a clause that admits
 	// them existing already, such as IF NOT EXISTS.
 	Guards []Declaration
-	// Tables are the file's CREATE TABLE and DROP TABLE statements in the
-	// order the file runs them.
+	// Tables lists table, view and index declarations and drops in execution order.
 	Tables []TableStatement
 }
 
@@ -81,13 +80,17 @@ type Declaration struct {
 	Name string
 }
 
-// TableStatement is one CREATE TABLE or DROP TABLE a file runs.
+// TableStatement describes a relation or index that a script creates or drops.
 type TableStatement struct {
-	// Name is the table's name as the statement writes it.
+	// Kind is empty for tables. Other values are "view", "materialized view" and "index".
+	Kind string
+	// Owner names the index's table when the statement gives it.
+	Owner string
+	// Name is the object's name as the statement writes it.
 	Name string
-	// Drop reports a DROP TABLE.
+	// Drop reports a DROP.
 	Drop bool
-	// Guarded reports a CREATE TABLE under IF NOT EXISTS.
+	// Guarded reports IF NOT EXISTS or OR REPLACE.
 	Guarded bool
 }
 

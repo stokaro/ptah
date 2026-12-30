@@ -1858,7 +1858,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		return plan
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	blockingChanges := foreignKeyBlockingColumnChangesByTable(diff, semantics)
+	blockingChanges := foreignKeyBlockingColumnChangesByTable(diff, semantics, p.targetDialect() == platform.MySQL)
 	if len(blockingChanges) == 0 {
 		return plan
 	}
@@ -2393,12 +2393,16 @@ func declaredForeignKeys(diff *difftypes.SchemaDiff) []affectedForeignKey {
 func foreignKeyBlockingColumnChangesByTable(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
+	releaseAutoIncrement bool,
 ) map[string]map[string]struct{} {
 	result := make(map[string]map[string]struct{})
 	for _, tableDiff := range diff.TablesModified {
 		tableIdentity := semantics.QualifiedTableIdentityKey(tableDiff.TableName)
 		for _, colDiff := range tableDiff.ColumnsModified {
-			if strings.TrimSpace(colDiff.Changes["type"]) == "" && strings.TrimSpace(colDiff.Changes["collation"]) == "" {
+			// MySQL refuses removal on either end of a retained key
+			// with error 1832 or 1833. MariaDB accepts the MODIFY directly.
+			removesAuto := releaseAutoIncrement && colDiff.Changes["auto_increment"] == "true -> false"
+			if !removesAuto && strings.TrimSpace(colDiff.Changes["type"]) == "" && strings.TrimSpace(colDiff.Changes["collation"]) == "" {
 				continue
 			}
 			columns := result[tableIdentity]
@@ -2831,7 +2835,7 @@ func (p *Planner) removeTables(result []ast.Node, diff *difftypes.SchemaDiff, ha
 		// The view remains in the catalog but fails when queried.
 		if p.targetDialect() == platform.MySQL {
 			for _, view := range diff.DeclaredViewLikes.Views {
-				if deporder.ReferencesRelation(view.Body, tableName, semantics) {
+				if deporder.RelationMatcherForDialect(view.Body, p.targetDialect(), semantics)(tableName) {
 					result = append(result, ast.NewComment(fmt.Sprintf(
 						"WARNING: Dropping table %s leaves view %s invalid because it still reads that table.", tableName, view.Name)))
 				}

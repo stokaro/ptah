@@ -33,6 +33,8 @@ type Type struct {
 	// Mods is the type modifier: a length, (precision, scale), or a
 	// fractional-seconds precision. nil is "no modifier".
 	Mods []int
+	// Fields is the explicit interval field range, such as YEAR TO MONTH.
+	Fields string
 	// Array reports an array of Base.
 	Array bool
 }
@@ -46,7 +48,7 @@ var baseSynonyms = map[string]string{
 	"FLOAT8": "double precision", "DOUBLE": "double precision",
 	"NUMERIC": "numeric", "DECIMAL": "numeric", "DEC": "numeric",
 	"BOOL": "boolean", "BOOLEAN": "boolean",
-	"VARCHAR": "character varying", "CHARACTER": "character", "CHAR": "character", "BPCHAR": "character",
+	"VARCHAR": "character varying", "CHARACTER": "character", "CHAR": "character", "BPCHAR": "bpchar",
 	"TEXT": "text", "BYTEA": "bytea", "UUID": "uuid", "JSON": "json", "JSONB": "jsonb", "XML": "xml",
 	"DATE": "date", "MONEY": "money", "INET": "inet", "CIDR": "cidr", "MACADDR": "macaddr", "MACADDR8": "macaddr8",
 	"TIMESTAMP": "timestamp without time zone", "TIMESTAMPTZ": "timestamp with time zone",
@@ -76,13 +78,31 @@ func ParseAt(words []string, i, end int) (Type, bool) {
 	if t.Base == "" {
 		return t, false
 	}
+	j = t.parseIntervalFields(words, j, end)
 	mods, next, ok := lintkit.ParseTypeParams(words[:end], j)
 	if !ok {
 		return t, false
 	}
 	t.Mods = mods
 	j = t.parsePGZone(words, next, end)
-	t.parsePGArray(words, j, end)
+	for j < end && (words[j] == "ARRAY" || words[j] == "[") {
+		t.Array = true
+		if words[j] == "ARRAY" {
+			j++
+			continue
+		}
+		j++
+		if j < end && words[j] != "]" {
+			j++
+		}
+		if j >= end || words[j] != "]" {
+			return Type{}, false
+		}
+		j++
+	}
+	if j < end && words[j] != "COLLATE" && words[j] != "USING" {
+		return Type{Base: strings.ToLower(strings.Join(words[i:end], " "))}, true
+	}
 	// The PostgreSQL owner checks COLLATE against the current collation
 	// and indexes. ChangeSites separates USING from the type.
 	return t.finish(), true
@@ -138,11 +158,26 @@ func (t *Type) parsePGZone(words []string, j, end int) int {
 	return j + 3
 }
 
-// parsePGArray reads [] or ARRAY after the type.
-func (t *Type) parsePGArray(words []string, j, end int) {
-	if j < end && (words[j] == "[" || words[j] == "ARRAY") {
-		t.Array = true
+// parseIntervalFields reads a field or range before the optional precision.
+func (t *Type) parseIntervalFields(words []string, j, end int) int {
+	if t.Base != "interval" || j >= end || !intervalField(words[j]) {
+		return j
 	}
+	start := j
+	j++
+	if j+1 < end && words[j] == "TO" && intervalField(words[j+1]) {
+		j += 2
+	}
+	t.Fields = strings.ToLower(strings.Join(words[start:j], " "))
+	return j
+}
+
+func intervalField(word string) bool {
+	switch word {
+	case "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND":
+		return true
+	}
+	return false
 }
 
 // finish applies the defaults the catalog applies.
@@ -154,6 +189,8 @@ func (t Type) finish() Type {
 			t.Base = "real"
 		}
 		t.Mods = nil
+	case t.Base == "bpchar" && len(t.Mods) > 0:
+		t.Base = "character"
 	case t.Base == "character" || t.Base == "bit":
 		if len(t.Mods) == 0 {
 			t.Mods = []int{1}
@@ -188,6 +225,9 @@ func (t Type) Spell() string {
 		family, zone = t.Base[:i], t.Base[i+1:]
 	}
 	b.WriteString(family)
+	if t.Fields != "" {
+		b.WriteString(" " + t.Fields)
+	}
 	if len(t.Mods) > 0 && (!precisionBases[t.Base] || t.Mods[0] != 6) {
 		b.WriteString("(")
 		for i, m := range t.Mods {
@@ -210,7 +250,7 @@ func (t Type) Spell() string {
 // SameAs reports whether two types are the same catalog type: base, array
 // and every modifier.
 func (t Type) SameAs(o Type) bool {
-	if t.Base != o.Base || t.Array != o.Array || len(t.Mods) != len(o.Mods) {
+	if t.Base != o.Base || t.Fields != o.Fields || t.Array != o.Array || len(t.Mods) != len(o.Mods) {
 		return false
 	}
 	for i := range t.Mods {
@@ -280,6 +320,12 @@ func compareKnown(old, updated Type) Transition {
 	case old.Base != updated.Base:
 		return compareBases(old, updated, change)
 	}
+	if old.Fields != updated.Fields {
+		if updated.Fields == "" && updated.Mods[0] >= old.Mods[0] {
+			return Transition{Outcome: InPlace, Why: "removes the interval field limit"}
+		}
+		return Transition{Outcome: Rewrite, Why: change + ", which can truncate stored intervals"}
+	}
 	switch old.Base {
 	case "character varying":
 		return compareVarchar(old, updated)
@@ -305,6 +351,12 @@ func compareKnown(old, updated Type) Transition {
 // compareBases judges a change between two catalog types.
 func compareBases(old, updated Type, change string) Transition {
 	switch {
+	case old.Base == "cidr" && updated.Base == "inet",
+		old.Base == "xml" && updated.Base == "text",
+		old.Base == "integer" && updated.Base == "oid",
+		old.Base == "bit" && updated.Base == "bit varying" && len(updated.Mods) == 0,
+		(old.Base == "character varying" || old.Base == "text") && updated.Base == "bpchar":
+		return Transition{Outcome: InPlace, Why: change + " without converting the stored values"}
 	case old.Base == "character varying" && updated.Base == "text":
 		return Transition{Outcome: InPlace, Why: "drops a varchar's limit"}
 	case old.Base == "text" && updated.Base == "character varying" && len(updated.Mods) == 0:

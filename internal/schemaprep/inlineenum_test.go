@@ -182,7 +182,7 @@ func TestInlineEnumValues(t *testing.T) {
 		{
 			name: "values on the column beside a declared enum", dialect: "oracle",
 			field: schemamodel.Field{Name: "s", Type: "status", Enum: []string{"c"}},
-			want:  []string{"c"},
+			want:  []string{"a", "b"},
 		},
 		{
 			name: "a standalone-enum dialect", dialect: "postgres",
@@ -247,7 +247,7 @@ func TestEnumColumnValues(t *testing.T) {
 		{
 			name:         "values on the column beside a declared enum",
 			field:        schemamodel.Field{Name: "s", Type: "status", Enum: []string{"c"}},
-			wantValues:   []string{"c"},
+			wantValues:   []string{"a", "b"},
 			wantDeclared: true,
 		},
 		{

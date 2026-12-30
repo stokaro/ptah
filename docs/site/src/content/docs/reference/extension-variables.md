@@ -237,7 +237,7 @@ name in another schema, or one whose name differs only in case, because the rows
 of the dropped table would be lost; a column dropped and added under a name
 that differs only in case is refused the same way.
 The refusal names the statement that moves the table, such as
-`ALTER TABLE public.t SET SCHEMA app`, and names this variable. See
+`ALTER TABLE "public"."t" SET SCHEMA "app"`, and names this variable. See
 [A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
 
 Set it to `1` and the plan drops the table and creates the new one. The
@@ -503,6 +503,15 @@ unknown, and `help migrate drift` prints the group help. Set it to `1` and
 `atlas.hcl` env with `for_each`. A value that is not a boolean is refused by
 every spelling of `migrate drift`. The community CLI has no `migrate drift`, so
 strict mode refuses the enabled value and its command tree has no such verb.
+
+## `PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING`
+
+For a dev database on managed ClickHouse, name the settings to retain
+from the user's profile. Supply a comma-separated list or `auto`.
+[ClickHouse profile settings](../../databases/clickhouse/#a-settings-profile-you-cannot-change)
+explains the checks on the values. The native command uses
+`--retain-clickhouse-profile-setting`. The community CLI has no equivalent,
+so strict mode refuses the variable.
 
 ## One shape has no Atlas-readable form at all
 

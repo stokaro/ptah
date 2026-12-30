@@ -34,8 +34,10 @@ import (
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
@@ -463,6 +465,10 @@ func (r *Runner) runSchema(ctx context.Context, scope *agentworkspace.Scope) (Re
 		}), nil
 	}
 
+	return r.checkSchema(ctx, database)
+}
+
+func (r *Runner) checkSchema(ctx context.Context, database *schemamodel.Database) (Report, error) {
 	problems, err := schemavalidate.CollectWithCapabilities(ctx, r.opts.Validation, database, r.opts.Dialect, r.capabilities())
 	if err != nil {
 		return Report{}, err
@@ -605,7 +611,7 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 		})
 	}
 	if !reported {
-		diagnostics = append(diagnostics, Diagnostic{Gate: GateSchemaLoad, Severity: SeverityError, Message: combined})
+		diagnostics = append(diagnostics, schemaLoadDiagnostic(failure))
 	}
 	return diagnostics, nil
 }
@@ -621,4 +627,16 @@ func (r *Runner) SchemaTarget(dialect string) (capability.Capabilities, string) 
 		return r.capabilities(), version
 	}
 	return capability.ForDialect(dialect), "default"
+}
+
+func schemaLoadDiagnostic(err error) Diagnostic {
+	diagnostic := Diagnostic{Gate: GateSchemaLoad, Severity: SeverityError, Message: err.Error()}
+	if failure, ok := errors.AsType[*ptaherr.ParseError](err); ok && filepath.IsLocal(failure.File) {
+		diagnostic.Path = filepath.ToSlash(failure.File)
+		diagnostic.Line = failure.Line
+		if errors.Is(failure, ptaherr.ErrUnknownAttribute) {
+			diagnostic.Rule = failure.Attribute
+		}
+	}
+	return diagnostic
 }

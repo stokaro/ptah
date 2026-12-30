@@ -74,6 +74,9 @@ func TestDecodeColumns_FailurePath(t *testing.T) {
 		field   schemamodel.Field
 		wantErr string
 	}{
+		{name: "an unknown key after an owner took its key", field: schemamodel.Field{StructName: "User", Name: "seen",
+			Overrides: map[string]map[string]string{"mysql": {"type": "TEXT", "charset": "latin1", "tpye": "TEXT"}}},
+			wantErr: `.*column "User.seen" declares property "tpye" for "mysql".*`},
 		{name: "an empty value", field: schemamodel.Field{StructName: "User", Name: "seen",
 			Overrides: map[string]map[string]string{"mysql": {"charset": " "}}},
 			wantErr: `.*MySQL column property "charset" is empty; leave it out instead`},

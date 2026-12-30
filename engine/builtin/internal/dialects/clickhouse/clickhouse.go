@@ -531,27 +531,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	r.sink.RecordDroppedTableOptions(node.Name, node.Options, tableEngineOptionKeys...)
 	// ClickHouse generates no key values, so every identity clause is lost.
 	for _, column := range node.Columns {
-		r.sink.RecordLostIdentity(renderdiag.ColumnName(node.Name, column.Name), renderdiag.Identity{
-			Generation: column.IdentityGeneration,
-			Start:      column.IdentityStart,
-			Increment:  column.IdentityIncrement,
-			Options:    column.IdentityOptions,
-		})
-		// This target keeps none of the column properties. Two of them decide
-		// what the database accepts rather than how it stores: a dropped UNIQUE
-		// admits rows the author meant to exclude, and a column declared to
-		// generate its own values generates none. Neither is refused, because a
-		// schema written for several engines is expected to reach this one, and
-		// #2983 widens the report without changing what render writes.
-		r.sink.RecordLostColumnProperties(
-			renderdiag.ColumnName(node.Name, column.Name),
-			renderdiag.ColumnProperties{
-				Collate:               column.Collate,
-				NotNullConstraintName: column.NotNullConstraintName,
-				Unique:                column.Unique,
-				AutoIncrement:         column.AutoInc,
-			},
-		)
+		r.recordColumnOmissions(node.Name, column)
 	}
 	guard := ""
 	if node.IfNotExists {
@@ -926,6 +906,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return err
 			}
 		case *ast.AddColumnOperation:
+			r.recordColumnOmissions(node.Name, op.Column)
 			colLine, err := r.renderColumn(op.Column)
 			if err != nil {
 				return fmt.Errorf("clickhouse: add column on %q: %w", node.Name, err)
@@ -1758,4 +1739,29 @@ func partOperatorClasses(node *ast.IndexNode) []string {
 func (r *Renderer) renderObjectComment(node *ast.ObjectCommentNode) error {
 	r.notSupported("COMMENT ON "+string(node.Object), node.Name)
 	return nil
+}
+
+// recordColumnOmissions applies the same checks to CREATE TABLE and ADD COLUMN.
+func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
+	r.sink.RecordLostIdentity(renderdiag.ColumnName(table, column.Name), renderdiag.Identity{
+		Generation: column.IdentityGeneration,
+		Start:      column.IdentityStart,
+		Increment:  column.IdentityIncrement,
+		Options:    column.IdentityOptions,
+	})
+	// This target keeps none of the column properties. Two of them decide
+	// what the database accepts rather than how it stores: a dropped UNIQUE
+	// admits rows the author meant to exclude, and a column declared to
+	// generate its own values generates none. Neither is refused, because a
+	// schema written for several engines is expected to reach this one, and
+	// #2983 widens the report without changing what render writes.
+	r.sink.RecordLostColumnProperties(
+		renderdiag.ColumnName(table, column.Name),
+		renderdiag.ColumnProperties{
+			Collate:               column.Collate,
+			NotNullConstraintName: column.NotNullConstraintName,
+			Unique:                column.Unique,
+			AutoIncrement:         column.AutoInc,
+		},
+	)
 }

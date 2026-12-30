@@ -73,19 +73,29 @@ func TestProviderClaimedPlatformAttributes_KeepsUnclaimed(t *testing.T) {
 	c.Assert(db.Indexes[0].Overrides, qt.HasLen, 0)
 }
 
-// TestProviderPlatformAttributesWithoutTheProvider_KeepsThem is the control: a
-// run that did not select the provider keeps every platform property in the
-// common model, so the removal above is the claim's doing.
-func TestProviderPlatformAttributesWithoutTheProvider_KeepsThem(t *testing.T) {
+// A target can own the engine without claiming any source properties.
+func TestProviderPlatformAttributesWithoutTheClaim_KeepsThem(t *testing.T) {
 	c := qt.New(t)
-
-	runtime, err := engine.New()
-	c.Assert(err, qt.IsNil)
+	_, runtime := yamlProvider(c)
 
 	db, err := goschema.ParseSource(runtime.Annotations(), "records.go", platformGoSource)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.Tables[0].Overrides["fixture"], qt.DeepEquals, map[string]string{"seconds": "30"})
+	c.Assert(db.Fields[0].Overrides["fixture"], qt.DeepEquals, map[string]string{"minutes": "2"})
+	c.Assert(db.Indexes[0].Overrides["fixture"], qt.DeepEquals, map[string]string{"seconds": "9"})
+}
+
+// The fixture is a private engine outside the catalog of published providers.
+func TestProviderPlatformAttributesWithoutTheProvider_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	runtime, err := engine.New()
+	c.Assert(err, qt.IsNil)
+
+	_, err = goschema.ParseSource(runtime.Annotations(), "records.go", platformGoSource)
+	c.Assert(err, qt.ErrorMatches, `(?s).*unknown platform "fixture".*`)
+	_, err = yamlschema.Parse(c.Context(), runtime.YAML(), []byte(platformYAMLSource))
+	c.Assert(err, qt.ErrorMatches, `(?s).*unknown platform "fixture".*`)
 }
 
 const placedGoHead = "package p\n\n//ptah:schema:table name=\"records\"\n"

@@ -904,6 +904,7 @@ func expandEnvExternalSchema(source Source, env ProjectEnv) ([]Source, error) {
 			Args:    slices.Clone(external.Program),
 			Format:  external.Format,
 			Dir:     external.WorkingDir,
+			Timeout: external.Timeout,
 			Env:     slices.Clone(external.Env),
 			Secrets: slices.Clone(external.Secrets),
 		},

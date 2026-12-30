@@ -88,7 +88,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `mysql` | 26.10 | certified | `MySQL84` | yes |
 | `mysql` | 9.7 | certified | `MySQL84` | yes |
 | `mysql` | 8.4 | certified | `MySQL84` | yes |
-| `mariadb` | 12.3 | certified | `MariaDB1011` | yes |
+| `mariadb` | 12.3 | certified | `MariaDB121` | yes |
 | `mariadb` | 11.8 | certified | `MariaDB1011` | yes |
 | `mariadb` | 11.4 | certified | `MariaDB1011` | yes |
 | `mariadb` | 10.11 | certified | `MariaDB1011` | yes |

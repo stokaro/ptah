@@ -306,6 +306,9 @@ const (
 	// the same transaction to be used before commit.
 	ImmediateNewEnumValue Capability = "immediate_new_enum_value"
 
+	// MaintainPrivilege marks PostgreSQL targets whose table privileges include MAINTAIN.
+	MaintainPrivilege Capability = "maintain_privilege"
+
 	// AlterGeneratedColumnExpression marks support for changing a generated
 	// column expression in place. PostgreSQL added
 	// ALTER TABLE ... ALTER COLUMN ... SET EXPRESSION AS (...) in 17. Older
@@ -557,6 +560,10 @@ const (
 	// restrict_fk_on_non_standard_key; MySQL 8.0 and MariaDB instead retain
 	// indexed, nonunique referenced-key support.
 	ForeignKeysRequireUniqueReference Capability = "foreign_keys_require_unique_reference"
+
+	// ForeignKeyNamesPerTable allows a foreign key name on another table of
+	// the same database when the dialect otherwise shares a database namespace.
+	ForeignKeyNamesPerTable Capability = "foreign_key_names_per_table"
 
 	// ForeignKeysRequireIndexedReference marks targets that permit a foreign
 	// key to reference a nonunique key, but require the referenced columns to
@@ -2307,6 +2314,7 @@ var registry = map[Capability]spec{
 		doc:      "single-statement trigger replacement (PostgreSQL/MariaDB CREATE OR REPLACE, SQL Server CREATE OR ALTER; not MySQL)",
 		requires: []Capability{Triggers},
 	},
+	MaintainPrivilege: {doc: "MAINTAIN is a table privilege and belongs to ALL on tables"},
 	ImmediateNewEnumValue: {
 		doc: "A transaction may create an enum, add a value and use that value before commit.",
 	},
@@ -2384,6 +2392,10 @@ var registry = map[Capability]spec{
 	},
 	ForeignKeysRequireUniqueReference: {
 		doc:      "foreign keys require a declared unique referenced key",
+		requires: []Capability{ForeignKeys},
+	},
+	ForeignKeyNamesPerTable: {
+		doc:      "foreign key names scoped to a table instead of the database on MariaDB 12.1 and later",
 		requires: []Capability{ForeignKeys},
 	},
 	ForeignKeysRequireIndexedReference: {
@@ -3057,6 +3069,7 @@ func buildMySQL84() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
@@ -3089,6 +3102,7 @@ func buildMySQL84() Capabilities {
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3346,6 +3360,13 @@ func buildMySQL8013() Capabilities {
 // MariaDB does not quietly accept the keyword.
 func MariaDB1011() Capabilities { return presetMariaDB1011() }
 
+// MariaDB121 returns the MariaDB preset with table-scoped foreign key names.
+func MariaDB121() Capabilities { return presetMariaDB121() }
+
+var presetMariaDB121 = sync.OnceValue(func() Capabilities {
+	return MariaDB1011().With(ForeignKeyNamesPerTable, true)
+})
+
 var presetMariaDB1011 = sync.OnceValue(buildMariaDB1011)
 
 // buildMariaDB1011 builds the [MariaDB1011] set; the preset builds it once and shares it.
@@ -3412,6 +3433,7 @@ func buildMariaDB1011() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  false,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: true,
 		ForeignKeysCreateBackingIndex:      false,
 		// Sequences is on because the three halves the key requires now all
@@ -3453,6 +3475,7 @@ func buildMariaDB1011() Capabilities {
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3679,6 +3702,7 @@ func buildPostgres16() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          true,
@@ -3715,6 +3739,7 @@ func buildPostgres16() Capabilities {
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3848,7 +3873,7 @@ var presetPostgres17 = sync.OnceValue(buildPostgres17)
 
 // buildPostgres17 builds the [Postgres17] set; the preset builds it once and shares it.
 func buildPostgres17() Capabilities {
-	return Postgres16().With(AlterGeneratedColumnExpression, true).With(ImmediateNewEnumValue, true)
+	return Postgres16().With(AlterGeneratedColumnExpression, true).With(ImmediateNewEnumValue, true).With(MaintainPrivilege, true)
 }
 
 // Postgres18 is the preset for PostgreSQL 18+.
@@ -4094,6 +4119,7 @@ func buildClickHouse24() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        false,
 		ForeignKeysRequireUniqueReference:  false,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
@@ -4129,6 +4155,7 @@ func buildClickHouse24() Capabilities {
 		MigrationStatementTimeout:    false,
 		TransactionalDDL:             false,
 		ImmediateNewEnumValue:        false,
+		MaintainPrivilege:            false,
 		DDLInsideTransaction:         false,
 		CheckGrantStatement:          false,
 		// [StoredNullSafeComparison] is off below 25.10, where the comparison
@@ -4399,6 +4426,7 @@ func buildSQLite3() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
@@ -4442,6 +4470,7 @@ func buildSQLite3() Capabilities {
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -4734,6 +4763,7 @@ func buildSQLServer2022() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		// Sequences is on because all three halves the key requires now exist
@@ -4805,6 +4835,7 @@ func buildSQLServer2022() Capabilities {
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -5452,6 +5483,7 @@ func buildOracle23() Capabilities {
 		ForeignKeysRequireUniqueReference: true,
 		// That is the unique-key rule above, not MySQL's leftmost-index-prefix
 		// rule, which is what this key names.
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		// Measured after adding a foreign key: user_ind_columns has no row for
 		// the child column, so nothing was created on Ptah's behalf.
@@ -5501,6 +5533,7 @@ func buildOracle23() Capabilities {
 		// The statement is accepted inside a transaction; it is the rollback
 		// above that does not hold.
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -5724,6 +5757,7 @@ func NamedPresets() []NamedPreset {
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},
 		{"MariaDB1011", MariaDB1011()},
+		{"MariaDB121", MariaDB121()},
 		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},

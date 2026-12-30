@@ -111,7 +111,7 @@ The outcome of a write may be unknown. Inspect the files before retrying.
 | `artifact` | string | Required: `migrations`, `schema`, or `tests`. |
 | `path` | string | A file inside the configured directory; omit to list it. |
 
-In contract `2026-12-29`, `entries` appears only in a directory listing.
+In contract `2026-12-30`, `entries` appears only in a directory listing.
 A file response includes the path, content, content digest, artifact digest
 and notice. The 1 MiB file limit applies to agent content reads and writes.
 A listing includes larger files. If a listing fails, `describe_session`
@@ -139,6 +139,11 @@ Paths are relative to the artifact directory and use forward slashes.
 The token is single-use and expires after fifteen minutes. Apply compares the
 artifact digest again, runs the configured gates, and either keeps the result or
 restores the prior bytes.
+
+When a Go schema repair exposes errors in unchanged files, `revealed`
+lists those errors. Check `verification.ok` even if `rolled_back` is false.
+Ptah can keep a valid repair while other errors remain. A new error
+introduced by the patch still triggers rollback.
 
 ## Warnings a call raises
 

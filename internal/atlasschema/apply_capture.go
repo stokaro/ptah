@@ -143,6 +143,7 @@ func captureApplyPlan(
 	for i, unit := range plan.units {
 		statements[i] = unit.SQL
 	}
+	plan.nonEnumDefaults = nonEnumDefaults(info.Dialect, rendered.Request.Nodes, indexes, statements)
 	plan.columns, err = safety.ColumnVerdicts(rendered.Request.Nodes, indexes, statements)
 	if err != nil {
 		return ApplyPlan{}, err
@@ -153,6 +154,22 @@ func captureApplyPlan(
 	}
 	plan.effects = describeUnits(effects, plan.provider, rendered.Request.Nodes, indexes)
 	return plan, nil
+}
+
+// Only statements whose target column is known to have a non-enum
+// default can skip the enum value check during transaction planning.
+func nonEnumDefaults(dialect string, nodes []ast.Node, indexes []int, statements []string) map[string]bool {
+	var defaults map[string]bool
+	for i, index := range indexes {
+		if index < 0 || !txrequire.NonEnumDefault(dialect, nodes[index], statements[i]) {
+			continue
+		}
+		if defaults == nil {
+			defaults = make(map[string]bool)
+		}
+		defaults[statements[i]] = true
+	}
+	return defaults
 }
 
 // commentProse is the text of a comment-only SQL unit as an annotation holds
@@ -214,7 +231,7 @@ func (p ApplyPlan) Preflight(ctx context.Context, conn *dbschema.DatabaseConnect
 	if err != nil {
 		return err
 	}
-	if err := preflightUnitTransaction(info.Dialect, info.Capabilities, mode, units); err != nil {
+	if err := preflightUnitTransaction(info.Dialect, info.Capabilities, mode, units, p.nonEnumDefaults); err != nil {
 		return err
 	}
 	// The SQL units of a plan that also holds a provider-native operation are

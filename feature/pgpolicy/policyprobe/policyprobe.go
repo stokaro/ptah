@@ -58,8 +58,9 @@ import (
 type Service struct{}
 
 type probe struct {
-	object schemaext.Object
-	value  *pgpolicy.DesiredPolicy
+	wholeRow bool
+	object   schemaext.Object
+	value    *pgpolicy.DesiredPolicy
 }
 
 // NormalizeObjects returns every declared policy, with Normalized attached to
@@ -91,13 +92,10 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 	answers := make([]*pgpolicy.NormalizedPolicy, len(probes))
 	ran, err := request.Session.WithRolledBackTransaction(ctx, "resolve row-security policies",
 		func(ctx context.Context, tx *sql.Tx) error {
-			for i, probe := range probes {
-				answer, err := normalizeOne(ctx, tx, request.Target, probe)
+			for i := range probes {
+				answer, err := probes[i].resolve(ctx, tx, request)
 				if err != nil {
 					return err
-				}
-				if err := probetx.Check(ctx); err != nil {
-					return fmt.Errorf("resolve row-security policies: %s: %w", probe.object.Ref.Path(), err)
 				}
 				answers[i] = answer
 			}
@@ -127,6 +125,22 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 		}
 	}
 	return result, ctx.Err()
+}
+
+// resolve captures the spelling of a policy or the evidence needed to
+// compare its whole-row references when the server refuses the probe.
+func (p *probe) resolve(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationRequest) (*pgpolicy.NormalizedPolicy, error) {
+	answer, err := normalizeOne(ctx, tx, request.Target, *p)
+	if err != nil {
+		return nil, err
+	}
+	if err := probetx.Check(ctx); err != nil {
+		return nil, fmt.Errorf("resolve row-security policies: %s: %w", p.object.Ref.Path(), err)
+	}
+	if answer == nil && request.Target == platform.Postgres {
+		p.wholeRow, err = tableNamesWholeRow(ctx, tx, request, *p)
+	}
+	return answer, err
 }
 
 // heldProbes selects the declarations whose policy the database holds, by
@@ -253,4 +267,29 @@ func clauseText(clause *string) string {
 		return ""
 	}
 	return *clause
+}
+
+// A function accepting this table's row type rejects the temporary copy.
+// Fall back to the catalog spelling only when the table's name cannot
+// denote a column. A bare name binds to such a column first.
+func tableNamesWholeRow(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationRequest, p probe) (bool, error) {
+	ref := p.object.Ref
+	held, found, err := request.Current.Objects.Get(ref)
+	if err != nil || !found {
+		return false, err
+	}
+	observed, ok := held.Value.(*pgpolicy.ObservedPolicy)
+	if !ok || (!strings.Contains(clauseText(observed.Using), ".*") && !strings.Contains(clauseText(observed.WithCheck), ".*")) {
+		return false, nil
+	}
+	var row bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname=$1 AND c.relname=$2 AND NOT EXISTS (
+ SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attname=c.relname
+ AND a.attnum>0 AND NOT a.attisdropped))`, ref.Schema.Source, ref.Parent.Source).Scan(&row)
+	if err != nil {
+		return false, fmt.Errorf("resolve row-security policy %s whole row: %w", ref.Path(), err)
+	}
+	return row, nil
 }

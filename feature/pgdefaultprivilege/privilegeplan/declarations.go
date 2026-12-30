@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/feature/pgdefaultprivilege/internal/privilegetarget"
 	"ptah.run/internal/pgprivilege"
 )
 
@@ -35,7 +36,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 		if err != nil {
 			return featureplan.DeclarationResult{}, err
 		}
-		canonical := value.Canonical()
+		canonical := privilegetarget.Canonical(identity, value, request.Capabilities)
 		change := &pgdefaultprivilege.Change{Granted: canonical.Privileges}
 		if identity.Schema == "" {
 			revoked := canonical.Revoked

@@ -10,6 +10,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/fileurl"
@@ -84,7 +85,7 @@ func verifyAtlasSchemaPlanFile(
 
 	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), dbcli.DefaultConnectTimeout)
 	defer cancel()
-	conn, err := dbschema.ConnectToDatabase(connectCtx, transition.fromURLs[0])
+	conn, err := dbschema.ConnectToServer(connectCtx, transition.fromURLs[0])
 	if err != nil {
 		return verifiedAtlasSchemaPlan{}, fmt.Errorf("connect to --from: %w", err)
 	}
@@ -94,6 +95,10 @@ func verifyAtlasSchemaPlanFile(
 		return verifiedAtlasSchemaPlan{}, err
 	}
 
+	desiredSet := classifiedAtlasApplyTo(cmd.Context(), atlasSchemaApplyOptions{toURLs: transition.toURLs}, atlassource.ProjectEnv{})
+	if err := atlasschema.RefuseServerDevDatabase(cmd.Context(), conn.Info(), transition.devURL, desiredSet, runtime.HCL()); err != nil {
+		return verifiedAtlasSchemaPlan{}, err
+	}
 	schemaVars, err := atlasVarFlagValues(cmd)
 	if err != nil {
 		return verifiedAtlasSchemaPlan{}, err

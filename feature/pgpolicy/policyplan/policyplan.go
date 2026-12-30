@@ -214,7 +214,8 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 			return featureplan.DeclarationResult{}, err
 		}
 		first := step.plan.Steps[0]
-		for _, common := range request.CommonSteps {
+		if len(request.CommonSteps) > 0 {
+			common := request.CommonSteps[len(request.CommonSteps)-1]
 			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: common.ID, After: first})
 		}
 		contribution.Steps = append(contribution.Steps, step.steps...)

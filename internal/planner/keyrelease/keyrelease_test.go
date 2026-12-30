@@ -635,3 +635,12 @@ func TestPrimaryKeysBehindAutoIncrement_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestUnrelatedConstraintDoesNotHoldKey(t *testing.T) {
+	c := qt.New(t)
+	diff := gains("c", unique, becomesUnique, removed("c", "x", "UNIQUE"), nil)
+	diff.ConstraintsAdded = difftypes.ConstraintAdditions{{TableName: "other", Name: "x"}}
+	c.Assert(released(keyrelease.Find(diff, platform.MySQL)), qt.DeepEquals, []string{"constraint c.x"})
+	diff.ConstraintsAdded[0].TableName = "c"
+	c.Assert(released(keyrelease.Find(diff, platform.MySQL)), qt.HasLen, 0)
+}

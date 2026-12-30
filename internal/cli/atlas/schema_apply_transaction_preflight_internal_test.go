@@ -50,13 +50,13 @@ func TestValidateAtlasSchemaApplyDiffPolicy_FailurePath(t *testing.T) {
 			txMode:     migrator.MigrationTxModeFile,
 			statements: enumValueUsedPlan,
 			want: `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: ` +
-				`it uses 'archived'.*rerun with --tx-mode none.*`,
+				`it may use 'archived'.*rerun with --tx-mode none.*`,
 		},
 		{
 			name:       "the same plan under tx-mode all",
 			txMode:     migrator.MigrationTxModeAll,
 			statements: enumValueUsedPlan,
-			want:       `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived'.*`,
+			want:       `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: it may use 'archived'.*`,
 		},
 		{
 			name:       "a concurrent index build names its diff policy",
@@ -138,8 +138,8 @@ func TestAtlasApplyNewEnumValueFollowsServerCapabilities(t *testing.T) {
 	}
 	info := postgresInfo()
 	err := validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, statements)
-	c.Assert(err, qt.ErrorMatches, `(?s)the planned changes cannot run inside a transaction: statement 3 of 3: it uses 'archived'.*rerun with --tx-mode none.*`)
+	c.Assert(err, qt.ErrorMatches, `(?s)the planned changes cannot run inside a transaction: statement 3 of 3: it may use 'archived'.*rerun with --tx-mode none.*`)
 	info.Capabilities = capability.Postgres17()
 	c.Assert(validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, statements), qt.IsNil)
-	c.Assert(validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, enumValueUsedPlan), qt.ErrorMatches, `(?s).*it uses 'archived'.*`)
+	c.Assert(validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, enumValueUsedPlan), qt.ErrorMatches, `(?s).*it may use 'archived'.*`)
 }

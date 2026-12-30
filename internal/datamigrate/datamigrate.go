@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -94,6 +95,9 @@ type Options struct {
 	// case-insensitive. Only tables the migration would actually change are
 	// considered, so protecting a table with no drift is a no-op.
 	ProtectedTables []string
+
+	// Diagnostics receives warnings about unmatched protected tables.
+	Diagnostics io.Writer
 	// AllowProd permits changing a protected table.
 	AllowProd bool
 	// Data are the data services of the dialect the rows are compared and
@@ -152,6 +156,7 @@ func Generate(ctx context.Context, conn *dbschema.DatabaseConnection, opts Optio
 	if err != nil {
 		return "", "", err
 	}
+	protectedtable.WarnUnmatched(opts.Diagnostics, opts.ProtectedTables, inspected.desired)
 	if len(inspected.diffs) == 0 {
 		return "", "", nil
 	}

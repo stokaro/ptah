@@ -109,6 +109,16 @@ byte-identical output. An HCL column is `NOT NULL` unless it says
 table renders `"id" integer NOT NULL PRIMARY KEY` — the same schema, spelled
 the way that source spells it.
 
+For PostgreSQL, CockroachDB, YugabyteDB and SQL Server, rendering a table
+in a nondefault schema includes the schema creation statement even when
+the source only declares the table. Check the warnings for column
+properties the target cannot keep. The same warnings apply when a plan
+adds the column to an existing table.
+
+In the Go renderer, a standalone enum node produces an omission on MySQL,
+MariaDB, SQLite, SQL Server and Oracle. Use a schema model to let Ptah
+lower named enums to the target's column representation.
+
 ## Compare with a live database
 
 ```bash

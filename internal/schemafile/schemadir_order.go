@@ -1,15 +1,18 @@
 package schemafile
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/sqldecl"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/tableref"
 )
 
 // A schema DIRECTORY is an ordered script, not a set of declarations.
@@ -119,16 +122,18 @@ type dirDeclarations struct {
 	// nameKey is the key two names the server takes for one share,
 	// memberKey that key for an index qualified by its table, and triggerKey
 	// that key for a trigger qualified by its table.
-	nameKey    func(string) string
-	memberKey  func(string) string
-	triggerKey func(string) string
+	semantics   identifier.Semantics
+	indexOwners map[objectKey]string
+	nameKey     func(string) string
+	memberKey   func(string) string
+	triggerKey  func(string) string
 }
 
 // newDirDeclarations is the ledger of a directory read for dialect, whose
 // server compares table names as folding states.
 func newDirDeclarations(dialect string, folding catalog.NameFolding) *dirDeclarations {
 	return &dirDeclarations{
-		declared:   make(map[objectKey]struct{}),
+		declared: make(map[objectKey]struct{}), semantics: identifier.ForDialect(dialect), indexOwners: make(map[objectKey]string),
 		nameKey:    sqlschema.NameKey(dialect, folding),
 		memberKey:  sqlschema.TableMemberKey(dialect, folding),
 		triggerKey: sqlschema.TriggerKey(dialect, folding),
@@ -138,7 +143,7 @@ func newDirDeclarations(dialect string, folding catalog.NameFolding) *dirDeclara
 // admit records one file's declarations, refusing an object an earlier file
 // already declared unless this file declares it under a guard.
 //
-// declared.Tables are the file's CREATE TABLE and DROP TABLE statements in
+// declared.Tables lists the file's table, view and index operations in
 // order, none for a file that is not a script. They are replayed on the ledger before the
 // file's objects are admitted, because a SQL file runs in order: `DROP TABLE a;
 // CREATE TABLE a (...)` after a file that created a is exit 0 on the pinned
@@ -159,22 +164,35 @@ func (d *dirDeclarations) admit(file string, declared sqlext.FileDeclarations) e
 	for _, guard := range declared.Guards {
 		guarded[guardKey{kind: guard.Kind, base: d.keyOf(guard.Kind, baseName(guard.Name))}] = struct{}{}
 	}
-	tables := make([]tableStatement, 0, len(declared.Tables))
-	for _, statement := range declared.Tables {
-		table := d.declaredObject(sqldecl.Table, statement.Name)
-		tables = append(tables, tableStatement{key: table.key, display: table.display, drop: statement.Drop, guarded: statement.Guarded})
-	}
-	replayed := make(map[objectKey]struct{}, len(tables))
-	for _, table := range tables {
-		replayed[table.key] = struct{}{}
-		if table.drop {
-			d.forgetTable(table.key)
+	replayed := make(map[objectKey]struct{}, len(declared.Tables))
+	for _, stmt := range declared.Tables {
+		kind := cmp.Or(stmt.Kind, sqldecl.Table)
+		name := stmt.Name
+		if stmt.Owner != "" {
+			name = stmt.Owner + "." + name
+		}
+		object := d.declaredObject(kind, name)
+		replayed[object.key] = struct{}{}
+		if stmt.Drop {
+			switch {
+			case kind == sqldecl.Table:
+				d.forgetTable(object.key)
+			case kind == sqldecl.Index && stmt.Owner == "":
+				d.forgetIndexByName(stmt.Name)
+			default:
+				delete(d.declared, object.key)
+				delete(d.indexOwners, object.key)
+			}
 			continue
 		}
-		if _, seen := d.declared[table.key]; seen && !table.guarded {
-			return fmt.Errorf("read state from %q: %s %q already exists", file, sqldecl.Table, table.display)
+		if _, seen := d.declared[object.key]; seen && !stmt.Guarded {
+			return fmt.Errorf("read state from %q: %s %q already exists", file, kind, name)
 		}
-		d.declared[table.key] = struct{}{}
+		d.declared[object.key] = struct{}{}
+		if kind == sqldecl.Index {
+			owner, _ := tableref.Parse(stmt.Owner)
+			d.indexOwners[object.key] = d.semantics.QualifiedTableIdentityKey(tableref.Canonical(owner.Schema, stmt.Name))
+		}
 	}
 	for _, object := range objects {
 		if _, decided := replayed[object.key]; decided {
@@ -192,6 +210,17 @@ func (d *dirDeclarations) admit(file string, declared sqlext.FileDeclarations) e
 	return nil
 }
 
+// forgetIndexByName removes an index dropped without naming its table.
+func (d *dirDeclarations) forgetIndexByName(name string) {
+	target := d.semantics.QualifiedTableIdentityKey(name)
+	for key, index := range d.indexOwners {
+		if target == index {
+			delete(d.declared, key)
+			delete(d.indexOwners, key)
+		}
+	}
+}
+
 // forgetTable takes a dropped table out of the ledger, with the indexes,
 // triggers and policies keyed under it: the engine drops those with the table,
 // so a later CREATE of the same name may declare them again.
@@ -204,18 +233,10 @@ func (d *dirDeclarations) forgetTable(table objectKey) {
 			// indexes of a table app.users alone.
 			if name, owned := strings.CutPrefix(key.name, table.name+"."); owned && !strings.Contains(name, ".") {
 				delete(d.declared, key)
+				delete(d.indexOwners, key)
 			}
 		}
 	}
-}
-
-// tableStatement is one CREATE TABLE or DROP TABLE of a SQL file, keyed as
-// [declaredObjects] keys the table.
-type tableStatement struct {
-	key     objectKey
-	display string
-	drop    bool
-	guarded bool
 }
 
 // fileDeclarations is what one file of a directory in format declares: a SQL

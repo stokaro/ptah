@@ -235,7 +235,8 @@ func sequenceOrderColumns(r *Database) []sequenceorder.Column {
 		}
 		columns = append(columns, sequenceorder.Column{
 			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
-			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration, Default: field.DefaultExpr,
+			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration,
+			IdentityOptions: field.IdentityOptions, Default: field.DefaultExpr,
 		})
 	}
 	return columns
@@ -251,35 +252,28 @@ func sequenceOrderColumns(r *Database) []sequenceorder.Column {
 //
 // A name matching no table in this schema contributes no edge rather than an
 // error: the set is what this render carries, and a table scoped to another
-// dialect is absent from it by design. The qualifier folds off both sides,
-// because the declaration names its dependency the way its author wrote it
-// while the map is keyed on the qualified name (stokaro/ptah#3113).
+// dialect is absent from it by design. A qualified reference selects one
+// table. An unqualified reference keeps every matching table except itself.
 func analyzeDeclaredTableDependencies(r *Database) {
 	byBareName := make(map[string][]string, len(r.Tables))
 	for _, table := range r.Tables {
-		qualified := table.QualifiedName()
-		byBareName[bareTableName(qualified)] = append(byBareName[bareTableName(qualified)], qualified)
+		byBareName[table.Name] = append(byBareName[table.Name], table.QualifiedName())
 	}
 	for _, table := range r.Tables {
-		qualified := table.QualifiedName()
+		owner := table.QualifiedName()
 		for _, declared := range table.DependsOn {
-			wanted := bareTableName(declared)
-			if wanted == "" || wanted == bareTableName(qualified) {
+			ref, ok := tableref.Parse(declared)
+			if !ok {
 				continue
 			}
-			r.Dependencies[qualified] = append(r.Dependencies[qualified], byBareName[wanted]...)
+			for _, candidate := range byBareName[ref.Name] {
+				if candidate == owner || ref.Qualified && candidate != tableref.Canonical(ref.Schema, ref.Name) {
+					continue
+				}
+				r.Dependencies[owner] = append(r.Dependencies[owner], candidate)
+			}
 		}
 	}
-}
-
-// bareTableName drops a schema qualifier so two spellings of one table compare
-// equal.
-func bareTableName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if _, bare, qualified := strings.Cut(trimmed, "."); qualified {
-		return bare
-	}
-	return trimmed
 }
 
 // Finalize prepares a programmatically constructed Database for rendering.
@@ -1083,23 +1077,7 @@ func processEmbeddedFieldsForStruct(embeddedFields []EmbeddedField, allFields []
 			continue
 		}
 
-		switch embedded.Mode {
-		case "inline":
-			// INLINE MODE: Expand embedded struct fields as individual table columns
-			generatedFields = processEmbeddedInlineMode(generatedFields, embedded, allFields, embeddedFields, structName)
-		case "json":
-			// JSON MODE: Create a single JSON/JSONB column for the embedded struct
-			generatedFields = processEmbeddedJSONMode(generatedFields, embedded, structName)
-		case "relation":
-			// RELATION MODE: Create a foreign key field linking to another table
-			generatedFields = processEmbeddedRelationMode(generatedFields, embedded, structName)
-		case "skip":
-			// SKIP MODE: Completely ignore this embedded field
-			continue
-		default:
-			// DEFAULT MODE: Fall back to inline behavior for unrecognized modes
-			generatedFields = processEmbeddedInlineMode(generatedFields, embedded, allFields, embeddedFields, structName)
-		}
+		generatedFields = appendEmbeddedColumns(generatedFields, embedded, allFields, embeddedFields)
 	}
 
 	return generatedFields
@@ -1108,14 +1086,15 @@ func processEmbeddedFieldsForStruct(embeddedFields []EmbeddedField, allFields []
 // processEmbeddedInlineMode handles inline mode embedded fields by expanding them as individual table columns.
 // This function now supports recursive embedded field processing to handle nested embedded structs.
 func processEmbeddedInlineMode(generatedFields []Field, embedded EmbeddedField, allFields []Field, allEmbeddedFields []EmbeddedField, structName string) []Field {
-	// INLINE MODE: Expand embedded struct fields as individual table columns
+	// The containing struct is already on the path. Following a pointer
+	// back to it would expand its sibling fields a second time.
 	generatedFields = processEmbeddedInlineModeRecursive(
 		generatedFields,
 		embedded,
 		allFields,
 		allEmbeddedFields,
 		structName,
-		make(map[string]bool),
+		map[string]bool{structName: true},
 	)
 
 	return generatedFields
@@ -1559,7 +1538,7 @@ func deduplicateEmbeddedFields(
 ) []EmbeddedField {
 	return deduplicateNamedDefinitions(fields, func(field EmbeddedField) string {
 		scope := resolveScope(resolver, field.StructName, "")
-		return scope + "." + field.EmbeddedTypeName
+		return embeddingIdentity(scope, field)
 	})
 }
 
@@ -2078,4 +2057,17 @@ func deduplicateRoles(roles []Role) []Role {
 		}
 	}
 	return deduplicated
+}
+
+func appendEmbeddedColumns(fields []Field, embedded EmbeddedField, allFields []Field, definitions []EmbeddedField) []Field {
+	switch embedded.Mode {
+	case "json":
+		return processEmbeddedJSONMode(fields, embedded, embedded.StructName)
+	case "relation":
+		return processEmbeddedRelationMode(fields, embedded, embedded.StructName)
+	case "skip":
+		return fields
+	default:
+		return processEmbeddedInlineMode(fields, embedded, allFields, definitions, embedded.StructName)
+	}
 }

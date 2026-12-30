@@ -79,7 +79,7 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-613 fields are reachable from the desired schema, and each one carries
+614 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
@@ -88,7 +88,7 @@ exactly one disposition.
 | `comparison` | 44 | read when two schemas are compared, and written into no statement |
 | `planning` | 13 | read while a change set is assembled or ordered |
 | `derived` | 20 | computed from other fields rather than authored |
-| `source` | 25 | identifies the source text the declaration was read from |
+| `source` | 26 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
 
@@ -603,6 +603,7 @@ migration nobody asked for.
 | `schemamodel.EmbeddedField.Comment` | `ddl` | — |
 | `schemamodel.EmbeddedField.EmbeddedTypeName` | `ddl` | — |
 | `schemamodel.EmbeddedField.Field` | `ddl` | — |
+| `schemamodel.EmbeddedField.FieldName` | `source` | the Go field that declares the embedding and identifies it in column conflicts |
 | `schemamodel.EmbeddedField.Mode` | `ddl` | — |
 | `schemamodel.EmbeddedField.Name` | `ddl` | — |
 | `schemamodel.EmbeddedField.Nullable` | `ddl` | — |

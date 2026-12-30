@@ -107,11 +107,11 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 220 capabilities below:
+Across the 221 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 202 |
+| Ptah supports it fully | 203 |
 | Ptah supports it with a stated limitation | 7 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
@@ -119,7 +119,7 @@ Across the 220 capabilities below:
 | Ptah implements it openly where Atlas gates it behind Pro or Cloud | 64 |
 | Ptah has it and neither Atlas edition does | 28 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
-| An Atlas column is ❔ — not established by this page's evidence | 15 |
+| An Atlas column is ❔ — not established by this page's evidence | 16 |
 
 Every 🟡 and every ❌ in the Ptah column names its specific limitation and the
 issue that owns it, reproduced against a binary built from this repository;
@@ -151,7 +151,7 @@ seven of them as open capabilities regardless.
 | Desired-schema artifacts in an OCI registry | ✅ | ❌ | ✅ | `ptah schema push` and `pull` publish and fetch canonical HCL resolved from Go, YAML, HCL or SQL sources. Verified round trip against registry:2. |
 | Direct Ent package URLs (`ent://`) | ❌ | ❌ | ✅ | Use the [Ent SQLite loader](../../schema/orm-and-external/#ent-schema-packages) through `external_schema`. Both Ptah binaries refuse direct `ent://` references. |
 | Directory of .hcl files as one schema source | ✅ | ✅ | ✅ | `--schema-file dir` and `--to file://dir` read a directory of .sql or .hcl files in filename order as an ordered script: mixed formats, an empty directory, a subdirectory and a redeclaration refuse. |
-| External program / ORM loaders | ✅ | ✅ | ✅ | `--schema-cmd` or `ptah.yaml` external_schema (needs `--allow-config-exec`) runs a program without a shell emitting SQL, HCL, or YAML. |
+| External program / ORM loaders | ✅ | ✅ | ✅ | `--schema-cmd` or `external_schema` runs a program that emits SQL, HCL or YAML. Configuration requires `--allow-config-exec`. Set `--schema-cmd-timeout` or `timeout` to change the 60-second limit. |
 | Go struct annotations | ✅ | ❌ | ❌ | Ptah parses //ptah:schema:* comments into the desired schema. Atlas's route to Go models is an external ORM provider program. |
 | HCL foreign_key deferrable | ✅ | ❌ | ❌ | `deferrable` and `initially` are carried through HCL, the IR, the renderer and the PostgreSQL catalog read. The community binary plans no DEFERRABLE for the same file. |
 | HCL function calls in schema files | ✅ | 🟡 | 🟡 | sql() reduces to its SQL everywhere, and all 71 names the schema evaluator registers evaluate. uuid is a type, not a function. sql() inside check.expr and index.where is a retained divergence. |
@@ -196,7 +196,7 @@ seven of them as open capabilities regardless.
 | Exclude selector that matches nothing is diagnosed | ✅ | ❌ | ❌ | A selector naming no object warns on inspect and diff, and exits 1 on apply, `migrate down --plan` and `schema clean`; only a filter that asked may call it empty. The opt-out variable permits it. |
 | Exclude subtracts a named schema and its contents | ✅ | ✅ | ✅ | A one-part selector names a schema by catalog or quoted spelling, and it leaves with all contents. Case-preserving names remain addressable without collapsing case or quoted whitespace. |
 | Exclude subtracts sequences, domains, composite types and range types | ✅ | ❔ | ✅ | `--exclude` reaches the same object kinds `--include` selects. Before, these four were read and cloned but never offered to a pattern, so excluding one was a silent no-op that still planned its DROP. |
-| Go-template `--format` output | ✅ | ✅ | ✅ | Each compat verb offers the helpers and members the pinned community binary offers there. Ptah's extras, such as `sql` on schema apply and `dbml` on inspect, sit behind an opt-in. |
+| Go-template `--format` output | ✅ | ✅ | ✅ | Color helpers accept multiple arguments. Migration lint templates can use the Atlas text helpers. Additional helpers such as `sql` on schema apply and `dbml` on inspect require an opt-in. |
 | Inspect `--exclude` field selectors | ✅ | ❌ | 🟡 | Six resource types subtract a field: `version` on an extension, `comment` on the rest. A field Ptah cannot subtract is refused, and the refusal names the ones that work. |
 | Inspect non-database sources via `--dev-url` | ✅ | ✅ | ✅ | Schema file, `atlas.sum` migration dir, or env:// is materialized on a reset dev DB then introspected; a dev DB holding a table is refused; without `--dev-url` it fails. |
 | Inspect split/write file exports | ✅ | ❌ | ✅ | `{{ hcl . \| split \| write "dir" }}` writes object/schema/type trees; pinned Atlas CE rejects split, write, hcl as non-community. |
@@ -279,10 +279,10 @@ seven of them as open capabilities regardless.
 | Atlas web reports (`--web`) | 🔷 | ❌ | ✅ | `schema inspect --web` and `schema diff --web` write a self-contained HTML ERD locally and open it; nothing is published. `migrate lint --web` stays unregistered. |
 | Check bypass on the compat surface | ✅ | ❌ | ❌ | No Atlas build registers `--skip-checks` on migrate apply, so the compat bypass is PTAH_SKIP_CHECKS. On migrate down the flag is registered and reads the same variable. |
 | CI integration (GitHub Action, annotations) | ✅ | 🟡 | ✅ | stokaro/ptah-action@v1 posts a sticky PR comment; `--format` github-actions emits annotations. The community binary has no annotation mode; its lint `--format` takes a Go template only. |
-| Custom lint rules and check-level policy | ✅ | ❌ | ✅ | A rule is declared in `.ptah-lint.yaml` or an atlas.hcl `rule` block as an expression over the statement; a `naming` block on either surface drives the NM rules. review, non_linear, force do nothing. |
+| Custom lint rules and check-level policy | ✅ | ❌ | ✅ | Declare a rule in `.ptah-lint.yaml` or an `atlas.hcl` `rule` block. The expression must return a boolean. A `naming` block in either file configures the NM rules. |
 | Default-firing Atlas analyzer concern mapping | ✅ | ➖ | ➖ | lint-analyzer-catalog maps every default-firing Atlas concern to a covering Ptah rule, severity and line; 0 gap on the committed corpus. |
 | Dev-URL schema scope on `migrate lint` | ✅ | ✅ | ✅ | `ptah-compat migrate lint` reviews only the schema the dev URL's search_path names, matching the pinned CE binary. Native `ptah migrations lint` reads SQL text and deliberately does not scope. |
-| Drift report against the applied migration history (`migrate drift`) | ✅ | ❌ | ✅ | Native `ptah migrations drift`, and `ptah-compat migrate drift` under `PTAH_ATLAS_MIGRATE_DRIFT=1`, report drift per for_each target, exiting 1 for drift and 2 for an undecided run. |
+| Drift report against the applied migration history (`migrate drift`) | ✅ | ❌ | ✅ | Native `ptah migrations drift` and compatibility mode with `PTAH_ATLAS_MIGRATE_DRIFT=1` report each target. A failed target gives status 1 with `--format` and 2 in text mode. |
 | Generation-time destructive-change gate | ✅ | ❌ | ❌ | migrations generate and plan fail with `--check-destructive` when the generated SQL contains destructive statements; `--allow-destructive` reopens the gate. Distinct from the apply-time gate row. |
 | Inline nolint suppression | ✅ | ✅ | ✅ | ptah-compat reads atlas:nolint: an Atlas code or analyzer name silences its rules. Native Ptah refuses it and reads ptah:nolint with a name. A blank line detaches it; unknown selectors pass, as on CE. |
 | Lint enforcement per surface | ✅ | 🟡 | ✅ | The lint guide's enforcement table says, per surface, which rules run and whether a finding is reported, exits non-zero at a threshold, or refuses the apply; a `gate` section widens the apply gate. |
@@ -295,6 +295,7 @@ seven of them as open capabilities regardless.
 | Server version vulnerability scan | 🟡 | ❌ | ✅ | `ptah db vulnerabilities` matches server versions to reviewed advisories from Ptah's repository or the binary and sends no inventory; `ptah-compat security scan` runs it. |
 | Standalone SQL file linting (`ptah sql lint`) | ✅ | ❌ | ❌ | Lints arbitrary SQL files or stdin against per-dialect capability presets (9 dialects incl. sqlserver), refined by a `--server-version` server string; text/json output, rule disable. |
 | Statement safety classification report | ✅ | ➖ | ➖ | plan `--report` text\|html\|json and generate `--report` html\|json emit highest severity, a destructive flag, and per-statement assessments. |
+| Version history checks against a Git base | ✅ | ❔ | ❔ | Native lint and default compatibility lint warn about out-of-order, edited and deleted versions. The default adapter reads `non_linear` policy. |
 
 </div>
 
@@ -353,7 +354,7 @@ seven of them as open capabilities regardless.
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
 | Capability profile of a live target (`ptah db capabilities`) | ✅ | ❔ | ❌ | Reports the dialect, resolved preset and how it was reached, the support level and every capability key for a connected server, as text or stable JSON. No source here names an Atlas equivalent. |
-| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Tables, indexes, plain views, materialized views including the refreshable form, roles, grants, row policies and named table CHECKs. Other kinds are named on render and on the plan path. |
+| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Tables, indexes, views, refreshable materialized views, roles, grants, row policies and named table checks. `PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING` keeps selected settings during replay. |
 | ClickHouse table re-creation (`allow_recreate`) | ✅ | ❌ | ❔ | A change ClickHouse has no ALTER TABLE for is refused unless asked: `--allow-table-rebuild`, or `diff "clickhouse" { allow_recreate }` in `atlas.hcl`. Rows are kept; not atomic. |
 | CockroachDB (cockroachdb, crdb) | ✅ | ❌ | ✅ | `CONCURRENTLY`, XML, advisory locks and DEFERRABLE are engine limits; 25.4 also refuses generic DROP CONSTRAINT, and 26.2 accepts it. Row-level TTL is fully managed. |
 | Declared support level per database release line | ✅ | ❔ | ❔ | Every declared release line carries a support level, counted in the generated table the evidence names. End-of-life lowers the level, not the behavior; an undeclared line resolves to best-effort. |

@@ -1068,7 +1068,8 @@ func sequenceOrderColumns(schema *schemamodel.Database) []sequenceorder.Column {
 		}
 		columns = append(columns, sequenceorder.Column{
 			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
-			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration, Default: field.DefaultExpr,
+			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration,
+			IdentityOptions: field.IdentityOptions, Default: field.DefaultExpr,
 		})
 	}
 	return columns
@@ -1246,19 +1247,16 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 		bracketNames:     brackets,
 	}
 	quotes := lexer.NewDollarQuotes(dialectlexer.DollarTags(lexical), body)
-	opensLineComment := func(rest string) bool {
-		return slices.ContainsFunc(lexical.LineComments, func(marker string) bool {
-			return marker != "" && strings.HasPrefix(rest, marker)
-		})
-	}
+
 	for i := 0; i < len(body); {
 		switch {
-		case opensLineComment(body[i:]):
-			i = skipLineComment(body, i)
-		case strings.HasPrefix(body[i:], "--"):
+		case lineCommentAt(body[i:], lexical, options):
 			i = skipLineComment(body, i)
 		case strings.HasPrefix(body[i:], "/*"):
-			i = skipBlockComment(body, i)
+			i = skipBlockComment(body, i, dialect == "" || options.NestedBlockComments)
+		case brackets && body[i] == '[':
+			end := i + lexer.NewLexerWithOptions(body[i:], options).NextToken().End
+			i = masks.markCode(i, end)
 		case quoting.OpensString(body, i):
 			i = quotedEnd(quoting, body, i)
 		case body[i] == '"' || body[i] == '`':
@@ -1277,9 +1275,7 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			// inside it opens no second string that hides the rest.
 			i += lexer.NewLexerWithOptions(body[i:], options).NextToken().End
 		case wordEnd(body, i, lexical) > i:
-			for end := wordEnd(body, i, lexical); i < end; i++ {
-				masks.code[i] = true
-			}
+			i = masks.markCode(i, wordEnd(body, i, lexical))
 		case body[i] == '$':
 			end, ok := quotes.End(i)
 			// A dialect whose descriptor states DollarNames has no dollar
@@ -1287,9 +1283,7 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 			if !ok || lexical.DollarNames {
 				// The sign is code, and it begins a name when the bytes after
 				// it continue one, as the lexer reads $1$b$x$b$.
-				for end := lexer.NameEnd(body, i+1); i < end; i++ {
-					masks.code[i] = true
-				}
+				i = masks.markCode(i, lexer.NameEnd(body, i+1))
 				continue
 			}
 			i = end
@@ -1384,11 +1378,11 @@ func skipLineComment(body string, start int) int {
 
 // skipBlockComment consumes a /* ... */ comment. PostgreSQL nests them, so the
 // scan counts depth rather than stopping at the first close.
-func skipBlockComment(body string, start int) int {
+func skipBlockComment(body string, start int, nested bool) int {
 	depth := 0
 	for i := start; i < len(body); {
 		switch {
-		case strings.HasPrefix(body[i:], "/*"):
+		case (nested || depth == 0) && strings.HasPrefix(body[i:], "/*"):
 			depth++
 			i += 2
 		case strings.HasPrefix(body[i:], "*/"):
@@ -1424,4 +1418,23 @@ func isIdentifierBoundary(value string, index int) bool {
 
 func isSQLIdentifierRune(r rune) bool {
 	return r == '_' || r == '$' || r == '.' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// Some engines read consecutive dashes as two minus signs unless a
+// space follows. Use the same rule as the statement lexer.
+func lineCommentAt(rest string, lexical descriptor.Lexical, options lexer.Options) bool {
+	if slices.ContainsFunc(lexical.LineComments, func(marker string) bool {
+		return marker != "" && strings.HasPrefix(rest, marker)
+	}) {
+		return true
+	}
+	return strings.HasPrefix(rest, "--") && (!options.RequireWhitespaceAfterDashDash ||
+		lexer.NewLexerWithOptions(rest, options).NextToken().Type == lexer.TokenComment)
+}
+
+func (m sqlMasks) markCode(start, end int) int {
+	for i := start; i < end; i++ {
+		m.code[i] = true
+	}
+	return end
 }

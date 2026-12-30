@@ -22,9 +22,10 @@ type described struct {
 	objectNamespace descriptor.ObjectNamespace
 	// typeAttributes, collationNames and typeAffinity are what
 	// [ComparedFields] reads.
-	typeAttributes descriptor.TypeAttributes
-	collationNames descriptor.CollationNames
-	typeAffinity   bool
+	typeAttributes              descriptor.TypeAttributes
+	collationNames              descriptor.CollationNames
+	typeAffinity                bool
+	generatedColumnTypesDerived bool
 	// splitsNestedColumns is what [NestedColumnsApart] reads.
 	splitsNestedColumns bool
 }
@@ -62,9 +63,10 @@ func describe(dialect string) described {
 		operatorPrecedence:  found.Comparison.OperatorPrecedence,
 		objectNamespace:     found.Comparison.SharedObjectNamespace,
 
-		typeAttributes: found.Comparison.TypeAttributes,
-		collationNames: found.Columns.CollationNames,
-		typeAffinity:   found.Comparison.TypeAffinity,
+		typeAttributes:              found.Comparison.TypeAttributes,
+		collationNames:              found.Columns.CollationNames,
+		typeAffinity:                found.Comparison.TypeAffinity,
+		generatedColumnTypesDerived: found.Comparison.GeneratedColumnTypesDerived,
 
 		splitsNestedColumns: found.Comparison.SplitsNestedColumns,
 	}

@@ -35,6 +35,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/lintdialect"
+	"ptah.run/internal/lintkit"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/pathguard"
@@ -360,6 +361,9 @@ func (v *AtlasVocabulary) unmappedRules(compatibility lint.CompatibilityProfile,
 
 // Build returns the migration lint report without rendering it.
 func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (Report, error) {
+	if option := projectCfg.Lint.UnsupportedAnalyzerOption; option != "" {
+		return Report{}, fmt.Errorf("unsupported atlas.hcl lint option %q. Remove this option before linting", option)
+	}
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return Report{}, err
 	}
@@ -410,6 +414,9 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 		atlasNoLint = opts.Atlas.NoLint
 		if opts.Compatibility == lint.CompatibilityProfileAtlas {
 			findingPolicy = opts.Atlas.Findings
+			if opts.Atlas.Only != nil {
+				ctx = lintkit.WithStrictAtlas(ctx)
+			}
 		}
 	}
 	run := cfg.OptionsForTarget(declared.resolved)
@@ -436,6 +443,7 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 		Versions:    selection.versions,
 		VersionKeys: selection.versionKeys,
 		Repeatables: selection.repeatables,
+		History:     selection.history,
 		Restricted:  selection.restricted,
 	}
 	run.DirFormat = prepared.dirFormat
@@ -1222,7 +1230,7 @@ func lintVersions(
 		if err != nil {
 			return lintVersionSelection{}, err
 		}
-		selection, err := gitChangedMigrationSelection(ctx, opts.Dir, git.base, git.dir, dirFormat, repeatables)
+		selection, err := opts.gitChangedMigrationSelection(ctx, git.base, git.dir, dirFormat, repeatables)
 		selection.restricted = true
 		return selection, err
 	}
@@ -1246,6 +1254,7 @@ func selectorRepeatables(
 }
 
 type lintVersionSelection struct {
+	history     map[string]lint.HistoryChange
 	versions    []int64
 	versionKeys []string
 	// repeatables are the selected repeatable migrations, by path relative to
@@ -1412,11 +1421,9 @@ func gitDirConfigured(
 	return configGitDir.Present && configGitDir.Value != ""
 }
 
-func gitChangedMigrationSelection(
+func (opts Options) gitChangedMigrationSelection(
 	ctx context.Context,
-	migrationsDir,
-	gitBase,
-	gitDir string,
+	gitBase, gitDir string,
 	dirFormat migrationfile.DirFormat,
 	repeatables map[string]struct{},
 ) (lintVersionSelection, error) {
@@ -1436,7 +1443,7 @@ func gitChangedMigrationSelection(
 	// C:/Users/runneradmin/... -- which is what windows-latest reported.
 	// ResolveWithinRoot with no root is the house Abs+Clean+EvalSymlinks, and
 	// on Windows its EvalSymlinks also expands the short name.
-	migrationsAbs, err := pathguard.ResolveWithinRoot(migrationsDir, "")
+	migrationsAbs, err := pathguard.ResolveWithinRoot(opts.Dir, "")
 	if err != nil {
 		return lintVersionSelection{}, fmt.Errorf("resolve migrations directory: %w", err)
 	}
@@ -1450,6 +1457,10 @@ func gitChangedMigrationSelection(
 	}
 	if strings.HasPrefix(relDir, ".."+string(filepath.Separator)) || relDir == ".." || filepath.IsAbs(relDir) {
 		return lintVersionSelection{}, fmt.Errorf("migrations directory %s is outside git repository %s", migrationsAbs, repoRootPath)
+	}
+	// Strict compatibility selects changed paths without checking history.
+	if opts.Atlas == nil || opts.Atlas.Only == nil {
+		return gitHistorySelection(ctx, repoRootPath, gitBase, filepath.ToSlash(relDir), dirFormat, repeatables)
 	}
 	changed, err := gitOutput(ctx, repoRootPath,
 		"diff",

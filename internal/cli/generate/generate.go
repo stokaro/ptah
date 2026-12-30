@@ -92,6 +92,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.configPath, dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 }
 
 func generateCommand(cmd *cobra.Command, opts *options) error {

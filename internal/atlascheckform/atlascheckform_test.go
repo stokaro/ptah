@@ -493,3 +493,14 @@ func TestRead_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestStatementsWithFolding(t *testing.T) {
+	c := qt.New(t)
+	probes := []atlascheckform.Probe{{Table: "Users", Name: "ck", Expression: "age > 0"}}
+	created := &catalog.Database{Tables: []catalog.Table{{Name: "users"}}}
+	sql, err := atlascheckform.StatementsWithFolding("mysql", probes, created, catalog.NameFoldingFolds)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.DeepEquals, []string{"ALTER TABLE `users` ADD CONSTRAINT `ck` CHECK (age > 0)"})
+	_, err = atlascheckform.StatementsWithFolding("mysql", probes, created, catalog.NameFoldingExact)
+	c.Assert(err, qt.ErrorMatches, ".*0 tables named .*")
+}
