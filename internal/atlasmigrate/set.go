@@ -176,5 +176,11 @@ func SetIfRecorded(ctx context.Context, conn *dbschema.DatabaseConnection, versi
 	if err != nil {
 		return migrator.AtlasRevisionSetResult{}, false, err
 	}
+	// An unsupported engine must not acquire a revision table just to
+	// decide whether the command may omit the version.
+	settable, err := mig.CanSetRevisions()
+	if err != nil || !settable {
+		return migrator.AtlasRevisionSetResult{}, false, err
+	}
 	return mig.SetRevisionIfRecorded(ctx, version)
 }

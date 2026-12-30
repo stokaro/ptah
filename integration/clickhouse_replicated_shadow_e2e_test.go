@@ -138,12 +138,14 @@ func TestBaselineShadowReplaysABareReplicatedHistoryE2E(t *testing.T) {
 			c.Assert(catalogReadBack(c, target, []string{
 				heldTables,
 				"SELECT toString(version) FROM schema_migrations WHERE state = 'applied'",
+				"SELECT toString(version) FROM schema_migrations_log WHERE operation = 'baseline' AND state = 'marked_no_sql'",
 			}), qt.DeepEquals, [][]string{
 				{
 					"events ReplicatedMergeTree", "events_daily ReplicatedSummingMergeTree",
 					"events_daily_mv MaterializedView", "schema_migrations ReplicatedMergeTree",
+					"schema_migrations_log ReplicatedMergeTree",
 				},
-				{"1", "2"},
+				{"1", "2"}, {"1", "2"},
 			})
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables, leakedReplicaPaths}),
 				qt.DeepEquals, [][]string{{}, {"0"}})
@@ -301,11 +303,16 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			_, err := connectDevDialect(c, shadow).ExecContext(c.Context(), "SYSTEM FLUSH LOGS")
 			c.Assert(err, qt.IsNil)
+			tables := []string{"events ReplicatedMergeTree", test.targetTable}
+			// A fixed Keeper path cannot host a second table for the log.
+			if test.engine != fixedPathEngine {
+				tables = append(tables, strings.Replace(test.targetTable, "schema_migrations ", "schema_migrations_log ", 1))
+			}
 			c.Assert(catalogReadBack(c, target, append([]string{
 				heldTables,
 				"SELECT toString(version) FROM schema_migrations WHERE state = 'applied'",
 			}, targetRevisionReplicas...)), qt.DeepEquals, [][]string{
-				{"events ReplicatedMergeTree", test.targetTable},
+				tables,
 				{"1"},
 				{test.targetPath},
 				{"r1"},

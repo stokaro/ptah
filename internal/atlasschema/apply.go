@@ -2388,8 +2388,15 @@ func (c applyComputation) executionTexts() []string {
 // ReportUnmanaged names every retained object or privilege for which the
 // comparison intentionally produces no change.
 func ReportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff) {
+	reportUnmanaged(out, diff, ReportUnmanagedDenies)
+}
+
+func reportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff, reportDenies func(io.Writer, []difftypes.GrantRef)) {
+	if reportDenies == nil {
+		reportDenies = ReportUnmanagedDenies
+	}
 	ReportUnmanagedOwnerPrivileges(out, diff.UnmanagedOwnerPrivileges)
 	ReportUnmanagedRoleMemberships(out, diff.UnmanagedRoleMemberships)
-	ReportUnmanagedDenies(out, diff.UnmanagedDenies)
+	reportDenies(out, diff.UnmanagedDenies)
 	ReportUnmanagedFeatures(out, diff.UnmanagedFeatures)
 }

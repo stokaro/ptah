@@ -157,6 +157,9 @@ type DiffOptions struct {
 	// selectors and undecidable additions. It never receives plan output, so
 	// the bytes on standard output stay unchanged.
 	Diagnostics io.Writer
+	// ReportDenies lets a rollback name the target version that leaves a
+	// DENY in place. A schema comparison names the desired schema by default.
+	ReportDenies func(io.Writer, []difftypes.GrantRef)
 	// NoteOneSchemaReads writes a note to Diagnostics for each database side
 	// read at one schema of a database that may hold others; see
 	// [oneSchemaReads]. The native surface sets it. The compatibility surface
@@ -1013,7 +1016,7 @@ func diffResolvedStates(
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
 	reportSkipped(opts.Diagnostics, compared.SkippedFeatures)
-	ReportUnmanaged(opts.Diagnostics, compared)
+	reportUnmanaged(opts.Diagnostics, compared, opts.ReportDenies)
 	invalidindex.ReportReplaced(opts.Diagnostics, compared.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
