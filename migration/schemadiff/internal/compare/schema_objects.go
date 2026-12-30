@@ -836,28 +836,7 @@ func functionDefinitions(
 		functionDiff.Changes["security"] = fmt.Sprintf("%s -> %s", dbFunction.Security, genFunction.Security)
 	}
 
-	// Compare volatility (VOLATILE/STABLE/IMMUTABLE)
-	properties := routineproperties.For(dialect, genFunction.IsProcedure())
-	if properties.Volatility && genFunction.Volatility != dbFunction.Volatility {
-		functionDiff.Changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
-	}
-
-	if properties.DataAccess {
-		compareMySQLRoutineState(functionDiff.Changes, genFunction, dbFunction, caps)
-	}
-
-	// Compare the routine's own configuration settings, each read down to what
-	// the server stores, so a declared `work_mem = '8MB'` equals the catalog's
-	// 8MB and a bare `search_path = pg_catalog` the catalog's quoted one. A
-	// property the comparison cannot see is one it plans forever, and a
-	// search_path pinned by the author would otherwise be dropped on the next
-	// apply without anything reporting it (stokaro/ptah#2356).
-	genSettings := routinesetting.ComparableAll(genFunction.Settings)
-	dbSettings := routinesetting.ComparableAll(dbFunction.Settings)
-	if properties.Settings && !slices.Equal(genSettings, dbSettings) {
-		functionDiff.Changes["settings"] = fmt.Sprintf("%s -> %s",
-			strings.Join(dbSettings, ", "), strings.Join(genSettings, ", "))
-	}
+	compareRoutineProperties(functionDiff.Changes, genFunction, dbFunction, dialect, caps)
 
 	// Compare function body (normalize whitespace for comparison). The body the
 	// server stored for the declaration, where it was asked, is a second chance
@@ -873,6 +852,31 @@ func functionDefinitions(
 	}
 
 	return functionDiff
+}
+
+// Compare only attributes the renderer can preserve. Unsupported
+// declarations belong in the render report and cannot converge by a DROP.
+func compareRoutineProperties(changes map[string]string, genFunction schemamodel.Function, dbFunction catalog.Function, dialect string, caps capability.Capabilities) {
+	properties := routineproperties.For(dialect, genFunction.IsProcedure())
+	if properties.Volatility && genFunction.Volatility != dbFunction.Volatility {
+		changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
+	}
+
+	if properties.DataAccess {
+		compareMySQLRoutineState(changes, genFunction, dbFunction, caps)
+	}
+
+	if !properties.Settings {
+		return
+	}
+	// A server can return a bare value for a quoted work_mem or quote
+	// individual entries in a declared search_path.
+	genSettings := routinesetting.ComparableAll(genFunction.Settings)
+	dbSettings := routinesetting.ComparableAll(dbFunction.Settings)
+	if !slices.Equal(genSettings, dbSettings) {
+		changes["settings"] = fmt.Sprintf("%s -> %s",
+			strings.Join(dbSettings, ", "), strings.Join(genSettings, ", "))
+	}
 }
 
 // ViewDefinitions performs detailed comparison between generated and database view definitions.

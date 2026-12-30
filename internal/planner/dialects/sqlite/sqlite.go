@@ -84,40 +84,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if err := schemaprecondition.RefuseServerSchemas(DialectName, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseIndexChangesInPlace(DialectName, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseSerialSequenceChanges(DialectName, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseDenies(DialectName, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseFeatureChanges(DialectName, withoutTableOptionsChanges(diff)); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseRoleMemberships(DialectName, p.capabilities(), diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseConstraintDisables(DialectName, p.capabilities(), diff); err != nil {
-		return nil, err
-	}
-	// The identity check alone. Nothing is resolved: an addition carries its
-	// own declaration (stokaro/ptah#2315).
-	if err := indexscope.ValidateDiffWithSemantics(
-		DialectName,
-		diff.EffectiveIdentifierSemantics(DialectName),
-		diff,
-	); err != nil {
-		return nil, err
-	}
-	if err := rejectUnsupportedChanges(diff); err != nil {
-		return nil, err
-	}
-	if err := p.rejectObjectsTheTargetDeclines(diff); err != nil {
+	if err := p.validateDiff(diff); err != nil {
 		return nil, err
 	}
 	semantics := diff.EffectiveIdentifierSemantics(DialectName)
@@ -178,6 +145,43 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		guards.Settle(result, guards.Options{HarmlessRaw: func(*ast.RawSQLNode) bool { return true }})
 	}
 	return result, nil
+}
+
+func (p *Planner) validateDiff(diff *difftypes.SchemaDiff) error {
+	if err := schemaprecondition.RefuseServerSchemas(DialectName, diff); err != nil {
+		return err
+	}
+	if err := schemaprecondition.RefuseIndexChangesInPlace(DialectName, diff); err != nil {
+		return err
+	}
+	if err := schemaprecondition.RefuseSerialSequenceChanges(DialectName, diff); err != nil {
+		return err
+	}
+	if err := schemaprecondition.RefuseDenies(DialectName, diff); err != nil {
+		return err
+	}
+	if err := schemaprecondition.RefuseFeatureChanges(DialectName, withoutTableOptionsChanges(diff)); err != nil {
+		return err
+	}
+	if err := schemaprecondition.RefuseRoleMemberships(DialectName, p.capabilities(), diff); err != nil {
+		return err
+	}
+	if err := schemaprecondition.RefuseConstraintDisables(DialectName, p.capabilities(), diff); err != nil {
+		return err
+	}
+	// The identity check alone. Nothing is resolved: an addition carries its
+	// own declaration (stokaro/ptah#2315).
+	if err := indexscope.ValidateDiffWithSemantics(
+		DialectName,
+		diff.EffectiveIdentifierSemantics(DialectName),
+		diff,
+	); err != nil {
+		return err
+	}
+	if err := rejectUnsupportedChanges(diff); err != nil {
+		return err
+	}
+	return p.rejectObjectsTheTargetDeclines(diff)
 }
 
 // withRebuildForeignKeySession wraps a plan that rebuilds a table in the
