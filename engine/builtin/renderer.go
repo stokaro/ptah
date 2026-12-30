@@ -3882,7 +3882,11 @@ func postgresForeignKeyTypeFamily(fieldType string) string {
 	switch base {
 	case "VARCHAR", "TEXT":
 		return "text"
-	case "NUMERIC", "CHAR", "TIMESTAMP", "TIMESTAMPTZ", "TIME", "TIMETZ", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITHOUT TIME ZONE", "TIME WITH TIME ZONE", "TIME WITHOUT TIME ZONE", "BIT", "BIT VARYING":
+	case "TIMESTAMP WITHOUT TIME ZONE", "TIME WITHOUT TIME ZONE":
+		return strings.TrimSuffix(base, " WITHOUT TIME ZONE")
+	case "TIMESTAMP WITH TIME ZONE", "TIME WITH TIME ZONE":
+		return strings.TrimSuffix(base, " WITH TIME ZONE") + "TZ"
+	case "NUMERIC", "CHAR", "TIMESTAMP", "TIMESTAMPTZ", "TIME", "TIMETZ", "BIT", "BIT VARYING":
 		return base
 	}
 	return ""
