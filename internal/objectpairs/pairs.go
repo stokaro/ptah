@@ -90,8 +90,8 @@ func subjects(c schemaext.Coverage, kind schemaext.Kind, names identifier.Semant
 	return result
 }
 
-func (records known) lookup(key objectidentity.Key, c schemaext.Coverage, kind schemaext.Kind, ref objectidentity.ID, captured schemaext.Knowledge) schemaext.Knowledge {
-	if k, found := records[key]; found {
+func (set known) lookup(key objectidentity.Key, c schemaext.Coverage, kind schemaext.Kind, ref objectidentity.ID, captured schemaext.Knowledge) schemaext.Knowledge {
+	if k, found := set[key]; found {
 		return k
 	}
 	if captured.State == schemaext.Complete {

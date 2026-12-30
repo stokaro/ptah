@@ -384,7 +384,7 @@ func declarations(body string, options lexer.Options) string {
 			end(token.Start)
 		case token.MatchIdentifierValue("DEFAULT"):
 			end(token.Start)
-		case token.MatchOperatorValue("=") && previous.MatchOperatorValue(":") && previous.End == token.Start:
+		case declarationAssignment(previous, token):
 			end(previous.Start)
 		case token.MatchOperatorValue("="):
 			end(token.Start)
@@ -1040,4 +1040,8 @@ func withSchemas(held, read []catalog.Schema, more []candidate, opts Options) ([
 		}
 	}
 	return out, added
+}
+
+func declarationAssignment(previous, token lexer.Token) bool {
+	return token.MatchOperatorValue("=") && previous.MatchOperatorValue(":") && previous.End == token.Start
 }

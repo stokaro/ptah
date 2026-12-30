@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"slices"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/plangraph"
@@ -99,8 +101,7 @@ func partitionDeadlines(nodes []ast.Node, semantics identifier.Semantics,
 	key func(*pgtable.PartitionMember) string) detachDeadlines {
 	d := detachDeadlines{gain: make(map[string]int), parentColumn: make(map[string]int), childDrop: make(map[string]int)}
 	// Scan backward so each entry holds the earliest operation on that table.
-	for at := len(nodes) - 1; at >= 0; at-- {
-		node := nodes[at]
+	for at, node := range slices.Backward(nodes) {
 		if member := gainedPartitionMember(node); member != nil {
 			d.gain[key(member)] = at
 		}

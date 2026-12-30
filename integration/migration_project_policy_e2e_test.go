@@ -13,7 +13,7 @@ import (
 	"ptah.run/internal/atlasurl"
 )
 
-func migrationProject(c *qt.C, config, desired string) (string, string, string) {
+func migrationProject(c *qt.C, config, desired string) (dbURL, configPath, schemaPath string) {
 	c.Helper()
 	dir := c.TempDir()
 	url := atlasurl.SQLiteURLFromPath(filepath.Join(dir, "target.db"))

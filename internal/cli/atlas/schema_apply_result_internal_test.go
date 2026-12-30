@@ -72,7 +72,7 @@ func TestApplyReportWaitsForLockSettlement(t *testing.T) {
 			c.Assert(report.Applied, qt.DeepEquals, statements[:test.applied])
 			assertApplyVerdict(c, err, test.verdict)
 			c.Assert(report.Error, qt.DeepEquals, test.wantError)
-			c.Assert(append([]string{}, report.Pending...), qt.DeepEquals, statements[test.applied:])
+			c.Assert(append(make([]string, 0, len(report.Pending)), report.Pending...), qt.DeepEquals, statements[test.applied:])
 		})
 	}
 }

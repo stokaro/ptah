@@ -1619,20 +1619,7 @@ func executionPriority(dialect, objectType string) int {
 		return 0
 	}
 	if cleanupOf(dialect).ViewsFirst {
-		switch objectType {
-		case ObjectTypeView, ObjectTypeMaterializedView:
-			return 0
-		case ObjectTypeForeignKey:
-			return 10
-		case ObjectTypeTable, ObjectTypeForeignTable:
-			return 20
-		case ObjectTypeEvent, ObjectTypeFunction, ObjectTypeProcedure, ObjectTypeAggregate:
-			return 30
-		case ObjectTypeSequence:
-			return 40
-		default:
-			return 100
-		}
+		return viewsFirstPriority(objectType)
 	}
 
 	switch objectType {
@@ -2008,4 +1995,21 @@ func ScopeDescription(ctx context.Context, conn *dbschema.DatabaseConnection) (s
 		scope += fmt.Sprintf(" Other user schemas kept: %q.", kept)
 	}
 	return scope, nil
+}
+
+func viewsFirstPriority(objectType string) int {
+	switch objectType {
+	case ObjectTypeView, ObjectTypeMaterializedView:
+		return 0
+	case ObjectTypeForeignKey:
+		return 10
+	case ObjectTypeTable, ObjectTypeForeignTable:
+		return 20
+	case ObjectTypeEvent, ObjectTypeFunction, ObjectTypeProcedure, ObjectTypeAggregate:
+		return 30
+	case ObjectTypeSequence:
+		return 40
+	default:
+		return 100
+	}
 }

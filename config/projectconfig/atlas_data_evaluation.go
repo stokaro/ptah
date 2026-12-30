@@ -2,6 +2,7 @@ package projectconfig
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -250,8 +251,7 @@ func (e *atlasEvaluator) resolveComputedIndices(expr hclsyntax.Expression, ctx *
 	})
 	// VisitAll lists an outer index before the expressions in its key.
 	// Resolve the inner selection first so the outer key can read it.
-	for i := len(indices) - 1; i >= 0; i-- {
-		index := indices[i]
+	for _, index := range slices.Backward(indices) {
 		traversal, diags := hcl.AbsTraversalForExpr(index.Collection)
 		if diags.HasErrors() || len(traversal) == 0 {
 			continue

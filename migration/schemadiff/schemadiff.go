@@ -151,11 +151,8 @@ func compareReportingUndecidedAdditions(
 	runtime schemapreparation.Runtime,
 	session schemaext.ProbeSession,
 ) (*difftypes.SchemaDiff, Diagnostics, error) {
-	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+	if err := validateComparisonInputs(ctx, runtime, desired, database); err != nil {
 		return nil, Diagnostics{}, err
-	}
-	if desired == nil || database == nil {
-		return nil, Diagnostics{}, fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
 	}
 	opts, selected, err := selectedComparisonOptions(opts, runtime)
 	if err != nil {
@@ -1190,4 +1187,14 @@ func askForEnumOrder(diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
 	for i := range diff.EnumsModified {
 		diff.EnumsModified[i].RebuildForOrder, diff.EnumsModified[i].ReorderRequest = opts.RebuildReorderedEnums, opts.ReorderRequest
 	}
+}
+
+func validateComparisonInputs(ctx context.Context, runtime schemapreparation.Runtime, desired *schemamodel.Database, database *catalog.Database) error {
+	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+		return err
+	}
+	if desired == nil || database == nil {
+		return fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
+	}
+	return nil
 }

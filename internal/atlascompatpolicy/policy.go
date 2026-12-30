@@ -180,7 +180,7 @@ func dbSchemaWithoutInspectedPostgresBaselines(current *catalog.Database) *catal
 		slices.Clone(current.Grants),
 		func(grant catalog.Grant) bool {
 			return strings.EqualFold(strings.TrimSpace(grant.ObjectType), "SCHEMA") &&
-				postgresPublicBaseline(grant.Role, grant.ObjectName, grant.WithOption, grant.Privilege)
+				!grant.WithOption && postgresPublicBaseline(grant.Role, grant.ObjectName, grant.Privilege)
 		},
 	)
 	// Default privileges get no carve-out here, and must not be given one by
@@ -226,13 +226,13 @@ func withoutInspectedPublications(objects schemaext.Objects) schemaext.Objects {
 
 func isPostgresPublicBaseline(grant schemamodel.Grant) bool {
 	return grant.OnTable == "" && grant.OnSequence == "" && grant.OnObject == "" && grant.OnRoutine == "" && !grant.OnDatabase &&
-		postgresPublicBaseline(grant.Role, grant.OnSchema, grant.WithOption, grant.Privileges...)
+		!grant.WithOption && postgresPublicBaseline(grant.Role, grant.OnSchema, grant.Privileges...)
 }
 
 // PUBLIC has USAGE on public. A database created on PostgreSQL 14 or
 // earlier can also grant CREATE, even after an upgrade.
-func postgresPublicBaseline(role, schema string, withOption bool, privileges ...string) bool {
-	if !strings.EqualFold(role, "PUBLIC") || schema != "public" || withOption || len(privileges) == 0 {
+func postgresPublicBaseline(role, schema string, privileges ...string) bool {
+	if !strings.EqualFold(role, "PUBLIC") || schema != "public" || len(privileges) == 0 {
 		return false
 	}
 	for _, privilege := range privileges {

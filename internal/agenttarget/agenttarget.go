@@ -233,7 +233,7 @@ func display(connectionURL string) string {
 
 // Read the sanitized URL with the same parser as the driver. A query may
 // redirect the connection, and the path may name a server instance.
-func targetDetails(connectionURL string) (string, string) {
+func targetDetails(connectionURL string) (databaseName, display string) {
 	const withheld = "(connection details withheld)"
 	displayed := dburldisplay.Format(connectionURL)
 	if mysqlURL, err := atlasurl.ParseMySQLURL(displayed); err == nil {

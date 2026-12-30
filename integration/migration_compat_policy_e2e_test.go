@@ -338,7 +338,7 @@ func TestMigrationCompatSetWithoutVersion(t *testing.T) {
 func TestMigrationBaselineGrantMySQL(t *testing.T) {
 	c := qt.New(t)
 	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
-	name, target := scratch.database(c, "b_target")
+	_, target := scratch.database(c, "b_target")
 	_, shadow := scratch.database(c, "b_shadow")
 	role := fmt.Sprintf("ptah_base_%d", time.Now().UnixNano())
 	_, err := scratch.admin.ExecContext(c.Context(), "CREATE ROLE "+role)
@@ -364,7 +364,10 @@ func TestMigrationBaselineGrantMySQL(t *testing.T) {
 	}
 	run("up")
 	run("drift", "--shadow-db", shadow, "--trust-replay-sql")
-	_, err = scratch.admin.ExecContext(c.Context(), "DELETE FROM `"+name+"`.ops_revisions")
+	conn, err := dbschema.ConnectToDatabase(c.Context(), target)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	_, err = conn.ExecContext(c.Context(), "DELETE FROM ops_revisions")
 	c.Assert(err, qt.IsNil)
 	run("baseline", "--version", "2", "--shadow-db", shadow, "--trust-replay-sql")
 }

@@ -7,6 +7,7 @@ package atlasschema
 // end-to-end behavior is covered by the live schema apply verification.
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -48,7 +49,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "small_id", Type: "smallint", DefaultExpr: `nextval('users_small_id_seq'::regclass)`},
 		}}
 
-		normalizeTestSerial(baseline, "postgres", true)
+		normalizeTestSerial(baseline, "postgres", "id", "big_id", "small_id")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "SERIAL")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, "")
@@ -65,7 +66,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			},
 		}
 
-		normalizeTestSerial(baseline, "postgres", false)
+		normalizeTestSerial(baseline, "postgres")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "integer")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('order_number_seq'::regclass)`)
@@ -77,7 +78,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "label", Type: "text", DefaultExpr: `nextval('labels_seq'::regclass)`},
 		}}
 
-		normalizeTestSerial(baseline, "postgres", true)
+		normalizeTestSerial(baseline, "postgres", "label")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "text")
 		c.Assert(baseline.Sequences, qt.HasLen, 1)
@@ -91,7 +92,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "id", Type: "integer", DefaultExpr: `nextval('users_id_seq'::regclass)`},
 		}}
 
-		normalizeTestSerial(baseline, "mysql", true)
+		normalizeTestSerial(baseline, "mysql", "id")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "integer")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('users_id_seq'::regclass)`)
@@ -119,12 +120,12 @@ func TestRehearsalSequenceReadersFollowCatalogLinks(t *testing.T) {
 	c.Assert(sequenceReaders(db), qt.DeepEquals, map[sequenceID]int{{"a", "s"}: 2, {"b", "s"}: 1})
 }
 
-func normalizeTestSerial(baseline *schemamodel.Database, dialect string, owned bool) {
+func normalizeTestSerial(baseline *schemamodel.Database, dialect string, owned ...string) {
 	baseline.Tables = []schemamodel.Table{{Name: "users"}}
 	table := catalog.Table{Name: "users"}
 	for _, field := range baseline.Fields {
 		column := catalog.Column{Name: field.Name, DataType: field.Type, ColumnDefault: new(field.DefaultExpr)}
-		if owned {
+		if slices.Contains(owned, field.Name) {
 			column.OwnedSequence = nextvalSequenceName(field.DefaultExpr)
 		}
 		table.Columns = append(table.Columns, column)
