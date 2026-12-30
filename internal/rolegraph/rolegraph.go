@@ -280,11 +280,30 @@ func namesInStatements(roles, statements []string) []string {
 	var named []string
 	for _, role := range slices.Compact(roles) {
 		name := strings.ToLower(role)
-		if slices.ContainsFunc(lowered, func(statement string) bool { return containsName(statement, name) }) {
+		if mentionsRole(lowered, name) {
 			named = append(named, role)
 		}
 	}
 	return named
+}
+
+// A quoted SQL name doubles any closing delimiter inside it. Check each
+// spelling separately so a name with more than one kind of quote still
+// matches the statement the planner wrote.
+func mentionsRole(statements []string, name string) bool {
+	if slices.ContainsFunc(statements, func(statement string) bool { return containsName(statement, name) }) {
+		return true
+	}
+	for _, delimiter := range []string{"]", `"`, "`", "'"} {
+		if !strings.Contains(name, delimiter) {
+			continue
+		}
+		escaped := strings.ReplaceAll(name, delimiter, delimiter+delimiter)
+		if slices.ContainsFunc(statements, func(statement string) bool { return containsName(statement, escaped) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // containsName reports whether name occurs in text with no identifier character

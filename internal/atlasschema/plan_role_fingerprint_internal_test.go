@@ -69,6 +69,15 @@ func TestPlanSourceFingerprintScopesSQLServerMemberships(t *testing.T) {
 
 	const alter = "ALTER ROLE [writers] ADD MEMBER [new_user]"
 	c.Assert(fingerprint(&rotated, alter), qt.Not(qt.Equals), fingerprint(before, alter))
+	const escaped = "GRANT SELECT ON t TO [read]]ers]"
+	quoted := &catalog.Database{
+		ConnectedRole: "dbo",
+		Roles:         []catalog.Role{{Name: "read]ers"}, {Name: "batch"}},
+	}
+	withoutMember := fingerprint(quoted, escaped)
+	quoted.RoleMemberships = []catalog.RoleMembership{{Role: "read]ers", Member: "batch"}}
+	c.Assert(fingerprint(quoted, escaped), qt.Not(qt.Equals), withoutMember)
+
 	rotated.RoleMemberships[1].Role = "batch"
 	c.Assert(fingerprint(&rotated, grant), qt.Not(qt.Equals), prior)
 }

@@ -229,6 +229,12 @@ func TestNamed_HappyPath(t *testing.T) {
 			want:       []string{"app"},
 		},
 		{
+			name:       "quoted names with escaped delimiters",
+			edges:      []catalog.RoleMembership{edge("read]ers", `db"owner`), edge("m`gr", "o'hara")},
+			statements: []string{`ALTER ROLE [read]]ers] ADD MEMBER [batch]`, `SET ROLE "db""owner"`, "GRANT `m``gr` TO 'o''hara'"},
+			want:       []string{`db"owner`, "m`gr", "o'hara", "read]ers"},
+		},
+		{
 			name:       "an unquoted name in another case",
 			edges:      []catalog.RoleMembership{edge("group", "app")},
 			statements: []string{`GRANT SELECT ON t TO APP`},
