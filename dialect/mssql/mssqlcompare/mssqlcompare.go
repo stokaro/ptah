@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"ptah.run/internal/objectpairs"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -18,6 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/objectpairs"
 )
 
 // Service compares security policies by schema and name. Its zero value is

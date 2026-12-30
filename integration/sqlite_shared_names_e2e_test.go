@@ -3,8 +3,9 @@
 package integration_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 )
 
 func TestSQLiteSchemaHandoversE2E(t *testing.T) {

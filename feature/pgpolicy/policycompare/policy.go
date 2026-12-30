@@ -8,7 +8,6 @@ package policycompare
 import (
 	"context"
 	"fmt"
-	"ptah.run/internal/objectpairs"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -19,6 +18,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/objectpairs"
 )
 
 // PolicyService compares the policies of surviving tables. Its zero value is

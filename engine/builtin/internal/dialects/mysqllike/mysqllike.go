@@ -33,7 +33,6 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlmode"
 	"ptah.run/internal/sqlqualifier"
-
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
 )

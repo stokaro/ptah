@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"ptah.run/internal/objectpairs"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/dialect/timescaledb/internal/aggregatereads"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/objectpairs"
 	"ptah.run/internal/tableref"
 )
 

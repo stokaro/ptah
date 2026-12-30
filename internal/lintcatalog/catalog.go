@@ -174,6 +174,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 	"design/disable-autovacuum": {
 		Summary: "disabling autovacuum leaves dead rows for nothing to reclaim; the statement is cheap and the cost is paid later",
 	},
+	"rewrite/mutate-column":     {Summary: "changing a ClickHouse column type or nullability rewrites the column in every existing part"},
 	"rewrite/exchange-tables":   {Summary: "a ClickHouse rebuild copies every row and drops writes made after the copy starts when the old table is dropped"},
 	"rewrite/materialize-parts": {Summary: "materializing a ClickHouse index or projection builds it over existing parts"},
 	"rewrite/replace-primary-key": {

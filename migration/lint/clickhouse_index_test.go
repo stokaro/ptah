@@ -22,8 +22,8 @@ func TestClickHouseIndexAdditionReportsTheIndex(t *testing.T) {
 
 func TestClickHouseExistingParts(t *testing.T) {
 	for _, test := range []struct{ name, sql, rule, message string }{
-		{"type", "ALTER TABLE shop.events MODIFY COLUMN id UInt64;", "rewrite/alter-column-type", "every existing part"},
-		{"nullable", "ALTER TABLE events MODIFY COLUMN id Nullable(UInt64);", "rewrite/alter-column-type", "mutation"},
+		{"type", "ALTER TABLE shop.events MODIFY COLUMN id UInt64;", "rewrite/mutate-column", "every existing part"},
+		{"nullable", "ALTER TABLE events MODIFY COLUMN id Nullable(UInt64);", "rewrite/mutate-column", "mutation"},
 		{"swap", "EXCHANGE TABLES events AND events_tmp;", "rewrite/exchange-tables", "are lost"},
 		{"index", "ALTER TABLE events MATERIALIZE INDEX idx;", "rewrite/materialize-parts", "every existing part"},
 		{"projection", "ALTER TABLE events MATERIALIZE PROJECTION p;", "rewrite/materialize-parts", "every existing part"},
@@ -45,6 +45,7 @@ func TestClickHouseEmptyParts(t *testing.T) {
  ALTER TABLE other MODIFY COLUMN id REMOVE DEFAULT;`}), lint.Options{DirFormat: migrationfile.DirFormatAtlas, Dialect: "clickhouse"})
 	c.Assert(err, qt.IsNil)
 	codes := rulesOf(analysis.Findings())
-	c.Assert(codes, qt.Not(qt.Contains), "rewrite/alter-column-type")
+	c.Assert(codes, qt.Not(qt.Contains), "data-dependent/alter-column-type")
+	c.Assert(codes, qt.Not(qt.Contains), "rewrite/mutate-column")
 	c.Assert(codes, qt.Not(qt.Contains), "rewrite/materialize-parts")
 }

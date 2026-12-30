@@ -128,7 +128,8 @@ func TestCheckpointOfAnUnnamedUnique_HappyPathE2E(t *testing.T) {
 // TestMigrationOfAnUnnamedConstraint_HappyPathE2E generates the migration
 // between a table with an unnamed constraint and one without it, applies it
 // and rolls it back. SQLite changes a constraint by a rebuild of the table,
-// so the rollback needs no name, and it keeps the rows.
+// so the rollback needs no name, and it keeps the rows. A change to
+// STRICT or WITHOUT ROWID needs the same rebuild in both directions.
 func TestMigrationOfAnUnnamedConstraint_HappyPathE2E(t *testing.T) {
 	const table = "CREATE TABLE t (id INTEGER PRIMARY KEY, a INT, b INT"
 	tests := []struct {

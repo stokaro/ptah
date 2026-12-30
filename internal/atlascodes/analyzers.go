@@ -150,7 +150,7 @@ var identities = []Identity{
 	{Name: "locking/partitioned-index", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG108"},
 	{Name: "locking/add-exclusion-constraint", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG109"},
 	{Name: "design/column-alignment", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG110"},
-	{Name: "rewrite/alter-column-type", Engine: "CH", Analyzer: AnalyzerPtah, Code: "CH301"},
+	{Name: "rewrite/mutate-column", Engine: "CH", Analyzer: AnalyzerPtah, Code: "CH301"},
 	{Name: "rewrite/exchange-tables", Engine: "CH", Analyzer: AnalyzerPtah, Code: "CH302"},
 	{Name: "rewrite/materialize-parts", Engine: "CH", Analyzer: AnalyzerPtah, Code: "CH303"},
 	{Name: "rewrite/alter-column-type", Engine: "PG", Analyzer: AnalyzerPtah, Code: "PG301"},

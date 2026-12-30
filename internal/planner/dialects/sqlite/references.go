@@ -162,7 +162,7 @@ func tokenAt(tokens []sqlToken, i int) sqlToken {
 	return tokens[i]
 }
 
-// columnReference reports whether the token at i names a column: an
+// columnReference reports whether the token at i names a column. A
 // qualifier, function, collation, alias or CAST type names another object.
 func columnReference(tokens []sqlToken, i int) bool {
 	token := tokens[i]

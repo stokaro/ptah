@@ -3,7 +3,6 @@ package chcompare
 import (
 	"context"
 	"fmt"
-	"ptah.run/internal/objectpairs"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/objectpairs"
 )
 
 // RowPolicyService compares ClickHouse row policies by database, table and
