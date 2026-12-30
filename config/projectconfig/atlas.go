@@ -2656,9 +2656,8 @@ const (
 // first is applied and the other dropped, in either order. Ptah applies both,
 // and refuses a plan for another dialect that a policy block's label would
 // change ([ptah.run/internal/atlasschema.DiffPolicy.ReviewOtherDialects]),
-// rather than plan the drop the user asked to leave out. Any other attribute
-// but allow_recreate, and any other nested block, takes the tolerance path and
-// is reported as having no effect.
+// rather than plan the drop the user asked to leave out. Unknown attributes and blocks
+// follow the compatibility policy for ignored settings.
 func (p atlasParser) parseDialectDiff(block *hclsyntax.Block, cfg *Config, level diffBlockLevel) error {
 	if len(block.Labels) != 1 {
 		return unsupportedBlock(block)
@@ -2675,36 +2674,8 @@ func (p atlasParser) parseDialectDiff(block *hclsyntax.Block, cfg *Config, level
 	if !found {
 		return unsupportedBlock(block)
 	}
-	for _, name := range sortedAttributeNames(block.Body.Attributes) {
-		attr := block.Body.Attributes[name]
-		if name == "materialize_index" {
-			if !described.Atlas.HCL.MergeTreeStorage {
-				return fmt.Errorf("%w: %s has no MATERIALIZE INDEX", unsupportedAttr(name, attr), dialect)
-			}
-			value, err := p.configBoolAttr(name, attr)
-			if err != nil {
-				return err
-			}
-			cfg.Diff.MergeTree.MaterializeIndex = value
-			continue
-		}
-		if name != "allow_recreate" {
-			if err := p.tolerateUnknownAttr("diff", name, attr); err != nil {
-				return err
-			}
-			continue
-		}
-		if !described.TableRebuild {
-			return fmt.Errorf("%w: Ptah plans no table rebuild for %s", unsupportedAttr(name, attr), dialect)
-		}
-		value, err := p.configBoolAttr(name, attr)
-		if err != nil {
-			return err
-		}
-		if cfg.Diff.AllowRecreate == nil {
-			cfg.Diff.AllowRecreate = make(map[string]ConfigBool)
-		}
-		cfg.Diff.AllowRecreate[dialect] = value
+	if err := p.parseDialectDiffAttributes(block, cfg, dialect, described.Atlas.HCL.MergeTreeStorage, described.TableRebuild); err != nil {
+		return err
 	}
 	var read Config
 	var blocks []string
@@ -4642,6 +4613,41 @@ func (p atlasParser) resolveEnvIndices(env atlasEnvBlock) error {
 		if err := p.evaluator.resolveComputedIndices(expr, p.ctx); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (p atlasParser) parseDialectDiffAttributes(block *hclsyntax.Block, cfg *Config, dialect string, mergeTree, tableRebuild bool) error {
+	for _, name := range sortedAttributeNames(block.Body.Attributes) {
+		attr := block.Body.Attributes[name]
+		if name == "materialize_index" {
+			if !mergeTree {
+				return fmt.Errorf("%w: %s has no MATERIALIZE INDEX", unsupportedAttr(name, attr), dialect)
+			}
+			value, err := p.configBoolAttr(name, attr)
+			if err != nil {
+				return err
+			}
+			cfg.Diff.MergeTree.MaterializeIndex = value
+			continue
+		}
+		if name != "allow_recreate" {
+			if err := p.tolerateUnknownAttr("diff", name, attr); err != nil {
+				return err
+			}
+			continue
+		}
+		if !tableRebuild {
+			return fmt.Errorf("%w: Ptah plans no table rebuild for %s", unsupportedAttr(name, attr), dialect)
+		}
+		value, err := p.configBoolAttr(name, attr)
+		if err != nil {
+			return err
+		}
+		if cfg.Diff.AllowRecreate == nil {
+			cfg.Diff.AllowRecreate = make(map[string]ConfigBool)
+		}
+		cfg.Diff.AllowRecreate[dialect] = value
 	}
 	return nil
 }

@@ -61,6 +61,8 @@ func TestDevelopmentServerLifecycle(t *testing.T) {
 			c.Assert(instance.URL(), qt.Contains, "dev")
 			if tc.cmd != "" {
 				c.Assert(r.command[0], qt.Equals, tc.cmd)
+				c.Assert(r.command, qt.Not(qt.Contains), "--listen-addr=0.0.0.0:26257")
+				c.Assert(strings.Join(r.command, " "), qt.Not(qt.Contains), "hostname -i")
 				c.Assert(r.port, qt.Equals, tc.port)
 				c.Assert(spec.Anonymous(), qt.IsTrue)
 			} else {

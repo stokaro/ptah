@@ -786,19 +786,7 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 	for _, block := range body.Blocks {
 		blockStructure, ok := structure.blocks[block.Type]
 		// Only the selected environment interprets test and script sources.
-		if scope == "env" && block.Type == "hook" && len(block.Labels) > 0 && block.Labels[0] == "sql" {
-			continue
-		}
-		if scope == "env.check" && applyRuleKind(block.Type) {
-			continue
-		}
-		if scope == "env" && block.Type == "data" {
-			continue
-		}
-		if !p.ignoreTests && scope == "env" && (block.Type == "test" || block.Type == "script") {
-			continue
-		}
-		if scope == "env.lint" && !p.strictLint && selectedLintPolicy(block.Type) {
+		if p.usesDedicatedBlockParser(scope, block) {
 			continue
 		}
 		if scope == "env.lint" && p.strictLint && block.Type == "non_linear" {
@@ -902,4 +890,24 @@ func atlasDiffPolicyStructures() map[string]atlasBlockStructure {
 			},
 		},
 	}
+}
+
+// These blocks have a dedicated parser for their nested expressions.
+func (p atlasParser) usesDedicatedBlockParser(scope string, block *hclsyntax.Block) bool {
+	switch scope {
+	case "env":
+		switch block.Type {
+		case "hook":
+			return len(block.Labels) > 0 && block.Labels[0] == "sql"
+		case "data":
+			return true
+		case "test", "script":
+			return !p.ignoreTests
+		}
+	case "env.check":
+		return applyRuleKind(block.Type)
+	case "env.lint":
+		return !p.strictLint && selectedLintPolicy(block.Type)
+	}
+	return false
 }

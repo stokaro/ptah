@@ -38,25 +38,7 @@ func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
 	}
 	var findings []Finding
 	for role := range bypass {
-		tables := map[string]bool{}
-		if reach := opts.Reach; reach != nil {
-			inherited := roleClosure(role, reach.Memberships, func(m ReachMembership) bool { return !m.CannotInherit })
-			inherited[publicRole] = !reach.PublicIsRole
-			access := roleAccess{subject: role, usable: inherited, switchable: map[string]bool{role: true}, everyRole: !reach.PublicIsRole}
-			_, super := reachSubjects(reach)
-			reached := reachedRelations(reach, indexRelations(reach.Relations), access, super, nil)
-			for _, set := range []ruleReach{reached.read, reached.write} {
-				for rel := range set.relations {
-					tables[qualifiedName(rel.Schema, rel.Name)] = true
-				}
-			}
-		} else {
-			for _, grant := range db.Grants {
-				if grant.Role == role || grant.Role == publicRole && !opts.PublicIsRole {
-					tables[grant.OnTable] = true
-				}
-			}
-		}
+		tables := reachableBypassTables(db, opts, role)
 		for table := range tables {
 			if !protected[relationKey(table, opts.DefaultSchema)] {
 				continue
@@ -69,4 +51,27 @@ func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
 		}
 	}
 	return findings
+}
+
+func reachableBypassTables(db *schemamodel.Database, opts Options, role string) map[string]bool {
+	tables := map[string]bool{}
+	if reach := opts.Reach; reach != nil {
+		inherited := roleClosure(role, reach.Memberships, func(m ReachMembership) bool { return !m.CannotInherit })
+		inherited[publicRole] = !reach.PublicIsRole
+		access := roleAccess{subject: role, usable: inherited, switchable: map[string]bool{role: true}, everyRole: !reach.PublicIsRole}
+		_, super := reachSubjects(reach)
+		reached := reachedRelations(reach, indexRelations(reach.Relations), access, super, nil)
+		for _, set := range []ruleReach{reached.read, reached.write} {
+			for rel := range set.relations {
+				tables[qualifiedName(rel.Schema, rel.Name)] = true
+			}
+		}
+	} else {
+		for _, grant := range db.Grants {
+			if grant.Role == role || grant.Role == publicRole && !opts.PublicIsRole {
+				tables[grant.OnTable] = true
+			}
+		}
+	}
+	return tables
 }

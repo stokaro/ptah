@@ -466,23 +466,7 @@ func (p *parser) ownerValue(block *hclsyntax.Block, label string, attribute hcle
 		text, err := p.stringAttr(block, attribute.Name, label)
 		return hclext.Value{Kind: attribute.Kind, Text: text}, err == nil, err
 	case hclext.TextList:
-		if attribute.Name == "options" && (block.Type == "foreign_table" || block.Type == "server" || block.Type == "user_mapping") {
-			value, diags := attr.Expr.Value(p.ctx)
-			if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && (value.Type().IsObjectType() || value.Type().IsMapType()) {
-				var entries []string
-				it := value.ElementIterator()
-				for it.Next() {
-					k, v := it.Element()
-					if !v.IsKnown() || v.IsNull() || v.Type() != cty.String || strings.Contains(k.AsString(), "=") {
-						return hclext.Value{}, false, p.attributeError(attr, "foreign data options require string values and keys without '='")
-					}
-					entries = append(entries, k.AsString()+"="+v.AsString())
-				}
-				return hclext.Value{Kind: attribute.Kind, Texts: entries}, true, nil
-			}
-		}
-		values, err := p.ownerTextList(block, attr)
-		return hclext.Value{Kind: attribute.Kind, Texts: values}, err == nil, err
+		return p.ownerListValue(block, attr, attribute)
 	case hclext.Bool:
 		value, err := p.optionalBoolPtr(block, attribute.Name, label)
 		if err != nil || value == nil {
@@ -974,4 +958,30 @@ func (p *parser) optionalNumber(block *hclsyntax.Block, name, label string) (str
 		return "", false, p.attributeError(attr, "%s attribute %q must be a number", label, name)
 	}
 	return value.AsBigFloat().Text('f', -1), true, nil
+}
+
+func (p *parser) ownerListValue(block *hclsyntax.Block, attr *hclsyntax.Attribute, attribute hclext.Attribute) (hclext.Value, bool, error) {
+	if attribute.Name == "options" && (block.Type == "foreign_table" || block.Type == "server" || block.Type == "user_mapping") {
+		value, diags := attr.Expr.Value(p.ctx)
+		if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && (value.Type().IsObjectType() || value.Type().IsMapType()) {
+			return p.foreignOptionEntries(attr, value)
+
+		}
+	}
+	values, err := p.ownerTextList(block, attr)
+	return hclext.Value{Kind: attribute.Kind, Texts: values}, err == nil, err
+
+}
+
+func (p *parser) foreignOptionEntries(attr *hclsyntax.Attribute, value cty.Value) (hclext.Value, bool, error) {
+	var entries []string
+	it := value.ElementIterator()
+	for it.Next() {
+		k, v := it.Element()
+		if !v.IsKnown() || v.IsNull() || v.Type() != cty.String || strings.Contains(k.AsString(), "=") {
+			return hclext.Value{}, false, p.attributeError(attr, "foreign data options require string values and keys without '='")
+		}
+		entries = append(entries, k.AsString()+"="+v.AsString())
+	}
+	return hclext.Value{Kind: hclext.TextList, Texts: entries}, true, nil
 }

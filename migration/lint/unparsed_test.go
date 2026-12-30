@@ -152,7 +152,7 @@ func TestAC102_ValidStatementsThatMeetAParserGapStayGreen(t *testing.T) {
 		statement string
 	}{
 		{dialect: "postgres", statement: "DROP AGGREGATE a(int);"},
-		{dialect: "postgres", statement: "CREATE COLLATION c (locale = 'C');"},
+		{dialect: "postgres", statement: "CREATE AGGREGATE a(integer) (SFUNC = int4pl, STYPE = integer);"},
 		{dialect: "postgres", statement: "CREATE TABLE t3 (LIKE t INCLUDING ALL);"},
 		{dialect: "mysql", statement: "ALTER TABLE t ENGINE=InnoDB;"},
 		{dialect: "mariadb", statement: "CREATE TABLE s (a INT) WITH SYSTEM VERSIONING;"},
@@ -218,4 +218,10 @@ func TestAC102_FollowsThePolicy(t *testing.T) {
 		found := ofRule(analyzeUnparsed(c, "sqlite", "-- ptah:nolint coverage/unparsed-statement\n"+unparsed, "SELECT 1;", lint.UnparsedAll), "coverage/unparsed-statement")
 		c.Assert(found, qt.HasLen, 0)
 	})
+}
+
+func TestCollationCreationHasAParser(t *testing.T) {
+	c := qt.New(t)
+	found := analyzeUnparsed(c, "postgres", "CREATE COLLATION c (locale = 'C');", "SELECT 1;", lint.UnparsedAll)
+	c.Assert(ofRule(found, "coverage/unparsed-statement"), qt.HasLen, 0)
 }
