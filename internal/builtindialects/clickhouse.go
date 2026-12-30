@@ -322,7 +322,7 @@ func clickHouse() descriptor.Dialect {
 			// ClickHouse stores a default with every operation it groups in
 			// parentheses, 1 + 2 * 3 as 1 + (2 * 3), so a default is compared
 			// as the operations internal/precedence reads.
-			OperatorPrecedence: "clickhouse-operators",
+			OperatorPrecedence: descriptor.OperatorPrecedenceClickHouse,
 			// A column computed from an expression is MATERIALIZED unless the
 			// declaration names ALIAS or EPHEMERAL, and the renderer writes a
 			// portable STORED as MATERIALIZED and VIRTUAL as ALIAS.
@@ -519,7 +519,7 @@ func clickHouseRevisionTable() descriptor.RevisionTable {
 			"actor_origin":  "Nullable(String)",
 			"repeatable":    "Nullable(String)",
 		},
-		FirstRow: "limit",
+		FirstRow: descriptor.FirstRowLimit,
 		Update: `ALTER TABLE {table}
 UPDATE {assignments}
 WHERE version = ?
@@ -548,7 +548,7 @@ SETTINGS mutations_sync = 1`,
 		TagReadSuffix:     " FINAL",
 		TagTombstone:      "INSERT INTO {table} (tag, version, recorded_at, deleted) VALUES (?, 0, now64(9), 1)",
 		VersionCast:       "BIGINT",
-		VersionLiteral:    "backslash",
+		VersionLiteral:    descriptor.VersionLiteralBackslash,
 		DerivedTableAs:    " AS",
 		JSONAsText:        true,
 	}

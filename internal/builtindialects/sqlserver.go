@@ -145,11 +145,11 @@ END`,
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed:        true,
-			DynamicSQL:      "exec",
+			DynamicSQL:      descriptor.DynamicSQLExec,
 			InjectionAdvice: "pass values as parameters of sp_executesql and wrap an identifier in QUOTENAME() before it joins the text",
 			NotNullConsequence: "SQL Server scans the table once to check every row and a row holding NULL fails the statement " +
 				"(Msg 515, Cannot insert the value NULL into column); a DEFAULT constraint applies to new rows only",
-			TypeRestatements: "restated",
+			TypeRestatements: descriptor.TypeRestatementsAsWritten,
 			// Measured on SQL Server 2025: ALTER TABLE dbo.tt DROP c3 removed
 			// the CHECK c3, and DROP COLUMN a, CONSTRAINT ck drops both.
 			BareAddColumnList: true,
@@ -309,7 +309,7 @@ END`,
 			// T-SQL has no RESTRICT: the renderer writes NO ACTION for it, which
 			// refuses the change of a referenced key at the same point.
 			RestrictIsNoAction: true,
-			ExpressionProbes:   "sys-catalog",
+			ExpressionProbes:   descriptor.ExpressionProbesSQLServer,
 			AutoIncrementFlag:  true,
 			// A computed column is PERSISTED or computed on read, and the
 			// reader names the second VIRTUAL. One declared with no kind, or
@@ -320,7 +320,7 @@ END`,
 			GeneratedColumnTypesDerived: true,
 			// Measured on SQL Server 2022: a parameter declared integer or
 			// datetime2(7) reads back as int and datetime2.
-			RoutineTypeAliases: "tsqlsignature",
+			RoutineTypeAliases: descriptor.RoutineTypeAliasesTSQL,
 			// An index renamed only in case is rebuilt under the declared spelling.
 			RespelledIndexReplaced: true,
 			// Measured on SQL Server 2025 (17.0.5065.9): CREATE OR ALTER VIEW
@@ -635,8 +635,8 @@ END`,
 		// SET NOCOUNT ON, in a migration file or through the server option
 		// user options, makes every write report zero rows.
 		CountedWritePrefix: "SET NOCOUNT OFF; ",
-		FirstRow:           "top",
-		RowLock:            "table-hint",
+		FirstRow:           descriptor.FirstRowTop,
+		RowLock:            descriptor.RowLockTableHint,
 		Update:             updateRevision,
 		Respell:            respellRevision(),
 		TagMatch:           "tag COLLATE Latin1_General_100_BIN2 = ?",
@@ -646,7 +646,7 @@ END`,
 			" WHEN NOT MATCHED THEN INSERT (tag, version, recorded_at)" +
 			" VALUES (source.tag, source.version, source.recorded_at);",
 		VersionCast:    "BIGINT",
-		VersionLiteral: "national",
+		VersionLiteral: descriptor.VersionLiteralNational,
 		DerivedTableAs: " AS",
 		JSONAsText:     true,
 	}

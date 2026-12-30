@@ -605,7 +605,7 @@ END;`,
 			"actor_origin":  "VARCHAR2(64) NULL",
 			"repeatable":    "VARCHAR2(255) NULL",
 		},
-		FirstRow:          "fetch",
+		FirstRow:          descriptor.FirstRowFetch,
 		EmptyStringIsNull: true,
 		JSONAsText:        true,
 		Update:            updateRevision,
@@ -618,7 +618,7 @@ WHEN NOT MATCHED THEN INSERT (tag, version, recorded_at)
 VALUES (source.tag, source.version, source.recorded_at)`,
 		// Oracle has no BIGINT: `CAST('12' AS BIGINT)` answers ORA-00902.
 		VersionCast:       "NUMBER(19)",
-		VersionLiteral:    "standard",
+		VersionLiteral:    descriptor.VersionLiteralStandard,
 		LiteralRowSource:  " FROM dual",
 		SerializableInSQL: true,
 	}

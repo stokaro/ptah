@@ -315,12 +315,12 @@ func sqliteRevisionTable() descriptor.RevisionTable {
 		CreateApplyLog: createApplyLog,
 		// Measured in process by the migrator's repeatable tests.
 		CreateRepeatables: sqliteCreateRepeatables,
-		FirstRow:          "limit",
+		FirstRow:          descriptor.FirstRowLimit,
 		Update:            updateRevision,
 		Respell:           respellRevision(),
 		UpsertTag:         upsertTagOnConflict,
 		VersionCast:       "BIGINT",
-		VersionLiteral:    "standard",
+		VersionLiteral:    descriptor.VersionLiteralStandard,
 		DerivedTableAs:    " AS",
 		TimeAsText:        true,
 	}

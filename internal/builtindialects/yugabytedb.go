@@ -179,15 +179,15 @@ func yugabyteDB() descriptor.Dialect {
 			QuotedNamesKeepCase: true,
 			// A condition is stored in PostgreSQL's groups and spelling,
 			// measured on 2024.2.9.1 and 2026.1.2.0.
-			OperatorPrecedence:   "postgres-operators",
+			OperatorPrecedence:   descriptor.OperatorPrecedencePostgres,
 			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:          descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2},
-			ExpressionProbes:   "pg-catalog",
+			ExpressionProbes:   descriptor.ExpressionProbesPostgres,
 			RolePasswords:      true,
-			RoutineTypeAliases: "pg-aliases",
+			RoutineTypeAliases: descriptor.RoutineTypeAliasesPostgres,
 			RoutineOverloads:   true,
 			QualifiedTypeNames: true,
 			// The kind GeneratedColumnDefault creates a column declared with

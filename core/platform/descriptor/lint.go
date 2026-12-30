@@ -1,9 +1,8 @@
 package descriptor
 
 // Lint states how migration lint reads a dialect's migrations.
-// internal/lintdialect, internal/lintscan and migration/lint read it and
-// check the enumerated values when they do. The zero value is a dialect lint
-// does not analyze.
+// The registry validates its enumerated values. The zero value describes
+// a dialect lint does not analyze.
 type Lint struct {
 	// Analyzed reports that lint has rules for the dialect, so a run may name
 	// it. A dialect Ptah knows and lint cannot analyze leaves it false: a run

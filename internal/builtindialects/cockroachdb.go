@@ -216,7 +216,7 @@ func cockroachDB() descriptor.Dialect {
 			// A condition is stored in PostgreSQL's groups, with BETWEEN, IN
 			// and LIKE as written and <> as !=, measured on v25.4.21 and
 			// v26.4.2.
-			OperatorPrecedence:   "postgres-operators",
+			OperatorPrecedence:   descriptor.OperatorPrecedencePostgres,
 			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
@@ -231,7 +231,7 @@ func cockroachDB() descriptor.Dialect {
 			// Without this `code INT8 PRIMARY KEY` on a table that holds another
 			// key plans only the old key's drop, measured on v26.3.5.
 			ColumnPrimaryKeyIsTheTablesKey: true,
-			ExpressionProbes:               "pg-catalog",
+			ExpressionProbes:               descriptor.ExpressionProbesPostgres,
 			ProbeViewsInSchema:             true,
 			RewritesRoutineBodies:          true,
 			// Measured on v26.4.1 and v25.4.21: `INSERT INTO p VALUES (1)` is
@@ -250,7 +250,7 @@ func cockroachDB() descriptor.Dialect {
 			// built. CockroachDB itself builds `AS (expr)` VIRTUAL.
 			DefaultGeneratedKind: "STORED",
 			RolePasswords:        true,
-			RoutineTypeAliases:   "pg-aliases",
+			RoutineTypeAliases:   descriptor.RoutineTypeAliasesPostgres,
 			RoutineOverloads:     true,
 			QualifiedTypeNames:   true,
 			// Measured on v26.4.1 and v25.4.21: `DEFAULT g()` is stored as
