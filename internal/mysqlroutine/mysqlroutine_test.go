@@ -304,6 +304,11 @@ func TestValidateSignature_RefusesTypesThatCannotRoundTrip(t *testing.T) {
 		returns    string
 		want       string
 	}{
+		{name: "IN", parameters: "IN p REAL", want: "parameter p:"},
+		{name: "OUT", parameters: "OUT p NATIONAL CHARACTER(5)", want: "parameter p:"},
+		{name: "INOUT", parameters: "INOUT p INT ZEROFILL", want: "parameter p:"},
+		{name: "NCHAR VARCHAR", parameters: "p NCHAR VARCHAR(5)", want: "character set"},
+		{name: "NCHAR VARYING", parameters: "p NCHAR VARYING(5)", want: "character set"},
 		{name: "real return", returns: "REAL", want: "REAL_AS_FLOAT"},
 		{name: "real parameter", parameters: "a REAL", returns: "int", want: "REAL_AS_FLOAT"},
 		{name: "national varchar return", returns: "NATIONAL VARCHAR(10)", want: "character set"},

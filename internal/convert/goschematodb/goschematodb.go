@@ -602,6 +602,7 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 
 	out := make([]catalog.Constraint, 0, len(constraints)+len(tablesList)+len(fields))
 	type constraintIdentity struct {
+		kind   string
 		schema string
 		table  string
 		name   string
@@ -615,6 +616,7 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 	seen := make(map[constraintIdentity]struct{})
 	appendConstraint := func(constraint catalog.Constraint) {
 		key := constraintIdentity{
+			kind:   strings.ToUpper(strings.TrimSpace(constraint.Type)),
 			schema: constraint.Schema,
 			table:  constraint.TableName,
 			name:   constraint.Name,

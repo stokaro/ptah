@@ -39,9 +39,6 @@ type droppedObjects struct {
 func (p *Planner) droppedObjects(diff *difftypes.SchemaDiff) droppedObjects {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	dropped := droppedObjects{semantics: semantics, names: make(map[string]bool)}
-	for key := range p.replacedRoutines(diff, semantics) {
-		dropped.names[key] = true
-	}
 	for _, name := range diff.TablesRemoved.Names() {
 		dropped.add(name)
 	}
@@ -54,8 +51,15 @@ func (p *Planner) droppedObjects(diff *difftypes.SchemaDiff) droppedObjects {
 	for _, sequence := range diff.SequencesRemoved {
 		dropped.add(sequence.QualifiedName())
 	}
-	for _, routine := range slices.Concat(diff.FunctionsRemoved, diff.ProceduresRemoved) {
-		dropped.add(routine.Name)
+	// MySQL grants on routines have their own collection. A function
+	// called t does not remove grants when the table t survives.
+	if !p.isMySQLFamily() {
+		for key := range p.replacedRoutines(diff, semantics) {
+			dropped.names[key] = true
+		}
+		for _, routine := range slices.Concat(diff.FunctionsRemoved, diff.ProceduresRemoved) {
+			dropped.add(routine.Name)
+		}
 	}
 	return dropped
 }

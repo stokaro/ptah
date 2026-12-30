@@ -24,7 +24,8 @@ func mysql() descriptor.Dialect {
 		Aliases:           []string{"mysql+unix"},
 		Family:            "mysql",
 		Identifiers: descriptor.Identifiers{
-			IndexNamespace: "table",
+			ConstraintNamesPerType: true,
+			IndexNamespace:         "table",
 			// Measured on MySQL 26.10: a table or a view under a name the
 			// other holds answers Error 1050. An index name is unique per
 			// table.

@@ -30,11 +30,12 @@ func refuseMySQLColumnCheckReferences(table *ast.CreateTableNode, checks []colum
 	}
 	columns := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
-		columns = append(columns, column.Name)
+		columns = append(columns, unquotedNamePart(column.Name))
 	}
 	for _, check := range checks {
-		if other, found := mysqlcheck.OtherColumn(check.column, check.expression, columns); found {
-			return ptaherr.At(check.position, fmt.Errorf("column CHECK: %w", mysqlcheck.Refusal(check.column, other)))
+		column := unquotedNamePart(check.column)
+		if other, found := mysqlcheck.OtherColumn(column, check.expression, columns); found {
+			return ptaherr.At(check.position, fmt.Errorf("column CHECK: %w", mysqlcheck.Refusal(column, other)))
 		}
 	}
 	return nil

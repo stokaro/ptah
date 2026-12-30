@@ -105,7 +105,8 @@ declares the table stored as `ÉTÉ`, which Ptah writes quoted as `"ÉTÉ"`, and
 
 A name holds at most 128 bytes, and Oracle refuses a longer one with
 ORA-00972 rather than cutting it. A foreign key name the file declares must
-fit. A name Ptah makes up, such as a foreign key name or the `<table>_pkey` of
+fit. Ptah refuses duplicate foreign key names within a schema. Tables in
+different schemas may reuse a name. A name Ptah makes up, such as a foreign key name or the `<table>_pkey` of
 a primary key added to an existing table, is cut to fit and given a hash
 suffix.
 

@@ -1,6 +1,7 @@
 package mysqlreplay_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -60,6 +61,7 @@ var bodyControls = []struct {
 	{name: "procedure dropping another account", statement: "CREATE PROCEDURE p() DROP USER 'other'@'%'"},
 	{name: "procedure updating a password column", statement: "CREATE PROCEDURE p() BEGIN UPDATE t SET password = 'x'; END"},
 	{name: "trigger setting a password column", statement: "CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW SET NEW.password = 'x'"},
+	{name: "CASE arms with IF calls", statement: "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.v = CASE NEW.n" + strings.Repeat(" WHEN 1 THEN IF(NEW.n > 0,1,2)", 48) + " ELSE 0 END"},
 	{name: "function with a CASE expression", statement: "CREATE FUNCTION f() RETURNS INT RETURN (SELECT CASE WHEN 1 THEN 1 ELSE 2 END)"},
 	{name: "procedure writing a table of the dev database", statement: "CREATE PROCEDURE p() DELETE FROM user"},
 	{name: "procedure granting to the account", statement: "CREATE PROCEDURE p() GRANT SELECT ON ptah_dev.* TO CURRENT_USER"},

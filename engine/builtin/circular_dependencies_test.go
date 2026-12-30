@@ -868,7 +868,7 @@ func TestGetOrderedCreateStatements_MySQLFamilyRejectsUnsuitableReferencedIndexe
 	}{
 		{name: "mysql fulltext", dialect: "mysql", caps: capability.MySQL8019(), indexType: "FULLTEXT"},
 		{name: "mysql spatial", dialect: "mysql", caps: capability.MySQL8019(), indexType: "SPATIAL"},
-		{name: "mysql hash", dialect: "mysql", caps: capability.MySQL8019(), indexType: "HASH"},
+		{name: "mariadb hash", dialect: "mariadb", caps: capability.MariaDB1011(), indexType: "HASH"},
 		{name: "mysql parser", dialect: "mysql", caps: capability.MySQL8019(), parser: "ngram"},
 		{name: "mariadb fulltext", dialect: "mariadb", caps: capability.MariaDB1011(), indexType: "FULLTEXT"},
 	}

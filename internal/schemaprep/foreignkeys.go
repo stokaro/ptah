@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -170,13 +171,13 @@ func assignDefaultForeignKeyNames(
 	allocations := make(map[string]*foreignKeyNameAllocation)
 	for _, table := range tables {
 		reserved, counts := foreignKeyNameReservations(table, assignedFields, assignedConstraints, targetPlatform)
-		scope := foreignKeyNameAllocationScope(table, targetPlatform)
+		scope := ForeignKeyNameScope(table, targetPlatform, capability.Capabilities{})
 		allocation := allocations[scope]
 		if allocation == nil {
 			allocation = &foreignKeyNameAllocation{allocated: make(map[string]struct{}), counts: make(map[string]int)}
 			allocations[scope] = allocation
 			for _, name := range schemaForeignKeyNames(beside, table, targetPlatform) {
-				allocation.allocated[foreignKeyNameReservationKey(name, targetPlatform)] = struct{}{}
+				allocation.allocated[ForeignKeyNameKey(name, targetPlatform)] = struct{}{}
 			}
 		}
 		maps.Copy(allocation.allocated, reserved)
@@ -185,7 +186,7 @@ func assignDefaultForeignKeyNames(
 		}
 	}
 	for _, table := range tables {
-		allocation := allocations[foreignKeyNameAllocationScope(table, targetPlatform)]
+		allocation := allocations[ForeignKeyNameScope(table, targetPlatform, capability.Capabilities{})]
 		assignFieldForeignKeyNames(table, assignedFields, allocation.counts, allocation.allocated, targetPlatform)
 		assignConstraintForeignKeyNames(table, assignedConstraints, allocation.counts, allocation.allocated, targetPlatform)
 	}
@@ -226,23 +227,26 @@ type foreignKeyNameAllocation struct {
 	counts    map[string]int
 }
 
-// foreignKeyNameAllocationScope is the namespace a foreign key name of table
-// has to be unique in on targetPlatform, as its descriptor states
-// (descriptor.Preparation.ForeignKeyNamespace): the database on MySQL and
-// MariaDB, the schema on SQL Server, the table elsewhere.
-func foreignKeyNameAllocationScope(table schemamodel.Table, targetPlatform string) string {
-	switch describe(targetPlatform).preparation.ForeignKeyNamespace {
+// ForeignKeyNameScope shares the namespace between explicit names and
+// generated names. Without a server version, allocation uses the larger
+// database namespace so generated names also work on earlier releases.
+func ForeignKeyNameScope(table schemamodel.Table, dialect string, caps capability.Capabilities) string {
+	switch describe(dialect).preparation.ForeignKeyNamespace {
 	case descriptor.NamespaceDatabase:
-		return "database"
+		if !caps.Has(capability.ForeignKeyNamesPerTable) {
+			if table.Schema == "" {
+				return "database constraint namespace"
+			}
+			return fmt.Sprintf("database %q constraint namespace", table.Schema)
+		}
 	case descriptor.NamespaceSchema:
 		schema := table.Schema
 		if schema == "" {
-			schema = identifier.ForDialect(targetPlatform).DefaultSchema
+			schema = identifier.ForDialect(dialect).DefaultSchema
 		}
-		return "schema:" + strings.ToLower(schema)
-	default:
-		return "table:" + table.QualifiedName()
+		return fmt.Sprintf("schema %q constraint namespace", ForeignKeyNameKey(schema, dialect))
 	}
+	return fmt.Sprintf("table %q constraint namespace", table.QualifiedName())
 }
 
 func foreignKeyNameReservations(
@@ -258,24 +262,24 @@ func foreignKeyNameReservations(
 			continue
 		}
 		if field.ForeignKeyName != "" && !field.GeneratedFromEmbedded {
-			reserved[foreignKeyNameReservationKey(field.ForeignKeyName, targetPlatform)] = struct{}{}
+			reserved[ForeignKeyNameKey(field.ForeignKeyName, targetPlatform)] = struct{}{}
 			continue
 		}
 		base := defaultFieldForeignKeyName(table.Name, field)
 		candidate := generatedForeignKeyName(base, fieldForeignKeyIdentity(field), targetPlatform)
-		counts[foreignKeyNameReservationKey(candidate, targetPlatform)]++
+		counts[ForeignKeyNameKey(candidate, targetPlatform)]++
 	}
 	for _, constraint := range constraints {
 		if !IsForeignKeyConstraint(constraint) || !ConstraintBelongsToTable(constraint, table) {
 			continue
 		}
 		if constraint.Name != "" {
-			reserved[foreignKeyNameReservationKey(constraint.Name, targetPlatform)] = struct{}{}
+			reserved[ForeignKeyNameKey(constraint.Name, targetPlatform)] = struct{}{}
 			continue
 		}
 		base := defaultConstraintForeignKeyName(table.Name, constraint)
 		candidate := generatedForeignKeyName(base, constraintForeignKeyIdentity(constraint), targetPlatform)
-		counts[foreignKeyNameReservationKey(candidate, targetPlatform)]++
+		counts[ForeignKeyNameKey(candidate, targetPlatform)]++
 	}
 	return reserved, counts
 }
@@ -303,7 +307,7 @@ func assignFieldForeignKeyNames(
 		field.ForeignKeyNameDerived = field.ForeignKeyNameDerived || field.ForeignKeyName == ""
 		field.ForeignKeyName = allocateForeignKeyName(
 			base,
-			counts[foreignKeyNameReservationKey(candidate, targetPlatform)],
+			counts[ForeignKeyNameKey(candidate, targetPlatform)],
 			fieldForeignKeyIdentity(*field),
 			allocated,
 			targetPlatform,
@@ -335,7 +339,7 @@ func assignConstraintForeignKeyNames(
 		constraint.NameDerived = true
 		constraint.Name = allocateForeignKeyName(
 			base,
-			counts[foreignKeyNameReservationKey(candidate, targetPlatform)],
+			counts[ForeignKeyNameKey(candidate, targetPlatform)],
 			constraintForeignKeyIdentity(*constraint),
 			allocated,
 			targetPlatform,
@@ -376,7 +380,7 @@ func allocateForeignKeyName(
 	targetPlatform string,
 ) string {
 	candidate := generatedForeignKeyName(base, identity, targetPlatform)
-	reservationKey := foreignKeyNameReservationKey(candidate, targetPlatform)
+	reservationKey := ForeignKeyNameKey(candidate, targetPlatform)
 	if _, conflict := allocated[reservationKey]; candidateCount == 1 && !conflict {
 		allocated[reservationKey] = struct{}{}
 		return candidate
@@ -384,7 +388,7 @@ func allocateForeignKeyName(
 	suffix := foreignKeyNameHashSuffix(base, identity)
 	candidate = identifierWithSuffix(base, suffix, targetPlatform)
 	for ordinal := 2; ; ordinal++ {
-		reservationKey = foreignKeyNameReservationKey(candidate, targetPlatform)
+		reservationKey = ForeignKeyNameKey(candidate, targetPlatform)
 		if _, conflict := allocated[reservationKey]; !conflict {
 			allocated[reservationKey] = struct{}{}
 			return candidate
@@ -393,10 +397,9 @@ func allocateForeignKeyName(
 	}
 }
 
-// foreignKeyNameReservationKey is name as two foreign key names compare on
-// targetPlatform: folded to lower case where its descriptor says names that
-// differ only in case collide (descriptor.Preparation.ForeignKeyNamesFoldCase).
-func foreignKeyNameReservationKey(name, targetPlatform string) string {
+// ForeignKeyNameKey folds a name when the dialect compares foreign key
+// names without regard to case.
+func ForeignKeyNameKey(name, targetPlatform string) string {
 	if describe(targetPlatform).preparation.ForeignKeyNamesFoldCase {
 		return strings.ToLower(name)
 	}

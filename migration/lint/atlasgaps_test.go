@@ -421,11 +421,11 @@ func TestAtlasGapRules_SayWhatWasMeasured(t *testing.T) {
 		},
 
 		{
-			name:      "rewrite/change-partitioning says there is no algorithm to ask for",
+			name:      "rewrite/change-partitioning reports the copy and write lock",
 			dialect:   "mysql",
 			statement: "ALTER TABLE orders PARTITION BY HASH(id) PARTITIONS 4;",
 			rule:      "rewrite/change-partitioning",
-			contains:  []string{"does not accept an ALGORITHM or LOCK clause"},
+			contains:  []string{"requires a table copy", "LOCK=SHARED"},
 		},
 		{
 			name:      "destructive/drop-system-versioning says the history is deleted, not made expensive",

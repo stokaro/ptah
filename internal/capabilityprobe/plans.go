@@ -27,6 +27,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys = withDropStoredGeneratedExpression(withKeys, normalized)
 	withKeys = withImmediateNewEnumValue(withKeys, normalized)
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
+	withKeys = withForeignKeyNameScope(withKeys, normalized)
 	withKeys = withStoredQuotedNot(withKeys, normalized)
 	withKeys = withRefreshDependency(withKeys, normalized)
 	withKeys = withExternalRoutineLanguages(withKeys, normalized)
@@ -1104,4 +1105,17 @@ func withoutNoCheck(undecided map[capability.Capability]string, reason string) m
 func withoutColumnPosition(undecided map[capability.Capability]string) map[capability.Capability]string {
 	undecided[capability.InstantAddColumnAnyPosition] = noColumnPositionReason
 	return undecided
+}
+
+func withForeignKeyNameScope(p plan, dialect string) plan {
+	key := capability.ForeignKeyNamesPerTable
+	if dialect != platform.MySQL && dialect != platform.MariaDB {
+		p.undecided[key] = "Ptah applies this version-dependent foreign key namespace only to InnoDB."
+		return p
+	}
+	p.experiments = append(p.experiments, acceptance(key, []string{
+		"CREATE TABLE fkn_parent (id INT PRIMARY KEY) ENGINE=InnoDB",
+		"CREATE TABLE fkn_first (id INT, CONSTRAINT fkn_shared FOREIGN KEY (id) REFERENCES fkn_parent(id)) ENGINE=InnoDB",
+	}, "CREATE TABLE fkn_second (id INT, CONSTRAINT fkn_shared FOREIGN KEY (id) REFERENCES fkn_parent(id)) ENGINE=InnoDB"))
+	return p
 }

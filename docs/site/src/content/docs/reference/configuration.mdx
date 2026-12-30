@@ -661,7 +661,11 @@ off.
   LOCK=NONE`. The server refuses the statement when it cannot honor it, so a
   change that would copy the table fails at the statement rather than
   proceeding under a copy nobody asked about, and the refusal is reported as
-  the server declining to do it online.
+  the server declining to do it online. Secondary index additions and
+  removals use `ALTER TABLE` too. A `FULLTEXT` index that requires a
+  write lock therefore fails. The options precede partition changes.
+  Ptah refuses an individual partition operation on MariaDB when its
+  syntax has no place for those options.
 - **PostgreSQL**: there is no such clause, so the safe form is generated. A
   `CHECK` or `FOREIGN KEY` constraint is added `NOT VALID` and completed by its
   own `VALIDATE CONSTRAINT`, whose scan takes `SHARE UPDATE EXCLUSIVE` rather

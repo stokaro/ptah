@@ -107,7 +107,9 @@ func ForeignKeyBackingIndexesTakenOver(
 	}
 	removedKeys := make(map[difftypes.ConstraintIdentity]bool, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
-		removedKeys[constraintIdentity(info.TableName, info.Name, semantics)] = true
+		if strings.EqualFold(info.Type, "FOREIGN KEY") {
+			removedKeys[constraintIdentity(info.TableName, info.Name, semantics)] = true
+		}
 	}
 	takenOver := make(map[difftypes.IndexRef]bool)
 	for _, key := range database.Constraints {
@@ -265,12 +267,18 @@ func ForeignKeyIndexesStaying(database *catalog.Database, diff *difftypes.Schema
 		return
 	}
 	described, _ := platform.Lookup(dialect)
-	removedConstraints := make(map[difftypes.ConstraintIdentity]bool, len(diff.ConstraintsRemoved))
+	removedForeignKeys := make(map[difftypes.ConstraintIdentity]bool, len(diff.ConstraintsRemoved))
+	removedIndexesByConstraint := make(map[difftypes.ConstraintIdentity]bool)
 	removedUniques := make(map[difftypes.ConstraintIdentity]bool)
 	for _, info := range diff.ConstraintsRemoved {
-		removedConstraints[info.Identity] = true
-		if strings.EqualFold(info.Type, "UNIQUE") {
+		switch strings.ToUpper(info.Type) {
+		case "FOREIGN KEY":
+			removedForeignKeys[info.Identity] = true
+		case "UNIQUE":
 			removedUniques[info.Identity] = true
+			removedIndexesByConstraint[info.Identity] = true
+		case "PRIMARY KEY":
+			removedIndexesByConstraint[info.Identity] = true
 		}
 	}
 	removedIndexes := make(map[difftypes.IndexRef]difftypes.IndexRef, len(diff.IndexesRemoved))
@@ -280,7 +288,7 @@ func ForeignKeyIndexesStaying(database *catalog.Database, diff *difftypes.Schema
 	leaves := func(index catalog.Index) bool {
 		identity := indexscope.IdentityKeyWithSemantics(semantics, difftypes.IndexRef{Name: index.Name, TableName: index.QualifiedTableName()})
 		_, removed := removedIndexes[identity]
-		return removed || removedConstraints[constraintIdentity(index.QualifiedTableName(), index.Name, semantics)]
+		return removed || removedIndexesByConstraint[constraintIdentity(index.QualifiedTableName(), index.Name, semantics)]
 	}
 	outOfScope := make(map[difftypes.ConstraintIdentity]bool, len(database.OutOfScope.Constraints))
 	for _, key := range database.OutOfScope.Constraints {
@@ -292,7 +300,7 @@ func ForeignKeyIndexesStaying(database *catalog.Database, diff *difftypes.Schema
 	})
 	added := false
 	for _, key := range keys {
-		if !strings.EqualFold(key.Type, "FOREIGN KEY") || removedConstraints[constraintIdentity(key.QualifiedTableName(), key.Name, semantics)] ||
+		if !strings.EqualFold(key.Type, "FOREIGN KEY") || removedForeignKeys[constraintIdentity(key.QualifiedTableName(), key.Name, semantics)] ||
 			tableLeaves(diff, key.QualifiedTableName(), semantics) {
 			continue
 		}

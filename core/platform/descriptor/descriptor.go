@@ -544,6 +544,10 @@ type Identifiers struct {
 	// IndexNamespace is where an index name must be unique: "table" or
 	// "schema".
 	IndexNamespace string `json:"index_namespace"`
+
+	// ConstraintNamesPerType permits a name to identify different kinds
+	// of constraints on the same table.
+	ConstraintNamesPerType bool `json:"constraint_names_per_type,omitempty"`
 	// TableNamespace names the kinds of object that take their names from the
 	// namespace the tables of a schema take theirs from, so the server refuses
 	// an object under a name another of them holds. A SQL schema file that

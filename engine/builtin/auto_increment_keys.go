@@ -32,15 +32,14 @@ func validateDeclaredSerialColumns(dialect string, database *schemamodel.Databas
 	if normalized != platform.MySQL && normalized != platform.MariaDB && normalized != platform.SQLServer {
 		return nil
 	}
-	owners := schemamodel.ResolveIndexTableNames(database.Indexes, database.Tables)
+	byStruct := make(map[string][]schemamodel.Field, len(database.Tables))
+	for _, field := range database.Fields {
+		byStruct[field.StructName] = append(byStruct[field.StructName], field)
+	}
+	leading := keyLeadingColumns(database)
 	for _, table := range database.Tables {
-		var fields []schemamodel.Field
-		for _, field := range database.Fields {
-			if field.StructName == table.StructName {
-				fields = append(fields, field)
-			}
-		}
-		if err := validateTableSerialColumns(normalized, table, fields, database, owners); err != nil {
+		fields := byStruct[table.StructName]
+		if err := validateTableSerialColumns(normalized, table, fields, leading[table.QualifiedName()]); err != nil {
 			return err
 		}
 	}
@@ -51,8 +50,7 @@ func validateTableSerialColumns(
 	dialect string,
 	table schemamodel.Table,
 	fields []schemamodel.Field,
-	database *schemamodel.Database,
-	indexOwners []string,
+	leading map[string]bool,
 ) error {
 	var automatic []string
 	serial := ""
@@ -77,8 +75,14 @@ func validateTableSerialColumns(
 				table.Name, len(automatic), strings.Join(automatic, ", "), dialect),
 		}
 	}
-	if dialect == platform.SQLServer || keyLeadingColumns(table, fields, database, indexOwners)[strings.ToLower(serial)] {
+	primary := tablePrimaryKeyColumns(table, fields)
+	if dialect == platform.SQLServer || len(primary) > 0 && strings.EqualFold(primary[0], serial) || leading[strings.ToLower(serial)] {
 		return nil
+	}
+	for _, field := range fields {
+		if field.Unique && strings.EqualFold(field.Name, serial) {
+			return nil
+		}
 	}
 	return &ptaherr.RenderError{
 		Dialect: dialect,
@@ -92,44 +96,38 @@ func validateTableSerialColumns(
 // keyLeadingColumns names, in lower case, the columns some key of table
 // starts with: its primary key, a unique column, a PRIMARY KEY or UNIQUE
 // constraint, or an index.
-func keyLeadingColumns(
-	table schemamodel.Table,
-	fields []schemamodel.Field,
-	database *schemamodel.Database,
-	indexOwners []string,
-) map[string]bool {
-	leading := make(map[string]bool)
-	if key := tablePrimaryKeyColumns(table, fields); len(key) > 0 {
-		leading[strings.ToLower(key[0])] = true
+func keyLeadingColumns(database *schemamodel.Database) map[string]map[string]bool {
+	owners := make(map[string]string, len(database.Tables))
+	for _, table := range database.Tables {
+		owners[table.StructName] = table.QualifiedName()
 	}
-	for _, field := range fields {
-		if field.Unique {
-			leading[strings.ToLower(field.Name)] = true
+	leading := make(map[string]map[string]bool)
+	add := func(table, column string) {
+		if leading[table] == nil {
+			leading[table] = make(map[string]bool)
 		}
+		leading[table][strings.ToLower(column)] = true
 	}
 	for _, constraint := range database.Constraints {
-		owner := constraintOwnerTable(database.Tables, constraint)
-		if owner == nil || owner.QualifiedName() != table.QualifiedName() || len(constraint.Columns) == 0 {
+		if len(constraint.Columns) == 0 || !(strings.EqualFold(constraint.Type, "PRIMARY KEY") || strings.EqualFold(constraint.Type, "UNIQUE")) {
 			continue
 		}
-		if strings.EqualFold(constraint.Type, "PRIMARY KEY") || strings.EqualFold(constraint.Type, "UNIQUE") {
-			leading[strings.ToLower(constraint.Columns[0])] = true
+		owner := constraint.Table
+		if owner == "" {
+			owner = owners[constraint.StructName]
 		}
+		add(owner, constraint.Columns[0])
 	}
-	for position, index := range database.Indexes {
-		if indexOwners[position] != table.QualifiedName() {
-			continue
-		}
-		if parts := schemaprep.IndexKeyParts(index); len(parts) > 0 {
-			leading[strings.ToLower(strings.TrimSpace(parts[0]))] = true
+	for position, owner := range schemamodel.ResolveIndexTableNames(database.Indexes, database.Tables) {
+		if parts := schemaprep.IndexKeyParts(database.Indexes[position]); len(parts) > 0 {
+			add(owner, strings.TrimSpace(parts[0]))
 		}
 	}
 	return leading
 }
 
-// tablePrimaryKeyColumns lists a table's primary key columns in key order: the
-// parts the table names, or the columns it names, or else its fields marked
-// primary, in declaration order.
+// tablePrimaryKeyColumns lists the table's primary key in key order,
+// falling back to primary fields in declaration order.
 func tablePrimaryKeyColumns(table schemamodel.Table, fields []schemamodel.Field) []string {
 	var columns []string
 	for _, part := range table.PrimaryKeyParts {

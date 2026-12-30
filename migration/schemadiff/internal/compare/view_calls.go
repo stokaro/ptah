@@ -74,6 +74,7 @@ func foldViewCalls(body, dialect string, cast castSession) string {
 	if !comparisonOf(dialect).ViewExpressionsRewritten {
 		return body
 	}
+	body = viewClauseSpellings(body, dialect)
 	for range len(body) {
 		edits := callPassEdits(viewTokens(body, dialect), cast)
 		if len(edits) == 0 {
@@ -113,6 +114,10 @@ func callEdits(tokens []lexer.Token, index, closing int, cast castSession) []bod
 		return bodyEdit{start: tokens[index].Start, end: tokens[index].End, text: name}
 	}
 	switch {
+	case isWord(tokens, index, "date"):
+		return []bodyEdit{rename("cast"), {start: tokens[closing].Start, end: tokens[closing].Start, text: " as date"}}
+	case isWord(tokens, index, "group_concat"):
+		return groupConcatDefaults(tokens, index+1, closing)
 	case isWord(tokens, index, "substring", "mid"):
 		return []bodyEdit{rename("substr")}
 	case isWord(tokens, index, "substr", "extract", "trim"):
@@ -191,4 +196,76 @@ func castCharacterSet(tokens []lexer.Token, open, closing int, cast castSession)
 		return []bodyEdit{{start: tokens[set-1].End, end: tokens[closing-1].End, text: ""}}
 	}
 	return nil
+}
+
+// A missing separator and an omitted sort direction have the same meaning
+// as the defaults MySQL writes into GROUP_CONCAT.
+func groupConcatDefaults(tokens []lexer.Token, open, closing int) []bodyEdit {
+	var edits []bodyEdit
+	if closing > open+2 && isWord(tokens, closing-2, "separator") && tokens[closing-1].Value == "','" {
+		edits = append(edits, bodyEdit{start: tokens[closing-3].End, end: tokens[closing-1].End})
+		closing -= 2
+	}
+	order := atLevel(tokens, open, closing, func(i int) bool { return isWord(tokens, i, "order") && isWord(tokens, i+1, "by") })
+	if order >= 0 && isWord(tokens, closing-1, "asc") {
+		edits = append(edits, bodyEdit{start: tokens[closing-2].End, end: tokens[closing-1].End})
+	}
+	return edits
+}
+
+func viewClauseSpellings(body, dialect string) string {
+	tokens := viewTokens(body, dialect)
+	var edits []bodyEdit
+	for i, tok := range tokens {
+		switch {
+		case isWord(tokens, i, "limit") && i+3 < len(tokens) && isWord(tokens, i+2, "offset") && isDigits(tokens[i+1].Value) && isDigits(tokens[i+3].Value):
+			edits = append(edits, bodyEdit{start: tokens[i+1].Start, end: tokens[i+3].End, text: tokens[i+3].Value + "," + tokens[i+1].Value})
+		case isWord(tokens, i, "exists") && isOperator(tokens, i+1, "("):
+			edits = append(edits, bodyEdit{start: tok.End, end: tokens[i+1].Start})
+		case isWord(tokens, i, "date", "time", "timestamp") && i+1 < len(tokens) && tokens[i+1].Type == lexer.TokenString:
+			edits = append(edits, bodyEdit{start: tok.End, end: tokens[i+1].Start, text: " "})
+		case isWord(tokens, i, "where", "having", "on"):
+			if edit, ok := bareViewPredicate(body, tokens, i+1); ok {
+				edits = append(edits, edit)
+			}
+		}
+	}
+	for _, item := range selectExpressions(tokens) {
+		if item.alias < 0 && implicitViewAlias(tokens, item.start, item.end) {
+			edits = append(edits, bodyEdit{start: tokens[item.end-2].End, end: tokens[item.end-1].Start, text: " as "})
+		}
+	}
+	return applyEdits(body, edits)
+}
+
+// Only a column or a complete call followed by a separate name can
+// supply an implicit alias here. The last operand of a + b must stay.
+func implicitViewAlias(tokens []lexer.Token, start, end int) bool {
+	if end-start < 2 || !isName(tokens, end-1) || tokens[end-2].End == tokens[end-1].Start || !bareWord.MatchString(tokens[end-1].Value) {
+		return false
+	}
+	if isWord(tokens, start, "not", "binary", "interval", "distinct", "all", "case") || !isName(tokens, start) {
+		return false
+	}
+	if isOperator(tokens, start+1, "(") && matchingParenthesis(tokens, start+1) == end-2 {
+		return true
+	}
+	return end == start+2 || end == start+4 && isOperator(tokens, start+1, ".") && isName(tokens, start+2)
+}
+
+// MySQL tests a bare column for nonzero in a condition. Keep a value
+// expression such as SELECT active separate from SELECT 0 <> active.
+func bareViewPredicate(body string, tokens []lexer.Token, start int) (bodyEdit, bool) {
+	if !isName(tokens, start) || isWord(tokens, start, "true", "false", "null", "not") || !bareWord.MatchString(tokens[start].Value) {
+		return bodyEdit{}, false
+	}
+	end := start + 1
+	if isOperator(tokens, end, ".") && isName(tokens, end+1) {
+		end += 2
+	}
+	if !endsCondition(tokens, end) && !(isWord(tokens, end, "is") && isWord(tokens, end+1, "true", "false")) {
+		return bodyEdit{}, false
+	}
+	from, to := tokens[start].Start, tokens[end-1].End
+	return bodyEdit{start: from, end: to, text: "(0 <> " + body[from:to] + ")"}, true
 }

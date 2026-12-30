@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
@@ -227,9 +228,16 @@ func columnOnly(field schemamodel.Field) schemamodel.Field {
 // probe whose table it does not hold, or holds twice under one name, is an
 // error, since the expression would be parsed against columns nobody declared.
 func Statements(dialect string, probes []Probe, read *catalog.Database) ([]string, error) {
+	return StatementsWithFolding(dialect, probes, read, catalog.NameFoldingExact)
+}
+
+// StatementsWithFolding locates the created table by the dev server's
+// name rule. A server with lower_case_table_names=1 stores Users as users.
+func StatementsWithFolding(dialect string, probes []Probe, read *catalog.Database, folding catalog.NameFolding) ([]string, error) {
+	same := mysqlname.NamesOf(folding == catalog.NameFoldingFolds).Same
 	statements := make([]string, 0, len(probes))
 	for _, probe := range probes {
-		table, err := tableOf(read, probe)
+		table, err := tableOf(read, probe, same)
 		if err != nil {
 			return nil, err
 		}
@@ -245,16 +253,16 @@ func Statements(dialect string, probes []Probe, read *catalog.Database) ([]strin
 
 // tableOf answers the table of read that probe names: the one of that name in
 // the probe's schema, or else the only one of that name.
-func tableOf(read *catalog.Database, probe Probe) (catalog.Table, error) {
+func tableOf(read *catalog.Database, probe Probe, same func(string, string) bool) (catalog.Table, error) {
 	if read == nil {
 		return catalog.Table{}, fmt.Errorf("check probe %s: no dev database read", probe.Name)
 	}
 	var named []catalog.Table
 	for _, table := range read.Tables {
-		if table.Name != probe.Table {
+		if !same(table.Name, probe.Table) {
 			continue
 		}
-		if probe.Schema != "" && table.Schema == probe.Schema {
+		if probe.Schema != "" && same(table.Schema, probe.Schema) {
 			return table, nil
 		}
 		named = append(named, table)

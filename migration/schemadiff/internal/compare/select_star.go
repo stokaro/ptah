@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/normalize"
 )
 
 // relationColumns answers the columns a relation declares, in declaration
@@ -24,7 +25,7 @@ type relationColumns func(relation string) ([]string, bool)
 // asks for every column the desired `orders` has. A view created before
 // `orders` gained a column holds one column fewer, and that is a real
 // difference: re-creating the view would add the column.
-func declaredRelationColumns(desired *schemamodel.Database) relationColumns {
+func declaredRelationColumns(desired *schemamodel.Database, dialect string) relationColumns {
 	if desired == nil {
 		return nil
 	}
@@ -50,7 +51,7 @@ func declaredRelationColumns(desired *schemamodel.Database) relationColumns {
 		bareCount[bare]++
 		byBare[bare] = columns
 	}
-	return func(relation string) ([]string, bool) {
+	lookup := func(relation string) ([]string, bool) {
 		relation = strings.ToLower(strings.ReplaceAll(relation, `"`, ""))
 		if columns, ok := byName[relation]; ok && len(columns) > 0 {
 			return columns, true
@@ -64,6 +65,66 @@ func declaredRelationColumns(desired *schemamodel.Database) relationColumns {
 		}
 		return byBare[bare], true
 	}
+	if comparisonOf(dialect).ViewExpressionsRewritten {
+		for _, v := range desired.Views {
+			name := strings.ToLower(v.Name)
+			if _, ok := byName[name]; ok {
+				continue
+			}
+			columns := declaredViewColumnNames(v.Body, dialect, lookup)
+			byName[name] = columns
+			bare := name
+			if _, local, qualified := strings.Cut(name, "."); qualified {
+				bare = local
+			}
+			bareCount[bare]++
+			byBare[bare] = columns
+		}
+	}
+	return lookup
+}
+
+// A star over a view reads the output of its outer SELECT. If any
+// item has no known name, keep the star for an ordinary comparison.
+func declaredViewColumnNames(body, dialect string, columns relationColumns) []string {
+	body = normalizeSQLCaseAndIdentifierQuotes(body, normalize.QuotingOf(dialect))
+	if expanded, ok := expandSelectStar(body, columns); ok {
+		body = expanded
+	}
+	tokens := viewTokens(body, dialect)
+	if !isWord(tokens, 0, "select") {
+		return nil
+	}
+	var names []string
+	start := 1
+	if isWord(tokens, start, "distinct", "all") {
+		start++
+	}
+	for start < len(tokens) {
+		end := selectExpressionEnd(tokens, start)
+		if end <= start {
+			return nil
+		}
+		switch {
+		case isWord(tokens, end, "as") && isName(tokens, end+1):
+			end += 2
+		case implicitViewAlias(tokens, start, end):
+		case end == start+1 && isName(tokens, start):
+		case end == start+3 && isName(tokens, start) && isOperator(tokens, start+1, ".") && isName(tokens, end-1):
+		default:
+			return nil
+		}
+		name := tokens[end-1].Value
+		if !bareWord.MatchString(name) {
+			return nil
+		}
+		names = append(names, name)
+		if !isOperator(tokens, end, ",") {
+			break
+		}
+		start = end + 1
+	}
+	return names
 }
 
 // selectStarStopWords end the FROM item: after the relation and its alias,

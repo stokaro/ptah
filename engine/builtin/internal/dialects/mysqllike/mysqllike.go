@@ -1830,13 +1830,15 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			Message: fmt.Sprintf("function %s: %s", node.Name, err.Error()),
 		}
 	}
-	if !node.IsProcedure() {
-		if err := mysqlroutine.ValidateSignature(node.Parameters, node.Returns); err != nil {
-			return &ptaherr.RenderError{
-				Dialect: r.dialect,
-				Err:     err,
-				Message: fmt.Sprintf("function %s: %s", node.Name, err.Error()),
-			}
+	if err := mysqlroutine.ValidateSignature(node.Parameters, node.Returns); err != nil {
+		kind := "function"
+		if node.IsProcedure() {
+			kind = "procedure"
+		}
+		return &ptaherr.RenderError{
+			Dialect: r.dialect,
+			Err:     err,
+			Message: fmt.Sprintf("%s %s: %s", kind, node.Name, err.Error()),
 		}
 	}
 	// A server older than the LANGUAGE clause refuses the statement with

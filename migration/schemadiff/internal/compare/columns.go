@@ -1156,6 +1156,9 @@ func columnDefaultChange(
 		if normalize.IsDefaultExpr(dbDefault) {
 			idxName = "default_expr"
 		}
+		if comparisonOf(dialect).DoubleQuotedStrings && mysqlStoredLiteralEqual(genCol, dbCol, genDefault, dbDefault) {
+			return "", ""
+		}
 		if !sameColumnDefault(genCol, genDefault, dbDefault, genType, dialect, ctx) {
 			return idxName, fmt.Sprintf("%s -> %s", dbDefault, shownDefault(genCol, genDefault, genType))
 		}
@@ -1338,7 +1341,10 @@ func mysqlDefaultForms(genCol schemamodel.Field, declared, reported, typeName, d
 		if declaresLiteral(genCol) && strings.HasSuffix(strings.ToLower(typeName), "blob") {
 			declared = defaultlit.AsReadEscaped("text", declared)
 		}
-		return binaryDefault(declared, dialect), binaryDefault(reported, dialect), true
+		left, right = binaryDefault(declared, dialect), binaryDefault(reported, dialect)
+		// Bytes use a hexadecimal key. A function still needs the same
+		// expression comparison as a DEFAULT on any other column.
+		return left, right, declaresLiteral(genCol) || left != declared || right != reported
 	}
 	if declaresLiteral(genCol) && strings.EqualFold(typeName, "json") {
 		declared, reported = literalsAsRead(declared, reported, "text", dialect)

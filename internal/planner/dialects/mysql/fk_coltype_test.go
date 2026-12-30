@@ -644,3 +644,20 @@ func TestPlanner_ColumnTypeChange_ForeignKeysComeFromTheDiff(t *testing.T) {
 		c.Assert(sql, qt.Contains, "MODIFY COLUMN `user_id`")
 	})
 }
+
+func TestReleaseForeignKeyForAutoIncrementRemoval(t *testing.T) {
+	for _, table := range []string{"users", "posts"} {
+		t.Run(table, func(t *testing.T) {
+			c := qt.New(t)
+			diff := typeChangeDiff(table, "id", "")
+			diff.TablesModified[0].ColumnsModified[0].Changes = map[string]string{"auto_increment": "true -> false"}
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{Name: "users", StructName: "User"}, {Name: "posts", StructName: "Post"}},
+				Fields: []schemamodel.Field{{Name: "id", Type: "INT", StructName: "User", Primary: true}, {Name: "id", Type: "INT", StructName: "Post", Primary: true, Foreign: "users(id)"}},
+			}
+			sql := renderMySQLFamily(c, "mysql", diff, desired)
+			assertContainsBefore(c, sql, "DROP FOREIGN KEY", "MODIFY COLUMN")
+			assertContainsBefore(c, sql, "MODIFY COLUMN", "ADD CONSTRAINT")
+		})
+	}
+}

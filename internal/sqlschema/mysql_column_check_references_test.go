@@ -71,6 +71,9 @@ func TestRead_MySQLColumnCheckNamingAnotherColumn_FailurePath(t *testing.T) {
 // caller can test for, on both paths that refuse the CHECK.
 func TestRead_MySQLColumnCheckNamingAnotherColumn_ErrorClass(t *testing.T) {
 	for _, sql := range []string{
+		"CREATE TABLE c (`a` int, `b` int CHECK (`b` > `a`));",
+		"CREATE TABLE c (`a` int, b int CHECK (b > a));",
+		"CREATE TABLE c (2fa int, b int CHECK (b > 2fa));",
 		"CREATE TABLE c (a int, b int CHECK (b > a));",
 		"CREATE TABLE q (a int, b int);\nALTER TABLE q ADD COLUMN c int CHECK (c > a);",
 	} {
@@ -93,6 +96,8 @@ func TestRead_MySQLColumnCheckNamingAnotherColumn_HappyPath(t *testing.T) {
 		dialect string
 		sql     string
 	}{
+		{name: "quoted owner", dialect: "mysql", sql: "CREATE TABLE c (`b` int CHECK (b > 0));"},
+		{name: "unit on added column", dialect: "mysql", sql: "CREATE TABLE c (month int); ALTER TABLE c ADD COLUMN d date CHECK (EXTRACT(MONTH FROM d)=1);"},
 		{name: "its own column", dialect: "mysql", sql: "CREATE TABLE c2 (a int, b int CHECK (b > 0 AND c2.b < 9));"},
 		{name: "a string spelling another column", dialect: "mysql", sql: "CREATE TABLE p4 (a int, b varchar(10) CHECK (b <> 'a'));"},
 		{name: "another column at table level", dialect: "mysql", sql: "CREATE TABLE p10 (a int, b int, CHECK (b > a));"},

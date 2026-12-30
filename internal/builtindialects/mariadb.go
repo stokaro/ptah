@@ -20,7 +20,8 @@ func mariaDB() descriptor.Dialect {
 		Aliases:           []string{"maria", "mariadb+unix", "maria+unix"},
 		Family:            "mysql",
 		Identifiers: descriptor.Identifiers{
-			IndexNamespace: "table",
+			ConstraintNamesPerType: true,
+			IndexNamespace:         "table",
 			// Measured on MariaDB 12.3: a table, a view or a sequence under a
 			// name another of them holds answers Error 1050, since a sequence
 			// is a table there. An index name is unique per table.
@@ -53,6 +54,7 @@ func mariaDB() descriptor.Dialect {
 				Steps: []descriptor.VersionStep{
 					{Min: "10.2", Preset: "MariaDB102"},
 					{Min: "10.4", Preset: "MariaDB1011"},
+					{Min: "12.1", Preset: "MariaDB121"},
 				},
 				Attribution: "measured-lines",
 				Measured:    capabilityline.MariaDBMeasured(),

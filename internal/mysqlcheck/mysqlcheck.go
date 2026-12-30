@@ -74,11 +74,24 @@ func keywordOperands(tokens []lexer.Token) map[int]bool {
 			keywordAt(tokens, position, "collate"):
 			operands[position+1] = true
 		case keywordAt(tokens, position, "interval"):
-			unit := position + 2
-			if operatorAt(tokens, position+1, "(") {
-				unit = skipBalanced(tokens, position+1)
+			operands[intervalUnit(tokens, position+1)] = true
+		case operatorAt(tokens, position+1, "("):
+			switch strings.ToLower(tokens[position].Value) {
+			case "extract", "timestampdiff", "timestampadd", "get_format":
+				operands[position+2] = true
+			case "convert":
+				for i := position + 2; i < len(tokens) && !operatorAt(tokens, i, ")"); {
+					if operatorAt(tokens, i, ",") {
+						operands[i+1] = true
+						break
+					}
+					if operatorAt(tokens, i, "(") {
+						i = skipBalanced(tokens, i)
+						continue
+					}
+					i++
+				}
 			}
-			operands[unit] = true
 		}
 	}
 	return operands
@@ -110,11 +123,11 @@ func identifierAt(tokens []lexer.Token, position int) (string, bool) {
 		return "", false
 	}
 	value := tokens[position].Value
-	if value == "" || (value[0] >= '0' && value[0] <= '9') {
+	if strings.Trim(value, "0123456789") == "" {
 		return "", false
 	}
-	if strings.HasPrefix(value, "`") {
-		return strings.ReplaceAll(strings.Trim(value, "`"), "``", "`"), true
+	if len(value) >= 2 && strings.HasPrefix(value, "`") && strings.HasSuffix(value, "`") {
+		return strings.ReplaceAll(value[1:len(value)-1], "``", "`"), true
 	}
 	return value, true
 }
@@ -148,4 +161,25 @@ func skipBalanced(tokens []lexer.Token, position int) int {
 		}
 	}
 	return position
+}
+
+// intervalUnit skips the value expression. A unit follows a complete
+// operand, so DAY in INTERVAL day + 1 DAY is still a column.
+func intervalUnit(tokens []lexer.Token, start int) int {
+	for i := start; i < len(tokens); i++ {
+		switch {
+		case operatorAt(tokens, i, "("):
+			i = skipBalanced(tokens, i) - 1
+		case operatorAt(tokens, i, ")"), operatorAt(tokens, i, ","):
+			return -1
+		case i > start && (tokens[i-1].Type != lexer.TokenOperator || operatorAt(tokens, i-1, ")")):
+			switch strings.ToLower(tokens[i].Value) {
+			case "microsecond", "second", "minute", "hour", "day", "week", "month", "quarter", "year",
+				"second_microsecond", "minute_microsecond", "minute_second", "hour_microsecond", "hour_second",
+				"hour_minute", "day_microsecond", "day_second", "day_minute", "day_hour", "year_month":
+				return i
+			}
+		}
+	}
+	return -1
 }

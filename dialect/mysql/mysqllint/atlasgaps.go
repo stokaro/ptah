@@ -28,7 +28,7 @@ import (
 //	                                         INSTANT   INPLACE   COPY   LOCK=NONE
 //	DROP PRIMARY KEY, ADD PRIMARY KEY (…)     refused   ok        ok     ok      rewrite/replace-primary-key
 //	ENGINE=…                                  refused   refused   ok     refused rewrite/change-engine
-//	PARTITION BY … / REMOVE PARTITIONING      syntax    syntax    syntax syntax  rewrite/change-partitioning
+//	PARTITION BY … / REMOVE PARTITIONING      copy      shared    copy   none  rewrite/change-partitioning
 //	ADD COLUMN … GENERATED … STORED           refused   refused   ok     refused rewrite/add-stored-generated-column
 //	ADD COLUMN … AUTO_INCREMENT               refused   ok        ok     refused locking/add-auto-increment-column
 //	MODIFY … GENERATED … STORED               refused   refused   ok     refused rewrite/modify-generated-column
@@ -378,10 +378,9 @@ func atlasGapMySQLRules() []lintkit.Rule {
 				if !atlasGapPartitioning(stmt.Words) {
 					return false, ""
 				}
-				return true, "partitioning a table, or removing its partitioning, rewrites every row into the new " +
-					"layout; measured on MySQL 8.4.11 and MariaDB 11.8.9 this statement form does not accept an " +
-					"ALGORITHM or LOCK clause at all, so there is no online-DDL negotiation to ask for and no way " +
-					"to keep writes going through it -- use an external online-DDL tool on a large table"
+				return true, "partitioning a table or removing its partitioning requires a table copy. " +
+					"MySQL requires at least LOCK=SHARED and blocks writes. Put ALGORITHM and LOCK before the partition clause. " +
+					"MariaDB 11.8 accepts ALGORITHM=COPY with LOCK=NONE"
 			},
 		},
 		{

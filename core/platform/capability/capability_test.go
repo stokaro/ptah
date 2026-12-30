@@ -169,6 +169,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"MySQL8016":      capability.MySQL8016(),
 		"MySQLLegacy":    capability.MySQLLegacy(),
 		"MariaDB1011":    capability.MariaDB1011(),
+		"MariaDB121":     capability.MariaDB121(),
 		"MariaDBLegacy":  capability.MariaDBLegacy(),
 		"Postgres17":     capability.Postgres17(),
 		"Postgres18":     capability.Postgres18(),
@@ -575,7 +576,7 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		{"mysql sibling above measured minor", "mysql", "26.11.0", capability.MySQL84(), false, true, "26.10"},
 		{"mysql far above", "mysql", "99.0", capability.MySQL84(), false, true, "26.10"},
 
-		// MariaDB: MariaDB1011 is measured through the 12.x line.
+		// MariaDB scopes foreign key names to the table from 12.1.
 		{"mariadb undeclared legacy line", "mariadb", "10.1.48-MariaDB", capability.MariaDBLegacy(), false, false, "12.3"},
 		{"mariadb below the instant-position step", "mariadb", "10.3.39-MariaDB", capability.MariaDB102(), false, false, "12.3"},
 		{"mariadb at the instant-position step", "mariadb", "10.4.0-MariaDB", capability.MariaDB1011(), false, false, "12.3"},
@@ -584,13 +585,13 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		{"mariadb gap inside major 11", "mariadb", "11.5.2-MariaDB", capability.MariaDB1011(), false, false, "12.3"},
 		{"mariadb former LTS line", "mariadb", "11.8.2-MariaDB", capability.MariaDB1011(), true, false, "12.3"},
 		{"mariadb sibling after measured 11 line", "mariadb", "11.9.0-MariaDB", capability.MariaDB1011(), false, false, "12.3"},
-		{"mariadb sibling below measured minor", "mariadb", "12.2.0-MariaDB", capability.MariaDB1011(), false, false, "12.3"},
-		{"mariadb at the newest measured line", "mariadb", "12.3.0-MariaDB", capability.MariaDB1011(), true, false, "12.3"},
-		{"mariadb sibling above measured minor", "mariadb", "12.4.0-MariaDB", capability.MariaDB1011(), false, true, "12.3"},
-		{"mariadb far above", "mariadb", "99.0.0-MariaDB", capability.MariaDB1011(), false, true, "12.3"},
+		{"mariadb sibling below measured minor", "mariadb", "12.2.0-MariaDB", capability.MariaDB121(), false, false, "12.3"},
+		{"mariadb at the newest measured line", "mariadb", "12.3.0-MariaDB", capability.MariaDB121(), true, false, "12.3"},
+		{"mariadb sibling above measured minor", "mariadb", "12.4.0-MariaDB", capability.MariaDB121(), false, true, "12.3"},
+		{"mariadb far above", "mariadb", "99.0.0-MariaDB", capability.MariaDB121(), false, true, "12.3"},
 		{
 			"mariadb above over the mysql replication prefix",
-			"mysql", "5.5.5-12.3.0-MariaDB", capability.MariaDB1011(), true, false, "12.3",
+			"mysql", "5.5.5-12.3.0-MariaDB", capability.MariaDB121(), true, false, "12.3",
 		},
 
 		// PostgreSQL: Postgres18 is the top preset, and 19 is the newest
@@ -775,7 +776,7 @@ func TestForServerVersionResultDoesNotSaturateSilently(t *testing.T) {
 		wantAboveSpecific bool
 	}{
 		{"mysql 26.7.0 against 8.4.0 (#791)", "mysql", "26.7.0", "8.4.0", true, true},
-		{"mariadb 12.3.0 against 10.11.6 (#108)", "mariadb", "12.3.0-MariaDB", "10.11.6-MariaDB", true, true},
+		{"mariadb 12.3.0 against 10.11.6 (#108)", "mariadb", "12.3.0-MariaDB", "10.11.6-MariaDB", false, true},
 		// PostgreSQL answers the criterion the other way, and more strongly:
 		// the two lines do not resolve to the same set at all. A live
 		// PostgreSQL 18 disagreed with Postgres17 on named_not_null_constraints

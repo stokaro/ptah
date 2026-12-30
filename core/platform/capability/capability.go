@@ -558,6 +558,10 @@ const (
 	// indexed, nonunique referenced-key support.
 	ForeignKeysRequireUniqueReference Capability = "foreign_keys_require_unique_reference"
 
+	// ForeignKeyNamesPerTable allows a foreign key name on another table of
+	// the same database when the dialect otherwise shares a database namespace.
+	ForeignKeyNamesPerTable Capability = "foreign_key_names_per_table"
+
 	// ForeignKeysRequireIndexedReference marks targets that permit a foreign
 	// key to reference a nonunique key, but require the referenced columns to
 	// be a full leftmost prefix of an existing index. MySQL before 8.4 and
@@ -2386,6 +2390,10 @@ var registry = map[Capability]spec{
 		doc:      "foreign keys require a declared unique referenced key",
 		requires: []Capability{ForeignKeys},
 	},
+	ForeignKeyNamesPerTable: {
+		doc:      "foreign key names scoped to a table instead of the database on MariaDB 12.1 and later",
+		requires: []Capability{ForeignKeys},
+	},
 	ForeignKeysRequireIndexedReference: {
 		doc:      "foreign keys require the referenced columns as a full leftmost index prefix (MySQL before 8.4 and MariaDB)",
 		requires: []Capability{ForeignKeys},
@@ -3057,6 +3065,7 @@ func buildMySQL84() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
@@ -3346,6 +3355,13 @@ func buildMySQL8013() Capabilities {
 // MariaDB does not quietly accept the keyword.
 func MariaDB1011() Capabilities { return presetMariaDB1011() }
 
+// MariaDB121 returns the MariaDB preset with table-scoped foreign key names.
+func MariaDB121() Capabilities { return presetMariaDB121() }
+
+var presetMariaDB121 = sync.OnceValue(func() Capabilities {
+	return MariaDB1011().With(ForeignKeyNamesPerTable, true)
+})
+
 var presetMariaDB1011 = sync.OnceValue(buildMariaDB1011)
 
 // buildMariaDB1011 builds the [MariaDB1011] set; the preset builds it once and shares it.
@@ -3412,6 +3428,7 @@ func buildMariaDB1011() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  false,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: true,
 		ForeignKeysCreateBackingIndex:      false,
 		// Sequences is on because the three halves the key requires now all
@@ -3679,6 +3696,7 @@ func buildPostgres16() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          true,
@@ -4094,6 +4112,7 @@ func buildClickHouse24() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        false,
 		ForeignKeysRequireUniqueReference:  false,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
@@ -4399,6 +4418,7 @@ func buildSQLite3() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
@@ -4734,6 +4754,7 @@ func buildSQLServer2022() Capabilities {
 		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		ForeignKeysCreateBackingIndex:      false,
 		// Sequences is on because all three halves the key requires now exist
@@ -5452,6 +5473,7 @@ func buildOracle23() Capabilities {
 		ForeignKeysRequireUniqueReference: true,
 		// That is the unique-key rule above, not MySQL's leftmost-index-prefix
 		// rule, which is what this key names.
+		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
 		// Measured after adding a foreign key: user_ind_columns has no row for
 		// the child column, so nothing was created on Ptah's behalf.
@@ -5724,6 +5746,7 @@ func NamedPresets() []NamedPreset {
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},
 		{"MariaDB1011", MariaDB1011()},
+		{"MariaDB121", MariaDB121()},
 		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},

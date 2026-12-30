@@ -505,7 +505,7 @@ var schemes = map[string]*table{
 			// Words that stand for a value without parentheses and that the
 			// table does not read. Read as a name they would match a quoted
 			// column of that name.
-			"CURRENT_USER", "CURRENT_ROLE", "UTC_DATE", "UTC_TIME", "UTC_TIMESTAMP",
+			"CURRENT_USER", "CURRENT_ROLE",
 		),
 		literals: wordSet("NULL", "TRUE", "FALSE"),
 		// MySQL 26.10 stores CURRENT_TIMESTAMP and LOCALTIMESTAMP as now(),
@@ -514,6 +514,7 @@ var schemes = map[string]*table{
 		// servers.
 		niladic: map[string]string{
 			"CURRENT_TIMESTAMP": "now", "LOCALTIME": "now", "LOCALTIMESTAMP": "now",
+			"UTC_TIMESTAMP": "utc_timestamp", "UTC_DATE": "utc_date", "UTC_TIME": "utc_time",
 			"CURRENT_DATE": "curdate", "CURRENT_TIME": "curtime",
 		},
 		synonyms: map[string]string{
