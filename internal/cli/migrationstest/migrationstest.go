@@ -152,7 +152,7 @@ The command exits non-zero if any case fails.`,
 	return cmd
 }
 
-func run(ctx context.Context, out, notice io.Writer, opts options) error {
+func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error) {
 	runtime, err := engineruntime.Resolve(ctx)
 	if err != nil {
 		return err
@@ -234,11 +234,12 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 	defer releaseDev()
 	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
-		reset, err := testdb.Claim(ctx, dbURL)
+		guarded, reset, err := testdb.Claim(ctx, dbURL)
 		if err != nil {
 			return err
 		}
-		defer reset(notice)
+		defer reset(&runErr)
+		ctx = guarded
 	}
 
 	allowExternal, err := testexternal.Allowed(ctx)

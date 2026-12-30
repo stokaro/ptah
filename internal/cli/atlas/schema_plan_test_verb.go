@@ -221,14 +221,16 @@ func runProjectTests(cmd *cobra.Command, opts atlasSchemaPlanTestOptions, kind d
 	if _, err := atlasurl.DialectFromURL(devURL); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	ctx := cmd.Context()
 	if strings.TrimSpace(devURL) != "" {
-		reset, err := testdb.Claim(cmd.Context(), devURL)
+		guarded, reset, err := testdb.Claim(ctx, devURL)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		defer reset(cmd.ErrOrStderr())
+		defer reset(&runErr)
+		ctx = guarded
 	}
-	report, err := dbtest.RunSchemaTest(cmd.Context(), dbtest.SchemaOptions{Shape: planext.StatementShapeCatalog,
+	report, err := dbtest.RunSchemaTest(ctx, dbtest.SchemaOptions{Shape: planext.StatementShapeCatalog,
 		IsolateEachCase:       testdb.NeedsIsolation(len(cases)),
 		Runtime:               runtime,
 		Cases:                 cases,

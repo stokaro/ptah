@@ -12,7 +12,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/devdocker"
-	"ptah.run/internal/devprepare"
+	"ptah.run/internal/devreference"
 )
 
 func (p atlasParser) preparedDevURL(key atlasDockerBlockKey, block *hclsyntax.Block) (string, error) {
@@ -44,7 +44,7 @@ func (p atlasParser) preparedDevURL(key atlasDockerBlockKey, block *hclsyntax.Bl
 	if dst.Fragment != "" {
 		return "", fmt.Errorf("%s URL must not have a fragment", key)
 	}
-	return devdocker.DeclareExisting(values["url"], values["baseline"], devprepare.Prepare), nil
+	return devreference.Declare(values["url"], values["baseline"]), nil
 }
 
 func (p atlasParser) configureContainer(block *hclsyntax.Block, d *devdocker.Declaration) error {

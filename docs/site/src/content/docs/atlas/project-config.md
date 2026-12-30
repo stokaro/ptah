@@ -1733,13 +1733,15 @@ env "ci" {
 }
 ```
 
-Ptah checks the entire database for existing objects before running the
-baseline, even when the URL selects a schema. A nonempty database is refused.
-During replay, resets restore the declared schema state under the same rules
-as a PostgreSQL container baseline. A normal release returns the database to
-its empty state. A failed cleanup issues a warning. Use a disposable database
-and inspect it after an interrupted run. Engines without starting point
-restoration and strict CE mode refuse the reference.
+Ptah takes the database lock before it runs the baseline. It checks the
+entire database for existing objects, even when the URL selects a schema.
+A nonempty database is refused. During replay, resets restore the declared
+schema state under the same rules as a PostgreSQL container baseline.
+
+Ptah restores the empty database before it releases the lock. If cleanup
+fails or the lock is lost, the command returns an error. Inspect the database
+after an interrupted run. Engines without starting point restoration and
+strict CE mode refuse the reference.
 
 ## Docker dev database block
 

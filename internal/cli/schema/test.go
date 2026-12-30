@@ -294,7 +294,7 @@ The command exits non-zero if any case fails.`,
 // The two must stay separate: --report json and --report html are consumed by
 // machines, and a note interleaved with them makes a passing run unparseable
 // while still exiting 0.
-func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) error {
+func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (runErr error) {
 	runtime, err := engineruntime.Resolve(ctx)
 	if err != nil {
 		return err
@@ -350,11 +350,12 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	}
 	defer releaseDev()
 	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
-		reset, err := testdb.Claim(ctx, dbURL)
+		guarded, reset, err := testdb.Claim(ctx, dbURL)
 		if err != nil {
 			return err
 		}
-		defer reset(diag)
+		defer reset(&runErr)
+		ctx = guarded
 	}
 
 	cases, err = opts.dir.Load(ctx, dbtest.AtlasTestKindSchema,

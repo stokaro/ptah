@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devreference"
 	"ptah.run/internal/privatelock"
 )
 
@@ -33,10 +34,11 @@ var errLocked = errors.New("dev database realm is locked")
 
 // Lock is an exclusive lock for one disposable database realm.
 type Lock struct {
-	advisory       *dblock.Lock
-	accountScope   func(context.Context) context.Context
-	releaseAccount func(context.Context) error
-	file           *os.File
+	restorePrepared func() error
+	advisory        *dblock.Lock
+	accountScope    func(context.Context) context.Context
+	releaseAccount  func(context.Context) error
+	file            *os.File
 	// dialect and realm name the dev database the lock serializes, for the
 	// error of a run that lost it.
 	dialect, realm string
@@ -177,6 +179,19 @@ func Acquire(
 	conn *dbschema.DatabaseConnection,
 	timeout time.Duration,
 ) (*Lock, error) {
+	lock, err := acquireRealm(ctx, conn, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if devreference.IsReference(conn.Info().URL) {
+		if err := lock.prepare(ctx, conn); err != nil {
+			return nil, errors.Join(err, lock.Release())
+		}
+	}
+	return lock, nil
+}
+
+func acquireRealm(ctx context.Context, conn *dbschema.DatabaseConnection, timeout time.Duration) (*Lock, error) {
 	if conn == nil {
 		return nil, errors.New("dev database locking requires a database connection")
 	}
@@ -316,6 +331,12 @@ func (l *Lock) Release() error {
 	if l == nil {
 		return nil
 	}
+	if l.restorePrepared != nil {
+		return errors.Join(l.restorePrepared(), l.releaseRealm())
+	}
+	return l.releaseRealm()
+}
+func (l *Lock) releaseRealm() error {
 	if l.releaseAccount != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), defaultReleaseTimeout)
 		defer cancel()

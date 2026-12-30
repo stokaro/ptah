@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"ptah.run/internal/chreplayprofile"
+	"ptah.run/internal/devreference"
 	"ptah.run/internal/replaytrust"
 )
 
@@ -558,7 +559,7 @@ func refuseRemoteRuntime(ctx context.Context, runner Runner, spec Spec) error {
 // database declared disposable, where Resolve creates no realm, when it is
 // the database it must not be.
 func ResolvedPerRun(ctx context.Context, rawURL string) bool {
-	return IsURL(rawURL) || existingReference(rawURL) || RealmOwner(ctx, rawURL) != nil
+	return IsURL(rawURL) || RealmOwner(ctx, rawURL) != nil
 }
 
 // Resolve returns a directly connectable dev database URL for rawURL, together
@@ -606,8 +607,9 @@ func Resolve(ctx context.Context, rawURL string, opts Options) (string, func(), 
 
 // resolve is [Resolve] without the trust record.
 func resolve(ctx context.Context, rawURL string, opts Options) (string, func(), error) {
-	if existingReference(rawURL) {
-		return resolveExisting(ctx, rawURL)
+	if devreference.IsReference(rawURL) {
+		_, _, err := devreference.Lookup(rawURL)
+		return rawURL, func() {}, err
 	}
 	if owner, _ := externalFor(ctx, rawURL); owner != nil {
 		return resolveExternal(ctx, owner, rawURL)
