@@ -154,6 +154,7 @@ that data block's `vars` scope.
 | `format.migrate.apply` | Default `migrate apply --format`. |
 | `format.migrate.diff` | Default `migrate diff --format`. |
 | `format.migrate.lint` | Default `migrate lint --format`. |
+| `format.migrate.drift` | Default template for each target of `migrate drift` with `PTAH_ATLAS_MIGRATE_DRIFT=1`. |
 | `format.migrate.status` | Default `migrate status --format`. |
 | `diff.skip.drop_table` | Omits table drops from `schema apply`, `schema diff`, `schema plan` and `migrate diff`. |
 | `diff.skip.drop_column` | Omits column drops from the same commands. |
@@ -1492,8 +1493,9 @@ data "external" "release" {
 
 No shell runs, so metacharacters are literal arguments. A relative
 `working_dir` resolves from the directory holding `atlas.hcl`; omitting it
-inherits the process working directory. Caller cancellation applies, execution
-is capped at 60 seconds, standard output is capped at 64 MiB, and errors expose
+inherits the process working directory. Caller cancellation applies.
+The program has 60 seconds by default. To change the limit, set `timeout` to
+a positive duration such as `"2m"`. Standard output is capped at 64 MiB. Errors expose
 only a sanitized bounded standard-error tail.
 
 ## Runtime variable data source
@@ -1578,6 +1580,7 @@ the `--schema-cmd` flag; all three share one execution path. See
 | Attribute | Meaning |
 | --- | --- |
 | `program` | Required argv list. `program[0]` is the executable; no shell runs. |
+| `timeout` | Positive duration for execution and parsing. The default is 60 seconds. Ptah extension. |
 | `format` | Stdout format: `sql` (default), `hcl`, or `yaml`. Ptah extension. |
 | `working_dir` | Program working directory. Relative values resolve against the `atlas.hcl` directory. Ptah extension. |
 | `env` | Extra `KEY=VALUE` entries for the program. `PATH` and `PWD` cannot be overridden. Ptah extension. |

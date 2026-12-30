@@ -504,6 +504,15 @@ unknown, and `help migrate drift` prints the group help. Set it to `1` and
 every spelling of `migrate drift`. The community CLI has no `migrate drift`, so
 strict mode refuses the enabled value and its command tree has no such verb.
 
+## `PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING`
+
+For a dev database on managed ClickHouse, name the settings to retain
+from the user's profile. Supply a comma-separated list or `auto`.
+[ClickHouse profile settings](../../databases/clickhouse/#a-settings-profile-you-cannot-change)
+explains the checks on the values. The native command uses
+`--retain-clickhouse-profile-setting`. The community CLI has no equivalent,
+so strict mode refuses the variable.
+
 ## One shape has no Atlas-readable form at all
 
 Suppression can only leave out a block nothing else names. A **sequence behind a

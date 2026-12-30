@@ -1385,12 +1385,12 @@ like a table, a `CREATE OR REPLACE VIEW` under the name of a table, or a
 constraint added under a name the table already uses is refused, as PostgreSQL
 refuses it with `already exists` or `is not a view`. Two `PRIMARY KEY` or
 `UNIQUE` constraints that one `CREATE TABLE` writes identically, name and
-definition alike, are read as one, as the server keeps one. A schema directory
-refuses an object that a later file declares again while the name is in use.
+definition alike, are read as one, as the server keeps one.
+
+A schema directory refuses an object that a later file declares again while the name is in use.
 A later file may drop a view, materialized view or index and then create it
 again. A drop after the duplicate declaration cannot free the name in time.
-Its files
-compare two names the way the server of the dialect does, as one file does:
+The files compare names the way the server of the dialect does, as one file does:
 ClickHouse and PostgreSQL keep `W` and `w` apart, SQLite folds ASCII letters,
 MySQL and MariaDB compare index names without case, and MySQL compares trigger
 names without case too.

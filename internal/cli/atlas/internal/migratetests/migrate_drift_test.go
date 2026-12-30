@@ -1052,3 +1052,21 @@ func TestCompatMigrateDriftMissingDevURL(t *testing.T) {
 	c.Assert(out, qt.Contains, "--dev-url is required")
 	c.Assert(out, qt.Not(qt.Contains), "--shadow-db")
 }
+
+func TestCompatMigrateDriftKeepsReportsBesideAFailedTarget(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	enterDriftProject(c)
+	template := strings.Replace(driftProject, `dev      = "sqlite://dev?mode=memory"`, `dev      = each.value == "a" ? "sqlite://dev?mode=memory" : "unknown://db"`, 1)
+	c.Assert(os.WriteFile("failed.hcl", []byte(template), 0o600), qt.IsNil)
+	out, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", "file://failed.hcl", "--env", "tenants", "--format", "{{ json . }}")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	reader := json.NewDecoder(strings.NewReader(out))
+	var a, b struct{ URL, Error string }
+	c.Assert(reader.Decode(&a), qt.IsNil)
+	c.Assert(reader.Decode(&b), qt.IsNil)
+	c.Assert(a.URL, qt.Equals, "sqlite://a.db")
+	c.Assert(a.Error, qt.Equals, "")
+	c.Assert(b.URL, qt.Equals, "sqlite://b.db")
+	c.Assert(b.Error, qt.Not(qt.Equals), "")
+}
