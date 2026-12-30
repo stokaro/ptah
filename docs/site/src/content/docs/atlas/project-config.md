@@ -41,7 +41,7 @@ Ptah accepts these local configuration blocks:
 - `env` blocks, with either one label or no label
 - top-level and env-local `lint`
 - top-level `exporter` for named output templates
-- env-local `schema`, `migration`, `format`, and `diff`
+- env-local `schema`, `migration`, `format`, `data`, and `diff`
 - env-local `check "migrate_apply"` holding a `drift` block; see
   [Pre-apply drift check](#pre-apply-drift-check)
 
@@ -1689,6 +1689,32 @@ that configured value; an explicit CLI path flag still wins before URI
 validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails
 explicitly.
+
+## Row comparison
+
+For `schema apply`, set a policy in the env's `data` block. It applies to
+tables with [declared rows](../../versioned/reference-data/#row-comparison-modes)
+in SQL, HCL or a referenced YAML file. In strict CE mode the policy is refused.
+
+```hcl
+env "ci" {
+  url = getenv("DATABASE_URL")
+  dev = getenv("DEV_URL")
+  src = "file://schema.sql"
+  data {
+    mode     = SYNC
+    max_rows = 100
+    include  = ["public.countries", "tenant*.settings"]
+  }
+}
+```
+
+Use `INSERT` for missing rows only, `UPSERT` to also update declared
+columns, or `SYNC` to also delete rows with undeclared keys. Quoted mode
+names work too. A positive `max_rows` is required for `SYNC`. Omit
+`include` to compare all declared tables. A pattern without a schema
+matches table names across the selected schemas. Excluded tables keep
+their existing rows.
 
 ## Prepare an empty PostgreSQL database
 

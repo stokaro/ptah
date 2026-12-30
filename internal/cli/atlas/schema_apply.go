@@ -505,6 +505,11 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	if !opts.policy.IsStrictCE() {
+		parent := cmd.Context()
+		cmd.SetContext(projectCfg.WithSchemaData(parent))
+		defer cmd.SetContext(parent)
+	}
 	if opts.autoApprove && !opts.dryRun && projectCfg.Lint.Review != "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("auto-approve is not allowed when a lint policy is set to %q", projectCfg.Lint.Review))
 	}

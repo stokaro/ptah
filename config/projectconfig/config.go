@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/rowpolicy"
 )
 
 const (
@@ -60,6 +61,7 @@ const (
 // file formats into this shape; command code should consume this type instead
 // of branching on the original file format.
 type Config struct {
+	dataPolicy rowpolicy.Policy
 	// TestCases holds the selected test block by kind. An env replaces all global entries.
 	TestCases map[string]AtlasTests
 	// ScriptSources holds local script sources from the selected env.
@@ -1427,6 +1429,10 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 func Merge(base, override Config) Config {
 	result := base
 	result.mergeTests(base, override)
+	if override.dataPolicy.Mode != "" {
+		result.dataPolicy = override.dataPolicy
+	}
+	result.dataPolicy.Include = slices.Clone(result.dataPolicy.Include)
 	result.applyRules = slices.Concat(base.applyRules, override.applyRules)
 	if override.Transaction != nil {
 		result.Transaction = override.Transaction

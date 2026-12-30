@@ -1311,6 +1311,8 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 	seen[key] = struct{}{}
 
 	switch block.Type {
+	case "data":
+		return p.parseDataPolicy(block, cfg)
 	case "hook":
 		return p.transactionHook(block, cfg)
 	case "test", "script":

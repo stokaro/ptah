@@ -792,6 +792,9 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 		if scope == "env.check" && applyRuleKind(block.Type) {
 			continue
 		}
+		if scope == "env" && block.Type == "data" {
+			continue
+		}
 		if !p.ignoreTests && scope == "env" && (block.Type == "test" || block.Type == "script") {
 			continue
 		}

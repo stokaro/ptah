@@ -553,6 +553,9 @@ func applySchema(
 	if err != nil {
 		return "", err
 	}
+	parent := cmd.Context()
+	cmd.SetContext(projectCfg.WithSchemaData(parent))
+	defer cmd.SetContext(parent)
 	opts.checks = projectCfg
 	opts.keepLog = projectCfg.SchemaApply.LogEnabled() && !opts.dryRun
 	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)

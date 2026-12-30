@@ -293,8 +293,8 @@
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "//ptah:schema:data rows diffed by key into a reversible data migration. Atlas lists declarative data management as a Pro feature.",
-    "evidence": "ptah migrations data --help; docs/site/src/content/docs/versioned/reference-data.md (Reversibility section); https://atlasgo.io/features (declarative data management is Pro); conformance PARITY.md managed-data-workflow. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: 'Seed Data as Code' is unchecked for Starter and checked for Pro/Enterprise"
+    "note": "Schema apply accepts inline HCL rows, YAML row files and literal SQL INSERT values. INSERT, UPSERT and SYNC select writes. A row limit bounds SYNC. Native data migrations compare YAML rows by key.",
+    "evidence": "ptah migrations data --help; docs/site/src/content/docs/versioned/reference-data.md (Reversibility section); https://atlasgo.io/features (declarative data management is Pro); conformance PARITY.md managed-data-workflow. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: 'Seed Data as Code' is unchecked for Starter and checked for Pro/Enterprise. internal/cli/atlas/declared_data_modes_test.go covers repeated schema apply, table selection, refusal over max_rows and inferred HCL keys."
   },
   {
     "area": "Data management",
@@ -1733,8 +1733,8 @@
     "ptah": "yes",
     "atlas_oss": "na",
     "atlas_pro": "na",
-    "note": "platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops, seed data block.",
-    "evidence": "docs/site/src/content/docs/reference/hcl-schema.md:87-136; mysql render of a platform override emits TYPE=BIGINT UNSIGNED; the data block populates db.ManagedData. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: Seed Data as Code (/guides/seed-data-as-code) is absent from Starter and Pro-gated, so Atlas Pro covers the seed-data job at job level; whether it uses an HCL data-block mechanism is not stated. Not applicable: the capability is defined as Ptah's own HCL extensions, so there is no Atlas counterpart to classify."
+    "note": "platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops.",
+    "evidence": "docs/site/src/content/docs/reference/hcl-schema.md:87-136; mysql render of a platform override emits TYPE=BIGINT UNSIGNED."
   },
   {
     "area": "Schema sources",

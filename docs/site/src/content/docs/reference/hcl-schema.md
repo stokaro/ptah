@@ -200,7 +200,7 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `synonym` | SQL Server alias: `target`, plus the `schema` the alias lives in and a comment. |
 | `extended_property` | SQL Server named value: `value`, and the object it is attached to as `schema`, `table` and `column`. |
 | `coordination_node` | A block the [YDB provider](../../extend/providers/ydb/) claims: a YDB coordination node, with `schema` and the settings of the [`//ptah:schema:coordinationnode`](../../extend/providers/ydb/declarations/#ptahschemacoordinationnode) annotation as strings. Ptah reads it only when a command selects the provider. |
-| `data` | Ptah managed-data declaration with a table reference, key columns, and a file path relative to the HCL file. |
+| `data` | A table reference with inline `rows` or a YAML `file` relative to the HCL file. Omit `keys` to use the table's primary key. See [row comparison modes](../../versioned/reference-data/#row-comparison-modes). |
 
 On SQL Server, `primary_key` and `unique` blocks accept the boolean
 `nonclustered` attribute. See

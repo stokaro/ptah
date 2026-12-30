@@ -1151,7 +1151,7 @@ func (p *parser) parseManagedData(block *hclsyntax.Block) error {
 	if err := p.rejectUnsupportedAttrs(block, map[string]bool{
 		"table": true,
 		"keys":  true,
-		"file":  true,
+		"file":  true, "rows": true, "mode": true, "max_rows": true,
 	}, "data"); err != nil {
 		return err
 	}
@@ -1190,23 +1190,22 @@ func (p *parser) parseManagedDataBody(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) == 0 {
-		return p.blockError(block, "data requires keys")
+	if block.Body.Attributes["keys"] != nil && len(keys) == 0 {
+		return p.blockError(block, "data requires keys to have at least one column")
 	}
 	file, err := p.stringAttr(block, "file", "data")
 	if err != nil {
 		return err
 	}
-	if file == "" {
-		return p.blockError(block, "data requires file")
+	declaration := schemamodel.ManagedData{
+		Table:  tableRef.Name,
+		Schema: tableRef.Schema,
+		Keys:   keys, File: file, SourceDir: p.sourceDir,
 	}
-	p.db.ManagedData = append(p.db.ManagedData, schemamodel.ManagedData{
-		Table:     tableRef.Name,
-		Schema:    tableRef.Schema,
-		Keys:      keys,
-		File:      file,
-		SourceDir: p.sourceDir,
-	})
+	if err := p.readDataValues(block, &declaration); err != nil {
+		return err
+	}
+	p.db.ManagedData = append(p.db.ManagedData, declaration)
 	return nil
 }
 
