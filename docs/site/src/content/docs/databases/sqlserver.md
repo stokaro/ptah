@@ -778,6 +778,11 @@ that would keep a table of that name keeps the property, so the plan adds it
 on `[T]` as a run without a selection does, and the server refuses a property
 on a table that does not exist (`Msg 15135`).
 
+Full-text indexes and table options follow the same comparison rules.
+When the server treats `dbo.Items` and `dbo.items` as separate tables, each
+has its own index, storage mode and history. Unqualified table and type
+names use the connection's default schema.
+
 A role is no exception: on a case-insensitive database that holds the
 role `App`, a schema that declares `APP` plans nothing, where `CREATE ROLE
 [APP]` would fail with error 15023. On a

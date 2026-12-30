@@ -13,8 +13,10 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlservername"
 	"ptah.run/internal/tableref"
 )
 
@@ -100,21 +102,30 @@ func Declarations(definitions []schemaext.SQLServerType) []ast.Node {
 	}
 	return result
 }
-func same(a, b schemaext.SQLServerType) bool {
+func same(a, b schemaext.SQLServerType, semantics identifier.Semantics) bool {
+	// The scalar type spelling is case-insensitive. Table type column names
+	// and their primary key positions compare under the catalog collation.
+	sameName := func(x, y string) bool { return semantics.ColumnIdentityKey(x) == semantics.ColumnIdentityKey(y) }
+	if !slices.EqualFunc(a.PrimaryKey, b.PrimaryKey, sameName) || !slices.EqualFunc(a.Columns, b.Columns, func(x, y schemaext.TypeColumn) bool { return sameName(x.Name, y.Name) }) {
+		return false
+	}
 	a.Schema, b.Schema = "", ""
+	a.Name = b.Name
+	a.PrimaryKey = b.PrimaryKey
+	a.Columns = slices.Clone(a.Columns)
+	for j := range a.Columns {
+		a.Columns[j].Name = b.Columns[j].Name
+	}
 	left, err := Statement(a)
 	right, other := Statement(b)
 	return err == nil && other == nil && strings.EqualFold(strings.Join(strings.Fields(left), ""), strings.Join(strings.Fields(right), ""))
 }
-func typeKey(owner, name, defaultSchema string) string {
-	return strings.ToLower(tableref.Canonical(cmp.Or(owner, defaultSchema, "dbo"), name))
-}
-func blocked(d schemaext.SQLServerType, current *catalog.Database, defaultSchema string) error {
-	key := typeKey(d.Schema, d.Name, defaultSchema)
+func blocked(d schemaext.SQLServerType, current *catalog.Database, semantics identifier.Semantics) error {
+	key := sqlservername.Identity(semantics, d.Schema, d.Name)
 	for _, table := range current.Tables {
 		for _, col := range table.Columns {
 			name, ok := tableref.Parse(cmp.Or(col.ColumnType, col.DataType))
-			if ok && typeKey(name.Schema, name.Name, defaultSchema) == key {
+			if ok && sqlservername.Identity(semantics, name.Schema, name.Name) == key {
 				return fmt.Errorf("cannot drop type %s: column %s.%s still uses it", key, tableref.Canonical(table.Schema, table.Name), col.Name)
 			}
 		}
@@ -123,8 +134,8 @@ func blocked(d schemaext.SQLServerType, current *catalog.Database, defaultSchema
 }
 
 // Changes refuses a replacement while a table column depends on its type.
-func Changes(desired []schemaext.SQLServerType, current *catalog.Database, defaultSchema string, limits coverage.Set) ([]difftypes.DefinedTypeChange, error) {
-	key := func(d schemaext.SQLServerType) string { return typeKey(d.Schema, d.Name, defaultSchema) }
+func Changes(desired []schemaext.SQLServerType, current *catalog.Database, semantics identifier.Semantics, limits coverage.Set) ([]difftypes.DefinedTypeChange, error) {
+	key := func(d schemaext.SQLServerType) string { return sqlservername.Identity(semantics, d.Schema, d.Name) }
 	held := make(map[string]schemaext.SQLServerType)
 	for _, d := range current.DefinedTypes {
 		held[key(d)] = d
@@ -141,24 +152,24 @@ func Changes(desired []schemaext.SQLServerType, current *catalog.Database, defau
 		}
 		seen[name] = true
 		for _, unread := range current.UnmodeledObjects {
-			if unread.Kind == "type" && typeKey(unread.Schema, unread.Name, defaultSchema) == name {
+			if unread.Kind == "type" && sqlservername.Identity(semantics, unread.Schema, unread.Name) == name {
 				return nil, fmt.Errorf("type %q cannot be compared: %s", name, unread.Reason)
 			}
 		}
 		before, ok := held[name]
 		if ok {
-			if same(before, d) {
+			if same(before, d, semantics) {
 				continue
 			}
-			if err := blocked(before, current, defaultSchema); err != nil {
+			if err := blocked(before, current, semantics); err != nil {
 				return nil, err
 			}
 		}
 		changes = append(changes, difftypes.DefinedTypeChange{Before: before, After: d})
 	}
 	for _, before := range current.DefinedTypes {
-		if len(desired) > 0 && !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
-			if err := blocked(before, current, defaultSchema); err != nil {
+		if len(desired) > 0 && !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, semantics.DefaultSchema)) {
+			if err := blocked(before, current, semantics); err != nil {
 				return nil, err
 			}
 			changes = append(changes, difftypes.DefinedTypeChange{Before: before})

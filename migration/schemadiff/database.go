@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/dbexprprobe"
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/routinebody"
 	"ptah.run/internal/rundiag"
@@ -1462,6 +1463,9 @@ func collectIdentifierNames(
 	names := []string{defaultSchema}
 	names = appendGeneratedIdentifierNames(names, desired)
 	names = appendDatabaseIdentifierNames(names, database)
+	if mssqlmode.Enabled(dialect) {
+		names = appendSQLServerIdentifiers(names, desired, database)
+	}
 	names = appendDeclaredObjectNames(names, desired, dialect)
 	names = appendHeldObjectNames(names, database)
 	names = appendDefaultConstraintNames(names, desired, database)

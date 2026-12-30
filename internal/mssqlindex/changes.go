@@ -9,23 +9,20 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/sqlservername"
-	"ptah.run/internal/tableref"
 )
 
-func tableKey(schema, name string) string {
-	return strings.ToLower(tableref.Canonical(cmp.Or(schema, "dbo"), name))
-}
-func resolveIndex(i schemaext.FullTextIndex, db *schemamodel.Database) (schemaext.FullTextIndex, error) {
+func resolveIndex(i schemaext.FullTextIndex, db *schemamodel.Database, semantics identifier.Semantics) (schemaext.FullTextIndex, error) {
 	if i.Table == "" || len(i.Columns) == 0 || i.Key == "" && !i.Primary {
 		return i, fmt.Errorf("FULLTEXT index on %s requires columns and a key", i.Table)
 	}
 	if i.Primary {
 		for _, table := range db.Tables {
-			if tableKey(i.Schema, i.Table) != tableKey(table.Schema, table.Name) {
+			if sqlservername.Identity(semantics, i.Schema, i.Table) != sqlservername.Identity(semantics, table.Schema, table.Name) {
 				continue
 			}
 			primary := len(table.PrimaryKey) > 0 || slices.ContainsFunc(db.Fields, func(f schemamodel.Field) bool { return f.StructName == table.StructName && f.Primary })
@@ -42,7 +39,7 @@ func resolveIndex(i schemaext.FullTextIndex, db *schemamodel.Database) (schemaex
 
 // Changes compares the database catalogs and one index per table.
 // A missing catalog in the declaration means the server default.
-func Changes(desired *schemamodel.Database, current *catalog.Database, dialect string) (*difftypes.FullTextChanges, error) {
+func Changes(desired *schemamodel.Database, current *catalog.Database, dialect string, semantics identifier.Semantics) (*difftypes.FullTextChanges, error) {
 	if len(desired.FullTextCatalogs)+len(current.FullTextCatalogs)+len(desired.FullTextIndexes)+len(current.FullTextIndexes) == 0 {
 		return nil, nil
 	}
@@ -50,11 +47,11 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 		return nil, fmt.Errorf("CREATE FULLTEXT is unsupported for %s", dialect)
 	}
 	c := &difftypes.FullTextChanges{}
-	catalogs, err := compareCatalogs(c, desired.FullTextCatalogs, current.FullTextCatalogs)
+	catalogs, err := compareCatalogs(c, desired.FullTextCatalogs, current.FullTextCatalogs, semantics)
 	if err != nil {
 		return nil, err
 	}
-	if err := compareFullTextIndexes(c, desired, current.FullTextIndexes, catalogs); err != nil {
+	if err := compareFullTextIndexes(c, desired, current.FullTextIndexes, catalogs, semantics); err != nil {
 		return nil, err
 	}
 	if !c.HasChanges() {
@@ -63,25 +60,25 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 	return c, nil
 }
 
-func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog) (map[string]schemaext.FullTextCatalog, error) {
+func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog, semantics identifier.Semantics) (map[string]schemaext.FullTextCatalog, error) {
 	catalogs := make(map[string]schemaext.FullTextCatalog, len(current))
 	seen := make(map[string]bool, len(desired))
 	for _, entry := range current {
-		catalogs[entry.Name] = entry
+		catalogs[semantics.TableIdentityKey(entry.Name)] = entry
 	}
 	for _, entry := range desired {
-		if seen[entry.Name] || entry.Name == "" {
+		if seen[semantics.TableIdentityKey(entry.Name)] || entry.Name == "" {
 			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", entry.Name)
 		}
-		seen[entry.Name] = true
-		if old, ok := catalogs[entry.Name]; !ok {
+		seen[semantics.TableIdentityKey(entry.Name)] = true
+		if old, ok := catalogs[semantics.TableIdentityKey(entry.Name)]; !ok {
 			c.CatalogsAdded = append(c.CatalogsAdded, entry)
 		} else if old.Default != entry.Default {
 			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", entry.Name)
 		}
 	}
 	for _, entry := range current {
-		if len(desired) > 0 && !seen[entry.Name] {
+		if len(desired) > 0 && !seen[semantics.TableIdentityKey(entry.Name)] {
 			c.CatalogsRemoved = append(c.CatalogsRemoved, entry)
 		}
 	}
@@ -90,25 +87,25 @@ func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.
 
 func compareFullTextIndexes(
 	c *difftypes.FullTextChanges, desired *schemamodel.Database,
-	current []schemaext.FullTextIndex, catalogs map[string]schemaext.FullTextCatalog,
+	current []schemaext.FullTextIndex, catalogs map[string]schemaext.FullTextCatalog, semantics identifier.Semantics,
 ) error {
 	held := make(map[string]schemaext.FullTextIndex, len(current))
 	seen := make(map[string]bool, len(desired.FullTextIndexes))
 	for _, i := range current {
-		held[tableKey(i.Schema, i.Table)] = i
+		held[sqlservername.Identity(semantics, i.Schema, i.Table)] = i
 	}
 	for _, definition := range desired.FullTextIndexes {
-		i, err := resolveIndex(definition, desired)
+		i, err := resolveIndex(definition, desired, semantics)
 		if err != nil {
 			return err
 		}
-		name := tableKey(i.Schema, i.Table)
+		name := sqlservername.Identity(semantics, i.Schema, i.Table)
 		if seen[name] {
 			return fmt.Errorf("duplicate FULLTEXT INDEX on %s", name)
 		}
 		seen[name] = true
 		if before, ok := held[name]; ok {
-			if sameFullTextIndex(before, i, catalogs[before.Catalog].Default) {
+			if sameFullTextIndex(before, i, catalogs[semantics.TableIdentityKey(before.Catalog)].Default, semantics) {
 				continue
 			}
 			c.IndexesRemoved = append(c.IndexesRemoved, before)
@@ -116,17 +113,17 @@ func compareFullTextIndexes(
 		c.IndexesAdded = append(c.IndexesAdded, i)
 	}
 	for _, i := range current {
-		if len(desired.FullTextIndexes) > 0 && !seen[tableKey(i.Schema, i.Table)] && desired.NotDescribed.DescribesSchema(i.Schema) {
+		if len(desired.FullTextIndexes) > 0 && !seen[sqlservername.Identity(semantics, i.Schema, i.Table)] && desired.NotDescribed.DescribesSchema(cmp.Or(i.Schema, semantics.DefaultSchema)) {
 			c.IndexesRemoved = append(c.IndexesRemoved, i)
 		}
 	}
 	return nil
 }
 
-func sameFullTextIndex(before, desired schemaext.FullTextIndex, defaultCatalog bool) bool {
-	sameKey := before.Key == desired.Key || before.Primary && desired.Primary
-	sameCatalog := desired.Catalog == before.Catalog || desired.Catalog == "" && defaultCatalog
-	return sameKey && sameCatalog && slices.Equal(before.Columns, desired.Columns)
+func sameFullTextIndex(before, desired schemaext.FullTextIndex, defaultCatalog bool, semantics identifier.Semantics) bool {
+	sameKey := semantics.IndexIdentityKey(before.Key) == semantics.IndexIdentityKey(desired.Key) || before.Primary && desired.Primary
+	sameCatalog := semantics.TableIdentityKey(desired.Catalog) == semantics.TableIdentityKey(before.Catalog) || desired.Catalog == "" && defaultCatalog
+	return sameKey && sameCatalog && slices.EqualFunc(before.Columns, desired.Columns, func(a, b string) bool { return semantics.ColumnIdentityKey(a) == semantics.ColumnIdentityKey(b) })
 }
 
 // Before drops dependent indexes before key changes and creates catalogs.
@@ -173,7 +170,7 @@ func After(changes *difftypes.FullTextChanges) []ast.Node {
 
 // Declarations renders catalog and index statements after regular indexes.
 func Declarations(desired *schemamodel.Database, dialect string) ([]ast.Node, error) {
-	changes, err := Changes(desired, &catalog.Database{}, dialect)
+	changes, err := Changes(desired, &catalog.Database{}, dialect, identifier.ForDialect(dialect))
 	if err != nil {
 		return nil, err
 	}

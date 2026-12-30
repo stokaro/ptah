@@ -135,20 +135,21 @@ func optionSemantics(opts *config.CompareOptions) identifier.Semantics {
 	return identifier.ForDialect(opts.Dialect)
 }
 
-func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel.Database, database *catalog.Database, dialect, defaultSchema string) error {
+func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel.Database, database *catalog.Database, dialect string, semantics identifier.Semantics) error {
 	var err error
-	diff.FullText, err = mssqlindex.Changes(desired, database, dialect)
+	defaultSchema := semantics.DefaultSchema
+	diff.FullText, err = mssqlindex.Changes(desired, database, dialect, semantics)
 	if err != nil {
 		return err
 	}
-	if err := mssqlmode.Check(desired, database, dialect, defaultSchema); err != nil {
+	if err := mssqlmode.Check(desired, database, dialect, semantics); err != nil {
 		return err
 	}
 	if len(desired.DefinedTypes)+len(database.DefinedTypes) > 0 {
 		if !mssqltypes.Enabled(dialect) {
 			return fmt.Errorf("alias and table types are unsupported for %s", dialect)
 		}
-		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, defaultSchema, desired.NotDescribed)
+		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, semantics, desired.NotDescribed)
 		if err != nil {
 			return err
 		}
@@ -286,7 +287,7 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
-	if err := compareDialectDeclarations(diff, desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
+	if err := compareDialectDeclarations(diff, desired, database, opts.Dialect, identifierSemantics); err != nil {
 		// These declarations are checked locally. A rejected type or table
 		// mode is a completed decision, not a provider failure.
 		return nil, Diagnostics{}, &RefusalError{cause: err}
