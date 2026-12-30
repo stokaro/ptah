@@ -141,11 +141,13 @@ func TestMigrationsLintThroughAProviderOfTheNamedDialect_FailurePath(t *testing.
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("%s", diagnostics))
 	var report struct {
+		errorkind.Failure
 		Findings []lintedFinding `json:"findings"`
-		Error    string          `json:"error"`
 	}
-	c.Assert(json.Unmarshal([]byte(out+diagnostics), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
-	c.Assert(report.Error, qt.Equals, `lint server-version: "26.2" names no release line of ydb: Ptah holds no `+
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
+	c.Assert(report.Command, qt.Equals, "migrations lint")
+	c.Assert(diagnostics, qt.Contains, report.Error.Message)
+	c.Assert(report.Error.Message, qt.Equals, `lint server-version: "26.2" names no release line of ydb: Ptah holds no `+
 		`release-line capabilities for an engine its provider serves, and the provider declares none`)
 	c.Assert(report.Findings, qt.HasLen, 0)
 }

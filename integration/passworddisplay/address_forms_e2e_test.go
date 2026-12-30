@@ -233,7 +233,7 @@ func TestARefusalSaysWhatIsWrongE2E(t *testing.T) {
 			target:  clirun.Compat,
 			args:    []string{"schema", "plan", "new", "--from", "ADDRESS", "--to", "file://schema.sql"},
 			address: "db2://app:" + password + "@" + refused + "/shop",
-			want:    `(got "db2://app:***@127.0.0.1:1/shop")`,
+			want:    `--from "db2://app:***@127.0.0.1:1/shop": unsupported desired-state URL scheme "db2"`,
 		},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{

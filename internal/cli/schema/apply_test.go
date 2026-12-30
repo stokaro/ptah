@@ -61,9 +61,11 @@ func runSchema(stdin string, args ...string) (string, error) {
 
 func writeSchemaSQLFile(c *qt.C, dir, name, content string) string {
 	c.Helper()
-	path := filepath.Join(dir, name)
-	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
-	return path
+	root, err := os.OpenRoot(dir)
+	c.Assert(err, qt.IsNil)
+	defer root.Close()
+	c.Assert(root.WriteFile(name, []byte(content), 0o600), qt.IsNil)
+	return filepath.Join(dir, name)
 }
 
 func TestSchemaApplyAppliesSchemaFileWithAutoApprove(t *testing.T) {

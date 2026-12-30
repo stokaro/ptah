@@ -15,23 +15,12 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/schemafile"
 )
-
-// loadSQLFile reads body as a ClickHouse SQL schema file, the way planFromFile
-// does, and returns the error the read answers.
-func loadSQLFile(c *qt.C, ctx context.Context, body string) error {
-	c.Helper()
-	path := filepath.Join(c.TempDir(), "schema.sql")
-	c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)
-	_, err := schemafile.LoadPath(ctx, path, schemafile.Options{SQL: builtintest.Runtime().SQL(), Dialect: platform.ClickHouse})
-	return err
-}
 
 // A SQL schema file copied from SHOW CREATE TABLE reads back and plans nothing
 // on each release line CI starts. Both print a table CHECK's condition without
@@ -84,12 +73,9 @@ func TestShowCreateTableWithEngineArgumentsPlansNothing_HappyPath(t *testing.T) 
 	}
 }
 
-// A SQL schema file copied from SHOW CREATE TABLE of a table with a projection
-// is refused by name, since Ptah models no declared projection, and the same
-// file without the projection plans nothing: the plan keeps the projection the
-// table holds. Read as a column, the projection planned an ADD COLUMN named
-// PROJECTION.
-func TestShowCreateTableWithAProjectionIsRefusedByName_FailurePath(t *testing.T) {
+// An explicit projection manages the set. Omission leaves it alone.
+// A changed query distinguishes a parsed declaration from a skipped one.
+func TestShowCreateTableWithAProjectionPlansNothing(t *testing.T) {
 	for _, server := range []dbtarget.Engine{dbtarget.ClickHouse, dbtarget.ClickHouse2410} {
 		t.Run(server.String(), func(t *testing.T) {
 			c := qt.New(t)
@@ -100,10 +86,13 @@ func TestShowCreateTableWithAProjectionIsRefusedByName_FailurePath(t *testing.T)
 			var shown string
 			c.Assert(conn.QueryRowContext(ctx, "SHOW CREATE TABLE pt").Scan(&shown), qt.IsNil)
 
-			err := loadSQLFile(c, ctx, shown+";\n")
-
-			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `(?s).*declares PROJECTION byv; Ptah models no declared ClickHouse projection.*`)
+			actual, err := planFromFile(c, ctx, conn, "schema.sql", shown+";\n")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", shown))
+			c.Assert(must.Must(actual.Statements()), qt.HasLen, 0)
+			changed, err := planFromFile(c, ctx, conn, "schema.sql", "CREATE TABLE pt (id Int32, v Int32, PROJECTION byv (SELECT id ORDER BY id)) ENGINE = MergeTree ORDER BY id;\n")
+			c.Assert(err, qt.IsNil)
+			c.Assert(must.Must(changed.SQL()), qt.Contains, "DROP PROJECTION `byv`")
+			c.Assert(must.Must(changed.SQL()), qt.Contains, "ADD PROJECTION `byv`")
 			plan, err := planFromFile(c, ctx, conn, "schema.sql", "CREATE TABLE pt (id Int32, v Int32) ENGINE = MergeTree ORDER BY id;\n")
 			c.Assert(err, qt.IsNil)
 			c.Assert(must.Must(plan.Statements()), qt.HasLen, 0)
