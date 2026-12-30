@@ -78,7 +78,7 @@ func (f ReplayFlags) Attach(cmd *cobra.Command) error {
 	trustReplaySQL(cmd, f.trustSQL)
 	// Forwarded commands can own the only replay on the compatibility path.
 	if cmdadapter.Forwarded(cmd) {
-		return attachCompatProfile(cmd, f.trustSQL)
+		return attachCompatProfile(cmd)
 	}
 	if cmd.Flags().Changed(RetainClickHouseProfileFlagName) && len(f.retainedSettings) == 0 {
 		return fmt.Errorf("--%s takes the name of a ClickHouse setting", RetainClickHouseProfileFlagName)

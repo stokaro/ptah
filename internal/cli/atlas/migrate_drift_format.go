@@ -70,7 +70,7 @@ func driftData(url, dir string, doc migrationsdrift.Document, failure string) (d
 		return data, nil
 	}
 	data.Drifted = doc.Check.Outcome == migrator.DriftDrifted
-	data.Summary = &driftSummary{Types: map[string]int{}}
+	data.Summary = &driftSummary{Types: make(map[string]int)}
 	if !data.Drifted {
 		return data, nil
 	}

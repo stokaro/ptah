@@ -54,7 +54,7 @@ func declaredRelationColumns(desired *schemamodel.Database, dialect string) rela
 	}
 	// Register all relations before expanding a view. A star can name a
 	// view declared later, including a view that itself reads another star.
-	pending := map[string]string{}
+	pending := make(map[string]string)
 	if comparisonOf(dialect).ViewExpressionsRewritten {
 		for _, v := range desired.Views {
 			name := strings.ToLower(v.Name)

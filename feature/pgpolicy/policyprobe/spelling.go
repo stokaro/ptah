@@ -34,8 +34,8 @@ func observedSpelling(request schemaext.NormalizationRequest, probe probe) *pgpo
 	if !ok {
 		return nil
 	}
-	ref := probe.object.Ref
-	using, withCheck := clauseSpelling(declared.Using, observed.Using, ref, probe.wholeRow), clauseSpelling(declared.WithCheck, observed.WithCheck, ref, probe.wholeRow)
+	using := probe.clauseSpelling(declared.Using, observed.Using)
+	withCheck := probe.clauseSpelling(declared.WithCheck, observed.WithCheck)
 	if using == declared.Using && withCheck == declared.WithCheck {
 		return nil
 	}
@@ -44,7 +44,8 @@ func observedSpelling(request schemaext.NormalizationRequest, probe probe) *pgpo
 
 // clauseSpelling is observed when it means what declared means, and declared
 // otherwise.
-func clauseSpelling(declared, observed *string, ref objectidentity.ID, wholeRow bool) *string {
+func (p probe) clauseSpelling(declared, observed *string) *string {
+	ref, wholeRow := p.object.Ref, p.wholeRow
 	if declared == nil || observed == nil || canonicalClause(*declared, ref, wholeRow) != canonicalClause(*observed, ref, wholeRow) {
 		return declared
 	}

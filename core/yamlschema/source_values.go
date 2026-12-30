@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 
-	"ptah.run/internal/dialectscope"
-
 	"go.yaml.in/yaml/v3"
+
+	"ptah.run/internal/dialectscope"
 )
 
 type sourceEntries map[string]map[string]yaml.Node
@@ -55,10 +55,10 @@ func checkSourceValues(data []byte, ownerGroups []string) error {
 	}
 	for _, name := range sortedKeys(source.Tables) {
 		table := source.Tables[name]
-		if err := checkPlatforms(table.Platform, ownerGroups, false); err != nil {
+		if err := checkPlatforms(table.Platform, ownerGroups, "table"); err != nil {
 			return err
 		}
-		if err := checkPlatforms(table.Overrides, ownerGroups, false); err != nil {
+		if err := checkPlatforms(table.Overrides, ownerGroups, "table"); err != nil {
 			return err
 		}
 		if err := table.Indexes.checkAlternatives("index", indexKeys...); err != nil {
@@ -95,7 +95,7 @@ func (rows sourceEntries) checkAlternatives(kind string, pairs ...[2]string) err
 		entry := rows[name]
 		if kind == "index" || kind == "column" {
 			for _, key := range []string{"platform", "overrides"} {
-				if err := checkPlatforms(entry[key], nil, kind == "column"); err != nil {
+				if err := checkPlatforms(entry[key], nil, kind); err != nil {
 					return err
 				}
 			}
@@ -139,7 +139,7 @@ func checkEnumItems(values yaml.Node) error {
 	return nil
 }
 
-func checkPlatforms(node yaml.Node, ownerGroups []string, column bool) error {
+func checkPlatforms(node yaml.Node, ownerGroups []string, kind string) error {
 	if node.Kind == 0 {
 		return nil
 	}
@@ -155,7 +155,7 @@ func checkPlatforms(node yaml.Node, ownerGroups []string, column bool) error {
 		if !dialectscope.KnownPlatform(name) {
 			return fmt.Errorf("parse YAML schema: line %d: unknown platform %q", group.Line, name)
 		}
-		if column {
+		if kind == "column" {
 			var properties map[string]yaml.Node
 			if err := group.Decode(&properties); err != nil {
 				return fmt.Errorf("parse YAML column overrides: %w", err)

@@ -269,15 +269,7 @@ func indexColumns(index schemamodel.Index, collated columnCollations) (columns, 
 		return columns, losses, safe && len(columns) > 0
 	}
 	for _, part := range index.Parts {
-		if part.Desc || part.NullsOrder != "" {
-			losses = append(losses, "index sort order")
-		}
-		if part.Operator != "" {
-			losses = append(losses, "index operator classes")
-		}
-		if part.Prefix != "" {
-			losses = append(losses, "index prefix lengths")
-		}
+		losses = appendPartLosses(losses, part)
 		if index.Unique && (part.Operator != "" || part.Prefix != "" || part.Collation != "") {
 			safe = false
 		}
@@ -297,6 +289,19 @@ func indexColumns(index schemamodel.Index, collated columnCollations) (columns, 
 	return columns, losses, safe && len(columns) > 0
 }
 
+func appendPartLosses(losses []string, part schemamodel.IndexPart) []string {
+	if part.Desc || part.NullsOrder != "" {
+		losses = append(losses, "index sort order")
+	}
+	if part.Operator != "" {
+		losses = append(losses, "index operator classes")
+	}
+	if part.Prefix != "" {
+		losses = append(losses, "index prefix lengths")
+	}
+	return losses
+}
+
 const uniqueCollationLoss = "unique keys that depend on column collations"
 
 type columnCollations struct {
@@ -305,7 +310,7 @@ type columnCollations struct {
 }
 
 func (b *builder) collatedColumns(fields []schemamodel.Field) columnCollations {
-	collated := columnCollations{names: map[string]bool{}, key: identifier.ForDialect(b.opts.Target).ColumnIdentityKey}
+	collated := columnCollations{names: make(map[string]bool), key: identifier.ForDialect(b.opts.Target).ColumnIdentityKey}
 	for _, field := range fields {
 		if field.Collate != "" {
 			collated.names[collated.key(field.Name)] = true

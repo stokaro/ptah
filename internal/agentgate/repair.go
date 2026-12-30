@@ -26,12 +26,12 @@ type repairSource struct {
 
 func (f repairSource) Read(p []byte) (int, error) { return f.reader.Read(p) }
 
-func (files repairFiles) Open(name string) (fs.File, error) {
-	file, err := files.FS.Open(name)
+func (r repairFiles) Open(name string) (fs.File, error) {
+	file, err := r.FS.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	if source, ok := files.original[name]; ok {
+	if source, ok := r.original[name]; ok {
 		return repairSource{file, bytes.NewReader(source)}, nil
 	}
 	return file, nil

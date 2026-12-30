@@ -2,6 +2,7 @@ package atlasreport
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"text/template"
 
@@ -91,9 +92,7 @@ func lintLines(value string, width int) []string {
 // Verb-specific names stay local even when the shared extensions are on.
 func verbTemplateFuncs(helpers templateHelpers) (template.FuncMap, error) {
 	funcs := atlasTemplateFuncs()
-	for name, fn := range helpers.extra {
-		funcs[name] = fn
-	}
+	maps.Copy(funcs, helpers.extra)
 	if len(helpers.withheld) == 0 {
 		return funcs, nil
 	}

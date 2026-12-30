@@ -563,38 +563,38 @@ type repairVerifier interface {
 // classifyRepair separates a failure exposed by fixing an earlier load
 // error from one caused by the patch. A new failure on a changed file
 // still rolls the patch back. So does a failure we cannot attribute.
-func (result *Result) classifyRepair(ctx context.Context, verifier Verifier, scope *agentworkspace.Scope) error {
+func (r *Result) classifyRepair(ctx context.Context, verifier Verifier, scope *agentworkspace.Scope) error {
 	probe, ok := verifier.(repairVerifier)
-	if !ok || result.Class != agentpolicy.ClassSchema || len(result.Introduced) == 0 {
+	if !ok || r.Class != agentpolicy.ClassSchema || len(r.Introduced) == 0 {
 		return nil
 	}
-	changed := make([]string, 0, len(result.Files))
-	for _, file := range result.Files {
+	changed := make([]string, 0, len(r.Files))
+	for _, file := range r.Files {
 		if file.Operation != Update || !strings.HasSuffix(file.Path, ".go") {
 			return nil
 		}
 		changed = append(changed, file.Path)
 	}
-	if !slices.ContainsFunc(result.Baseline.Errors(), func(d agentgate.Diagnostic) bool {
+	if !slices.ContainsFunc(r.Baseline.Errors(), func(d agentgate.Diagnostic) bool {
 		return d.Gate == agentgate.GateSchemaLoad && slices.Contains(changed, d.Path)
 	}) {
 		return nil
 	}
 	var remaining agentgate.Report
-	if slices.ContainsFunc(result.Introduced, func(d agentgate.Diagnostic) bool {
+	if slices.ContainsFunc(r.Introduced, func(d agentgate.Diagnostic) bool {
 		return d.Gate == agentgate.GateSchemaValidate || d.Gate == agentgate.GateSchemaRender
 	}) {
 		var err error
-		original := make(map[string][]byte, len(result.Files))
-		for _, file := range result.Files {
+		original := make(map[string][]byte, len(r.Files))
+		for _, file := range r.Files {
 			original[file.Path] = file.before
 		}
-		remaining, err = probe.RepairedGo(ctx, scope, original, result.Baseline)
+		remaining, err = probe.RepairedGo(ctx, scope, original, r.Baseline)
 		if err != nil {
 			return err
 		}
 	}
-	result.Introduced = slices.DeleteFunc(result.Introduced, func(d agentgate.Diagnostic) bool {
+	r.Introduced = slices.DeleteFunc(r.Introduced, func(d agentgate.Diagnostic) bool {
 		switch d.Gate {
 		case agentgate.GateSchemaLoad:
 			if d.Path == "" || slices.Contains(changed, d.Path) {
@@ -607,7 +607,7 @@ func (result *Result) classifyRepair(ctx context.Context, verifier Verifier, sco
 		default:
 			return false
 		}
-		result.Revealed = append(result.Revealed, d)
+		r.Revealed = append(r.Revealed, d)
 		return true
 	})
 	return nil

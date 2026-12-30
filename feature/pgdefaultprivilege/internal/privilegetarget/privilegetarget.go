@@ -14,7 +14,9 @@ import (
 // depends on the target. Leave standalone revocations and grants explicit.
 func Canonical(identity pgdefaultprivilege.Identity, value *pgdefaultprivilege.Desired, caps capability.Capabilities) *pgdefaultprivilege.Desired {
 	v := value.Canonical()
-	if identity.ObjectType != "TABLES" || identity.Grantor != identity.Grantee || identity.Schema != "" || len(v.Privileges) == 0 || !slices.Contains(v.Revoked, "MAINTAIN") || !caps.Established(capability.MaintainPrivilege) || caps.Has(capability.MaintainPrivilege) {
+	if identity.ObjectType != "TABLES" || identity.Grantor != identity.Grantee || identity.Schema != "" ||
+		len(v.Privileges) == 0 || !slices.Contains(v.Revoked, "MAINTAIN") ||
+		!caps.Established(capability.MaintainPrivilege) || caps.Has(capability.MaintainPrivilege) {
 		return v
 	}
 	names := slices.Clone(v.Revoked)

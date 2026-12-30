@@ -34,12 +34,12 @@ func TrustReplaySQLDeclared(cmd *cobra.Command) error {
 		return err
 	}
 	trustReplaySQL(cmd, trusted)
-	return attachCompatProfile(cmd, trusted)
+	return attachCompatProfile(cmd)
 }
 
 // A command can forward to a native command after resolving its own replay
 // settings. Keep the selection and its reporter across that boundary.
-func attachCompatProfile(cmd *cobra.Command, trusted bool) error {
+func attachCompatProfile(cmd *cobra.Command) error {
 	if !chreplayprofile.FromContext(cmd.Context()).Empty() {
 		return nil
 	}
@@ -47,7 +47,7 @@ func attachCompatProfile(cmd *cobra.Command, trusted bool) error {
 	if !present {
 		return nil
 	}
-	if trusted {
+	if replaytrust.From(cmd.Context()) {
 		return fmt.Errorf("%s and %s exclude each other", chreplayprofile.CompatEnv, replaytrust.EnvVar)
 	}
 	ctx, err := chreplayprofile.WithCompat(cmd.Context(), strings.Split(raw, ","), cmd.ErrOrStderr())
