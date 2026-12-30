@@ -128,11 +128,9 @@ func TestDevDatabaseArtifactsE2E_MigrateDiffTwiceIsInSync(t *testing.T) {
 	c.Assert(heldDatabaseArtifacts(c, db), qt.DeepEquals, wantArtifacts)
 }
 
-// TestDevDatabaseArtifactsE2E_ARunCannotAddOne is the control: what the claim
-// keeps is what was there. A migration that creates an event trigger is
-// refused before it runs, since the cleanup could not take it away, and the
-// dev database holds what it held.
-func TestDevDatabaseArtifactsE2E_ARunCannotAddOne(t *testing.T) {
+// Validation records an event trigger without installing it. A trigger on
+// the dev server could fire on later statements or during cleanup.
+func TestDevDatabaseArtifactsE2E_ValidationLeavesEventTriggersAlone(t *testing.T) {
 	c := qt.New(t)
 	dev, db := artifactsDev(c)
 	dir := filepath.Join(c.TempDir(), "migrations")
@@ -144,7 +142,7 @@ func TestDevDatabaseArtifactsE2E_ARunCannotAddOne(t *testing.T) {
 
 	output, err = runCompatVerb("migrate", "validate", "--dir", "file://"+filepath.ToSlash(dir), "--dev-url", dev)
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*EVENT TRIGGER.*`, qt.Commentf("%s", output))
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
 	c.Assert(heldDatabaseArtifacts(c, db), qt.DeepEquals, wantArtifacts)
 }
 
