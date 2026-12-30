@@ -60,6 +60,7 @@ type atlasSchemaApplyRuntime interface {
 }
 
 type atlasSchemaApplyOptions struct {
+	checks      projectconfig.Config
 	runtime     atlasSchemaApplyRuntime
 	url         string
 	filePaths   []string
@@ -532,6 +533,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		formatOutput = formatOutput || formatValue.Present
 		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 		opts.lintPolicy = projectCfg.Lint
+		opts.checks = projectCfg
 	}
 	policy = requests.applyTo(policy)
 	opts.formatOutput = formatOutput
@@ -695,6 +697,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return progress.noChanges(cmd, opts, conn, txMode, plan)
 		}
 		if plan.HasNativeUnits() || plan.HasInputReferences() {
+			if err := opts.checks.SchemaCheck(nil); err != nil {
+				return "", err
+			}
 			return applyAtlasNativeSchemaPlan(cmd, opts, conn, plan, txMode)
 		}
 
@@ -703,6 +708,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return "", err
 		}
 
+		if err := opts.checks.SchemaCheck(statements); err != nil {
+			return "", err
+		}
 		formattedPlan := ""
 		if formatOutput {
 			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
@@ -1010,6 +1018,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			}
 		}
 		if plan.HasNative() || plan.HasInputReferences() {
+			if err := opts.checks.SchemaCheck(nil); err != nil {
+				return "", err
+			}
 			return applyAtlasNativePlanFile(cmd, opts, conn, plan, txMode, desired, policy)
 		}
 
@@ -1018,6 +1029,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// grammar after their requirements have been checked.
 		statements := plan.StatementSQL()
 
+		if err := opts.checks.SchemaCheck(statements); err != nil {
+			return "", err
+		}
 		formattedPlan := ""
 		if opts.formatOutput {
 			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, nil, nil)

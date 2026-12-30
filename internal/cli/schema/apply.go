@@ -66,6 +66,7 @@ const (
 )
 
 type schemaApplyOptions struct {
+	checks         projectconfig.Config
 	runtime        engine.SchemaRuntime
 	dbURL          string
 	rootDirs       []string
@@ -552,6 +553,7 @@ func applySchema(
 	if err != nil {
 		return "", err
 	}
+	opts.checks = projectCfg
 	opts.keepLog = projectCfg.SchemaApply.LogEnabled() && !opts.dryRun
 	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
 	if err != nil {
@@ -790,6 +792,9 @@ func runSchemaApplyOnLockedSession(
 	}
 
 	if plan.HasNativeUnits() || plan.HasInputReferences() {
+		if err := opts.checks.SchemaCheck(nil); err != nil {
+			return "", err
+		}
 		return applyNativeSchemaPlan(ctx, cmd, opts, conn, plan, run)
 	}
 
@@ -818,6 +823,9 @@ func runSchemaApplyOnLockedSession(
 		// An edited statement may do something other than what was planned, so
 		// the edited units carry no effects.
 		units = atlasschema.SQLApplyUnitReports(statements)
+	}
+	if err := opts.checks.SchemaCheck(statements); err != nil {
+		return "", err
 	}
 	printSchemaApplyPlan(run.human, sqlText)
 	run.evidence.Units = units
@@ -1003,7 +1011,13 @@ func runSchemaApplyPlanFileOnLockedSession(
 		return atlasschema.ApplyOutcomeNoChanges, nil
 	}
 	if plan.HasNative() || plan.HasInputReferences() {
+		if err := opts.checks.SchemaCheck(nil); err != nil {
+			return "", err
+		}
 		return runSchemaApplyNativePlanFile(ctx, cmd, opts, conn, plan, txMode, run)
+	}
+	if err := opts.checks.SchemaCheck(plan.StatementSQL()); err != nil {
+		return "", err
 	}
 	if err := plan.PreflightTransaction(txMode, conn); err != nil {
 		return "", err

@@ -1045,6 +1045,24 @@
   },
   {
     "area": "Safety gates",
+    "feature": "Transaction SQL hooks",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Native migration.transaction and Atlas SQL hooks run after BEGIN and before COMMIT. Files without a transaction skip them.",
+    "evidence": "docs/site/src/content/docs/atlas/project-config.md"
+  },
+  {
+    "area": "Safety gates",
+    "feature": "Pre-apply allow and deny rules",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Schema and migration apply evaluate their selected rules on planned SQL, including previews. A blocked or unevaluable rule stops execution.",
+    "evidence": "docs/site/src/content/docs/atlas/project-config.md"
+  },
+  {
+    "area": "Safety gates",
     "feature": "Pre-apply drift check (`check \"migrate_apply\"` drift block)",
     "ptah": "yes",
     "atlas_oss": "no",

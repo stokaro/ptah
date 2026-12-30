@@ -134,6 +134,9 @@ type Config struct {
 	// `migrate apply` and `ptah migrations up` run it before any pending
 	// migration.
 	PreApplyDrift *PreApplyDrift
+	// Transaction holds SQL to execute in each migration file transaction.
+	Transaction *TransactionSQL
+	applyRules  []applyRule
 	// IgnoredExtensions names database extensions the comparison must leave
 	// alone. It appends to Ptah's own default list rather than replacing it,
 	// so plpgsql stays ignored whatever a project writes here.
@@ -201,6 +204,8 @@ func (c Config) DeclaredSettings() []string {
 	mode := c.Schema.Mode
 	for name, declared := range map[string]bool{
 		"check.migrate_apply.drift": c.PreApplyDrift != nil,
+		"check.rules":               len(c.applyRules) > 0,
+		"migration.transaction":     c.Transaction != nil,
 		"diff":                      c.Diff.Skip != (DiffSkipConfig{}) || c.Diff.ConcurrentIndex != (DiffConcurrentIndexConfig{}) || c.Diff.OnlineAlter.Set || len(c.Diff.AllowRecreate)+len(c.Diff.Dialects) != 0,
 		"exporter":                  c.ExporterName != "" || len(c.exporters) != 0,
 		"migration.log":             c.Migration.Log.Set,
@@ -1422,6 +1427,13 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 func Merge(base, override Config) Config {
 	result := base
 	result.mergeTests(base, override)
+	result.applyRules = slices.Concat(base.applyRules, override.applyRules)
+	if override.Transaction != nil {
+		result.Transaction = override.Transaction
+	}
+	if result.Transaction != nil {
+		result.Transaction = &TransactionSQL{AfterBegin: slices.Clone(result.Transaction.AfterBegin), BeforeCommit: slices.Clone(result.Transaction.BeforeCommit)}
+	}
 	result.schemaVariables = maps.Clone(base.schemaVariables)
 	if len(override.schemaVariables) > 0 {
 		if result.schemaVariables == nil {

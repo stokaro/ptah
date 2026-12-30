@@ -308,11 +308,13 @@ type Migrator struct {
 	// such as v1 once v1_x.sql is removed, in text order. Initialize reads
 	// them, and each runs under a key above every key of the directory; see
 	// [Migrator.recordedAtlasIdentityKey].
-	recordedAtlasIdentities []string
-	txMode                  MigrationTxMode
-	migrationLockName       string
-	migrationLockTimeout    time.Duration
-	migrationLockSkipped    bool
+	recordedAtlasIdentities  []string
+	txMode                   MigrationTxMode
+	afterBegin, beforeCommit []string
+	checkSQL                 func([]string, []string) error
+	migrationLockName        string
+	migrationLockTimeout     time.Duration
+	migrationLockSkipped     bool
 	// repeatableRecordDisowned is set by [Migrator.WithoutRepeatableRecord].
 	repeatableRecordDisowned bool
 	initialized              bool
@@ -2444,6 +2446,9 @@ func (m *Migrator) migrateUpLocked(ctx context.Context, opts MigrateUpOptions) e
 		VersionKeys:          migrationVersionKeys(migrationsToApply),
 		Repeatables:          repeatableWork,
 	}
+	if err := m.checkPlannedSQL(migrationsToApply, repeatables, repeatableWork); err != nil {
+		return err
+	}
 	ctx, err = m.admitUpPlan(ctx, opts, plan, migrationsToApply)
 	if err != nil {
 		return err
@@ -3337,6 +3342,11 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
 		return nil, failure
 	}
+	if err := m.runTransactionSQL(ctx, txConn, "after_begin", m.afterBegin); err != nil {
+		failure := errors.Join(err, tx.Rollback())
+		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
+		return nil, failure
+	}
 	startedAt := make(map[string]time.Time, len(migrations))
 	for index, migration := range migrations {
 		key := migration.RevisionVersion()
@@ -3362,6 +3372,11 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 		}
 	}
 	last := migrations[len(migrations)-1]
+	if err := m.runTransactionSQL(ctx, txConn, "before_commit", m.beforeCommit); err != nil {
+		failure := errors.Join(err, tx.Rollback())
+		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
+		return nil, failure
+	}
 	lastKey := last.RevisionVersion()
 	// Read ahead of the commit, for the reason the per-file transaction reads it
 	// there. A failed commit that left statements in place needs the row the

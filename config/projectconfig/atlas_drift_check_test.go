@@ -66,10 +66,9 @@ func TestParseAtlasPreApplyDrift_HappyPath(t *testing.T) {
 			},
 		},
 		{
-			name:    "a pre-execution rule beside the drift block is ignored",
-			body:    "  check \"migrate_apply\" {\n    drift {}\n    deny {\n      message = \"no\"\n    }\n  }\n",
-			want:    &projectconfig.PreApplyDrift{OnError: projectconfig.DriftOnErrorFail, Filename: "atlas.hcl", Line: 5},
-			ignored: []string{"deny"},
+			name: "a pre-execution rule coexists with drift",
+			body: "  check \"migrate_apply\" {\n    drift {}\n    deny {\n      message = \"no\"\n    }\n  }\n",
+			want: &projectconfig.PreApplyDrift{OnError: projectconfig.DriftOnErrorFail, Filename: "atlas.hcl", Line: 5},
 		},
 		{
 			name:    "an unknown drift setting is ignored",
@@ -84,9 +83,8 @@ func TestParseAtlasPreApplyDrift_HappyPath(t *testing.T) {
 			ignored: []string{"check"},
 		},
 		{
-			name:    "a migrate_apply check without a drift block runs nothing",
-			body:    "  check \"migrate_apply\" {\n    deny {\n      message = \"no\"\n    }\n  }\n",
-			ignored: []string{"deny", "check"},
+			name: "a migrate_apply rule does not require drift",
+			body: "  check \"migrate_apply\" {\n    deny {\n      message = \"no\"\n    }\n  }\n",
 		},
 		{
 			name:    "a check without a label runs nothing",

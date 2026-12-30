@@ -1253,6 +1253,8 @@ func newUpMigrator(in upMigratorOptions) (*migrator.Migrator, error) {
 		WithMigrationLog(in.projectCfg.Migration.MigrationLogEnabled()).
 		WithRevisionTableFormat(in.settings.revisionFormat).
 		WithDefaultTimeouts(in.timeouts).
+		WithTransactionSQL(in.projectCfg.Transaction.Statements()).
+		WithPlannedSQLCheck(in.projectCfg.MigrationCheck()).
 		WithExecOrder(in.settings.execOrder).
 		WithTransactionMode(in.settings.txMode).
 		WithMigrationLockTimeout(in.settings.migrationLockTimeout).

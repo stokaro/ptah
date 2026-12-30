@@ -1297,7 +1297,7 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 	// cannot see.
 	key := block.Type
 	switch {
-	case block.Type == "check":
+	case block.Type == "check" || block.Type == "hook":
 		key += "\x00" + strings.Join(block.Labels, "\x00")
 	case block.Type == "diff" && len(block.Labels) == 1:
 		key += "\x00" + platform.NormalizeDialect(block.Labels[0])
@@ -1311,6 +1311,8 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 	seen[key] = struct{}{}
 
 	switch block.Type {
+	case "hook":
+		return p.transactionHook(block, cfg)
 	case "test", "script":
 		if p.ignoreTests {
 			return p.tolerateUnknownBlock("env", block)

@@ -749,10 +749,44 @@ A clean check prints
 `Drift check: the database matches the schema its 1 applied migration produces`
 on standard error, and the run goes on.
 
-Only the `drift` block runs. Pre-execution `allow` and `deny` rules inside the
-check, unknown drift settings, a `check` with another label, and a `check`
-without a label are reported as ignored. A second `check "migrate_apply"` in
+Unknown drift settings and checks without a supported command label are
+reported as ignored. A second `check "migrate_apply"` in
 one env, or a second `drift` block in one check, is refused.
+
+### Deployment rules
+
+Use a `check "migrate_apply"` or `check "schema_apply"` block to guard
+its own command. For example, to restrict file count and set a PostgreSQL
+timeout in each migration transaction, put these blocks inside `env`:
+
+```hcl
+check "migrate_apply" {
+  deny "file-limit" {
+    condition = length(self.planned_migration.files) > 3
+    message   = "Split the deployment."
+  }
+}
+hook "sql" "timeout" {
+  transaction {
+    after_begin   = ["SET LOCAL statement_timeout = '30s'"]
+    before_commit = ["INSERT INTO deployment_audit DEFAULT VALUES"]
+  }
+}
+```
+
+Ptah evaluates rules after planning, including on `--dry-run`. Every
+`allow` must be true and every `deny` must be false. A refusal names the
+rule and prints its message. A condition that cannot be evaluated stops
+the deployment. Rules can inspect `self.planned_migration.statements`
+on both commands. The schema plan has no migration files. Other commands
+do not evaluate conditions. Rules can run alongside a drift check.
+
+SQL hooks run in order on the transaction connection. The file rolls
+back on failure where the engine supports transactional SQL. A file with
+`txmode none` has no hooks. A shared `tx-mode all` transaction runs them
+once around the batch. Each entry must be one statement and must leave
+transaction control to Ptah. The native `ptah migrations up` command
+accepts the same arrays under `migration.transaction` in `ptah.yaml`.
 
 The pinned community binary has no drift check. It accepts `drift {}`, ignores
 it and applies on top of a drifted database, and it refuses `on_error = FAIL`
