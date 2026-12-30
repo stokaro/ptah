@@ -36,6 +36,18 @@ const otherForeignDDL = `CREATE SCHEMA other;
 CREATE FOREIGN TABLE other.outside(a int) SERVER files OPTIONS (filename '/dev/null');
 `
 
+const outsideCastDDL = `CREATE TYPE other.stage AS ENUM ('draft');
+CREATE CAST (text AS other.stage) WITH INOUT;
+CREATE FUNCTION other.watch() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+CREATE EVENT TRIGGER outside_watch ON ddl_command_start EXECUTE FUNCTION other.watch();
+`
+
+const localCastDDL = `CREATE TYPE paint AS ENUM ('blue');
+CREATE CAST (paint AS text) WITH INOUT;
+CREATE FUNCTION watch() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+CREATE EVENT TRIGGER local_watch ON ddl_command_start EXECUTE FUNCTION watch();
+`
+
 func runReplayCommand(c *qt.C, cmd *cobra.Command, args ...string) string {
 	c.Helper()
 	var stdout, stderr bytes.Buffer
@@ -54,7 +66,7 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 	const directory = "migrations"
 	c.Assert(os.Mkdir(directory, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(directory, "20260101000000_init.sql"), []byte(replayForeignDDL), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(directory, "20260102000000_later.sql"), []byte("CREATE TABLE later(id int);"+otherForeignDDL), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(directory, "20260102000000_later.sql"), []byte("CREATE TABLE later(id int);"+otherForeignDDL+outsideCastDDL+localCastDDL), 0o600), qt.IsNil)
 	_, err := migratesum.WriteWithFormat(directory, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 	dev := newPostgresReplayRealmDatabase(c)
@@ -67,10 +79,14 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 	c.Assert(output, qt.Not(qt.Contains), "\ntable \"ft\"")
 	const later = "file://migrations?version=20260102000000"
 	output = runReplayCommand(c, atlas.NewCompatCommand("atlas"), "schema", "inspect", "--url", later, "--dev-url", dev)
-	c.Assert(output, qt.Contains, "outside")
+	for _, decl := range []string{"outside", "other.stage", "outside_watch", "paint_as_text", "local_watch"} {
+		c.Assert(output, qt.Contains, decl)
+	}
 	output = runReplayCommand(c, atlas.NewCompatCommand("atlas"), "schema", "inspect", "--url", later, "--dev-url", dev, "--schema", "public")
-	c.Assert(output, qt.Not(qt.Contains), "outside")
-	for _, decl := range []string{"server \"files\"", "foreign_table \"ft\"", "user_mapping \"", "table \"later\""} {
+	for _, decl := range []string{"outside", "other.stage", "outside_watch"} {
+		c.Assert(output, qt.Not(qt.Contains), decl)
+	}
+	for _, decl := range []string{"server \"files\"", "foreign_table \"ft\"", "user_mapping \"", "table \"later\"", "paint_as_text", "local_watch"} {
 		c.Assert(output, qt.Contains, decl)
 	}
 	target := newPostgresReplayRealmDatabase(c)
@@ -86,6 +102,7 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 func TestPostgresObjectNativeReplayLive(t *testing.T) {
 	const totals = "CREATE MATERIALIZED VIEW totals AS SELECT id FROM local_data;"
 	for _, test := range []struct{ name, existing, desired, want string }{
+		{"casts", replayForeignDDL + otherForeignDDL + outsideCastDDL + localCastDDL, replayForeignDDL + localCastDDL + "CREATE CAST (paint AS integer) WITH INOUT;", "CREATE CAST"},
 		{"addition", replayForeignDDL + otherForeignDDL, strings.Replace(replayForeignDDL, "id integer", "id integer, extra integer", 1), "ADD COLUMN IF NOT EXISTS"},
 		{"required", replayForeignDDL, strings.Replace(replayForeignDDL, "id integer", "id integer NOT NULL", 1), "VALIDATE CONSTRAINT"},
 		{"materialized", replayForeignDDL + totals, replayForeignDDL + strings.Replace(totals, "SELECT id", "SELECT id + 1 AS id", 1), "DO $ptah$"},
@@ -97,7 +114,15 @@ func TestPostgresObjectNativeReplayLive(t *testing.T) {
 			const dir = "migrations"
 			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"), []byte(test.existing), 0o600), qt.IsNil)
-			const rollback = `DROP FOREIGN TABLE IF EXISTS other.outside;
+			const rollback = `DROP EVENT TRIGGER IF EXISTS local_watch;
+DROP EVENT TRIGGER IF EXISTS outside_watch;
+DROP FUNCTION IF EXISTS watch();
+DROP FUNCTION IF EXISTS other.watch();
+DROP CAST IF EXISTS (paint AS text);
+DROP CAST IF EXISTS (text AS other.stage);
+DROP TYPE IF EXISTS paint;
+DROP TYPE IF EXISTS other.stage;
+DROP FOREIGN TABLE IF EXISTS other.outside;
 DROP SCHEMA IF EXISTS other;
 DROP MATERIALIZED VIEW IF EXISTS totals;
 DROP TABLE local_data;
@@ -127,7 +152,7 @@ DROP EXTENSION file_fdw;`
 			c.Assert(err, qt.IsNil)
 			for _, output := range []string{plan, string(migration)} {
 				c.Assert(output, qt.Contains, test.want)
-				for _, clause := range []string{"DROP TABLE", "CREATE SERVER", "CREATE FOREIGN TABLE", "CREATE USER MAPPING", "DROP FOREIGN TABLE", "outside"} {
+				for _, clause := range []string{"DROP TABLE", "CREATE SERVER", "CREATE FOREIGN TABLE", "CREATE USER MAPPING", "DROP FOREIGN TABLE", "outside", "DROP CAST", "DROP EVENT TRIGGER", "other.stage"} {
 					c.Assert(output, qt.Not(qt.Contains), clause)
 				}
 			}

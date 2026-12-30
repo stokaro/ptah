@@ -4791,8 +4791,10 @@ Ptah checks a view against an empty local table with the foreign table's
 columns. The run does not connect to a foreign server, install a cast or
 fire an event trigger. Inspection and comparison of a replayed migration
 directory use the declared objects, including the server and its mappings.
-A schema selection limits the foreign tables in that read. Servers and user
-mappings belong to the database and remain visible across schemas.
+A schema selection limits the foreign tables, casts and event triggers in
+that read. Include the trigger function's schema to see its event triggers.
+Servers and user mappings belong to the database and remain visible across
+schemas.
 
 ## Table storage and replication
 

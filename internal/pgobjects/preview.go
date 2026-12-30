@@ -7,6 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/pgtypename"
+	"ptah.run/internal/sqlident"
 )
 
 // Preview records declarations that would change the behavior of later
@@ -119,7 +121,14 @@ func (p *Preview) Restore(db *catalog.Database) error {
 	if p == nil || db == nil || len(p.definitions) == 0 {
 		return nil
 	}
+	schemas := make(map[string]bool, len(db.Schemas))
+	for _, schema := range db.Schemas {
+		schemas[schema.Name] = true
+	}
 	for _, d := range p.definitions {
+		if !p.inScope(d, schemas) {
+			continue
+		}
 		if d.Class == Foreign {
 			// A scoped read can exclude the stand-in. Restoring that table
 			// would bring a relation outside the selection back into the plan.
@@ -141,6 +150,38 @@ func (p *Preview) Restore(db *catalog.Database) error {
 		}
 	}
 	return nil
+}
+
+// Match the PostgreSQL catalog read. A trigger belongs with its function.
+// A cast needs both types and its conversion function in the selected schemas.
+// Built-in cast types and functions are available in every schema.
+func (p *Preview) inScope(d *Definition, schemas map[string]bool) bool {
+	switch d.Class {
+	case Trigger:
+		return schemas[p.namespace(d.Function)]
+	case Cast:
+		for _, name := range []string{d.Name, d.Target} {
+			if !pgtypename.BuiltIn(name) && !p.castReferenceInScope(name, schemas) {
+				return false
+			}
+		}
+		return d.Function == "" || p.castReferenceInScope(d.Function, schemas)
+	default:
+		return true
+	}
+}
+
+func (p *Preview) castReferenceInScope(name string, schemas map[string]bool) bool {
+	schema := p.namespace(name)
+	return schema == "pg_catalog" || schemas[schema]
+}
+
+func (p *Preview) namespace(name string) string {
+	parts := sqlident.SplitQualified(name)
+	if len(parts) == 1 {
+		return p.schema
+	}
+	return sqlident.PostgresName(parts[0])
 }
 
 func (scan *parser) changeTarget() *Definition {
