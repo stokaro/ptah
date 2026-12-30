@@ -21,13 +21,5 @@ func validatePlanningLifecycleEngine(description *protocol.Description, engine *
 }
 
 func planningLifecycleAvailable(description *protocol.Description, id string) bool {
-	if !slices.Contains(description.GetFeatures(), PlanningLifecycleFeature) {
-		return false
-	}
-	for _, engine := range description.GetEngines() {
-		if engine.GetId() == id {
-			return slices.Contains(engine.GetFeatures(), PlanningLifecycleFeature)
-		}
-	}
-	return false
+	return EngineOffers(description, id, PlanningLifecycleFeature)
 }

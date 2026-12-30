@@ -18,17 +18,12 @@ func ValidateModelCoverage(description *protocol.Description, engine string, cov
 	if !validName(engine) || coverage == nil || (coverage.GetRepresentation() != protocol.ValueInput_DESIRED && coverage.GetRepresentation() != protocol.ValueInput_OBSERVED) {
 		return fmt.Errorf("%w: coverage requires an explicit source representation", ErrProtocol)
 	}
-	var selected bool
-	for _, target := range description.GetEngines() {
-		if target.GetId() == engine {
-			if err := validateValueModels(target.GetValueModels()); err != nil {
-				return err
-			}
-			selected = true
-		}
-	}
-	if !selected {
+	target := engineByID(description, engine)
+	if target == nil {
 		return fmt.Errorf("%w: coverage engine is not owned by the provider", ErrProtocol)
+	}
+	if err := validateValueModels(target.GetValueModels()); err != nil {
+		return err
 	}
 	kinds := make(map[string]bool)
 	for _, record := range coverage.GetKinds() {

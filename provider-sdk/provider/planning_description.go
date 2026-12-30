@@ -44,14 +44,10 @@ func validateModelPlanning(description *protocol.Description, engine *protocol.E
 }
 
 func findModelPlanning(description *protocol.Description, engine, id string) *protocol.ModelPlanning {
-	for _, target := range description.GetEngines() {
-		if target.GetId() != engine {
-			continue
-		}
-		for _, service := range target.GetPlanning() {
-			if service.GetId() == id {
-				return service
-			}
+	target := engineByID(description, engine)
+	for _, service := range target.GetPlanning() {
+		if service.GetId() == id {
+			return service
 		}
 	}
 	return nil

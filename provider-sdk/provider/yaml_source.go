@@ -114,12 +114,7 @@ func validateYAMLSourceFragments(description *protocol.Description, engine strin
 	if document.GetFormat() != protocol.SourceDocument_YAML {
 		return nil
 	}
-	var claims []*protocol.YAMLSourceKey
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			claims = declared.GetYamlSourceKeys()
-		}
-	}
+	claims := engineByID(description, engine).GetYamlSourceKeys()
 	for _, fragment := range document.GetFragments() {
 		if fragment.GetIndexKind() != nil {
 			// See validateIndexKindFragments.

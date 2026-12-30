@@ -75,12 +75,7 @@ func ValidateSourceRequest(description *protocol.Description, request *protocol.
 // once, that takes the document's format. A table platform claim brings its
 // models into an HCL document whatever their source formats.
 func sourceDocumentModels(description *protocol.Description, engine string, document *protocol.SourceDocument) (map[string]bool, error) {
-	var declaring *protocol.Engine
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			declaring = declared
-		}
-	}
+	declaring := engineByID(description, engine)
 	kinds := make(map[string]bool)
 	for _, model := range document.GetModels() {
 		declared := findValueModel(description, engine, model.GetKind(), protocol.ValueInput_DESIRED)

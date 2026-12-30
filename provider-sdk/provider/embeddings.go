@@ -120,10 +120,8 @@ func embeddingEngine(description *protocol.Description, name string) error {
 	if !slices.Contains(description.GetFeatures(), EmbeddingStoreFeature) {
 		return fmt.Errorf("%w: %s was not negotiated", ErrProtocol, EmbeddingStoreFeature)
 	}
-	for _, engine := range description.GetEngines() {
-		if engine.GetId() == name && slices.Contains(engine.GetFeatures(), EmbeddingStoreFeature) {
-			return nil
-		}
+	if slices.Contains(engineByID(description, name).GetFeatures(), EmbeddingStoreFeature) {
+		return nil
 	}
 	return fmt.Errorf("%w: engine %q keeps no embedding store", ErrProtocol, name)
 }

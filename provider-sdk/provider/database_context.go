@@ -81,15 +81,18 @@ func ValidateResolvedDatabaseContextReply(description *protocol.Description, req
 // EngineOffers reports whether the negotiated provider and exact engine both
 // advertise feature. Aliases must be resolved before this boundary.
 func EngineOffers(description *protocol.Description, engine, feature string) bool {
-	if !slices.Contains(description.GetFeatures(), feature) {
-		return false
-	}
-	for _, candidate := range description.GetEngines() {
-		if candidate.GetId() == engine {
-			return slices.Contains(candidate.GetFeatures(), feature)
+	return slices.Contains(description.GetFeatures(), feature) && slices.Contains(engineByID(description, engine).GetFeatures(), feature)
+}
+
+// engineByID looks up a negotiated ID. An alias cannot select an engine
+// on the wire. The generated accessors accept a nil engine.
+func engineByID(description *protocol.Description, id string) *protocol.Engine {
+	for _, engine := range description.GetEngines() {
+		if engine.GetId() == id {
+			return engine
 		}
 	}
-	return false
+	return nil
 }
 
 // ValidateSessionContext binds an opened session to the pure resolution made
