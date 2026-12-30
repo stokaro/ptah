@@ -33,6 +33,11 @@ func WriteReport(w io.Writer, r *Report) {
 	}
 	writeSummary(w, r)
 	writeAnnotations(w, r)
+	for _, attempt := range r.Cleanup {
+		if !attempt.Accepted {
+			fmt.Fprintf(w, "\nCleanup failed: %s\n", attempt)
+		}
+	}
 }
 
 // WriteEvidence prints every statement the run executed and the server's own

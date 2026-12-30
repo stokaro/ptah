@@ -401,7 +401,7 @@ const oracleOccupancySQL = "SELECT COUNT(*) FROM all_tables t " +
 // itself carry the reserved sqlite_ prefix. The count is what decides whether
 // a run may proceed at all here, because the database IS the namespace.
 const sqliteOccupancySQL = "SELECT COUNT(*) FROM sqlite_master " +
-	"WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+	"WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
 
 // occupancySQLFor returns the statement that counts what else is on the server.
 func occupancySQLFor(dialect string) string {
@@ -538,4 +538,22 @@ func (s *session) leave(ctx context.Context, statement string) []Attempt {
 		return nil
 	}
 	return []Attempt{s.exec(ctx, statement)}
+}
+
+// enterNamespace owns cleanup until measure can install its defer. Only
+// a successful first statement proves that we own the namespace.
+func (s *session) enterNamespace(ctx context.Context, enter []string, leave string) error {
+	attempts, ok := s.runAll(ctx, enter)
+	if ok {
+		return nil
+	}
+	failure := attempts[len(attempts)-1].ServerErr
+	if attempts[0].Accepted {
+		for _, drop := range s.leave(ctx, leave) {
+			if !drop.Accepted {
+				return fmt.Errorf("create the throwaway probe namespace %s: %s (cleanup failed: %s)", s.namespace, failure, drop)
+			}
+		}
+	}
+	return fmt.Errorf("create the throwaway probe namespace %s: %s", s.namespace, failure)
 }

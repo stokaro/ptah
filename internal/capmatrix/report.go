@@ -132,6 +132,7 @@ func WriteAggregate(w io.Writer, a Aggregate) {
 	fmt.Fprintf(w, "\n%d passed, %d capability disagreements, %d suite failures, %d missing.\n",
 		a.Count(Passed), a.Count(CapabilityDisagreement), a.Count(SuiteFailure), a.Count(Missing))
 	writeFailures(w, a, verdicts)
+	writeSuiteSkips(w, a)
 	writeSkipped(w, a)
 }
 
@@ -168,5 +169,25 @@ func writeSkipped(w io.Writer, a Aggregate) {
 	fmt.Fprintf(w, "\n### Declared lines this tier cannot run\n\n")
 	for _, cell := range a.Matrix.Skipped {
 		fmt.Fprintf(w, "- `%s` (%s %s) — %s\n", cell.ID, cell.Dialect, cell.Line, cell.Skip)
+	}
+}
+
+func writeSuiteSkips(w io.Writer, a Aggregate) {
+	if a.Tier != 3 {
+		return
+	}
+	header := false
+	for _, cell := range a.Matrix.Cells {
+		for _, r := range a.Results {
+			if r.Cell != cell.ID || r.SuiteSkip == "" || r.Suite != nil {
+				continue
+			}
+			if !header {
+				fmt.Fprintln(w, "\n### Cells without an integration suite")
+				fmt.Fprintln(w)
+				header = true
+			}
+			fmt.Fprintf(w, "- `%s` — %s\n", cell.ID, r.SuiteSkip)
+		}
 	}
 }
