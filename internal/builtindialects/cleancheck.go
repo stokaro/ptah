@@ -43,21 +43,6 @@ const (
 		"\n\t\t\tJOIN sys.schemas s ON s.schema_id = t.schema_id" +
 		"\n\t\t\tWHERE t.is_ms_shipped = 0" +
 		"\n\t\t\tORDER BY s.name COLLATE Latin1_General_BIN2, t.name COLLATE Latin1_General_BIN2"
-	// clickHouseCleanTables reads system.tables. A view and a dictionary
-	// keep no rows of their own. A table whose name begins with `.inner` is
-	// left out so that the refusal names a materialized view, not the
-	// storage table the server named for it, `.inner_id.<uuid>` or
-	// `.inner.<name>`, which holds the view's rows. Leaving it out hides
-	// nothing: the dev check then reads the reset's own listing of what it
-	// drops, which names a view with storage, and a user's table under such
-	// a name, so the database is refused either way.
-	clickHouseCleanTables = "\n\t\t\tSELECT database, name" +
-		"\n\t\t\tFROM system.tables" +
-		"\n\t\t\tWHERE database = currentDatabase()" +
-		"\n\t\t\t  AND is_temporary = 0" +
-		"\n\t\t\t  AND engine NOT IN ('View', 'MaterializedView', 'LiveView', 'WindowView', 'Dictionary')" +
-		"\n\t\t\t  AND NOT startsWith(name, '.inner')" +
-		"\n\t\t\tORDER BY name"
 )
 
 // mysqlSchemaAttributes reads the character set and the collation a MySQL or

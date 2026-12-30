@@ -380,7 +380,7 @@ func (p *Parser) parseGrantStatement() (ast.Node, error) {
 		return nil, err
 	}
 	p.skipWhitespace()
-	if p.targetHas(capability.RoleMembership) && p.grantsRoleMembership() {
+	if p.targetHas(capability.RoleMembership) && !p.target.grammar.Forms.AlterRoleMember && p.grantsRoleMembership() {
 		return p.parseGrantRoleMembership()
 	}
 	privileges, columns, err := p.parseObjectPrivileges("GRANT")

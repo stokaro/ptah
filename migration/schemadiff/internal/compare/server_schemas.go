@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -70,11 +71,12 @@ func ServerSchemas(
 	for _, schema := range current.Schemas {
 		held[semantics.TableIdentityKey(schema.Name)] = schema
 	}
+	described, _ := platform.Lookup(dialect)
 	declaredSchemas := schemaprep.ServerDatabases(desired)
 	declared := make(map[string]struct{}, len(declaredSchemas))
 	for _, schema := range declaredSchemas {
 		key := semantics.TableIdentityKey(schema.Name)
-		if strings.TrimSpace(schema.Name) == "" || mysqlsystemdb.IsMySQLSystemDatabase(schema.Name) {
+		if strings.TrimSpace(schema.Name) == "" || !described.Comparison.KeepUndeclaredDatabases && mysqlsystemdb.IsMySQLSystemDatabase(schema.Name) {
 			continue
 		}
 		if _, seen := declared[key]; seen {

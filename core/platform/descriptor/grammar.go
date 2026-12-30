@@ -814,6 +814,10 @@ type StatementForms struct {
 	// does and its grantees after TO, and a SQL schema file declares a denied
 	// privilege with it. Without it DENY is refused.
 	Deny bool `json:"deny,omitempty"`
+	// AlterRoleMember selects ALTER ROLE ... ADD MEMBER instead of GRANT role TO member.
+	AlterRoleMember bool `json:"alter_role_member,omitempty"`
+	// DatabaseUsers accepts CREATE USER for an existing login or WITHOUT LOGIN.
+	DatabaseUsers bool `json:"database_users,omitempty"`
 	// ManagedOwners states the kinds of OwnerTo whose owner a desired schema
 	// declares and Ptah reconciles: the engine changes the owner with that
 	// statement, a read reports it, and an object the engine creates belongs
@@ -951,6 +955,9 @@ func OwnerKinds() []string {
 // RoutineGrammar states how the engine reads a routine, a trigger and an
 // anonymous code block.
 type RoutineGrammar struct {
+	// Lambda denotes a server-scoped SQL function defined by an untyped
+	// lambda. Its signature lives in the body and needs no return clause.
+	Lambda bool `json:"lambda,omitempty"`
 	// Body is how CREATE FUNCTION and CREATE PROCEDURE write a routine:
 	// [RoutineQuotedBody], [RoutineCompoundStatement], [RoutineTransactSQL] or
 	// [RoutinePLSQL].

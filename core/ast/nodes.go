@@ -96,6 +96,8 @@ func (n *EnumNode) Accept(visitor Visitor) error { return visitor.VisitNode(n) }
 // constraints, dialect-specific options, and optional comments. It supports
 // a fluent API for easy construction.
 type CreateTableNode struct {
+	// Projections holds the stored queries declared in the table body.
+	Projections []schemaext.TableProjection `json:",omitempty"`
 	// OwnedObjects captures the named child objects created with this table.
 	OwnedObjects schemaext.Objects
 	// OwnedConstraints are source declarations awaiting shared naming and folding.
@@ -257,6 +259,8 @@ func (n *CreateTableNode) SetSelectBody(body string) *CreateTableNode {
 // recording indexes into growing slices. Owned elements name their objects
 // by stable identities in CreateTableNode.OwnedObjects.
 type TableElement struct {
+	// Projection is the query declared at this position in the table body.
+	Projection *schemaext.TableProjection `json:",omitempty"`
 	// Column is the element, when it was a column definition.
 	Column *ColumnNode
 	// Constraint is the element, when it was a table-level constraint.
@@ -3136,6 +3140,10 @@ type CreateRoleNode struct {
 	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
 	ValidUntil string `json:"valid_until,omitempty"`
 
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string
 	// Name is the name of the role to create
 	Name string
 	// Login indicates whether the role can login (default: false)
@@ -3283,6 +3291,8 @@ func (n *CreateRoleNode) Accept(visitor Visitor) error { return visitor.VisitNod
 // This node is used to remove PostgreSQL roles from the database.
 // Role removal should be done carefully as other database objects may depend on the role.
 type DropRoleNode struct {
+	// DatabaseUser selects DROP USER for a SQL Server database user.
+	DatabaseUser bool
 	// Name is the name of the role to drop
 	Name string
 	// IfExists indicates whether to use IF EXISTS clause

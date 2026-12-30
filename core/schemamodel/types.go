@@ -754,6 +754,10 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 //	    RoleID int64
 //	}
 type Table struct {
+	// Projections lists the stored queries declared on this table.
+	Projections []schemaext.TableProjection `json:",omitempty"`
+	// ProjectionsStated distinguishes an explicitly empty set from no declaration.
+	ProjectionsStated bool `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Unique key that joins this table to Field.StructName and EmbeddedField.StructName.
@@ -1766,6 +1770,10 @@ type Role struct {
 	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
 	ValidUntil string `json:"valid_until,omitempty"`
 
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool `json:",omitempty"`
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets      schemaext.Facets `json:"facets,omitzero"`
 	StructName  string           // Name of the Go struct this role is associated with

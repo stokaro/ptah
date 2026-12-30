@@ -19,7 +19,7 @@ var clickHouseSpelling = tableSpelling{engine: "ENGINE=MergeTree ORDER BY %s"}
 // Both keys have a ClickHouse statement that LOOKS like them and is accepted --
 // the lambda alias `CREATE FUNCTION fn AS (x) -> x + 1`, and the MergeTree
 // `TTL <expr>` clause -- and asking either would record support for an object
-// the key does not name and no Ptah path can carry. Nothing offline can catch
+// the key does not name. Nothing offline can catch
 // that substitution: both spellings compile, and only a live server tells them
 // apart. So the shapes are pinned here and asserted (stokaro/ptah#916).
 const clickHouseFunctionShapeStatement = "CREATE FUNCTION fn() RETURNS Int64 LANGUAGE SQL AS 'SELECT 1'"
@@ -120,11 +120,8 @@ func clickHousePlan() plan {
 			[]string{t.table("mvs", "n Int64", "n")},
 			"CREATE MATERIALIZED VIEW mvw ENGINE=MergeTree ORDER BY n AS SELECT n FROM mvs",
 		),
-		// The shape ast.CreateFunctionNode describes -- a return type, a
-		// language and a body -- and NOT ClickHouse's lambda alias
-		// `CREATE FUNCTION fn AS (x) -> x + 1`, which the server accepts and
-		// the node cannot carry. Asking the accepted statement would have
-		// recorded support for an object no Ptah path can emit or read.
+		// Functions probes typed routines with a language and a return type.
+		// The Lambda grammar handles CREATE FUNCTION fn AS (x) -> x + 1.
 		acceptanceNote(capability.Functions, nil,
 			clickHouseFunctionShapeStatement,
 			"the key names the standalone function object with a return type, a "+

@@ -42,7 +42,7 @@ var scopeAgreement = map[string]scopeAnswers{
 		selection: descriptor.SchemaSelectionDatabase,
 		roles:     descriptor.RoleScopeNone,
 	},
-	"clickhouse": {
+	"clickhouse": {selection: descriptor.SchemaSelectionDatabase,
 		roles:     descriptor.RoleScopeReferenced,
 		urlValued: []string{"http_proxy"},
 	},

@@ -59,6 +59,9 @@ func Definitions(p mysqlschema.Partitioning, partitions []mysqlschema.PartitionD
 		default:
 			definition += " VALUES LESS THAN (" + partition.Values + ")"
 		}
+		if partition.Comment != "" {
+			definition += " COMMENT = '" + strings.NewReplacer("\\", "\\\\", "'", "''").Replace(partition.Comment) + "'"
+		}
 		written = append(written, definition)
 	}
 	return strings.Join(written, ", ")
@@ -141,7 +144,7 @@ func SameKey(a, b mysqlschema.Partitioning) bool {
 // partition.
 func defaultNames(partitions []mysqlschema.PartitionDefinition) bool {
 	for i, partition := range partitions {
-		if partition.Name != "p"+strconv.Itoa(i) {
+		if partition.Comment != "" || partition.Name != "p"+strconv.Itoa(i) {
 			return false
 		}
 	}

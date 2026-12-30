@@ -306,14 +306,34 @@ func TestPlan_MySQLFamilyColumnSpelledOtherwise_HappyPath(t *testing.T) {
 	}
 }
 
-// Oracle shares this planner and has no column grant spelling here, so a plan
-// holding one is refused by name rather than granted on the whole table.
+func TestPlan_OracleTakesOnlyRemovedColumnGrants(t *testing.T) {
+	c := qt.New(t)
+	held := []difftypes.GrantRef{
+		{Role: "payroll", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "employees", Column: "salary"},
+		{Role: "payroll", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "employees", Column: "bonus"},
+		{Role: "payroll", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "employees", Column: "department"},
+		{Role: "payroll", Privilege: "INSERT", ObjectType: "TABLE", ObjectName: "employees", Column: "department"},
+	}
+	diff := &difftypes.SchemaDiff{CurrentGrants: held, GrantsRemoved: held[:2], GrantsAdded: []difftypes.GrantRef{
+		{Role: "payroll", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "employees", Column: "office"},
+	}}
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, "oracle")
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{
+		"REVOKE UPDATE ON employees FROM payroll",
+		"GRANT UPDATE (department) ON employees TO payroll",
+		"GRANT UPDATE (office) ON employees TO payroll",
+	})
+	c.Assert(diff.GrantsRemoved[0].Column, qt.Equals, "salary")
+}
+
+// Oracle takes SELECT only on the whole table.
 func TestPlan_MySQLFamilyColumnGrants_FailurePath(t *testing.T) {
 	tests := []struct {
 		dialect string
 		wantErr string
 	}{
-		{dialect: "oracle", wantErr: `(?s).*column privileges are modeled for PostgreSQL, MySQL, MariaDB and SQL Server only, not oracle.*`},
+		{dialect: "oracle", wantErr: `(?s).*Oracle has no column privilege SELECT on t1.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {

@@ -1101,11 +1101,11 @@ always passes on the privileges of the roles granted to it. See
 role is a superuser only as a member of `admin` and always inherits. See
 [CockroachDB and YugabyteDB](../../databases/distributed/).
 
-`member_of` names the groups a role joins on PostgreSQL, MySQL 8, ClickHouse and
-YDB. A group may be followed by the options of the membership in parentheses,
+`member_of` names the groups a role joins on PostgreSQL, MySQL 8, ClickHouse,
+SQL Server, Oracle and YDB. A group may be followed by the options of the membership in parentheses,
 separated by semicolons: `member_of="readers(admin), writers(inherit=false;set=false)"`.
 An option written without a value is true. `admin` is `WITH ADMIN OPTION` and
-is held on PostgreSQL, MySQL 8 and ClickHouse. `inherit` and `set` are held on
+is held on PostgreSQL, MySQL 8, ClickHouse and Oracle. `inherit` and `set` are held on
 PostgreSQL 16 and later. A target that cannot hold a stated option refuses the
 declaration, rather than leaving the option out. A role that states
 `member_of`, even as `member_of=""`, loses a membership the server holds in

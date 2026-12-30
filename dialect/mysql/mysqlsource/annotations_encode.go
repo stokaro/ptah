@@ -217,6 +217,18 @@ func targetsOf(facets schemaext.Facets, kind schemaext.Kind) []string {
 // platform property the owner decodes, once for each target it is bound to.
 // A read binds what it observes to both MySQL and MariaDB.
 func partitionProperties(facets schemaext.Facets) ([]annotation.EncodedAttribute, error) {
+	partitioning, err := tablePartition(facets)
+	if err != nil || partitioning == nil {
+		return nil, err
+	}
+	var attributes []annotation.EncodedAttribute
+	for _, target := range targetsOf(facets, mysqlschema.PartitionKind) {
+		attributes = append(attributes, annotation.EncodedAttribute{Name: "platform." + target + "." + mysqlpartition.Property, Value: mysqlpartition.Clause(*partitioning)})
+	}
+	return attributes, nil
+}
+
+func tablePartition(facets schemaext.Facets) (*mysqlschema.Partitioning, error) {
 	value, found, err := facets.Get(mysqlschema.PartitionKind)
 	if err != nil || !found {
 		return nil, err
@@ -236,10 +248,5 @@ func partitionProperties(facets schemaext.Facets) ([]annotation.EncodedAttribute
 	default:
 		return nil, fmt.Errorf("%w: facet %q has unexpected type %T", schemaext.ErrInvalidValue, mysqlschema.PartitionKind, value)
 	}
-	var attributes []annotation.EncodedAttribute
-	for _, target := range targetsOf(facets, mysqlschema.PartitionKind) {
-		attributes = append(attributes, annotation.EncodedAttribute{Name: "platform." + target + "." + mysqlpartition.Property,
-			Value: mysqlpartition.Clause(partitioning)})
-	}
-	return attributes, nil
+	return &partitioning, nil
 }

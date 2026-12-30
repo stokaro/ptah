@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
@@ -729,6 +730,11 @@ func (p *Parser) parseCreateSchemaObject(target string) (ast.Node, error) {
 	switch target {
 	case "SEQUENCE":
 		return p.parseCreateSequence()
+	case "USER":
+		if p.target.grammar.Forms.DatabaseUsers {
+			return p.parseCreateDatabaseUser()
+		}
+		return nil, p.refuseHead(p.current.Start, "CREATE", target, "unsupported CREATE target: %s")
 	case "ROLE":
 		return p.parseCreateRole()
 	case "MATERIALIZED":
@@ -1611,6 +1617,22 @@ func (p *Parser) parseCreateFunction(statementStart int) (ast.Node, error) {
 	}
 
 	p.skipWhitespace()
+	if p.target.grammar.Routines.Lambda {
+		if err := p.expect(lexer.TokenIdentifier, "AS"); err != nil {
+			return nil, fmt.Errorf("ClickHouse SQL function %q requires AS (x) -> expression: %w", functionName, err)
+		}
+		p.skipWhitespace()
+		start := p.current.Start
+		for !p.atStatementEnd() {
+			p.advance()
+		}
+		body := p.rawStatementFragment(start, p.previous.End)
+		if err := chlambda.Validate(functionName, body); err != nil {
+			return nil, err
+		}
+		p.definitions++
+		return ast.NewCreateFunction(functionName).SetBody(body), nil
+	}
 	parameters, err := p.collectParenthesizedBody("function parameters")
 	if err != nil {
 		return nil, err
@@ -8073,6 +8095,11 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 
 	target := strings.ToUpper(p.current.Value)
 	switch target {
+	case "ROLE":
+		if p.target.grammar.Forms.AlterRoleMember {
+			return p.parseAlterRoleMember()
+		}
+		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	case "TABLE":
 		return p.parseAlterTable()
 	case "DATABASE":

@@ -312,6 +312,9 @@ func convertTablesAndFields(
 			// other (stokaro/ptah#1027).
 			Overrides: tableStorageOverrides(dbTable),
 		}
+		for _, projection := range dbTable.Projections {
+			table.Projections = append(table.Projections, schemaext.TableProjection(projection))
+		}
 		database.Tables = append(database.Tables, table)
 
 		// Convert columns to fields
@@ -711,8 +714,9 @@ func convertRoles(database *schemamodel.Database, dbRoles []catalog.Role, member
 			ConnectionLimit: dbRole.ConnectionLimit,
 			ValidUntil:      dbRole.ValidUntil,
 
-			Comment:  dbRole.Comment,
-			Group:    dbRole.Group,
+			Comment:      dbRole.Comment,
+			Group:        dbRole.Group,
+			DatabaseUser: dbRole.DatabaseUser, LoginName: dbRole.LoginName,
 			MemberOf: memberOf[dbRole.Name],
 
 			MemberOptions: memberOptions[dbRole.Name],

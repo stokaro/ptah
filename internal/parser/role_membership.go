@@ -10,6 +10,61 @@ import (
 	"ptah.run/internal/lexer"
 )
 
+// parseAlterRoleMember reads the database membership syntax SQL Server
+// exports. A schema declares the memberships to keep. DROP MEMBER belongs
+// to the migration that removes an omitted membership.
+func (p *Parser) parseAlterRoleMember() (ast.Node, error) {
+	p.advance()
+	p.skipWhitespace()
+	role, err := p.expectGrantee()
+	if err != nil {
+		return nil, err
+	}
+	p.skipWhitespace()
+	if err := p.expectWords("ADD", "MEMBER"); err != nil {
+		return nil, fmt.Errorf("expected ADD MEMBER after ALTER ROLE: %w", err)
+	}
+	p.skipWhitespace()
+	member, err := p.expectGrantee()
+	if err != nil {
+		return nil, err
+	}
+	return ast.NewGrantRoleMembership(role, member), nil
+}
+
+func (p *Parser) parseCreateDatabaseUser() (ast.Node, error) {
+	p.advance()
+	p.skipWhitespace()
+	name, err := p.expectGrantee()
+	if err != nil {
+		return nil, err
+	}
+	node := ast.NewCreateRole(name)
+	node.DatabaseUser = true
+	node.Inherit = true
+	p.skipWhitespace()
+	switch {
+	case p.current.MatchIdentifierValue("WITHOUT"):
+		if err := p.expectWords("WITHOUT", "LOGIN"); err != nil {
+			return nil, err
+		}
+	case p.current.MatchIdentifierValue("FOR"), p.current.MatchIdentifierValue("FROM"):
+		p.advance()
+		p.skipWhitespace()
+		if err := p.expectWords("LOGIN"); err != nil {
+			return nil, err
+		}
+		p.skipWhitespace()
+		node.LoginName, err = p.expectGrantee()
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("CREATE USER %s requires WITHOUT LOGIN or FOR LOGIN", name))
+	}
+	return node, nil
+}
+
 // grantsRoleMembership reports whether the GRANT whose first word after GRANT
 // is the current token grants a role rather than privileges on an object: its
 // list reaches TO before any ON. A privilege grant names its object with ON

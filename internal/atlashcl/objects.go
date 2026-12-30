@@ -22,6 +22,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/matviewrefresh"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/routinesetting"
@@ -32,6 +33,17 @@ import (
 )
 
 func (p *parser) parseFunction(block *hclsyntax.Block) error {
+	if chlambda.Enabled(p.dialect) {
+		if len(block.Labels) != 1 || len(block.Body.Blocks) != 0 || len(block.Body.Attributes) != 1 || block.Body.Attributes["as"] == nil {
+			return p.blockError(block, "ClickHouse function requires one name and only the as attribute")
+		}
+		name, body := block.Labels[0], p.optionalString(block.Body.Attributes["as"])
+		if err := chlambda.Validate(name, body); err != nil {
+			return p.blockError(block, "%v", err)
+		}
+		p.db.Functions = append(p.db.Functions, schemamodel.Function{Name: name, Body: body})
+		return nil
+	}
 	return p.parseRoutine(block, routineBlockFunction, "")
 }
 
@@ -746,6 +758,9 @@ func (p *parser) parseTriggerEvent(block *hclsyntax.Block) (triggerEventSpec, er
 }
 
 func (p *parser) parseRole(block *hclsyntax.Block) error {
+	if block.Type == "user" && p.databaseUsers() {
+		return p.parseDatabaseUser(block)
+	}
 	if block.Type == "user" && !p.postgresTypeNames() {
 		return p.blockError(block, "user requires a PostgreSQL target")
 	}

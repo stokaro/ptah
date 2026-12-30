@@ -188,17 +188,34 @@ corresponding variants such as `ReplacingMergeTree(ver)`. Ptah compares
 the variant and its arguments, including the version column. Service-managed
 replica coordinates matter only when the declaration specifies them.
 
-## One database per run
+## Choosing databases
 
-A run reads and writes the one database the URL names, or `default` when it names
-none. A document may leave a table unqualified, or name that database. A YAML
+Use `clickhouse://host:9000/default` for the default database. A URL without
+a database, such as `clickhouse://host:9000`, selects every visible user
+database. Use `--schemas` to narrow the selection (`--schema` in
+`ptah-compat`). Qualify tables and views in a server-wide document.
+
+```sql
+CREATE DATABASE raw;
+CREATE DATABASE marts;
+CREATE TABLE raw.events (id UInt32) ENGINE = MergeTree ORDER BY id;
+CREATE VIEW marts.ids AS SELECT id FROM raw.events;
+```
+
+Ptah creates missing databases before the objects in them. A table or view
+also declares its database. The plan leaves undeclared databases and their
+tables alone. It orders views and materialized views after the objects
+they read across databases.
+
+For a URL naming one database, a document may leave a table unqualified,
+or name that database. A YAML
 table names its database in its `schema` key; a bare table key such as `app.t` is
 refused rather than read as a table named `app.t`. A document
 that declares another database, with `schema "other" {}` or `CREATE DATABASE
 other;`, or puts an object in one, is refused before anything is planned:
 
 ```text
-error: the document declares database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
+error: the document declares database "other", but the target URL is limited to database "app"; name no database in the URL to reach the whole server, or leave the database out of the name
 ```
 
 This check includes materialized views, grants and revokes. To manage
@@ -210,12 +227,42 @@ nothing, and an object after a `USE` of another database is refused like an
 object written `other.t`:
 
 ```text
-error: view "other.t" is in database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
+error: view "other.t" is in database "other", but the target URL is limited to database "app"; name no database in the URL to reach the whole server, or leave the database out of the name
 ```
 
-A read cannot find a table in another database, so without the refusal every run
-plans its `CREATE TABLE` again. Ptah creates no ClickHouse database, so a run
-against a database the server does not hold fails on the server instead.
+A URL naming a database requires that database to exist. To create it
+in the plan, use a URL naming no database.
+
+## Cluster plans
+
+By default, DDL for tables, columns, views and access control runs only on
+the connected server. To send a plan to a named cluster, set the policy in
+`atlas.hcl` for `ptah` or `ptah-compat`.
+
+```hcl
+env "prod" {
+  url = "clickhouse://host:9000/app"
+  diff "clickhouse" {
+    cluster {
+      name = "{cluster}"
+    }
+  }
+}
+```
+
+Ptah writes `ON CLUSTER` in the plan, requests `SYNC` for table, view and
+database drops, and sets `alter_sync = 2` on table changes. When the target
+catalog reports a `Replicated` database, Ptah leaves its object DDL local.
+The database distributes that DDL itself. A plan between files has no live
+catalog to establish that exception.
+
+A timeout, a failed host or an incomplete set of host results leaves the
+outcome unknown or partial. Check the distributed DDL queue on every host
+before retrying. The next comparison still reads only the connected node.
+Ptah refuses table rebuilds and scheduling entities under this policy.
+A URL with `mode=cluster` alone does not identify a cluster. Use the named
+policy and leave that parameter out. Restrictions on schema file input and
+dev-database replay still apply.
 
 ## Names
 
@@ -1461,9 +1508,41 @@ the sorting and primary keys. For example, `id::UInt64` agrees with
 A SQL schema file states the engine's parameters in its `ENGINE` clause, as
 `SHOW CREATE TABLE` prints them: `ENGINE = ReplacingMergeTree(ver)`. An empty
 list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the server
-prints it back. A file that declares a projection, `PROJECTION p (SELECT ...)`, is
-refused by name: Ptah models no declared projection, so leave it out of the file.
-A plan leaves the projections a table holds as they are.
+prints it back.
+
+SQL accepts `PROJECTION p (SELECT ...)` inside the column list. In HCL,
+write a named `projection` block with an `as` query. You can combine it with
+Atlas storage settings.
+
+```hcl
+table "events" {
+  engine   = MergeTree
+  ttl      = "day + toIntervalMonth(3)"
+  settings = { index_granularity = 4096 }
+  column "id"  { type = UInt64 }
+  column "day" { type = Date }
+  primary_key { columns = [column.id] }
+  sort {
+    on { expr = "id" }
+    on { expr = "day" }
+  }
+  partition { columns = [column.day] }
+  projection "totals" { as = "SELECT day, count() GROUP BY day" }
+}
+```
+
+Both `sort` and `partition` take a `columns` list or ordered `on` blocks.
+A column can use `default_kind = MATERIALIZED` with `default = sql("...")`.
+HCL refuses an unsupported `assume`, view `definer`, materialized view
+`to`, schema `engine`, `resource` or `workload` by name on this target.
+
+A table with no projection declaration keeps its projections. The comparison
+reports them as unmanaged. Declaring at least one projection manages the set,
+so Ptah drops a projection omitted from that set. Write `projections = []` in
+HCL to remove every projection. Ptah drops and adds a changed projection.
+On an existing table, each addition has a separate `MATERIALIZE PROJECTION`
+step. This mutation builds the projection on existing parts and can take
+time on large tables.
 
 A `Replicated*MergeTree` engine written without its Keeper path and replica
 name, such as `ENGINE = ReplicatedMergeTree` or
@@ -2053,10 +2132,10 @@ from the table during the copy would come back; the table's own merges can remov
 rows when its engine merges rows or it has a `TTL`, so that half is left out for
 such a table. Either way the table is as it was.
 
-The new table keeps what no declaration can state, and Ptah reads from the table:
-every projection and every `ASSUME` constraint. They are added to the new table
-before the rows, and a check that the new table reports the same projections as the
-table stops the plan before the copy otherwise. The plan names them in a comment.
+The new table keeps every `ASSUME` constraint and takes the declared
+projections. If you leave projections unmanaged, the copy keeps the
+projections of the source. A check compares the projections before copying
+rows. For a changed set, it checks both tables against the planned names.
 
 The new table takes each column's codec and TTL from the declaration, as `CREATE
 TABLE` writes them. A codec a SQL file leaves out is not on the new table, and the
@@ -2154,8 +2233,7 @@ them elsewhere (`MySQL`, `URL`) or drop them (`Null`). `Join`, `Set` and
 A `Replicated*MergeTree` or `Shared*MergeTree` engine, as it is or as declared, is
 refused by name, whatever the request says. The new table is created on this server
 only, the copy reads one replica that may lag, and a new table at a fixed Keeper
-path meets the metadata the other replicas keep at that path. `ON CLUSTER` is not
-planned. Create such a table again by hand, on every replica. A table whose name
+path meets the metadata the other replicas keep at that path. A cluster plan refuses a table rebuild. Create such a table again by hand, on every replica. A table whose name
 contains a dot is refused earlier, by the feature planning (`feature table name
 disagrees with its captured identity`), whatever the request.
 
@@ -2337,7 +2415,8 @@ Apply warns when a schema supplies a partial-index predicate and compares the
 data-skipping index as ClickHouse stores it.
 
 A data-skipping index declares its type and granularity as ClickHouse settings
-of the index. SQL uses `TYPE` and `GRANULARITY`; YAML and HCL use the index's
+of the index. SQL uses `TYPE` and `GRANULARITY`. HCL accepts `type` and
+`granularity` directly on the index. Both YAML and HCL also accept the index's
 `platform` group for `clickhouse`. Go annotations use
 `platform.clickhouse.type` and `platform.clickhouse.granularity`.
 On ClickHouse the common `type` attribute names the
@@ -2443,9 +2522,20 @@ so a removed or replaced index goes before a column it reads. When the
 plan already rebuilds the index for another reason, that rebuild carries the new
 settings and no second pair is planned. `ADD INDEX` indexes data written
 afterwards; existing parts have no index data until a separate
-`MATERIALIZE INDEX` runs. The reverse migration restores the previous key and
-settings the same way and reports that it cannot restore materialized index
-data.
+`MATERIALIZE INDEX` runs. By default the plan reports the statement you can
+run to index existing parts. To include that mutation in a versioned or
+declarative plan, set this policy in `atlas.hcl`.
+
+```hcl
+diff "clickhouse" {
+  materialize_index = true
+}
+```
+
+Ptah issues a separate mutation after each new or replaced skipping index
+on an existing table. It skips a table that the plan creates. A mutation
+can take time on a large table. The reverse migration restores the old
+definition. Rebuilding the index on existing data costs another mutation.
 
 A declared key that names a column the table does not declare, such as a
 misspelled field, is refused before anything runs, for a new index and for a
@@ -2752,6 +2842,29 @@ column whose expression changes, or which becomes ordinary, keeps the values it
 stored. An `ALIAS` or `EPHEMERAL` column made ordinary reads its type's default
 for those rows, such as `0`, and an `EPHEMERAL` column made `MATERIALIZED`
 computes its expression for them.
+
+## SQL functions
+
+Declare a server-wide SQL function with a lambda expression. Its name has
+no database qualifier.
+
+```sql
+CREATE FUNCTION plus_one AS (x) -> x + 1;
+```
+
+The same declaration in HCL is a function with only the `as` attribute.
+
+```hcl
+function "plus_one" {
+  as = "(x) -> x + 1"
+}
+```
+
+Ptah creates these functions before the defaults and views that call them.
+It compares declared names with `SQLUserDefined` entries in `system.functions`.
+A changed body uses `CREATE OR REPLACE FUNCTION`. An undeclared function
+stays on the server. An executable function and a typed routine with a
+return clause are outside this model.
 
 ## Views and materialized views
 
@@ -3492,10 +3605,8 @@ Three more boundaries shape what a run does:
   `ptah-compat schema inspect` says so on stderr. A checkpoint refuses such a
   read; see [Dev-database cleanup](#dev-database-cleanup).
 
-Two operational notes. ClickHouse RBAC statements carry no `ON CLUSTER` clause,
-so on a cluster they affect the connected replica only; Ptah does not model
-cluster propagation, and a multi-replica deployment needs its own arrangement
-for that. And a ClickHouse role is server-wide rather than database-scoped, so a
+Access control statements run on the connected replica unless you request a
+[cluster plan](#cluster-plans). A ClickHouse role is server-wide, so a
 role created against a dev or throwaway database outlives the database that
 workflow drops.
 
@@ -3681,7 +3792,7 @@ project. `policies = true` asks for what Ptah does by default: it reads the
 policies on the tables of the database the URL names. The Atlas documentation
 ties its ClickHouse policy mode to a server-scoped URL; Ptah reads them through
 a database URL, and the one database it reads (see
-[One database per run](#one-database-per-run)). An attribute the unlabeled
+[Choosing databases](#choosing-databases)). An attribute the unlabeled
 `mode` block carries out, such as `tables`, is refused when it is false in the
 `mode "clickhouse"` block, because Ptah cannot leave tables out of one engine
 alone. Other attributes of the block are reported as ignored.

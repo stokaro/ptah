@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/chtype"
@@ -42,9 +43,12 @@ import (
 // (ClickHouse's read consistency is per-query against the storage engine,
 // and the system tables are MergeTree-backed views).
 type Reader struct {
-	db     sqlrunner.Runner
-	schema string
-	caps   capability.Capabilities
+	db          sqlrunner.Runner
+	schema      string
+	wholeServer bool
+	qualified   bool
+	databases   []string
+	caps        capability.Capabilities
 
 	// version is what `SELECT version()` answered, e.g. "26.7.3.19", or empty
 	// for a reader built without one. A failing catalog read names the server
@@ -95,12 +99,15 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // plus roles and grants when the target carries [capability.RoleManagement],
 // and the row policies on its tables, as the ClickHouse owner's objects, when
 // it carries [capability.RowLevelSecurity] and the run's selection does not
-// leave every row policy out ([readscope.Owned]). Functions and other shapes with no
-// direct equivalent in Ptah's ClickHouse model remain empty.
+// leave every row policy out ([readscope.Owned]). The read includes server-wide SQL functions and
+// leaves executable functions outside the description.
 //
 // A read whose context carries [readscope.Snapshot] refuses rather than report
 // a part of the database as not inspected; see [snapshotRefusal].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	if r.wholeServer {
+		return r.readServer(ctx)
+	}
 	schema, err := r.readSchema(ctx)
 	if err != nil {
 		return nil, err
@@ -182,6 +189,7 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 	if len(names) == 0 {
 		return nil, nil
 	}
+
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
@@ -224,6 +232,13 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
+	if chpolicy.From(ctx).Cluster != "" {
+		var engine string
+		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
+			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
+		}
+		chpolicy.RecordDatabase(ctx, dbName, engine, !r.qualified)
+	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, err
@@ -265,7 +280,12 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.caps.Has(capability.RoleManagement) {
+	if !r.qualified {
+		if err := r.readLambdas(ctx, schema); err != nil {
+			return nil, err
+		}
+	}
+	if !r.qualified && r.caps.Has(capability.RoleManagement) {
 		if err := r.readRBACInto(ctx, dbName, schema); err != nil {
 			// An account that may not read the access catalog must not lose the
 			// whole description over it. Reading system.roles and system.grants
@@ -297,7 +317,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
 	// selectors leave them out, `*[type=workload_entity]`, sends no query to
 	// either catalog.
-	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
+	if !r.qualified && readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
 		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
 			return nil, err
 		}
@@ -912,7 +932,9 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 			continue
 		}
 		statements = append(statements, storedView{statement: statement, query: view.Body})
-		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		if !r.qualified {
+			view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", view.Name, err)
 		}
@@ -996,7 +1018,9 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, table
 				Reason: "the refresh clause of the stored CREATE statement could not be read"})...)
 			continue
 		}
-		schedule.DependsOn = localDependencies(schedule.DependsOn, dbName)
+		if !r.qualified {
+			schedule.DependsOn = localDependencies(schedule.DependsOn, dbName)
+		}
 		refresh, err := observedRefresh(*schedule)
 		if err != nil {
 			return nil, nil, fmt.Errorf("refresh schedule of %s: %w", views[i].Name, err)
@@ -1054,7 +1078,9 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 			continue
 		}
 		stored = append(stored, storedView{statement: statement, query: view.Body})
-		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		if !r.qualified {
+			view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 		}

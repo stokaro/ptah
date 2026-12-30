@@ -1057,6 +1057,8 @@ type SchemaFormatConfig struct {
 
 // DiffConfig holds Atlas diff policy blocks.
 type DiffConfig struct {
+	// MergeTree holds the cluster and index policy of a labeled MergeTree target.
+	MergeTree       MergeTreeDiffConfig
 	Skip            DiffSkipConfig
 	ConcurrentIndex DiffConcurrentIndexConfig
 	Postgres        PostgresDiff
@@ -2176,6 +2178,10 @@ func mergeDiff(base, override DiffConfig, written configPresence) DiffConfig {
 	result.Postgres = base.Postgres.mergedWith(override.Postgres)
 	result.OnlineAlter = mergeBool(result.OnlineAlter, override.OnlineAlter)
 	result.Dialects = mergeDialectDiffs(base.Dialects, override)
+	result.MergeTree.MaterializeIndex = mergeBool(base.MergeTree.MaterializeIndex, override.MergeTree.MaterializeIndex)
+	if override.MergeTree.Cluster != "" {
+		result.MergeTree.Cluster = override.MergeTree.Cluster
+	}
 	if len(override.AllowRecreate) > 0 {
 		result.AllowRecreate = maps.Clone(base.AllowRecreate)
 		if result.AllowRecreate == nil {

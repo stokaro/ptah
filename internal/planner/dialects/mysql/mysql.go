@@ -3308,6 +3308,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	checks.retarget(result[disabled:])
 
 	// 5.7. Grant privileges once the objects they name exist.
+	result, diff, err = p.planColumnRevokes(result, diff)
+	if err != nil {
+		return nil, err
+	}
 	result, err = p.planGrants(result, diff)
 	if err != nil {
 		return nil, err

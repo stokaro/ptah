@@ -2056,6 +2056,9 @@ func (r *Reader) readRoleCatalog(ctx context.Context, schema *catalog.Database) 
 		return fmt.Errorf("sqlserver: read roles: %w", err)
 	}
 	schema.Roles = roles
+	if err := r.readDatabaseUsers(ctx, schema); err != nil {
+		return err
+	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unused...)
 	if err := r.readPermissions(ctx, schema); err != nil {
 		return err

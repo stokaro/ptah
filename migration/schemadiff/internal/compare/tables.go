@@ -323,6 +323,7 @@ func TablesAndColumnsWithTableContext(
 			// with nothing able to fix it (stokaro/ptah#2168). A target that
 			// stores no table comment has nothing to compare.
 			tableDiff.CommentChange = storedCommentChange(dialect, genTable.Comment, dbTable.Comment)
+			compareProjections(&tableDiff, diff, genTable, dbTable, builder)
 			tableDiff.CollationChange = tableCollationChange(dialect, spellings.Prepared[identity].DefaultCollation, dbTable.Collate,
 				spellings.charsetAliases, spellings.charsetDefaults)
 			if tableDiff.HasChanges() {

@@ -277,16 +277,21 @@ func toDBTables(
 	out := make([]catalog.Table, 0, len(tables))
 	for _, table := range tables {
 		enablement, rlsEnabled := tableRLSEnablement(table, rlsEnabledTables)
+		var projections []catalog.Projection
+		for _, projection := range table.Projections {
+			projections = append(projections, catalog.Projection(projection))
+		}
 		out = append(out, catalog.Table{
-			Facets:     table.Facets,
-			Name:       table.Name,
-			Schema:     table.Schema,
-			Type:       "TABLE",
-			Comment:    table.Comment,
-			RowFormat:  table.Overrides[platform.NormalizeDialect(dialect)]["row_format"],
-			Columns:    toDBColumns(table, fieldsByStruct[table.StructName], dialect, readBack),
-			RLSEnabled: rlsEnabled,
-			RLSForced:  rlsEnabled && enablement.Forced,
+			Facets:      table.Facets,
+			Projections: projections,
+			Name:        table.Name,
+			Schema:      table.Schema,
+			Type:        "TABLE",
+			Comment:     table.Comment,
+			RowFormat:   table.Overrides[platform.NormalizeDialect(dialect)]["row_format"],
+			Columns:     toDBColumns(table, fieldsByStruct[table.StructName], dialect, readBack),
+			RLSEnabled:  rlsEnabled,
+			RLSForced:   rlsEnabled && enablement.Forced,
 		})
 	}
 	return out
@@ -1057,6 +1062,7 @@ func toDBRoles(roles []schemamodel.Role) []catalog.Role {
 			PasswordState: passwordState,
 			Comment:       role.Comment,
 			Group:         role.Group,
+			DatabaseUser:  role.DatabaseUser, LoginName: role.LoginName,
 		})
 	}
 	return out

@@ -74,7 +74,9 @@ func toRole(node *ast.CreateRoleNode, sourcePlatform string) schemamodel.Role {
 		ConnectionLimit: node.ConnectionLimit,
 		ValidUntil:      node.ValidUntil,
 
-		Comment: node.Comment,
+		Comment:      node.Comment,
+		DatabaseUser: node.DatabaseUser,
+		LoginName:    roleName(sourcePlatform, node.LoginName),
 	}
 }
 

@@ -1022,6 +1022,15 @@ A Go annotation or a YAML table states the same clause, without its opening
 //ptah:schema:table name="sales" platform.mysql.partition_by="HASH (id) PARTITIONS 4"
 ```
 
+In HCL, use a `partition` block inside the table. Set `type` to `RANGE`,
+`LIST`, `HASH` or `KEY`. Supply `by { expr = "id" }` for an expression or
+`columns = [column.id]` for `KEY` and the `COLUMNS` forms. For `HASH` or
+`KEY`, set `linear = true` for linear partitioning and `partitions` for a
+count. For named partitions, add a `partition "name"` block for each one.
+Use `values_less_than = ["100"]` for a range or `values_in = ["1", "2"]`
+for a list. A partition's `comment` records its SQL `COMMENT`.
+Changing only that comment can still copy rows during reorganization.
+
 A read takes the partitioning from `information_schema.PARTITIONS`, so `db
 read` and `ptah-compat schema inspect` write it back. The server stores an
 expression and a bound in its own spelling, so the comparison reads both
@@ -1041,9 +1050,7 @@ set, `COLUMNS` forms included: `VALUES IN (3, 1, 2)` compares equal to
 `VALUES IN (1, 2, 3)`. A plan writes a bound as the source declares it.
 
 When the current source omits coverage for partitioning or `KEY_BLOCK_SIZE`,
-Ptah reports an explicit request for that property as undecided. For example,
-an HCL file cannot tell Ptah whether an existing table is partitioned.
-A desired source with no claim about the property keeps the current value.
+Ptah reports an explicit request for that property as undecided. A desired source with no claim about the property keeps the current value.
 
 A plan changes the partitions of a table that exists in place:
 
@@ -1087,12 +1094,11 @@ PARTITION`, and `rewrite/change-partitioning` reports `PARTITION BY` and
 
 Forms the model does not hold are refused by name, from every source:
 subpartitions (`SUBPARTITION BY`), MariaDB's `PARTITION BY SYSTEM_TIME` and
-`DEFAULT` partition, `KEY ALGORITHM`, the options of a partition such as
-`COMMENT`, `MAX_ROWS` or `DATA DIRECTORY`, and a version-guarded comment inside
+`DEFAULT` partition, `KEY ALGORITHM`, partition options such as
+`MAX_ROWS` or `DATA DIRECTORY`, and a version-guarded comment inside
 the clause. So is an `ALTER TABLE` in a schema
 file that opens with a partition operation, since a schema file declares the
-partitioning in `CREATE TABLE`, and an HCL table's `partition` block, which
-holds no partition definitions:
+partitioning in `CREATE TABLE`:
 
 ```text illustration
 unsupported feature: SUBPARTITION BY: Ptah does not model this form of MySQL or MariaDB partitioning

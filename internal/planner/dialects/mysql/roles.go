@@ -532,6 +532,7 @@ func (p *Planner) removeGrantsAndRoles(result []ast.Node, diff *difftypes.Schema
 	}
 	for _, role := range diff.RolesRemoved {
 		drop := ast.NewDropRole(role.Name).SetIfExists()
+		drop.DatabaseUser = role.DatabaseUser
 		if p.describes() {
 			drop.SetComment("WARNING: Ensure no other objects depend on this role")
 		}

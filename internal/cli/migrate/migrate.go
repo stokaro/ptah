@@ -377,6 +377,7 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 			loadResult.OCI.Reference,
 		)
 	}
+	cmd.SetContext(atlasschema.ProjectDiffPolicy(projectCfg).PlanningContext(cmd.Context(), cmd.ErrOrStderr()))
 	desired := loadResult.Database
 	if opts.replay {
 		desired, err = atlasschema.PlaceUnqualifiedNames(conn.Info(), desired)

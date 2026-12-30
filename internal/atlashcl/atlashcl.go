@@ -563,6 +563,9 @@ var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
 }
 
 func (p *parser) parseTopLevelBlock(block *hclsyntax.Block) error {
+	if p.mergeTreeStorage() && (block.Type == "resource" || block.Type == "workload") {
+		return p.blockError(block, "unsupported %s block on a MergeTree target", block.Type)
+	}
 	if parse, modeled := objectBlockParsers[block.Type]; modeled {
 		if p.owners.Scoped(hclext.TopLevel, block.Type) {
 			return p.parseSharedBlock(block, parse)
@@ -774,6 +777,11 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 		DependsOn: dependsOn,
 	}
 
+	if p.mergeTreeStorage() {
+		if err := p.mergeTreeTable(&table, block); err != nil {
+			return err
+		}
+	}
 	if err := p.parseTableChildren(&table, block); err != nil {
 		return err
 	}
@@ -913,6 +921,14 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, unlabeledCheckOrdinal
 }
 
 func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hclsyntax.Block) error {
+	if p.mergeTreeStorage() {
+		switch block.Type {
+		case "sort", "partition":
+			return p.mergeTreeKey(table, block)
+		case "projection":
+			return p.mergeTreeProjection(table, block)
+		}
+	}
 	switch block.Type {
 	case "constraint":
 		constraint, err := p.parseConstraint(table, block)
@@ -1037,6 +1053,11 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 	// A column's charset and on_update are the MySQL family's: Atlas reads
 	// them from its MySQL driver only. They become the platform properties of
 	// the targets that read them, where their owner does.
+	if p.mergeTreeStorage() {
+		if err := p.mergeTreeDefault(&field, block); err != nil {
+			return schemamodel.Field{}, err
+		}
+	}
 	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
 		"charset":   p.optionalString(block.Body.Attributes["charset"]),
 		"on_update": p.optionalSQLExpression(block.Body.Attributes["on_update"]),
@@ -1208,6 +1229,14 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	overrides, err := p.parsePlatformOverrides(block, "index")
 	if err != nil {
 		return schemamodel.Index{}, err
+	}
+	if p.mergeTreeStorage() {
+		if attr := block.Body.Attributes["granularity"]; attr != nil {
+			overrides, err = p.mergeTreeGranularity(block, overrides, attr)
+			if err != nil {
+				return schemamodel.Index{}, err
+			}
+		}
 	}
 	return schemamodel.Index{
 		StructName:     structName,
@@ -2291,6 +2320,11 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 			allowed[attribute.Name] = true
 		}
 	}
+	if p.mergeTreeStorage() {
+		allowed["ttl"] = true
+		allowed["settings"] = true
+		allowed["projections"] = true
+	}
 	return p.rejectUnsupportedAttrs(block, allowed, "table")
 }
 
@@ -2326,6 +2360,9 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 			}
 			supported[attribute.Name] = true
 		}
+	}
+	if p.mergeTreeStorage() {
+		supported["default_kind"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, supported, "column")
 }
@@ -2408,6 +2445,9 @@ func (p *parser) rejectUnsupportedIndexAttrs(block *hclsyntax.Block) error {
 		for _, attribute := range shape.Block.Attributes {
 			attributes[attribute.Name] = true
 		}
+	}
+	if p.mergeTreeStorage() {
+		attributes["granularity"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, attributes, "index")
 }
@@ -2511,7 +2551,7 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 		if supported[name] {
 			continue
 		}
-		if !p.tolerant || requiresEngineSetting(label, name) {
+		if !p.tolerant || requiresEngineSetting(label, name) || p.mergeTreeStorage() && mergeTreeRefuses(block.Type, name) {
 			return p.blockError(block, "unsupported %s attribute %q", label, name)
 		}
 		if err := p.tolerateUnknownAttr(label, block.Body.Attributes[name]); err != nil {

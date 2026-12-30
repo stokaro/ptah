@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -68,7 +69,8 @@ func planObjectsAfterTables(
 	handovers nameHandovers,
 ) (after, replacementDrops []ast.Node, err error) {
 	result = planRoles(result, diff, caps)
-	result = reportFunctions(result, diff)
+	result = reportFunctions(result, diff, false)
+
 	result, replacementDrops, err = reportViewLikes(result, diff, caps, handovers)
 	if err != nil {
 		return nil, nil, err
@@ -91,14 +93,31 @@ func reportSequences(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	return result
 }
 
-func reportFunctions(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+// Only SQL lambdas run before table defaults. Diagnostics for other
+// routine shapes keep their place beside the grant and trigger reports.
+func reportFunctions(result []ast.Node, diff *difftypes.SchemaDiff, lambdas bool) []ast.Node {
 	for _, routine := range diff.FunctionsAdded {
-		result = append(result, ast.NewCreateFunction(routine.Name))
+		if strings.Contains(routine.Body, "->") != lambdas {
+			continue
+		}
+		node := modelast.FromFunction(routine.Function)
+		result = append(result, node)
 	}
 	for _, function := range diff.FunctionsModified {
-		result = append(result, ast.NewCreateFunction(function.FunctionName))
+		if strings.Contains(function.Desired.Body, "->") != lambdas {
+			continue
+		}
+		node := modelast.FromFunction(function.Desired).SetReplace()
+		node.Name = function.FunctionName
+		result = append(result, node)
+	}
+	if lambdas {
+		return result
 	}
 	for _, routine := range diff.FunctionsRemoved {
+		if strings.Contains(routine.Body, "->") {
+			continue
+		}
 		result = append(result, ast.NewDropFunction(routine.Name))
 	}
 	return result

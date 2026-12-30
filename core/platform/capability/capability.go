@@ -494,8 +494,9 @@ const (
 	// RoleMembership marks a target on which Ptah declares, reads, compares
 	// and plans the membership of one role in another: a role's member_of
 	// list. On YDB that is `ALTER GROUP g ADD USER m` and `DROP USER m`; on
-	// PostgreSQL, MySQL 8 and ClickHouse it is `GRANT g TO m` and
-	// `REVOKE g FROM m`.
+	// PostgreSQL, MySQL 8, ClickHouse and Oracle it is `GRANT g TO m` and
+	// `REVOKE g FROM m`. SQL Server uses `ALTER ROLE g ADD MEMBER m`
+	// and `ALTER ROLE g DROP MEMBER m`.
 	//
 	// It describes Ptah rather than the engine. CockroachDB, YugabyteDB and
 	// MariaDB grant a role to a role too, and the key is false there because
@@ -4738,9 +4739,8 @@ func buildSQLServer2022() Capabilities {
 		// carrying one gets the role and a line naming what was not honored
 		// (stokaro/ptah#1698).
 		RoleManagement: true,
-		// Membership, groups, database grants and relative grant paths are
-		// YDB's, or a plan this target's planner does not make.
-		RoleMembership:                     false,
+		// A database role accepts ADD MEMBER and DROP MEMBER. SQL Server has no admin option.
+		RoleMembership:                     true,
 		RoleMembershipAdmin:                false,
 		RoleMembershipInheritSet:           false,
 		GroupPrincipals:                    false,
@@ -5450,10 +5450,9 @@ func buildOracle23() Capabilities {
 		// unprivileged run reports a declared role as undecided rather than
 		// planning a statement it cannot execute.
 		RoleManagement: true,
-		// Membership, groups, database grants and relative grant paths are
-		// YDB's, or a plan this target's planner does not make.
-		RoleMembership:           false,
-		RoleMembershipAdmin:      false,
+		// DBA_ROLE_PRIVS records WITH ADMIN OPTION on each role grant.
+		RoleMembership:           true,
+		RoleMembershipAdmin:      true,
 		RoleMembershipInheritSet: false,
 		GroupPrincipals:          false,
 		DatabaseGrants:           false,

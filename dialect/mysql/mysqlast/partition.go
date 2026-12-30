@@ -184,7 +184,7 @@ func repartition(after mysqlschema.Partitioning) *AlterPartitioning {
 // sameDefinition compares two partitions of p, a partitioning by their
 // method and key, in their comparable forms.
 func sameDefinition(p mysqlschema.Partitioning, a, b mysqlschema.PartitionDefinition) bool {
-	return strings.EqualFold(a.Name, b.Name) && mysqlpartition.ComparableBound(p, a.Values) == mysqlpartition.ComparableBound(p, b.Values)
+	return a.Comment == b.Comment && strings.EqualFold(a.Name, b.Name) && mysqlpartition.ComparableBound(p, a.Values) == mysqlpartition.ComparableBound(p, b.Values)
 }
 
 func rangeChanges(before, after mysqlschema.Partitioning) []*AlterPartitioning {

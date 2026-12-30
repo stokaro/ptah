@@ -158,6 +158,9 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	if opts.ServerSchemas && comparisons.Get(opts.Dialect).KeepUndeclaredDatabases {
+		desired = keepUndeclaredDatabases(desired, database)
+	}
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -275,7 +278,8 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
-	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
+	diff.UnmanagedFeatures = slices.Concat(keptTables, diff.UnmanagedFeatures, featureResult.Unmanaged)
+	slices.SortStableFunc(diff.UnmanagedFeatures, func(a, b schemaext.UnmanagedObject) int { return strings.Compare(a.Note(), b.Note()) })
 	diff.FeatureCounts = featureResult.Counts
 	compare.RebuiltTypeColumns(database, diff, opts.Dialect, identifierSemantics)
 

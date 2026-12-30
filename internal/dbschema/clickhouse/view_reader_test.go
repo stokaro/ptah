@@ -96,6 +96,8 @@ func clickHouseViewReaderQuery(
 	// capability.RoleManagement. These tests are about views, so the catalogs
 	// answer empty rather than being left to the unexpected-query arm — which
 	// would report a view failure for an RBAC statement (stokaro/ptah#1025).
+	case strings.Contains(query, "FROM system.functions"):
+		return dbtest.QueryResult{Columns: []string{"name", "create_query"}}, nil
 	case strings.Contains(query, "FROM system.roles"):
 		return dbtest.QueryResult{Columns: []string{"name", "storage"}}, nil
 	case strings.Contains(query, "FROM system.role_grants"):

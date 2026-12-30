@@ -183,12 +183,12 @@ func TestParserGrantRoleMembership_FailurePath(t *testing.T) {
 			wantErr: `line 1, column 13: expected ',' or ON in GRANT privileges`,
 		},
 		{
-			name: "SQL Server, which plans no memberships", dialect: platform.SQLServer, sql: "GRANT CONNECT TO app;",
+			name: "SQL Server membership requires ALTER ROLE", dialect: platform.SQLServer, sql: "GRANT CONNECT TO app;",
 			wantErr: `line 1, column 15: expected ',' or ON in GRANT privileges`,
 		},
 		{
-			name: "Oracle, which plans no memberships", dialect: platform.Oracle, sql: "GRANT CREATE SESSION TO app;",
-			wantErr: `line 1, column 14: expected ',' or ON in GRANT privileges`,
+			name: "Oracle system privileges do not name a role", dialect: platform.Oracle, sql: "GRANT CREATE SESSION TO app;",
+			wantErr: `line 1, column 14: expected TO after the roles GRANT grants: expected 'TO', got 'SESSION'`,
 		},
 	}
 	for _, test := range tests {

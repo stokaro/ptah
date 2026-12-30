@@ -289,7 +289,8 @@ func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Tabl
 		// back: `db read` emits the clause, and a schema file holding that
 		// output has to describe the same table it came from
 		// (stokaro/ptah#2236).
-		Facets: table.Facets,
+		Facets:      table.Facets,
+		Projections: table.Projections,
 		// Carried for the same reason: `db read` emits CREATE UNLOGGED TABLE,
 		// and a schema file holding that output has to describe the table it
 		// came from rather than a logged one.
@@ -1095,7 +1096,7 @@ func declaredOrder(
 	columns := 0
 	order := make([]namedElement, 0, len(node.Elements))
 	for position, element := range node.Elements {
-		if len(element.Objects) > 0 || element.OwnedConstraint != nil {
+		if len(element.Objects) > 0 || element.OwnedConstraint != nil || element.Projection != nil {
 			continue
 		}
 		if element.Column != nil {
@@ -1135,7 +1136,7 @@ func ordersEverything(node *ast.CreateTableNode) bool {
 	indexes, constraints := 0, 0
 	for _, element := range node.Elements {
 		switch {
-		case element.Column != nil, len(element.Objects) > 0, element.OwnedConstraint != nil:
+		case element.Column != nil, len(element.Objects) > 0, element.OwnedConstraint != nil, element.Projection != nil:
 		case element.Index != nil:
 			indexes++
 		default:

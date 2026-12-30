@@ -1019,7 +1019,8 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if err := grantrefusal.Routine("oracle", "GRANT", node.ObjectType, node.ObjectName); err != nil {
 		return err
 	}
-	if err := grantrefusal.Columns("oracle", "GRANT", node.ObjectName, node.Columns); err != nil {
+	privileges, err := oracleGrantPrivileges(node)
+	if err != nil {
 		return err
 	}
 	if err := r.refuseUnreadableKeepSequence(node); err != nil {
@@ -1035,7 +1036,7 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
 	r.w.WriteLinef("GRANT %s%s TO %s;",
-		strings.Join(node.Privileges, ", "),
+		privileges,
 		oracleGrantTarget(node.ObjectName),
 		escapeIdentifier(node.Role))
 	return nil
@@ -1064,6 +1065,29 @@ func (r *Renderer) refuseUnreadableKeepSequence(node *ast.GrantPrivilegeNode) er
 			"or grant it outside the declaration", node.ObjectName, node.Role)
 }
 
+func oracleGrantPrivileges(node *ast.GrantPrivilegeNode) (string, error) {
+	if len(node.Columns) == 0 {
+		return strings.Join(node.Privileges, ", "), nil
+	}
+	if node.ObjectType != "TABLE" && node.ObjectType != "VIEW" {
+		return "", unsupportedFeaturef("Oracle column privileges require a table or view, got %s", node.ObjectType)
+	}
+	columns := make([]string, len(node.Columns))
+	for i, name := range node.Columns {
+		columns[i] = escapeIdentifier(name)
+	}
+	privileges := make([]string, len(node.Privileges))
+	for i, privilege := range node.Privileges {
+		switch strings.ToUpper(privilege) {
+		case "INSERT", "UPDATE", "REFERENCES":
+			privileges[i] = privilege + " (" + strings.Join(columns, ", ") + ")"
+		default:
+			return "", unsupportedFeaturef("Oracle has no column privilege %s on %s", privilege, node.ObjectName)
+		}
+	}
+	return strings.Join(privileges, ", "), nil
+}
+
 // renderRevokePrivilege mirrors the grant, with the same two shapes.
 //
 // A revoke of the grant option alone is refused, because Oracle has no
@@ -1086,8 +1110,8 @@ func (r *Renderer) renderRevokePrivilege(node *ast.RevokePrivilegeNode) error {
 	if err := grantrefusal.Routine("oracle", "REVOKE", node.ObjectType, node.ObjectName); err != nil {
 		return err
 	}
-	if err := grantrefusal.Columns("oracle", "REVOKE", node.ObjectName, node.Columns); err != nil {
-		return err
+	if len(node.Columns) > 0 {
+		return unsupportedFeaturef("Oracle REVOKE on %s must name the whole privilege. Remove a column grant in the desired schema so the plan can restore the retained columns", node.ObjectName)
 	}
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
