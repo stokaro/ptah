@@ -135,3 +135,36 @@ func TestPostgresPreviewConfinesDeclarations(t *testing.T) {
 	c.Assert(p.Restore(empty), qt.IsNil)
 	c.Assert(empty.FeatureObjects.IsZero(), qt.IsTrue)
 }
+
+func TestPostgresPreviewRestoresOnlyReadForeignTables(t *testing.T) {
+	c := qt.New(t)
+	p := pgobjects.NewPreview(catalog.ServerInfo{Dialect: "postgres"})
+	c.Assert(p.Rewrite("CREATE SERVER files FOREIGN DATA WRAPPER file_fdw"), qt.Equals, "SELECT 1")
+	c.Assert(p.Rewrite("CREATE USER MAPPING FOR PUBLIC SERVER files"), qt.Equals, "SELECT 1")
+	c.Assert(p.Rewrite("CREATE FOREIGN TABLE logs(a int) SERVER files"), qt.Equals, `CREATE TABLE "logs" ("a" integer)`)
+	c.Assert(p.Rewrite("CREATE FOREIGN TABLE other.logs(a text) SERVER files"), qt.Equals, `CREATE TABLE "other"."logs" ("a" text)`)
+	for _, test := range []struct {
+		wantForeign string
+		tables      []catalog.Table
+	}{
+		{"public.logs", []catalog.Table{{Name: "logs"}}},
+		{"other.logs", []catalog.Table{{Name: "logs", Schema: "other"}}},
+		{"", nil},
+	} {
+		db := &catalog.Database{Tables: test.tables}
+		c.Assert(p.Restore(db), qt.IsNil)
+		c.Assert(db.Tables, qt.HasLen, 0)
+		objects, err := db.FeatureObjects.All()
+		c.Assert(err, qt.IsNil)
+		seen := map[string]string{}
+		for _, object := range objects {
+			value, ok := object.Value.(*pgobjects.Definition)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(seen[value.Class], qt.Equals, "")
+			seen[value.Class] = value.Schema + "." + value.Name
+		}
+		c.Assert(seen[pgobjects.Server], qt.Equals, ".files")
+		c.Assert(seen[pgobjects.Mapping], qt.Equals, ".PUBLIC")
+		c.Assert(seen[pgobjects.Foreign], qt.Equals, test.wantForeign)
+	}
+}

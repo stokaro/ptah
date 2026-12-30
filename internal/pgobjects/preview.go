@@ -121,7 +121,15 @@ func (p *Preview) Restore(db *catalog.Database) error {
 	}
 	for _, d := range p.definitions {
 		if d.Class == Foreign {
-			db.Tables = slices.DeleteFunc(db.Tables, func(t catalog.Table) bool { return d.Name == t.Name && d.Schema == cmp.Or(t.Schema, p.schema) })
+			// A scoped read can exclude the stand-in. Restoring that table
+			// would bring a relation outside the selection back into the plan.
+			before := len(db.Tables)
+			db.Tables = slices.DeleteFunc(db.Tables, func(t catalog.Table) bool {
+				return d.Name == t.Name && d.Schema == cmp.Or(t.Schema, p.schema)
+			})
+			if len(db.Tables) == before {
+				continue
+			}
 		}
 		o, err := d.Object()
 		if err != nil {
