@@ -1997,11 +1997,11 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
-| `--schema` | `stringSlice` | `[]` | `PTAH_SCHEMA` | — |
 | `--schema-cmd` | `string` | — | `PTAH_SCHEMA_CMD` | — |
 | `--schema-cmd-timeout` | `string` | `1m0s` | `PTAH_SCHEMA_CMD_TIMEOUT` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
-| `--schema-format` | `string` | — | `PTAH_SCHEMA_FORMAT` | — |
+| `--schema-format` | `string` | `sql` | `PTAH_SCHEMA_FORMAT` | — |
+| `--schemas` | `stringSlice` | `[]` | `PTAH_SCHEMAS` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
