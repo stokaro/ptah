@@ -152,7 +152,7 @@ func (a sessionAccount) missingPrivileges(
 	hiddenRoutines []string,
 ) []missingPrivilege {
 	onDatabase := a.grants.OnDatabase(database)
-	wholeDatabase := "`" + strings.ReplaceAll(database, "`", "``") + "`.*"
+	wholeDatabase := quoteIdent(database) + ".*"
 	listed := a.listsEveryTable(database)
 	authored := readscope.IsAuthored(ctx)
 
@@ -267,7 +267,7 @@ func (r *Reader) routinePrivilegeName(ctx context.Context, a sessionAccount, dat
 	}
 	switch {
 	case a.mariaDB && slices.Contains(known, "SHOW CREATE ROUTINE"):
-		return "SHOW CREATE ROUTINE on `" + strings.ReplaceAll(database, "`", "``") + "`.*", nil
+		return "SHOW CREATE ROUTINE on " + quoteIdent(database) + ".*", nil
 	case a.mariaDB:
 		return "SELECT on mysql.proc", nil
 	case slices.Contains(known, "SHOW_ROUTINE"):

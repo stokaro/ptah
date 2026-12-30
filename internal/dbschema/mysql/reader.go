@@ -548,7 +548,8 @@ func (r *Reader) readDatabase(
 		return nil, fmt.Errorf("failed to read indexes: %w", err)
 	}
 	schema.Indexes = indexes
-	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, account.dialect(), dbName, current, schema)
+	definitions := tableDefinitions{database: dbName, current: current, dialect: account.dialect(), ddl: make(map[string]string)}
+	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, definitions, schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read index block sizes: %w", err)
 	}
@@ -607,7 +608,7 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 	schema.UnmodeledObjects = slices.Concat(versioned, events, views.unnamed)
-	partitioned, err := r.readPartitions(ctx, account.dialect(), dbName, current, schema)
+	partitioned, err := r.readPartitions(ctx, definitions, schema)
 	if err != nil {
 		return nil, err
 	}

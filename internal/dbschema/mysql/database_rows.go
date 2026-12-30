@@ -222,7 +222,7 @@ func (d *databaseRows) patternGrants(databases []string) []catalog.WideGrant {
 				for _, privilege := range d.held[role][name] {
 					if coversOneObject(privilege) {
 						grants = append(grants, catalog.WideGrant{
-							Role: role, Privilege: privilege, Grant: privilege + " ON " + quoteMySQLIdentifier(name) + ".*", Schema: database,
+							Role: role, Privilege: privilege, Grant: privilege + " ON " + quoteIdent(name) + ".*", Schema: database,
 						})
 					}
 				}
@@ -316,7 +316,7 @@ func (d *databaseRows) subjectAccess(database, subject string, holders []string)
 	for _, name := range d.options.ApplyingRows(mysqlgrants.RoleLookup, database, names) {
 		own := same.Same(name, database)
 		for _, holder := range holders {
-			for _, held := range accessOf(holder, quoteMySQLIdentifier(name)+".*", slices.Clone(d.held[holder][name])) {
+			for _, held := range accessOf(holder, quoteIdent(name)+".*", slices.Clone(d.held[holder][name])) {
 				held.Schema, held.Subject = database, subject
 				if own {
 					held.Source = ""

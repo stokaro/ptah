@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/internal/mysqlname"
@@ -46,8 +45,8 @@ func (r *Reader) readEvents(ctx context.Context, account sessionAccount, databas
 		objects = append(objects, catalog.UnmodeledObject{
 			Kind: unmodeledEventKind,
 			Reason: fmt.Sprintf(
-				"the account %s holds no EVENT privilege on `%s`.*, and information_schema.EVENTS lists only what an account holds it on",
-				account.name, strings.ReplaceAll(database, "`", "``"),
+				"the account %s holds no EVENT privilege on %s.*, and information_schema.EVENTS lists only what an account holds it on",
+				account.name, quoteIdent(database),
 			),
 		})
 	}

@@ -1,7 +1,6 @@
 package mysql
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -47,10 +46,10 @@ type partitionRow struct {
 // declaration is read with, so the read refuses every form a declaration is
 // refused for.
 //
-// SHOW CREATE TABLE names one table, so it is sent only for a table the run
-// keeps ([readscope.Keeps]), as in [Reader.readIndexBlockSizes]; current is
-// the database the selectors read an unqualified name in.
-func (r *Reader) readPartitions(ctx context.Context, dialect, dbName, current string, schema *catalog.Database) ([]catalog.UnmodeledObject, error) {
+// [Reader.tableDDL] selects the tables and shares their definitions
+// with index inspection.
+func (r *Reader) readPartitions(ctx context.Context, defs tableDefinitions, schema *catalog.Database) ([]catalog.UnmodeledObject, error) {
+	dialect, dbName := defs.dialect, defs.database
 	if !readscope.Needs(ctx, readscope.Tables) {
 		return nil, nil
 	}
@@ -68,7 +67,7 @@ func (r *Reader) readPartitions(ctx context.Context, dialect, dbName, current st
 		return nil, err
 	}
 	identities := objectidentity.NewBuilder(identifier.ForDialect(dialect))
-	printed, err := r.partitionsPrinted(ctx, dialect, dbName, current, schema, order)
+	printed, err := r.partitionsPrinted(ctx, defs, schema, order)
 	if err != nil {
 		return nil, err
 	}
@@ -118,27 +117,20 @@ func (r *Reader) readPartitions(ctx context.Context, dialect, dbName, current st
 // refuses is named by: the form, or the clause it could not read. QueryRow
 // completes before the next query, so a reader using one transaction does not
 // hold an open result while asking for another.
-func (r *Reader) partitionsPrinted(ctx context.Context, dialect, dbName, current string, schema *catalog.Database, names []string) (map[string]string, error) {
-	scope := readscope.Read{Dialect: dialect, Current: current}
+func (r *Reader) partitionsPrinted(ctx context.Context, defs tableDefinitions, schema *catalog.Database, names []string) (map[string]string, error) {
 	var tables []catalog.Table
 	for _, name := range names {
 		if position := tableNamed(schema.Tables, name); position >= 0 {
-			table := schema.Tables[position]
-			tables = append(tables, table)
-			scope.Objects = append(scope.Objects, readscope.Object{Kind: readscope.Tables, Schema: cmp.Or(table.Schema, dbName), Name: table.Name})
+			tables = append(tables, schema.Tables[position])
 		}
 	}
-	kept := readscope.Keeps(ctx, scope)
+	kept, err := r.tableDDL(ctx, defs, tables)
+	if err != nil {
+		return nil, err
+	}
 	refused := make(map[string]string)
-	for position, table := range tables {
-		if !kept[position] {
-			continue
-		}
-		var name, ddl string
-		query := "SHOW CREATE TABLE `" + strings.ReplaceAll(dbName, "`", "``") + "`.`" + strings.ReplaceAll(table.Name, "`", "``") + "`"
-		if err := r.db.QueryRowContext(ctx, query).Scan(&name, &ddl); err != nil {
-			return nil, fmt.Errorf("table %q: %w", table.Name, err)
-		}
+	for _, table := range kept {
+		ddl := defs.ddl[table.Name]
 		_, _, err := mysqlpartition.FromCreateTable(ddl)
 		if err == nil {
 			continue

@@ -375,6 +375,9 @@ SQL:
   change the type in two migrations.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
+  A read shares each selected table's `SHOW CREATE TABLE` result with
+  the partition reader. With an unrestricted connection pool, Ptah can
+  read definitions on up to eight sessions at once.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the
   server keeps it. `ptah db read` preserves compression so replay retains the
   hint. Zero selects the engine default. Values above 65,535 on MariaDB or
