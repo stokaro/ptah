@@ -90,11 +90,11 @@ type Database struct {
 	Facets      schemaext.Facets   `json:"facets,omitzero"`
 	Schemas     []Schema           `json:"schemas"`
 	Tables      []Table            `json:"tables"`
-	Enums       []Enum             `json:"enums"`
+	Enums       []Enum             `json:"enums"` // Named types or one entry per MySQL or MariaDB ENUM column. See [Enum].
 	Indexes     []Index            `json:"indexes"`
 	Constraints []Constraint       `json:"constraints"`
-	Functions   []Function         `json:"functions"` // PostgreSQL custom functions
-	Sequences   []Sequence         `json:"sequences"` // PostgreSQL standalone sequences
+	Functions   []Function         `json:"functions"` // Functions and procedures the reader describes.
+	Sequences   []Sequence         `json:"sequences"` // Standalone sequences.
 	Views       []View             `json:"views"`     // Database views
 	MatViews    []MaterializedView `json:"matviews"`  // Database materialized views
 
@@ -113,8 +113,8 @@ type Database struct {
 
 	Triggers    []Trigger   `json:"triggers"`     // Database triggers
 	RLSPolicies []RLSPolicy `json:"rls_policies"` // PostgreSQL RLS policies
-	Roles       []Role      `json:"roles"`        // PostgreSQL roles
-	Grants      []Grant     `json:"grants"`       // PostgreSQL privilege grants
+	Roles       []Role      `json:"roles"`        // Roles and groups.
+	Grants      []Grant     `json:"grants"`       // Privilege grants.
 	// ObjectOwners are the owners of the objects this read covers, one row per
 	// object, on the engines that have an owner to report.
 	//
@@ -234,7 +234,7 @@ type Database struct {
 	// that matches a role, and an include selection that leaves one out, move
 	// it from Roles to here.
 	//
-	// PostgreSQL roles belong to the cluster rather than to one database, so
+	// Roles and groups. belong to the cluster rather than to one database, so
 	// "the reader did not describe this role" and "this role does not exist"
 	// are different facts, and a comparator that cannot tell them apart plans
 	// CREATE ROLE for a role that is already there. Roles and RolesOutOfScope
@@ -1264,7 +1264,9 @@ type Column struct {
 	DefaultSequence       string `json:"default_sequence,omitempty"`
 }
 
-// Enum represents a database enum type (PostgreSQL)
+// Enum describes a named enumeration or the values of an ENUM column.
+// On MySQL and MariaDB each entry represents one column. The reader names
+// it <table>_<column>. The server has no type of that name.
 type Enum struct {
 	// Facets carries typed settings owned by feature providers.
 	Facets schemaext.Facets `json:"facets,omitzero"`
@@ -1700,7 +1702,7 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 	return nil
 }
 
-// Sequence represents a standalone PostgreSQL sequence read from the database.
+// Sequence represents a standalone sequence read from the database.
 //
 // Only user-declared, standalone sequences appear here. Implicit sequences that
 // back SERIAL / BIGSERIAL / identity columns (those OWNED BY a column via an
@@ -2327,7 +2329,7 @@ type RLSPolicy struct {
 	Restrictive bool `json:"restrictive"`
 }
 
-// Role represents a PostgreSQL role read from the database
+// Role represents a role or group read from the database.
 type Role struct {
 	// BypassRLS allows this role to bypass row security policies.
 	BypassRLS bool `json:"bypass_rls,omitempty"`

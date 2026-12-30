@@ -107,7 +107,7 @@ var Exempt = map[string]string{
 	"NewMemory": "an in-memory store that exists for tests to drive the engine without a " +
 		"server; a production caller would be the defect",
 
-	// The shape this package is named for, found by running it. Tracked in
+	// The shape this package is named for, found by running it.
 	"Undetailed": "a self-check rather than a decision: it reports the facts a plan built " +
 		"that owe an explanation and give none, and the only caller a self-check can have " +
 		"is a test. embedreport's facts_internal_test.go runs it over the real assembly",

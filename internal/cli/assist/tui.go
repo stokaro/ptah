@@ -107,11 +107,8 @@ type tuiModel struct {
 	spinner int
 
 	phase phase
-	// answer is everything the model has streamed for the question in flight.
-	// It is held whole rather than flushed line by line, because Markdown is
-	// rendered as a document: a list, a fenced block and an emphasis run all
-	// need more than the line they start on. The view shows its tail while it
-	// arrives; the scrollback gets it rendered, once, when it is complete.
+	// answer holds the unfinished part of the stream. Each completed
+	// Markdown block or line of prose goes straight to the scrollback.
 	answer strings.Builder
 
 	// history is this session's questions, newest last, walked with Up and
@@ -331,10 +328,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // fragment adds streamed text and prints whatever has settled.
 //
-// A Markdown block is complete once a blank line ends it, so that much can be
-// rendered and pushed to the scrollback while the rest is still arriving. What
-// is left is rendered live in the view, which is what makes the answer appear
-// formatted as it is written rather than raw and then replaced.
+// Print completed Markdown blocks and lines of prose as they arrive.
+// The view shows the spinner while the buffer holds unfinished text.
 func (m *tuiModel) fragment(text string) tea.Cmd {
 	m.answer.WriteString(terminalText(text))
 
@@ -453,8 +448,7 @@ func (m *tuiModel) finish(msg doneMsg) tea.Cmd {
 		return m.pump()
 	}
 
-	// Rendered here rather than as it arrived: Markdown is a document, and a
-	// line at a time cannot know it is inside a list or a fenced block.
+	// Flush the last partial line or block before printing the footer.
 	lines := renderAnswer(m.answer.String(), m.width)
 	m.answer.Reset()
 	lines = append(lines, tuiReport(msg.result, msg.err, traced(m.trace))...)

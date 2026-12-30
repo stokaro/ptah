@@ -55,12 +55,3 @@ type TargetRow struct {
 	// Truncated reports that the embedded input was cut.
 	Truncated bool
 }
-
-// Stale reports whether a recorded target row no longer matches the source it
-// was computed from.
-//
-// A row is stale when the input text has moved, when the generation it belongs
-// to is not the one being asked about, or when the source has advanced past the
-// version the row was computed at. The three are separate questions and the
-// answer is deliberately one boolean plus a reason, so a caller can act and a
-// diagnostic can explain.

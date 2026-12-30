@@ -200,7 +200,7 @@ type ValidateSchemaResponse struct {
 	Valid bool `json:"valid"`
 }
 
-// ValidateSchema reports structural problems without a database.
+// validateSchema reports structural problems without a database.
 //
 // Owner: internal/schemavalidate.
 func (s *Session) validateSchema(ctx context.Context, req ValidateSchemaRequest) (*ValidateSchemaResponse, error) {
@@ -276,7 +276,7 @@ type RenderSchemaResponse struct {
 	Notice string `json:"notice"`
 }
 
-// RenderSchema returns the DDL a declared schema renders to, in dependency
+// renderSchema returns the DDL a declared schema renders to, in dependency
 // order.
 //
 // Owner: engine/builtin.
@@ -429,7 +429,7 @@ type SchemaLineageResponse struct {
 	Notice string `json:"notice"`
 }
 
-// SchemaLineage traces which base columns feed each view column.
+// schemaLineage traces which base columns feed each view column.
 //
 // Owner: internal/schemalineage.
 func schemaLineage(ctx context.Context, req SchemaLineageRequest) (*SchemaLineageResponse, error) {
@@ -616,7 +616,7 @@ type ReadDatabaseResponse struct {
 	Coverage string `json:"coverage"`
 }
 
-// ReadDatabase reads a live database's schema.
+// readDatabase reads a live database's schema.
 //
 // Owner: dbschema. It opens a connection and closes it; it runs no DDL.
 func readDatabase(

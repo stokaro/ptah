@@ -19,20 +19,13 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// Top-level HCL block spellings an inspected render can emit. Only the ones a
-// refusal list, a diagnostic, a reference or a placement's order names are
-// constants: the token has to be spelled identically by the renderer, by
-// [atlasRefusedBlockTypes] and the descriptors it reads, by
-// [renderer.documentDeclares], by the entries
-// [renderer.renderSlot] orders among the owners' blocks, and by the
-// conformance runs that re-measure both against the binary, and string
-// literals drift where one constant cannot.
+// These top-level HCL block names must match the renderer, the refusal
+// lists, the diagnostics and the references in a document.
 const (
 	blockExtension    = "extension"
 	blockFunction     = "function"
 	blockPolicy       = "policy"
 	blockProcedure    = "procedure"
-	blockRange        = "range"
 	blockSequence     = "sequence"
 	blockTable        = "table"
 	blockView         = "view"
@@ -112,9 +105,8 @@ func KeepAtlasRefusedBlocks() (bool, error) {
 // The list is the dialect's because the refusal is, and that is measured too:
 // on SQLite the same three blocks are accepted and dropped exactly like
 // `wibble`, all at exit 0. A dialect that states none suppresses nothing. The
-// lists are keyed by canonical name and a dialect is looked up as the caller
-// spelled it, so a dialect given in another spelling suppresses nothing
-// either.
+// lists use canonical dialect names. Every accepted spelling of a dialect
+// selects the same list, including pgx for PostgreSQL.
 //
 // A later build may model any of these, at which point suppressing it would
 // silently withhold something the reader could have used.

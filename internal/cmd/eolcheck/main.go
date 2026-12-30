@@ -13,10 +13,11 @@
 // stay where they are. What a best-effort line loses is the guarantee: it may
 // break as the code around it moves, which is what the level says.
 //
-// The two verbs are separate because the finding is not the decision. A line
-// past end of life may be kept measured on purpose -- PostgreSQL 13 is, as a
-// regression sentinel (stokaro/ptah#341) -- so `report` never rewrites
-// anything, and `demote` names one cell and changes only that.
+// The report command never rewrites a declaration. A project may choose to
+// keep measuring a release line past end of life. The demote command changes
+// only the named line. Use status-run to identify the matrix run behind the
+// published capability status page. After a demotion, restatus rewrites that
+// page for the remaining release lines.
 //
 // `report` exits 0 whether or not there are findings. A daily job reads the
 // JSON and decides; a non-zero exit would make the schedule red every day from

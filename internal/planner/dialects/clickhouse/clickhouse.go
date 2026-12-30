@@ -104,17 +104,16 @@ func (p *Planner) capabilities() capability.Capabilities {
 // The output is ordered to satisfy ClickHouse's constraint that tables must
 // be created before any subsequent ALTER references them:
 //
-//  1. Diagnostics for the extensions and sequences ClickHouse cannot host.
+//  1. Diagnostics for the sequences ClickHouse cannot host.
 //  2. CREATE TABLE for every newly-added table, with its CHECK constraints,
 //     after DROP for a view or materialized view that gives its name to one.
 //  3. ALTER TABLE for every per-table column add/modify/drop, after the CHECK
 //     drops and before the CHECK additions, with the SELECTs that scan each
 //     table for the held rows an added CHECK refuses; see [checkChanges].
 //  4. DROP TABLE for a removed table that gives its name to a view or
-//     materialized view; CREATE ROLE; CREATE, CREATE OR REPLACE, or DROP for
-//     plain views; REVOKE and GRANT; plus diagnostics for functions,
-//     materialized views, RLS and triggers that Ptah's ClickHouse model
-//     cannot express.
+//     materialized view. Create roles, create or drop plain and materialized
+//     views, and replace plain views. Revoke and grant privileges. Report
+//     functions, RLS policies and triggers the model cannot express.
 //  5. ADD INDEX for new data-skipping indexes.
 //  6. DROP INDEX for removed indexes.
 //  7. DROP TABLE for removed tables.
