@@ -222,9 +222,9 @@ func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) (result
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	desired, err := source.resolve(cmd.Context(), conn)
+	desired, err := source.resolveDesired(cmd.Context(), conn.Info())
 	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("load --to schema: %w", err))
+		return cmdutil.Fail(cmd, err)
 	}
 	plan, err := atlasschema.PreparePlanFile(cmd.Context(), conn, atlasschema.PlanFileOptions{
 		Desired:       desired,

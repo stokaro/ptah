@@ -108,13 +108,9 @@ func verifyAtlasSchemaPlanFile(
 	if err != nil {
 		return verifiedAtlasSchemaPlan{}, err
 	}
-	desiredSet := source.set
-	if err := atlasschema.RefuseServerDevDatabase(cmd.Context(), conn.Info(), transition.devURL, desiredSet, runtime.HCL()); err != nil {
-		return verifiedAtlasSchemaPlan{}, err
-	}
-	desired, err := source.resolve(cmd.Context(), conn)
+	desired, err := source.resolveDesired(cmd.Context(), conn.Info())
 	if err != nil {
-		return verifiedAtlasSchemaPlan{}, fmt.Errorf("load --to schema: %w", err)
+		return verifiedAtlasSchemaPlan{}, err
 	}
 	if planFormat == atlasschema.PlanFormatJSON || atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
 		verified, err := atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, runtime)
