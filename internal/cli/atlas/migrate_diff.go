@@ -150,6 +150,7 @@ diff policy values.` + atlasMigrateDiffExcludeHelp(policy) + atlasMigrateDiffInc
 	return cmd
 }
 
+//nolint:gocognit,gocyclo // Preserve precedence across config, URL and migration directory inputs.
 func runAtlasMigrateDiff(
 	cmd *cobra.Command,
 	opts atlasMigrateDiffOptions,

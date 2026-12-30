@@ -317,6 +317,7 @@ func validateAtlasMigrateApplyTarget(opts atlasMigrateApplyOptions) error {
 	return nil
 }
 
+//nolint:gocognit,gocyclo // Keep target setup, apply and failure reporting in execution order.
 func runAtlasMigrateApplyTarget(
 	cmd *cobra.Command,
 	policy atlascompatpolicy.Policy,
@@ -540,6 +541,7 @@ func runAtlasMigrateApplyTarget(
 		},
 	)
 	reportAtlasApplyDrift(cmd.Context(), cmd.ErrOrStderr(), drift)
+	//nolint:nestif // Keep partial execution errors attached to the target report.
 	if err != nil {
 		// A drift check that refused ran under the migration lock before any
 		// file, so like the out-of-order refusal below it writes no --format

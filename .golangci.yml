@@ -311,7 +311,6 @@ linters:
           - gosec
         text: 'G602:'
         path: 'core/goschema/.*_test\.go$'
-      # bmd exception rule (we currently use testify there)
       - path: '_test\.go$'
         text: 'function-result-limit:'
       - path: '_test\.go$'
@@ -320,9 +319,6 @@ linters:
         text: 'unused-parameter:'
       - path: '_test\.go$'
         text: 'unchecked-type-assertion:'
-      - linters:
-          - dupl
-        path: '(jsonapi|apiserver|registry/.*)/.*\.go$'
       # The capability presets are declarative tables: one literal per measured
       # release line, every registered key spelled out in each so a preset
       # cannot answer a key by omission. They resemble each other because they
@@ -347,22 +343,17 @@ linters:
       - linters:
           - dupl
         path: 'migration/schemadiff/internal/compare/viewlike\.go$'
-      # Allow migration filenames to have numbers at the beginning
-      - path: 'registry/postgres/migrations/.*\.go$'
-        text: 'filename-format:'
-      - path: '(test\_entities|test\_simple)/.*\.go$'
-        text: 'var-naming:'
       - path: 'examples/ast\_demo/.*\.go$'
         linters:
           - unused
-      - path: '(ast_demo|cli|cmd|example[s]?|integration(harness)?)/.*\.go$'
+      - path: '(ast_demo|cli|cmd|examples|integration(harness)?)/.*\.go$'
         text: 'use of `fmt\..*` forbidden by pattern'
-      - path: '(ast_demo|cli|cmd|example[s]?|integration(harness)?)/.*\.go$'
+      - path: '(ast_demo|examples|integration(harness)?)/.*\.go$'
         linters:
           - gocognit
           - nestif
           - gocyclo
-      - path: '(ast_demo|cli|cmd|example[s]?|integration(harness)?)/.*\.go$'
+      - path: '(ast_demo|cli|cmd|examples|integration(harness)?)/.*\.go$'
         text: 'deep-exit:'
       - path: '(cli|cmd)/.*\.go$'
         linters:
@@ -377,9 +368,6 @@ linters:
         linters:
           - revive
     paths:
-      - 'drivertest/.*\.go$'
-      - 'drivertest/escape/.*\.go$'
-      - 'third_party$'
       - 'builtin$'
       - 'examples$'
 
@@ -400,6 +388,5 @@ formatters:
   exclusions:
     generated: lax
     paths:
-      - 'third_party$'
       - 'builtin$'
       - 'examples$'

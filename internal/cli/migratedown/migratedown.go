@@ -464,6 +464,7 @@ func typedCommand(cmd *cobra.Command) string {
 var errJSONNeedsConfirmation = fmt.Errorf("--%s needs --%s or --%s: a run that prints a document for a program cannot stop to ask for confirmation",
 	jsonFlag, confirmFlag, dryRunFlag)
 
+//nolint:gocognit,gocyclo // Rollback selection and execution share one connection and error report.
 func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.Document) error {
 	if err := refuseFlagCombinations(cmd.Flags(), opts); err != nil {
 		return err

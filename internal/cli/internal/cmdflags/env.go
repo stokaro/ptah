@@ -114,6 +114,7 @@ func InitializeEnv(prefix string, cmd *cobra.Command) error {
 }
 
 func installEnvValidationRecursive(prefix string, cmd *cobra.Command) {
+	//nolint:nestif // Inspect existing bindings before adding an environment default.
 	if !envBindingInstalled(cmd, prefix) {
 		if cmd.Args != nil || !cmd.HasSubCommands() {
 			argsValidator := cmd.Args

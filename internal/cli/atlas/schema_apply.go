@@ -501,6 +501,7 @@ func (o *atlasSchemaApplyOptions) resolveProjectSources(cmd *cobra.Command, cfg 
 	return projectEnv, nil
 }
 
+//nolint:gocognit,gocyclo // Keep the approval boundary visible beside the operation it authorizes.
 func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error {
 	if cmd.Flags().Changed("plan") && strings.TrimSpace(opts.planURL) == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--plan must not be empty"))
@@ -850,6 +851,8 @@ func atlasSchemaFileSourceURLs(sources []schemafile.Source) []string {
 // the target's current schema and must reach exactly the desired state.
 // Whenever a desired state is available, the end state is verified again on
 // the target after the apply.
+//
+//nolint:gocognit,gocyclo // Saved-plan checks must complete in order before applying any statement.
 func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOptions, policy atlasschema.DiffPolicy, projectEnv atlassource.ProjectEnv) error {
 	if err := validateAtlasSchemaApplyPlanOptions(cmd, opts); err != nil {
 		return cmdutil.Fail(cmd, err)

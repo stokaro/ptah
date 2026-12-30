@@ -69,6 +69,7 @@ func atlasMigrateSetExactArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+//nolint:gocognit,gocyclo // Revision selection and confirmation share the same open connection.
 func runAtlasMigrateSet(
 	cmd *cobra.Command,
 	opts atlasMigrateSetOptions,

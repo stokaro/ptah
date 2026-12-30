@@ -57,6 +57,7 @@ refreshes atlas.sum afterwards for Atlas-format directories.`,
 	return cmd
 }
 
+//nolint:gocyclo // Directory format and file naming must agree before the first write.
 func migrateNewCommand(cmd *cobra.Command, args []string, dirFormatValue string) error {
 	policy, err := migrationintegrity.Resolve()
 	if err != nil {

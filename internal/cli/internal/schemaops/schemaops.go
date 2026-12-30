@@ -166,6 +166,8 @@ func comparisonDialect(ctx context.Context, address string) (string, error) {
 // Compare resolves the desired schema from Go entities, schema files, and/or an
 // external command, reads the live database schema, applies command filters, and
 // returns a dialect-aware schema diff.
+//
+//nolint:gocyclo // Both sides of the comparison share resolution and scope validation.
 func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return nil, err

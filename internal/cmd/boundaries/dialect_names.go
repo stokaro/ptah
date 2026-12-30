@@ -314,6 +314,8 @@ func sharedPackageSet(loaded []*packages.Package, tracked, spellings map[string]
 // names that include several dialect spellings (internal/liquibaserun). The type checker cannot tell a role,
 // database or tool name from a dialect name, since all are strings. Each is
 // engine knowledge in shared code all the same.
+//
+//nolint:gocognit,gocyclo // Syntax kinds and their exemptions form one decision table for the guard.
 func dialectNameFindings(pkg *packages.Package, self string, identity dialectIdentity) []finding {
 	info := pkg.TypesInfo
 	found := make([]finding, 0)

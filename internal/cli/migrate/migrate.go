@@ -174,6 +174,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	secretrotation.Register(cmd)
 }
 
+//nolint:gocognit,gocyclo // Subcommand options share precedence and error reporting at dispatch.
 func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
 	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
@@ -356,6 +357,7 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 	return replay, databases.release, nil
 }
 
+//nolint:gocognit,gocyclo // Online preview branches share a connection and must leave the database unchanged.
 func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.DatabaseConnection, runtime *engine.Runtime, projectCfg projectconfig.Config, loadOpts schemaload.Options, request migrationstate.Request) error {
 	out := cmd.OutOrStdout()
 	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))

@@ -58,6 +58,7 @@ metadata.`,
 	return cmd
 }
 
+//nolint:gocognit,gocyclo // Status modes share revision reads and branch only for the selected output.
 func runAtlasMigrateStatus(
 	cmd *cobra.Command,
 	opts atlasMigrateStatusOptions,

@@ -102,6 +102,7 @@ func resolveAtlasSchemaPlanTransitionConfig(
 	if err != nil {
 		return in, policy, err
 	}
+	//nolint:nestif // Transition checks require a successfully loaded plan.
 	if loaded {
 		if atlasPlanWriters[verb] {
 			in.include, in.includeSource, err = effectiveAtlasInclude(cmd, in.include, projectCfg)

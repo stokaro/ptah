@@ -124,6 +124,7 @@ refuses.`
 	return cmd
 }
 
+//nolint:gocognit,gocyclo // Both source selectors share dev database lifetime and output handling.
 func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 	// Before the first early return, so a malformed value fails every diff.
 	requests, err := resolveAtlasPlanningRequests()

@@ -290,6 +290,7 @@ func writeLineageJSON(w io.Writer, document lineageDocument) error {
 	return encoder.Encode(document)
 }
 
+//nolint:gocognit,gocyclo // Each lineage record kind maps to a different set of table cells.
 func writeLineageTable(w io.Writer, document lineageDocument) error {
 	result, routines := document.Result, document.Routines
 	if len(result.Edges) == 0 && len(result.Reads) == 0 && len(result.Undecided) == 0 &&

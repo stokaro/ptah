@@ -327,6 +327,8 @@ var atlasInstanceAgreements = []atlasInstanceAgreement{
 // one --dir. Instances that name different directories each get their own in
 // the snapshot ([atlasInstancesNameTheirDirectories]). Either way a relative
 // directory is read against the project file's directory and stays inside it.
+//
+//nolint:gocyclo // Instance expansion shares argument precedence with project selection.
 func resolveAtlasVerbInstances(
 	resolved atlasVerbArgs,
 	verb atlasVerb,

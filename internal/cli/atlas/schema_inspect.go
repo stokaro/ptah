@@ -156,6 +156,7 @@ Strict compatibility refuses the Pro-only hcl, split, and write helpers before
 source or database work. The default ptah-compat policy retains all three.`
 }
 
+//nolint:gocognit,gocyclo // Format selection and source cleanup share the inspection lifetime.
 func runAtlasSchemaInspect(cmd *cobra.Command, opts atlasSchemaInspectOptions) error {
 	// Resolved before any config or database work, so a malformed value is a
 	// configuration error on every inspect rather than on the ones that reach

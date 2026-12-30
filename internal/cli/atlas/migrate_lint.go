@@ -149,6 +149,7 @@ func (opts *atlasMigrateLintOptions) takeProjectInputs(cmd *cobra.Command, proje
 	}
 }
 
+//nolint:gocognit,gocyclo // Each lint input mode selects its own directory, baseline and failure report.
 func runAtlasMigrateLint(
 	cmd *cobra.Command,
 	policy atlascompatpolicy.Policy,
@@ -289,6 +290,7 @@ func runAtlasMigrateLint(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	//nolint:nestif // The integrity failure report depends on the selected output mode.
 	if integrity.Failed() {
 		if formatOutput {
 			driver, err := providerurl.Dialect(cmd.Context(), opts.devURL)

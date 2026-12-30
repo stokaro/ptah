@@ -565,6 +565,8 @@ func updatePostgreSQL(source []byte, now time.Time) error {
 // valid_until, or leaves a review report for the first page that changed.
 // next is the vendor's next scheduled update, zero when it publishes no
 // schedule. Paths are relative to the repository root.
+//
+//nolint:gocognit // Snapshot freshness and content changes jointly determine whether to write.
 func reconcileVersioned(current vulnerability.VersionedSnapshot, pages map[string][]byte, next, now time.Time) error {
 	product := current.Product
 	if len(current.SourceCVEIDs) == 0 {

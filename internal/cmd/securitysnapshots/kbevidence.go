@@ -197,6 +197,7 @@ func readKBEvidence(path string) (kbEvidence, error) {
 	return evidence, nil
 }
 
+//nolint:gocyclo // Each evidence field has a distinct consistency check.
 func (e kbEvidence) validate() error {
 	articles := make(map[string]bool, len(e.Articles))
 	for _, article := range e.Articles {
@@ -250,6 +251,8 @@ type guideAssessment struct {
 // the advisory: the article may fix it too. It is a gap where no recorded
 // article of those months updates a branch of a line the guide names, or of
 // a covered line released before the advisory's first monthly release.
+//
+//nolint:gocognit,gocyclo // Each advisory row contributes to coverage and version checks in the same pass.
 func assessGuide(content []byte, covered []string, evidence kbEvidence) (guideAssessment, error) {
 	var entries []guideEntry
 	if err := json.Unmarshal(content, &entries); err != nil {

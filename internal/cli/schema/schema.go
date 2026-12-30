@@ -477,6 +477,7 @@ type exportOptions struct {
 	protoComments             string
 }
 
+//nolint:gocognit,gocyclo // Each export format selects its own input validation and output writer.
 func runExport(cmd *cobra.Command, opts exportOptions) error {
 	// Normalize format selectors up front so validation and routing agree; an
 	// untrimmed --to must never fall through routing while still reaching the

@@ -175,6 +175,7 @@ its SQL. The registry sub-verbs (approve, list, pull, push, rm) and the
 	return cmd
 }
 
+//nolint:gocognit,gocyclo // Keep source resolution and plan publication under the same cleanup owner.
 func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) (resultErr error) {
 	// Before the first early return, so a malformed value fails every plan.
 	requests, err := resolveAtlasPlanningRequests()

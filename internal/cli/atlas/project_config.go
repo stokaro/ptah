@@ -1209,6 +1209,7 @@ func resetAtlasProjectFlags(group *cobra.Command) {
 	}
 }
 
+//nolint:gocognit // Each accepted flag consumes a different number of arguments.
 func extractAtlasProjectArgs(args []string) (atlasProjectArgValues, []string, error) {
 	project := atlasProjectArgValues{
 		flags: atlasProjectFlagValues{configPath: "file://" + projectconfig.AtlasFileName},

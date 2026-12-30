@@ -126,6 +126,7 @@ type atlasMigrateDownFormatOptions struct {
 	dirOptions migrationsource.LocalOptions
 }
 
+//nolint:gocognit,gocyclo // The rollback report must reflect the last completed revision on each exit.
 func runAtlasMigrateDownFormat(
 	cmd *cobra.Command,
 	verb atlasVerb,

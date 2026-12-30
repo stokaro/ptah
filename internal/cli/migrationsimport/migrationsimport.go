@@ -126,6 +126,7 @@ for each file they leave behind.`,
 	return cmd
 }
 
+//nolint:gocyclo // Source and destination formats determine validation and publication.
 func runImport(cmd *cobra.Command, opts *options) error {
 	if opts.sourceDir == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--source-dir is required"))

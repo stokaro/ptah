@@ -569,6 +569,7 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	return opts, nil
 }
 
+//nolint:gocognit,gocyclo // Keep the preview and execution branches behind the same migration checks.
 func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Document) error {
 	// --limit and --to-version select different prefixes of the pending list and
 	// neither outranks the other, so the pair is refused here rather than deep

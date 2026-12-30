@@ -91,6 +91,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 }
 
+//nolint:gocyclo // Keep confirmation, dry run and execution on one resolved target.
 func dropAllCommand(cmd *cobra.Command, opts *options) error {
 	// Before every early return: a malformed value is refused on every run,
 	// not only on one that reaches a whole server.

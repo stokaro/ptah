@@ -145,6 +145,7 @@ than converted.`,
 	return cmd
 }
 
+//nolint:gocyclo // The adoption modes share project detection and refusal checks.
 func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
 	if opts.format != inspectFormatText && opts.format != inspectFormatJSON {
 		return cmdutil.Fail(cmd, fmt.Errorf("unsupported --format %q: use text or json", opts.format))

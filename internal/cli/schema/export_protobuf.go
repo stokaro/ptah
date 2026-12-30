@@ -196,6 +196,8 @@ func parseCommentPolicy(value string) (protobufrender.CommentPolicy, error) {
 // runProtobufExport renders the schema and replaces the output atomically. A
 // failed render must never destroy the compatibility baseline, so nothing is
 // written until the rendered bytes have been re-parsed successfully.
+//
+//nolint:gocyclo // Message selection and field numbering depend on the resolved export options.
 func runProtobufExport(cmd *cobra.Command, opts exportOptions, db *schemamodel.Database) error {
 	outPath, err := pathguard.ResolveCLIPath(strings.TrimSpace(opts.outPath))
 	if err != nil {

@@ -680,6 +680,7 @@ func generateSourcePaths(cmd *cobra.Command) (rootDirs, schemaFiles []string, er
 	return rootDirs, schemaFiles, err
 }
 
+//nolint:gocognit,gocyclo // Validation and generation share resolved directory and dev database options.
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	variables, err := resolveGenerateVariables(cmd)
 	if err != nil {

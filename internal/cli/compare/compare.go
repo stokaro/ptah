@@ -131,6 +131,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	secretrotation.Register(cmd)
 }
 
+//nolint:gocognit,gocyclo // Source combinations select different comparison inputs and output modes.
 func compareCommand(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
 

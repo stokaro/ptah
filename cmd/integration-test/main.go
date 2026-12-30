@@ -111,6 +111,7 @@ func main() {
 	}
 }
 
+//nolint:gocognit,gocyclo // Keep setup and teardown in the runner that owns the suite exit code.
 func runIntegrationTests(_ *cobra.Command, _ []string, opts *rootOptions) error {
 	ctx := context.Background()
 

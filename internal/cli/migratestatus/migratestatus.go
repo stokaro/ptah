@@ -200,6 +200,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
 }
 
+//nolint:gocyclo // The status formats share one revision read and error handling.
 func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDocument) error {
 	dbURL := opts.dbURL
 	migrationsDir := opts.migrationsDir
@@ -513,6 +514,7 @@ type humanStatusSource struct {
 	reading  dirtyhint.Reading
 }
 
+//nolint:gocognit,gocyclo // Each status section has a separate presence condition and fixed display order.
 func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *dbschema.DatabaseConnection, source humanStatusSource, verbose bool) error { //revive:disable-line:flag-parameter output mode is caller-owned command state
 	mig := source.migrator
 	emit.Println("=== MIGRATION STATUS ===")

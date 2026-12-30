@@ -122,6 +122,7 @@ var errAtlasServerCleanSelectors = errors.New(
 	"--include and --exclude are not supported when the URL names no database; " +
 		"schema clean drops every user database of the server, so name a database in the URL to clean part of one")
 
+//nolint:gocognit,gocyclo // Keep scope and confirmation checks beside the destructive operation.
 func runAtlasSchemaClean(
 	cmd *cobra.Command,
 	opts atlasSchemaCleanOptions,
