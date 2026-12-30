@@ -59,7 +59,7 @@ import (
 func uniqueIndexStatements(file *File) []int {
 	var indexes []int
 	seen := -1
-	for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
+	for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect)) {
 		if site.Statement == seen {
 			continue
 		}
@@ -104,7 +104,8 @@ func droppedIndexNames(file *File, index int) map[string]bool {
 
 // A constant is proof of duplicate values only if every key part is
 // constant. A generated expression can return a different value per row.
-func addedValue(clause []string) uniqueRisk {
+func addedValue(dialect string, column lintkit.AddedColumn, words []string) uniqueRisk {
+	clause := words[column.Name+1 : column.End]
 	if lintkit.HasWordSeq(clause, "AS", "IDENTITY") || slices.Contains(clause, "AUTO_INCREMENT") {
 		return uniqueProven
 	}
@@ -113,6 +114,11 @@ func addedValue(clause []string) uniqueRisk {
 	}
 	at := slices.Index(clause, "DEFAULT")
 	if at < 0 {
+		// A required MySQL column can receive an implicit value such as
+		// zero on every existing row. A missing DEFAULT cannot prove NULL.
+		if lintOf(dialect).TypeRestatements == "mytype" && column.Constraints(words).NotNull {
+			return uniqueUnknown
+		}
 		return uniqueAllNull
 	}
 	if at+1 >= len(clause) {
@@ -145,10 +151,8 @@ func columnsAddedBefore(file *File, index int, table lintkit.TableReference) map
 			continue
 		}
 		for _, column := range lintkit.AddedColumns(w, lintOf(file.dialect).BareAddColumnList) {
-			start := column.Name + 1
-			clause := w[start:column.End]
 			if !column.Guarded && stmt.runsWith(&file.Statements[index]) {
-				added[lintkit.NormalizeIdent(w[start-1])] = addedValue(clause)
+				added[lintkit.NormalizeIdent(w[column.Name])] = addedValue(file.dialect, column, w)
 			}
 		}
 	}
@@ -186,8 +190,8 @@ func classifyUniqueRisk(file *File, site lintkit.UniqueIndexSite) uniqueRisk {
 	if provenUnique(file, site) {
 		return uniqueProven
 	}
-	if len(site.InlineDefinition) > 0 {
-		risk := addedValue(site.InlineDefinition)
+	if site.InlineColumn.End > 0 {
+		risk := addedValue(file.dialect, site.InlineColumn, file.Statements[site.Statement].Words)
 		if risk == uniqueAllNull && site.NullsNotDistinct {
 			return uniqueUnknown
 		}
@@ -328,7 +332,7 @@ func uniqueIndexAddedRule() Rule {
 				return nil
 			}
 			var findings []Finding
-			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
+			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect)) {
 				risk := classifyUniqueRisk(file, site)
 				if riskIsSettled(risk) {
 					continue
@@ -357,7 +361,7 @@ func indexMadeUniqueRule() Rule {
 				return nil
 			}
 			var findings []Finding
-			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
+			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect)) {
 				replaced, renamed, ok := replacedIndex(file, site)
 				if !ok {
 					continue

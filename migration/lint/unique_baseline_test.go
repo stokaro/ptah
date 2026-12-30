@@ -302,3 +302,22 @@ func uniqueUnmetInputs(analysis lint.Analysis) []string {
 	}
 	return kept
 }
+
+func TestUniquePrefixRequiresDuplicateCheck(t *testing.T) {
+	// Distinct values of the full column can still share a prefix.
+	indexes := []lintext.BaselineIndex{ordersIndex("email_uq", true, "email")}
+	for _, tc := range []struct{ dialect, sql, keys string }{
+		{"mysql", "CREATE UNIQUE INDEX uq ON orders (email(8));", "LEFT(email, 8)"},
+		{"mariadb", "ALTER TABLE orders ADD UNIQUE KEY uq (tenant_id, `email`(8) DESC);", "tenant_id, LEFT(`email`, 8)"},
+		{"mysql", "CREATE UNIQUE INDEX uq ON orders (tenant_id, email(8), (lower(email)));", "tenant_id, LEFT(email, 8), lower(email)"},
+		{"postgres", "CREATE UNIQUE INDEX uq ON orders (f(8));", "f(8)"},
+		{"mysql", "CREATE UNIQUE INDEX uq ON orders ((f(8)));", "f(8)"},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeUniqueState(c, tc.dialect, tc.sql, nil, indexes)
+			c.Assert(messageOf(analysis.Findings(), "data-dependent/add-unique-index"), qt.Contains,
+				"SELECT "+tc.keys+", COUNT(*) FROM orders GROUP BY "+tc.keys+" HAVING COUNT(*) > 1")
+		})
+	}
+}

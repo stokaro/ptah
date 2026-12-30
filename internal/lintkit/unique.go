@@ -1,16 +1,19 @@
 package lintkit
 
 import (
+	"strconv"
 	"strings"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform/descriptor"
 )
 
 // UniqueIndexSite is one unique index or constraint a statement builds.
 type UniqueIndexSite struct {
 	// Expressions marks a key with parts that cannot prove column uniqueness.
-	Expressions      bool
-	InlineDefinition []string
+	Expressions bool
+	// InlineColumn is the added column carrying an inline UNIQUE when End is positive.
+	InlineColumn AddedColumn
 	// Statement is the position of the statement in its file.
 	Statement int
 	// Name is the index or constraint name as written, empty when the
@@ -37,34 +40,34 @@ type UniqueIndexSite struct {
 // statement, each one its dialect's owner reported as a
 // [lintext.FactUniqueIndex] effect.
 func UniqueIndexSites(statements []lintext.Statement) []UniqueIndexSite {
-	return UniqueIndexSitesFor(statements, false)
+	return UniqueIndexSitesFor(statements, descriptor.Lint{})
 }
 
-// UniqueIndexSitesFor also recognizes inline constraints on later columns
-// when a dialect lets one ADD introduce a bare list.
-func UniqueIndexSitesFor(statements []lintext.Statement, bareList bool) []UniqueIndexSite {
+// UniqueIndexSitesFor applies the dialect's ADD list and prefix key grammar.
+func UniqueIndexSitesFor(statements []lintext.Statement, policy descriptor.Lint) []UniqueIndexSite {
 	var sites []UniqueIndexSite
 	for index := range statements {
 		stmt := &statements[index]
 		w := stmt.Words
 		switch {
 		case IsCreateIndex(w) && len(w) > 1 && w[1] == "UNIQUE":
-			if site, ok := CreateUniqueIndexSite(w, stmt.SourceWords); ok {
+			if site, ok := CreateUniqueIndexSite(w, stmt.SourceWords, policy); ok {
 				site.Statement = index
 				sites = append(sites, site)
 			}
 		case IsAlterTable(w):
 			table := AlterTableReference(w, stmt.SourceWords)
-			for _, column := range AddedColumns(w, bareList) {
-				if inline := column.Constraints(w); inline.RiskyUnique() {
+			for _, column := range AddedColumns(w, policy.BareAddColumnList) {
+				inline := column.Constraints(w)
+				if inline.RiskyUnique() || policy.TypeRestatements == "mytype" && inline.Unique && inline.NotNull {
 					sites = append(sites, UniqueIndexSite{
 						Table: table, Statement: index, Columns: []string{SourceWordAt(w, stmt.SourceWords, column.Name)}, Spelled: "ADD COLUMN ... UNIQUE",
-						InlineDefinition: w[column.Name+1 : column.End], NullsNotDistinct: inline.NullsNotDistinct,
+						InlineColumn: column, NullsNotDistinct: inline.NullsNotDistinct,
 					})
 				}
 			}
 			for _, i := range ClauseStarts(w) {
-				site, ok := AddUniqueSite(w, stmt.SourceWords, i)
+				site, ok := AddUniqueSite(w, stmt.SourceWords, i, policy)
 				if !ok {
 					continue
 				}
@@ -115,7 +118,7 @@ func NormalizeReference(reference string) string {
 
 // CreateUniqueIndexSite reads CREATE UNIQUE INDEX [CONCURRENTLY] [IF NOT
 // EXISTS] [name] ON [ONLY] table [USING method] (columns) [NULLS NOT DISTINCT].
-func CreateUniqueIndexSite(w, sourceWords []string) (UniqueIndexSite, bool) {
+func CreateUniqueIndexSite(w, sourceWords []string, policy descriptor.Lint) (UniqueIndexSite, bool) {
 	site := UniqueIndexSite{Spelled: "CREATE UNIQUE INDEX"}
 	j := 3
 	if j < len(w) && w[j] == "CONCURRENTLY" {
@@ -146,7 +149,7 @@ func CreateUniqueIndexSite(w, sourceWords []string) (UniqueIndexSite, bool) {
 	if j+1 < len(w) && w[j] == "USING" {
 		j += 2
 	}
-	columns, next, expressions := uniqueKeyParts(w, sourceWords, j)
+	columns, next, expressions := uniqueKeyParts(w, sourceWords, j, policy)
 	site.Expressions = expressions
 	if len(columns) == 0 {
 		return site, false
@@ -158,7 +161,7 @@ func CreateUniqueIndexSite(w, sourceWords []string) (UniqueIndexSite, bool) {
 
 // AddUniqueSite reads ADD [CONSTRAINT name] UNIQUE [INDEX|KEY] [name]
 // [USING method] (columns) at a clause start.
-func AddUniqueSite(w, sourceWords []string, i int) (UniqueIndexSite, bool) {
+func AddUniqueSite(w, sourceWords []string, i int, policy descriptor.Lint) (UniqueIndexSite, bool) {
 	end := ClauseEnd(w, i)
 	site := UniqueIndexSite{Spelled: "ADD UNIQUE"}
 	j := i
@@ -190,7 +193,7 @@ func AddUniqueSite(w, sourceWords []string, i int) (UniqueIndexSite, bool) {
 	if name != "" {
 		site.Name = name
 	}
-	columns, next, expressions := uniqueKeyParts(w[:end], sourceWords, j)
+	columns, next, expressions := uniqueKeyParts(w[:end], sourceWords, j, policy)
 	site.Expressions = expressions
 	if len(columns) == 0 {
 		return site, false
@@ -266,7 +269,7 @@ func (s UniqueIndexSite) Label() string {
 
 // Keep expressions in duplicate checks. The add-back reader needs plain
 // columns and must never take a function name for proof of coverage.
-func uniqueKeyParts(w, source []string, open int) ([]string, int, bool) {
+func uniqueKeyParts(w, source []string, open int, policy descriptor.Lint) ([]string, int, bool) {
 	if open >= len(w) || w[open] != "(" {
 		return nil, open, false
 	}
@@ -281,7 +284,7 @@ func uniqueKeyParts(w, source []string, open int) ([]string, int, bool) {
 		switch {
 		case part[0] == "(" || len(part) > 1 && (part[1] == "(" || part[1] == "."):
 			expressions = true
-			keys = append(keys, keyExpression(w, source, i, end))
+			keys = append(keys, keyExpression(w, source, i, end, policy))
 		case IdentLike(part[0]):
 			keys = append(keys, SourceWordAt(w, source, i))
 		default:
@@ -295,10 +298,17 @@ func uniqueKeyParts(w, source []string, open int) ([]string, int, bool) {
 	return nil, open, false
 }
 
-func keyExpression(w, source []string, start, end int) string {
+func keyExpression(w, source []string, start, end int, policy descriptor.Lint) string {
 	// The last parenthesis of the expression precedes ASC, DESC or an operator class.
 	for end > start && w[end-1] != ")" {
 		end--
+	}
+	// A bare name(n) indexes a prefix in the MySQL family. A functional
+	// part is parenthesized, so (f(8)) remains a function call.
+	if policy.TypeRestatements == "mytype" && end-start == 4 && IdentLike(w[start]) && w[start+1] == "(" {
+		if length, err := strconv.Atoi(w[start+2]); err == nil && length > 0 {
+			return "LEFT(" + SourceWordAt(w, source, start) + ", " + w[start+2] + ")"
+		}
 	}
 	if end > start+1 && w[start] == "(" {
 		start++
