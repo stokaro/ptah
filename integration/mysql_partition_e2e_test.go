@@ -33,6 +33,23 @@ var partitionEngines = []struct {
 var partitionedTables = []struct {
 	name, file, flag, content, want string
 }{
+	{name: "hcl range with partition comments", file: "schema.hcl", flag: "--schema-file",
+		content: `table "sales" {
+  column "id" {
+   type = int
+   null = false
+  }
+  primary_key { columns = [column.id] }
+  partition {
+   type = RANGE
+   by { expr = "id" }
+   partition "p0" {
+    values_less_than = ["100"]
+    comment = "year's first"
+   }
+   partition "p1" { values_less_than = ["MAXVALUE"] }
+  }
+ }`, want: "p0:100,p1:MAXVALUE"},
 	{name: "sql range", file: "schema.sql", flag: "--schema-file",
 		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) " +
 			"(PARTITION p0 VALUES LESS THAN (100), PARTITION p1 VALUES LESS THAN MAXVALUE);\n",
@@ -152,6 +169,10 @@ func TestSchemaApplyCreatesAMySQLPartitionedTableE2E(t *testing.T) {
 var partitionChanges = []struct {
 	name, built, declared, wantStatement, want string
 }{
+	{name: "change a range partition comment",
+		built:         "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10) COMMENT 'old', PARTITION p1 VALUES LESS THAN MAXVALUE);",
+		declared:      "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10) COMMENT 'new', PARTITION p1 VALUES LESS THAN MAXVALUE);",
+		wantStatement: "REORGANIZE PARTITION `p0` INTO (PARTITION `p0` VALUES LESS THAN (10) COMMENT = 'new')", want: "p0:10,p1:MAXVALUE"},
 	{name: "add a range partition",
 		built: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) " +
 			"(PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20));",

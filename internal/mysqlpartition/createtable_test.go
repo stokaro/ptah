@@ -35,6 +35,9 @@ func TestFromCreateTable_HappyPath(t *testing.T) {
 		want      mysqlschema.Partitioning
 		wantFound bool
 	}{
+		{name: "mysql partition comment", wantFound: true, want: mysqlschema.Partitioning{Method: "RANGE", Expr: "`id`", Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10", Comment: "hello"}, {Name: "p1", Values: "MAXVALUE"}}},
+			ddl: "CREATE TABLE `cm` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci\n" +
+				"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10) COMMENT = 'hello' ENGINE = InnoDB,\n PARTITION p1 VALUES LESS THAN MAXVALUE ENGINE = InnoDB) */"},
 		{name: "mysql range", ddl: mysqlRange, wantFound: true, want: mysqlschema.Partitioning{Method: "RANGE", Expr: "`id`",
 			Partitions: []mysqlschema.PartitionDefinition{{Name: "p0", Values: "10"}, {Name: "p1", Values: "MAXVALUE"}}}},
 		{name: "mariadb range columns", ddl: mariadbRangeColumns, wantFound: true, want: mysqlschema.Partitioning{Method: "RANGE", Columns: []string{"region"},
@@ -75,9 +78,7 @@ func TestFromCreateTable_FailurePath(t *testing.T) {
 		{name: "mariadb min rows on a hash partition", wantForm: "partition option MIN_ROWS on partition a",
 			ddl: "CREATE TABLE `mn` (\n  `id` int(11) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci\n" +
 				" PARTITION BY HASH (`id`)\n(PARTITION `a` MIN_ROWS = 5 ENGINE = InnoDB,\n PARTITION `b` ENGINE = InnoDB)"},
-		{name: "mysql partition comment", wantForm: "partition option COMMENT on partition p0",
-			ddl: "CREATE TABLE `cm` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci\n" +
-				"/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES LESS THAN (10) COMMENT = 'hello' ENGINE = InnoDB,\n PARTITION p1 VALUES LESS THAN MAXVALUE ENGINE = InnoDB) */"},
+
 		{name: "mysql subpartitions", wantForm: "SUBPARTITION BY",
 			ddl: "CREATE TABLE `sp` (\n  `id` int NOT NULL,\n  `d` date NOT NULL,\n  PRIMARY KEY (`id`,`d`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci\n" +
 				"/*!50100 PARTITION BY RANGE (year(`d`))\nSUBPARTITION BY HASH (`id`)\nSUBPARTITIONS 2\n" +

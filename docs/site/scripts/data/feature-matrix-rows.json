@@ -1616,7 +1616,7 @@
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "unknown",
-    "note": "Declared from SQL, Go and YAML, read, rendered and planned in place (ADD, DROP, REORGANIZE PARTITION). Subpartitions and SYSTEM_TIME are refused. The community binary writes an invalid option.",
+    "note": "Declared from SQL, Go, YAML and HCL with partition comments. Ptah reads, renders and plans changes in place (ADD, DROP, REORGANIZE PARTITION). Subpartitions and SYSTEM_TIME are refused. The community binary writes an invalid option.",
     "evidence": "Measured 2026-11-19, pinned community binary v1.4.0 against MySQL 26.10 and MariaDB 12.3: `schema apply --to file://schema.sql --dev-url` writes `) ... partitioned;` and the server answers ERROR 1064; against a table that exists without partitions it reports the schema synced; `schema inspect` of a partitioned table writes no partitioning; an HCL `partition` block on MySQL fails to parse. That community measurement was not repeated for this verdict. ptah applies RANGE, LIST, HASH, KEY and the COLUMNS forms from SQL, Go and YAML on MySQL 8.4 and MariaDB 11.8, reads them back synced, plans ADD, DROP and REORGANIZE PARTITION, PARTITION BY and REMOVE PARTITIONING in place, and refuses subpartitions by name; ptah-compat schema inspect writes the partitioning. integration/mysql_partition_e2e_test.go."
   },
   {

@@ -20,14 +20,14 @@ import (
 //	[LINEAR] KEY (col, ...) [PARTITIONS n] [(partition, ...)]
 //
 // A partition is `PARTITION name [VALUES LESS THAN {(list) | MAXVALUE} |
-// VALUES IN (list)]`. The bound of a RANGE or LIST partition that is not a
+// VALUES IN (list)] [COMMENT [=] 'text']`. The bound of a RANGE or LIST partition that is not a
 // COLUMNS form is a list of whole numbers, NULL in a LIST, or MAXVALUE: the
 // server stores an expression there as the number it evaluates to, which
 // no comparison could read back as the expression written.
 //
 // A form the model does not hold is refused with [Refusal]: SUBPARTITION BY,
 // SYSTEM_TIME, KEY ALGORITHM, MariaDB's DEFAULT partition of a LIST table,
-// the options of a partition (see [ParseForEngine] for the one it accepts),
+// partition options except COMMENT (see [ParseForEngine] for ENGINE),
 // and a version guard inside the clause. Every error is an [*Error] that says where the
 // refusal stands.
 func Parse(text string) (mysqlschema.Partitioning, error) {
@@ -227,7 +227,7 @@ func (s *scanner) definition(p mysqlschema.Partitioning) (mysqlschema.PartitionD
 		}
 		d.Values = values
 	}
-	if err := s.partitionEngine(name); err != nil {
+	if err := s.partitionOptions(&d); err != nil {
 		return d, err
 	}
 	if at := s.skip(); at < len(s.text) {
@@ -241,6 +241,41 @@ func (s *scanner) definition(p mysqlschema.Partitioning) (mysqlschema.PartitionD
 		return d, s.fail(at, "partition %s of PARTITION BY %s needs VALUES", name, p.Method)
 	}
 	return d, nil
+}
+
+// partitionOptions accepts COMMENT before or after a matching ENGINE.
+func (s *scanner) partitionOptions(d *mysqlschema.PartitionDefinition) error {
+	before := s.peekWords("COMMENT")
+	if before {
+		if err := s.partitionComment(d); err != nil {
+			return err
+		}
+	}
+	if err := s.partitionEngine(d.Name); err != nil {
+		return err
+	}
+	if !before && s.peekWords("COMMENT") {
+		return s.partitionComment(d)
+	}
+	return nil
+}
+
+func (s *scanner) partitionComment(d *mysqlschema.PartitionDefinition) error {
+	s.word()
+	if s.peek() == '=' {
+		s.pos++
+	}
+	at := s.skip()
+	if s.peek() != '\'' && s.peek() != '"' {
+		return s.fail(at, "partition %s needs a quoted COMMENT", d.Name)
+	}
+	s.pos = quotedEnd(s.text, at)
+	value, ok := lexer.StringValue(s.text[at:s.pos], partitionLexing)
+	if !ok {
+		return s.fail(at, "partition %s has an invalid COMMENT", d.Name)
+	}
+	d.Comment = value
+	return nil
 }
 
 // partitionEngine reads a `[STORAGE] ENGINE [=] name` after the bound of
@@ -478,6 +513,9 @@ type piece struct {
 	text   string
 	offset int
 }
+
+// BoundValues splits a partition bound into its SQL values, keeping tuples and quoted commas intact.
+func BoundValues(text string) []string { return splitTopLevel(text) }
 
 func splitTopLevel(text string) []string {
 	var result []string

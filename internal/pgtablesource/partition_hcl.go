@@ -5,13 +5,14 @@ import (
 	"strings"
 
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/internal/lexer"
 )
 
 func partitionBlock() hclext.Block {
-	return hclext.Block{Site: hclext.InTable, Type: "partition", Attributes: []hclext.Attribute{
+	return hclext.Block{Site: hclext.InTable, Type: "partition", Unscoped: true, Dialects: []string{platform.Postgres, platform.YugabyteDB, platform.CockroachDB}, Attributes: []hclext.Attribute{
 		{Name: "type", Kind: hclext.Text}, {Name: "columns", Kind: hclext.Refs, Refers: "column"},
 	}, Children: []hclext.Child{{Type: "by", Unlabeled: true, Attributes: []hclext.Attribute{
 		{Name: "column", Kind: hclext.Ref, Refers: "column", Optional: true}, {Name: "expr", Kind: hclext.Text},

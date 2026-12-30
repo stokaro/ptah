@@ -254,7 +254,7 @@ type Block struct {
 	DeclaresType bool
 	// Dialects selects the targets whose declarations this shape reads.
 	// Empty, with Unscoped false, reads the block for every target. Scoped
-	// shapes for top-level blocks and key attributes may share a type when
+	// shapes for top-level blocks, table children and key attributes may share a type when
 	// their dialects do not overlap. A scoped top-level block reserves the
 	// dialect attribute for selection.
 	Dialects []string

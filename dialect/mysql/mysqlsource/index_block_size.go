@@ -98,9 +98,8 @@ func BlockSizeCoverage() (schemaext.Coverage, error) {
 
 // PartitionCoverage is the claim of a source that can spell every table's
 // partitioning: a Go file and a YAML document through the partition_by
-// property, and a SQL file through PARTITION BY. A table such a source
-// declares without it is not partitioned. An HCL file makes no claim, since
-// the owner does not read its partition block for MySQL or MariaDB.
+// property, a SQL file through PARTITION BY and an HCL document through
+// the partition block. A table declared without it is not partitioned.
 func PartitionCoverage() (schemaext.Coverage, error) {
 	return mysqlschema.PartitionCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)
 }

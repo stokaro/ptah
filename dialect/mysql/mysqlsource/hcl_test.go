@@ -99,13 +99,14 @@ func TestHCL_EncodeHCL_HappyPath(t *testing.T) {
 }
 
 // TestHCL_EncodesTheOwnersKinds writes every kind the owner writes into the
-// writer's blocks, and reads no block.
+// writer's blocks, and reads partition blocks.
 func TestHCL_EncodesTheOwnersKinds(t *testing.T) {
 	c := qt.New(t)
 
 	extension := mysqlsource.HCL()
 
 	c.Assert(extension.Kinds, qt.DeepEquals, []schemaext.Kind{mysqlschema.TableKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind,
-		mysqlschema.IndexBlockSizeKind})
-	c.Assert(extension.Blocks, qt.IsNil)
+		mysqlschema.IndexBlockSizeKind, mysqlschema.PartitionKind})
+	c.Assert(extension.Blocks, qt.HasLen, 1)
+	c.Assert(extension.Blocks[0].Type, qt.Equals, "partition")
 }
