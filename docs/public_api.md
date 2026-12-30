@@ -88,6 +88,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/core/yamlext`
 - `ptah.run/core/yamlschema`
 - `ptah.run/dbschema`
+- `ptah.run/dbschema/azuresql`
 - `ptah.run/dialect/clickhouse/chast`
 - `ptah.run/dialect/clickhouse/chcompare`
 - `ptah.run/dialect/clickhouse/chconvert`

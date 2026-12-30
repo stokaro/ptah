@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/microsoft/go-mssqldb/azuread"
+	_ "github.com/microsoft/go-mssqldb" // registers the SQL Server driver with database/sql
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -78,11 +78,7 @@ func openSQLServer(request connector.Request) (*sql.DB, error) {
 	if !entra {
 		return connector.OpenDB(request.Dialect.Driver, dsn)
 	}
-	driver, err := azuread.NewConnector(dsn)
-	if err != nil {
-		return nil, &connector.InvalidURLError{Cause: fmt.Errorf("SQL Server fedauth: %w", err)}
-	}
-	return sql.OpenDB(driver), nil
+	return openEntra(dsn, sql.Drivers())
 }
 
 func loginURL(raw string) (string, bool, error) {
@@ -106,15 +102,15 @@ func loginURL(raw string) (string, bool, error) {
 		query.Del(key)
 	}
 	if method == "" {
-		if !strings.EqualFold(parsed.Scheme, azuread.DriverName) {
+		if !strings.EqualFold(parsed.Scheme, "azuresql") {
 			return convertSQLServerURL(raw), false, nil
 		}
-		method = azuread.ActiveDirectoryDefault
+		method = "ActiveDirectoryDefault"
 	}
 	// Do not pass an unsupported workflow to a driver that might select SQL
 	// authentication instead. Preserve the token in the URL password field.
-	for _, name := range []string{azuread.ActiveDirectoryDefault, azuread.ActiveDirectoryServicePrincipalAccessToken,
-		azuread.ActiveDirectoryManagedIdentity, azuread.ActiveDirectoryMSI, azuread.ActiveDirectoryServicePrincipal, azuread.ActiveDirectoryApplication} {
+	for _, name := range []string{"ActiveDirectoryDefault", "ActiveDirectoryServicePrincipalAccessToken",
+		"ActiveDirectoryManagedIdentity", "ActiveDirectoryMSI", "ActiveDirectoryServicePrincipal", "ActiveDirectoryApplication"} {
 		if strings.EqualFold(name, method) {
 			query.Set("fedauth", name)
 			parsed.RawQuery = query.Encode()
@@ -248,4 +244,18 @@ func (Service) OutsideTransaction(ctx context.Context, session *sqlrunner.Conn) 
 		return false
 	}
 	return open == 0
+}
+
+// openEntra never falls back to password authentication. The optional
+// driver implements driver.DriverContext to validate the DSN before dialing.
+func openEntra(dsn string, drivers []string) (*sql.DB, error) {
+	const name = "ptah-azuresql"
+	if !slices.Contains(drivers, name) {
+		return nil, &connector.InvalidURLError{Cause: fmt.Errorf("SQL Server fedauth needs ptah.run/dbschema/azuresql.Register() before connecting")}
+	}
+	db, err := sql.Open(name, dsn)
+	if err != nil {
+		return nil, &connector.InvalidURLError{Cause: fmt.Errorf("SQL Server fedauth: %w", err)}
+	}
+	return db, nil
 }

@@ -228,3 +228,20 @@ func TestCommandsLoadNoThemeRegistry(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalMigrationsExcludeRemoteClients(t *testing.T) {
+	for _, pkg := range []string{"ptah.run/migration/generator", "ptah.run/migration/shadow"} {
+		t.Run(pkg, func(t *testing.T) {
+			c := qt.New(t)
+			chain := chainToModule(loadRoot(c, pkg), func(module string) bool {
+				for _, prefix := range []string{"github.com/aws/aws-sdk-go-v2", "github.com/Azure/azure-sdk-for-go", "cloud.google.com/go", "google.golang.org/grpc", "oras.land", "gocloud.dev"} {
+					if module == prefix || strings.HasPrefix(module, prefix+"/") {
+						return true
+					}
+				}
+				return false
+			})
+			c.Assert(chain, qt.IsNil, qt.Commentf("remote client linked through %s", strings.Join(chain, " -> ")))
+		})
+	}
+}

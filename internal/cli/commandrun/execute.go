@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/dbschema/azuresql"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
 )
@@ -16,6 +17,7 @@ import (
 // ExecuteCommand runs cmd and exits the process with Ptah's CLI exit-code
 // contract.
 func ExecuteCommand(cmd *cobra.Command, args ...string) {
+	azuresql.Register()
 	if code := runCommand(cmd, args...); code != 0 {
 		os.Exit(code) //revive:disable-line:deep-exit commandrun owns the process exit contract
 	}

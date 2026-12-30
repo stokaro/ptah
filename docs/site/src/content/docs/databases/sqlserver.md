@@ -52,6 +52,12 @@ token in the password field. Keep the URL in a secret. The driver also accepts
 `ActiveDirectoryServicePrincipal` (`ActiveDirectoryApplication`). Ptah
 rejects an empty, repeated or unsupported method before connecting.
 
+Both CLIs register the Entra driver at startup. In a Go program, import
+`ptah.run/dbschema/azuresql` and call `azuresql.Register()` before you open
+an Entra connection. A program that omits this step gets a configuration
+error for an Entra URL. SQL Server password connections need no registration.
+This keeps the Azure SDK out of programs that only plan local migrations.
+
 The Ptah-only `schema` query parameter selects the default schema for
 introspection, migration metadata, and write helpers; it is removed before the
 URL reaches the driver. Without it the schema is the default schema of the
