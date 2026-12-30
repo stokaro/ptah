@@ -574,6 +574,12 @@
       "claimed_by": "docs/site/src/content/docs/schema/lineage.mdx"
     },
     {
+      "id": "cli-ptah-schema-lint",
+      "kind": "native-verb",
+      "surface": "ptah schema lint",
+      "claimed_by": null
+    },
+    {
       "id": "cli-ptah-schema-plan",
       "kind": "native-verb",
       "surface": "ptah schema plan",
@@ -1615,6 +1621,12 @@
       "id": "gopkg-migration-dbtest",
       "kind": "public-package",
       "surface": "ptah.run/migration/dbtest",
+      "claimed_by": null
+    },
+    {
+      "id": "gopkg-migration-declarative",
+      "kind": "public-package",
+      "surface": "ptah.run/migration/declarative",
       "claimed_by": null
     },
     {

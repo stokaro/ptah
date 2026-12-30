@@ -127,6 +127,9 @@ ptah_schema_default_privileges{dialect="sqlite"} 0
 # HELP ptah_schema_extensions Extensions.
 # TYPE ptah_schema_extensions gauge
 ptah_schema_extensions{dialect="sqlite"} 0
+# HELP ptah_schema_database_objects PostgreSQL database objects.
+# TYPE ptah_schema_database_objects gauge
+ptah_schema_database_objects{dialect="sqlite"} 0
 # HELP ptah_schema_row_security_policies PostgreSQL row-level security policies.
 # TYPE ptah_schema_row_security_policies gauge
 ptah_schema_row_security_policies{dialect="sqlite"} 0
@@ -163,6 +166,15 @@ ptah_schema_postgres_table_partitions{dialect="sqlite"} 0
 # HELP ptah_schema_postgres_unlogged_tables Tables with captured PostgreSQL UNLOGGED persistence.
 # TYPE ptah_schema_postgres_unlogged_tables gauge
 ptah_schema_postgres_unlogged_tables{dialect="sqlite"} 0
+# HELP ptah_schema_access_method PostgreSQL table access_method.
+# TYPE ptah_schema_access_method gauge
+ptah_schema_access_method{dialect="sqlite"} 0
+# HELP ptah_schema_replica_identity PostgreSQL table replica_identity.
+# TYPE ptah_schema_replica_identity gauge
+ptah_schema_replica_identity{dialect="sqlite"} 0
+# HELP ptah_schema_storage_params PostgreSQL table storage_params.
+# TYPE ptah_schema_storage_params gauge
+ptah_schema_storage_params{dialect="sqlite"} 0
 # HELP ptah_schema_sqlite_strict_tables SQLite tables created STRICT.
 # TYPE ptah_schema_sqlite_strict_tables gauge
 ptah_schema_sqlite_strict_tables{dialect="sqlite"} 0
