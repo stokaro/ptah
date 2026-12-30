@@ -137,3 +137,13 @@ func TestCleanupRelationDropTail(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRegistry_RevisionTablesRequireAProbe(t *testing.T) {
+	c := qt.New(t)
+	d := scopedCleanup()
+	d.Cleanup.RevisionTables = true
+	registry, err := descriptor.NewRegistry(d)
+	c.Assert(err, qt.ErrorIs, descriptor.ErrInvalidDescriptor)
+	c.Assert(err, qt.ErrorMatches, ".*revision tables.*probe.*")
+	c.Assert(registry, qt.IsNil)
+}

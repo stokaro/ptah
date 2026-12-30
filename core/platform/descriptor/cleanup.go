@@ -1,6 +1,9 @@
 package descriptor
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Cleanup states what a cleanup of a development database destroys on an
 // engine and how it spells the statements, which internal/schemaclean reads,
@@ -35,13 +38,9 @@ type Cleanup struct {
 	RevisionTables bool `json:"revision_tables,omitempty"`
 	// RevisionProbe is the catalog query that finds the revision tables in a
 	// schema. Its first parameter is the schema and {names} stands for the
-	// placeholders of the table names that follow. Empty means the writer
-	// finds them by name itself.
+	// placeholders of the table names that follow. Required when RevisionTables
+	// is true.
 	RevisionProbe string `json:"revision_probe,omitempty"`
-	// RevisionTablesEverywhere reports that the reader leaves the revision
-	// table names out of every directory, so each one the writer finds is
-	// listed, two directories may each hold one.
-	RevisionTablesEverywhere bool `json:"revision_tables_everywhere,omitempty"`
 	// WriterListing reports that the writer lists what it drops, each object
 	// with its drop statement, in its drop order, so the plan is that list.
 	WriterListing bool `json:"writer_listing,omitempty"`
@@ -121,6 +120,9 @@ func (c Cleanup) RelationDropTail() string {
 
 // validateCleanup checks the fields declared in this file.
 func (d Dialect) validateCleanup() error {
+	if d.Cleanup.RevisionTables && strings.TrimSpace(d.Cleanup.RevisionProbe) == "" {
+		return fmt.Errorf("%w: dialect %q: cleanup of revision tables requires a catalog probe", ErrInvalidDescriptor, d.Name)
+	}
 	if d.Cleanup.SchemaScoped && (d.Savepoint.Create == "" || d.Savepoint.Rollback == "") {
 		return fmt.Errorf("%w: dialect %q: a schema-scoped cleanup retries a refused drop under a savepoint, so the dialect states how a savepoint is created and rolled back",
 			ErrInvalidDescriptor, d.Name)

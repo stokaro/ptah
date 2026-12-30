@@ -6099,7 +6099,9 @@ in place of a dialect's name:
   cleanup each drop on a server that rolls schema changes back as a unit
   (`capability.TransactionalDDL`). A registry refuses a descriptor whose cleanup is
   schema-scoped (`Cleanup.SchemaScoped`) and whose savepoint names no way to
-  create one or roll back to it.
+  create one or roll back to it. A descriptor that sets
+  `Cleanup.RevisionTables` must provide a catalog query in
+  `Cleanup.RevisionProbe`. Provider sessions supply their own cleanup plans.
 - `ScanLock`: the statement that keeps writers out of a table from the last
   read of its rows until a statement that would round or cut their values
   has run, with `ScanLockTable` standing for the table's name; where a lock
