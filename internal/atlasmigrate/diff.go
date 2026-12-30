@@ -252,6 +252,9 @@ type BidirectionalPlanInput struct {
 	// view alongside the live one and swaps them in one transaction.
 	MaterializedLockSafe bool
 
+	// Clauses controls optional clauses in generated diff statements.
+	Clauses planext.StatementClauses
+
 	// Statements is the statement style both directions are planned in; see
 	// [planstyle.Statements].
 	Statements planext.StatementStyle
@@ -781,6 +784,7 @@ func planDiffFileContents(
 				SkipCheckScan:           opts.Policy.SkipCheckScan,
 				NotNullLockSafe:         opts.Policy.NotNullLockSafe,
 				MaterializedLockSafe:    opts.Policy.MaterializedLockSafe,
+				Clauses:                 opts.Policy.Clauses,
 
 				Statements: planstyle.Statements,
 				Shape:      planext.StatementShapeCatalog,
@@ -809,6 +813,7 @@ func planDiffFileContents(
 			SkipCheckScan:         opts.Policy.SkipCheckScan,
 			NotNullLockSafe:       opts.Policy.NotNullLockSafe,
 			MaterializedLockSafe:  opts.Policy.MaterializedLockSafe,
+			Clauses:               opts.Policy.Clauses,
 
 			Statements: planstyle.Statements,
 			Shape:      planext.StatementShapeCatalog,

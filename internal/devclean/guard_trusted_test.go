@@ -211,7 +211,7 @@ func TestDevReplayGuard_TrustedSQL_KeepsRunProtections(t *testing.T) {
 		{"PostgreSQL tablespace", trustedPostgresDev, "CREATE TABLESPACE ts LOCATION '/tmp'",
 			`postgres migration replay rejects CREATE TABLESPACE` + refused},
 		{"PostgreSQL event trigger", trustedPostgresDev, "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
-			`postgres migration replay rejects CREATE EVENT` + refused},
+			`postgres migration replay rejects CREATE EVENT TRIGGER` + refused},
 		{"PostgreSQL language", trustedPostgresDev, "CREATE LANGUAGE plperl",
 			`postgres migration replay rejects CREATE LANGUAGE` + refused},
 		{"PostgreSQL cast", trustedPostgresDev, "CREATE CAST (int AS text) WITH INOUT",

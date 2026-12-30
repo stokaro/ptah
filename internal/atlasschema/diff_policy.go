@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/diffpolicy"
+	"ptah.run/migration/planner"
 )
 
 // DiffPolicy holds Atlas-compatible schema diff policy that maps to Ptah's
@@ -57,6 +58,9 @@ type DiffPolicy struct {
 	// MaterializedLockSafe builds a replacement PostgreSQL materialized
 	// view alongside the live one and swaps them in one transaction.
 	MaterializedLockSafe bool
+
+	// Clauses controls optional clauses in generated diff statements.
+	Clauses planext.StatementClauses
 
 	// ConcurrentIndexCreateDisabled is the operator saying no, which is a
 	// different answer from not saying yes.
@@ -157,10 +161,16 @@ type DiffSetting struct {
 // The concurrent_index values a labeled diff block can set. A skip value is
 // named by [SkipSetting].
 var (
-	ConcurrentIndexCreateSetting = DiffSetting{Block: "concurrent_index", Name: "create"}
-	ConcurrentIndexDropSetting   = DiffSetting{Block: "concurrent_index", Name: "drop"}
-	notNullLockSafeSetting       = DiffSetting{Block: "not_null", Name: "lock_safe"}
-	materializedLockSafeSetting  = DiffSetting{Block: "materialized", Name: "lock_safe"}
+	ConcurrentIndexCreateSetting  = DiffSetting{Block: "concurrent_index", Name: "create"}
+	ConcurrentIndexDropSetting    = DiffSetting{Block: "concurrent_index", Name: "drop"}
+	notNullLockSafeSetting        = DiffSetting{Block: "not_null", Name: "lock_safe"}
+	materializedLockSafeSetting   = DiffSetting{Block: "materialized", Name: "lock_safe"}
+	addTableIfNotExistsSetting    = DiffSetting{Block: "add_table", Name: "if_not_exists"}
+	addColumnIfNotExistsSetting   = DiffSetting{Block: "add_column", Name: "if_not_exists"}
+	addIndexIfNotExistsSetting    = DiffSetting{Block: "add_index", Name: "if_not_exists"}
+	dropTableIfExistsSetting      = DiffSetting{Block: "drop_table", Name: "if_exists"}
+	dropTableCascadeSetting       = DiffSetting{Block: "drop_table", Name: "cascade"}
+	materializedWithNoDataSetting = DiffSetting{Block: "materialized", Name: "with_no_data"}
 )
 
 // SkipSetting names the skip value of a change kind: `drop_table` in the skip
@@ -202,6 +212,12 @@ func (p DiffPolicy) ForDialect(dialect string) DiffPolicy {
 	p.ConcurrentIndexDrop = labeled.decides(ConcurrentIndexDropSetting, p.ConcurrentIndexDrop)
 	p.NotNullLockSafe = labeled.decides(notNullLockSafeSetting, p.NotNullLockSafe)
 	p.MaterializedLockSafe = labeled.decides(materializedLockSafeSetting, p.MaterializedLockSafe)
+	p.Clauses.AddTableIfNotExists = labeled.decides(addTableIfNotExistsSetting, p.Clauses.AddTableIfNotExists)
+	p.Clauses.AddColumnIfNotExists = labeled.decides(addColumnIfNotExistsSetting, p.Clauses.AddColumnIfNotExists)
+	p.Clauses.AddIndexIfNotExists = labeled.decides(addIndexIfNotExistsSetting, p.Clauses.AddIndexIfNotExists)
+	p.Clauses.DropTableIfExists = labeled.decides(dropTableIfExistsSetting, p.Clauses.DropTableIfExists)
+	p.Clauses.DropTableCascade = labeled.decides(dropTableCascadeSetting, p.Clauses.DropTableCascade)
+	p.Clauses.MaterializedWithNoData = labeled.decides(materializedWithNoDataSetting, p.Clauses.MaterializedWithNoData)
 	return p
 }
 
@@ -255,6 +271,9 @@ func (p DiffPolicy) ReviewOtherDialects(
 	nearest := p.Dialects[dialect].Env
 	if capabilities.Len() == 0 {
 		capabilities = capability.ForDialect(dialect)
+	}
+	if err := planner.ValidateStatementClauses(dialect, capabilities, resolved.Clauses); err != nil {
+		return err
 	}
 	for _, other := range slices.Sorted(maps.Keys(p.Dialects)) {
 		if other == dialect {
@@ -318,6 +337,18 @@ func (p DiffPolicy) followed(setting DiffSetting) (value, set bool) {
 		return p.NotNullLockSafe, true
 	case materializedLockSafeSetting:
 		return p.MaterializedLockSafe, true
+	case addTableIfNotExistsSetting:
+		return p.Clauses.AddTableIfNotExists, true
+	case addColumnIfNotExistsSetting:
+		return p.Clauses.AddColumnIfNotExists, true
+	case addIndexIfNotExistsSetting:
+		return p.Clauses.AddIndexIfNotExists, true
+	case dropTableIfExistsSetting:
+		return p.Clauses.DropTableIfExists, true
+	case dropTableCascadeSetting:
+		return p.Clauses.DropTableCascade, true
+	case materializedWithNoDataSetting:
+		return p.Clauses.MaterializedWithNoData, true
 	}
 	if value, found := p.GuardedSkips[setting.Name]; found {
 		return value.Value, true
@@ -328,6 +359,9 @@ func (p DiffPolicy) followed(setting DiffSetting) (value, set bool) {
 // governedChange names the first change of compared that setting governs on
 // a plan for dialect, and reports whether there is one.
 func governedChange(setting DiffSetting, compared *difftypes.SchemaDiff, dialect string, capabilities capability.Capabilities) (string, bool) {
+	if change, handled := clauseChange(setting, compared); handled {
+		return change, change != ""
+	}
 	described, _ := platform.Lookup(dialect)
 	switch setting {
 	case materializedLockSafeSetting:
@@ -492,4 +526,34 @@ func ReportOmitted(diagnostics io.Writer, omitted []diffpolicy.SkippedChange) {
 	for _, change := range omitted {
 		_, _ = fmt.Fprintln(diagnostics, change.Comment())
 	}
+}
+
+func clauseChange(setting DiffSetting, diff *difftypes.SchemaDiff) (string, bool) {
+	switch setting {
+	case addTableIfNotExistsSetting:
+		if len(diff.TablesAdded) > 0 {
+			return "a table is created", true
+		}
+	case addColumnIfNotExistsSetting:
+		for _, t := range diff.TablesModified {
+			if len(t.ColumnsAdded) > 0 {
+				return "a column is added", true
+			}
+		}
+	case addIndexIfNotExistsSetting:
+		if len(diff.IndexesAdded) > 0 {
+			return "an index is added", true
+		}
+	case dropTableCascadeSetting, dropTableIfExistsSetting:
+		if len(diff.TablesRemoved) > 0 {
+			return "a table is removed", true
+		}
+	case materializedWithNoDataSetting:
+		if len(diff.MaterializedViewsAdded)+len(diff.MaterializedViewsModified) > 0 {
+			return "a materialized view is created or rebuilt", true
+		}
+	default:
+		return "", false
+	}
+	return "", true
 }

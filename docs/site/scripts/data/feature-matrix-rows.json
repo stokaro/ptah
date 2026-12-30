@@ -946,6 +946,15 @@
   },
   {
     "area": "Versioned migrations — directory",
+    "feature": "Control guards, cascading table drops and materialized view population in a diff",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "The diff policy requests IF NOT EXISTS for table, column and index additions, IF EXISTS and CASCADE for table drops, and WITH NO DATA for materialized views. A plan refuses unsupported options by name.",
+    "evidence": "Atlas versioned policy reference at ac90f89ccf78be195cc9b9116ff0d6c61b2b3bd5, skills/atlas/references/versioned.md, lines 64–78. The community source has no implementation. TestDiffStatementClauses in config/projectconfig and migration/planner covers both project formats and SQL. TestDiffStatementClausesE2E exercises both commands on PostgreSQL."
+  },
+  {
+    "area": "Versioned migrations — directory",
     "feature": "Generate migrations from a schema diff",
     "ptah": "yes",
     "atlas_oss": "yes",

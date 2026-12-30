@@ -1435,12 +1435,8 @@ func invalidASTForeignKeyError(dialect, message string) error {
 // rendersAddColumnIfNotExists names the dialects whose ALTER TABLE takes
 // ADD COLUMN IF NOT EXISTS and whose renderer writes it.
 func rendersAddColumnIfNotExists(dialect string) bool {
-	switch platform.NormalizeDialect(dialect) {
-	case platform.Postgres, platform.CockroachDB, platform.YugabyteDB:
-		return true
-	default:
-		return false
-	}
+	described, _ := platform.Lookup(dialect)
+	return described.DiffClauses.AddColumnIfNotExists
 }
 
 // rendersDropColumnIfExists names the dialects whose ALTER TABLE takes

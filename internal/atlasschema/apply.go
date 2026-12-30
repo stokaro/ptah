@@ -951,6 +951,7 @@ func (c *applyComputation) planStatements(
 		OnlineAlter:          opts.Policy.OnlineAlter,
 		NotNullLockSafe:      opts.Policy.NotNullLockSafe,
 		MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+		Clauses:              opts.Policy.Clauses,
 
 		ConcurrentIndexDropRefs: drops,
 		ConcurrentIndexRefs: declaredConcurrentIndexRefs(
@@ -1809,7 +1810,8 @@ func refuseOnlineAlterInOneTransaction(
 	txMode migrator.MigrationTxMode,
 	dialect string,
 ) error {
-	if !(policy.OnlineAlter || policy.ForDialect(dialect).NotNullLockSafe) || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
+	online := policy.OnlineAlter || policy.ForDialect(dialect).NotNullLockSafe
+	if !online || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
 		return nil
 	}
 	if txMode == migrator.MigrationTxModeNone {

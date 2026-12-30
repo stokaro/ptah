@@ -769,7 +769,9 @@ func (r *Renderer) indexDefinition(node *ast.IndexNode, placement string) ([]str
 	if err := mysqlrender.ValidateIndexParts(r.dialect, index); err != nil {
 		return nil, err
 	}
-	return mysqlrender.IndexDefinition(r.dialect, r.caps, index, placement), nil
+	d, _ := platform.Lookup(r.dialect)
+	options := mysqlrender.IndexDefinitionOptions{IfNotExists: node.IfNotExists && node.ExplicitGuard && d.DiffClauses.AddIndexIfNotExists}
+	return mysqlrender.IndexDefinitionWithOptions(r.dialect, r.caps, index, placement, options), nil
 }
 
 // hiddenIndexWord is how the dialect says whether the optimizer uses an
@@ -1540,7 +1542,11 @@ func (r *Renderer) writeAlterTableOperations(node *ast.AlterTableNode, operation
 
 		case *ast.AddColumnOperation:
 			r.recordColumnOmissions(node.Name, op.Column)
-			if err := r.writeColumnStatement(node, "ADD COLUMN", op.Column, enums); err != nil {
+			clause := "ADD COLUMN"
+			if d, _ := platform.Lookup(r.dialect); op.IfNotExists && d.DiffClauses.AddColumnIfNotExists {
+				clause += " IF NOT EXISTS"
+			}
+			if err := r.writeColumnStatement(node, clause, op.Column, enums); err != nil {
 				return fmt.Errorf("error rendering add column: %w", err)
 			}
 

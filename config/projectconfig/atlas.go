@@ -2599,12 +2599,14 @@ func (p atlasParser) parseDiff(block *hclsyntax.Block, cfg *Config) error {
 // would be reported as having no effect in the labeled spelling, where the
 // community binary applies it.
 func (p atlasParser) diffPolicyBlocks() map[string]atlasNestedParser {
-	return map[string]atlasNestedParser{
+	policies := map[string]atlasNestedParser{
 		"skip":             p.parseDiffSkip,
 		"concurrent_index": p.parseDiffConcurrentIndex,
-		"not_null":         p.parsePostgresDiff,
-		"materialized":     p.parsePostgresDiff,
 	}
+	for name := range statementDiffFields(&DiffConfig{}) {
+		policies[name] = p.parseStatementDiff
+	}
+	return policies
 }
 
 // parseDialectDiffs reads every top-level diff block that carries a label.
@@ -2639,8 +2641,8 @@ const (
 // parseDialectDiff reads a `diff "<dialect>" { ... }` block, at the top level
 // or in an env, for the dialect its label names: allow_recreate, whether a
 // plan for that dialect creates a table again, and keeps its rows, where the
-// engine has no ALTER TABLE for the change; and the skip and concurrent_index
-// blocks, which a plan for that dialect reads over the unlabeled block's. An
+// engine has no ALTER TABLE for the change. The dialect policy also sets
+// skips, concurrent index requests and statement clauses. An
 // env's block merges over the top-level one for its dialect.
 //
 // Atlas Community Edition plans no table rebuild, so a strict policy reads the
@@ -2714,7 +2716,7 @@ func (p atlasParser) parseDialectDiff(block *hclsyntax.Block, cfg *Config, level
 	if cfg.Diff.Dialects == nil {
 		cfg.Diff.Dialects = make(map[string]DialectDiffConfig)
 	}
-	values := DialectDiffValues{Skip: read.Diff.Skip, ConcurrentIndex: read.Diff.ConcurrentIndex, Postgres: read.Diff.Postgres}
+	values := DialectDiffValues{Skip: read.Diff.Skip, ConcurrentIndex: read.Diff.ConcurrentIndex, Postgres: read.Diff.Postgres, Guards: read.Diff.Guards}
 	labeled := DialectDiffConfig{TopLevel: values, Blocks: blocks}
 	if level == envDiffBlock {
 		labeled = DialectDiffConfig{Env: values, Blocks: blocks}

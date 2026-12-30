@@ -2123,6 +2123,13 @@ materialized view is created after it, and so is a function the plan adds
 whose result type is such a view. The rollback migration does the same in the
 other direction.
 
+To defer the first scan of a new or rebuilt materialized view, set
+`diff.materialized.with_no_data: true` in `ptah.yaml`. In `atlas.hcl`, use
+`with_no_data = true` in the `materialized` block. The plan adds
+`WITH NO DATA` once and refuses an explicit `WITH DATA` in the query.
+Run `REFRESH MATERIALIZED VIEW` before reading the view. Even with a
+lock-safe swap, the replacement cannot serve reads until that refresh.
+
 Readers wait for the full rebuild by default. To keep the old view
 available during the build, set `diff.materialized_lock_safe: true` in
 `ptah.yaml`. The Atlas project spelling for `ptah-compat` is
@@ -4757,9 +4764,15 @@ CREATE EVENT TRIGGER audit ON ddl_command_start
 
 Ptah creates a custom collation before the table that uses it, a foreign
 server before its tables and mappings, and a trigger function before the
-event trigger. Creating an event trigger requires a superuser. A plan
-replaces a changed definition with `DROP` and `CREATE`. Check the dependencies
-first. PostgreSQL refuses the drop if another object still needs it.
+event trigger. Creating an event trigger requires a superuser. PostgreSQL
+records the collation version from its provider. Ptah refuses an explicit
+version in a collation declaration.
+
+A change to server options uses `ALTER SERVER` with an `OPTIONS` list, keeping
+the foreign tables and user mappings in place. Changing the wrapper of an
+existing server requires a separate migration. Ptah replaces other changed
+definitions with `DROP` and `CREATE`. Check the dependencies first. PostgreSQL
+refuses the drop if another object still needs it.
 
 Keep passwords outside schema files. Ptah refuses password options in a
 declaration. Inspection excludes those values and names the private options
@@ -4769,7 +4782,8 @@ lose a known private option.
 During [dev database rehearsal](../../concepts/database-urls-and-dev-databases/),
 Ptah checks a view against an empty local table with the foreign table's
 columns. The run does not connect to a foreign server, install a cast or
-fire an event trigger.
+fire an event trigger. Inspection and comparison of a replayed migration
+directory use the declared objects, including the server and its mappings.
 
 ## Table storage and replication
 

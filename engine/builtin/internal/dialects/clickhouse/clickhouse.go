@@ -908,7 +908,11 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return fmt.Errorf("clickhouse: add column on %q: %w", node.Name, err)
 			}
 			colLine = strings.TrimPrefix(colLine, "  ")
-			r.w.WriteLinef("ALTER TABLE %s ADD COLUMN %s;", table, colLine)
+			guard := ""
+			if op.IfNotExists {
+				guard = "IF NOT EXISTS "
+			}
+			r.w.WriteLinef("ALTER TABLE %s ADD COLUMN %s%s;", table, guard, colLine)
 		case *ast.DropColumnOperation:
 			r.w.WriteLinef("ALTER TABLE %s DROP COLUMN %s;", table, quoteName(op.ColumnName))
 		case *ast.ModifyColumnOperation:
@@ -1302,7 +1306,7 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 		r.w.WriteLinef("-- CLICKHOUSE: UNIQUE index %q downgraded to a minmax skipping index; uniqueness is not enforced by ClickHouse", node.Name)
 	}
 	return r.renderOwnedExtension(&ast.AlterTableNode{Name: node.Table}, ast.AlterExtension, &chast.AddSkippingIndex{
-		Name: node.Name, Expression: chast.SkippingIndexExpression(skippingIndexKey(node)), IndexType: settings.IndexType, Granularity: settings.Granularity,
+		IfNotExists: node.IfNotExists && node.ExplicitGuard, Name: node.Name, Expression: chast.SkippingIndexExpression(skippingIndexKey(node)), IndexType: settings.IndexType, Granularity: settings.Granularity,
 	})
 }
 

@@ -207,7 +207,7 @@ func (p *parser) cast(d *Definition) {
 			d.Method = "FUNCTION"
 			d.Function = qualified(p.pair())
 			if p.take("(") {
-				if arg := p.typeName(); arg != d.Name {
+				if arg := p.typeName(); castType(arg) != castType(d.Name) {
 					p.err = fmt.Errorf("cast function requires its source type")
 				}
 				p.expect(")")

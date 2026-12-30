@@ -35,8 +35,12 @@ func renderIndex(ctx renderer.ExtensionContext, op *chast.AddSkippingIndex) ([]s
 	if granularity == 0 {
 		granularity = chindex.Granularity(indexType)
 	}
-	return []string{fmt.Sprintf("ALTER TABLE %s ADD INDEX %s %s TYPE %s GRANULARITY %d;",
-		quoteTable(ctx.Parent.Name), quoteIndex(op.Name), op.Expression, indexType, granularity)}, nil
+	guard := ""
+	if op.IfNotExists {
+		guard = "IF NOT EXISTS "
+	}
+	return []string{fmt.Sprintf("ALTER TABLE %s ADD INDEX %s%s %s TYPE %s GRANULARITY %d;",
+		quoteTable(ctx.Parent.Name), guard, quoteIndex(op.Name), op.Expression, indexType, granularity)}, nil
 }
 
 func validateDropIndex(ctx renderer.ExtensionContext, op *chast.DropSkippingIndex) error {

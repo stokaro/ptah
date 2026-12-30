@@ -94,7 +94,7 @@ func (s *Setting) validateStorage() error {
 	if s.Value != "" {
 		return fmt.Errorf("storage_params requires named parameters")
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool)
 	for _, option := range s.Parameters {
 		name, value, ok := strings.Cut(option, "=")
 		if !ok || seen[name] || !parameterName.MatchString(name) || !parameterValue.MatchString(value) {

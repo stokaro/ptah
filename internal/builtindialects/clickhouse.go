@@ -10,6 +10,7 @@ import (
 // to their table, and no default schema.
 func clickHouse() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:       descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true},
 		Name:              "clickhouse",
 		VulnerabilityScan: "supported",
 		Aliases:           []string{"ch"},

@@ -100,8 +100,8 @@ type tableChecks struct {
 // different schemas cannot share a temporary namespace.
 func prepareChecks(dialect string, probes []CheckExpressionProbe) ([]string, []any, map[string]string) {
 	var groups []tableChecks
-	positions := map[string]int{}
-	keys := map[string]string{}
+	positions := make(map[string]int)
+	keys := make(map[string]string)
 	for i, probe := range probes {
 		expression := ownSchemaStripped(strings.TrimSpace(probe.Expression), probe.Schema, probe.Table)
 		if expression == "" || len(probe.Columns) == 0 || probetext.Fragment(dialect, expression) != nil {
@@ -136,7 +136,7 @@ func checkBatch(ctx context.Context, tx *sql.Tx, dialect string, probes []CheckE
 	if len(statements) == 0 {
 		return false, nil
 	}
-	batch := map[string]config.CheckExpression{}
+	batch := make(map[string]config.CheckExpression)
 	refused, err := runRefusableProbe(ctx, tx, "resolve check expressions", probes[0].Key, "ptah_check_probe", postgresSavepoints, statements, func(ctx context.Context, tx *sql.Tx) error {
 		// #nosec G202 -- Only numbered bind markers enter the query.
 		query := `SELECT c.conname, COALESCE(pg_get_expr(c.conbin, c.conrelid), '')
@@ -172,7 +172,7 @@ func checkBatch(ctx context.Context, tx *sql.Tx, dialect string, probes []CheckE
 }
 
 func resolvePostgresChecks(ctx context.Context, conn Session, probes []CheckExpressionProbe) (map[string]config.CheckExpression, error) {
-	answers := map[string]config.CheckExpression{}
+	answers := make(map[string]config.CheckExpression)
 	var fallback []CheckExpressionProbe
 	dialect := conn.Info().Dialect
 	ran, err := conn.WithRolledBackTransaction(ctx, "resolve check expressions", func(ctx context.Context, tx *sql.Tx) error {

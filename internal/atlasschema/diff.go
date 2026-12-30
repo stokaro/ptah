@@ -1043,6 +1043,7 @@ func diffResolvedStates(
 			OnlineAlter:          opts.Policy.OnlineAlter,
 			NotNullLockSafe:      opts.Policy.NotNullLockSafe,
 			MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+			Clauses:              opts.Policy.Clauses,
 
 			ConcurrentIndexDropRefs: drops,
 			ConcurrentIndexRefs: declaredConcurrentIndexRefs(
@@ -1818,7 +1819,7 @@ func materializedState(
 	var state atlassource.State
 	err = withMaterializedDevSchema(ctx, service, devConn, declared.Schema, opts.ReportIgnored,
 		func(materialized *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
-			read, err := set.DevState(ctx, materialized, opts)
+			read, err := set.DevState(ctx, materialized, opts, baseline)
 			if err != nil {
 				return err
 			}

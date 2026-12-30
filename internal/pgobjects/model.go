@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/pgtypename"
 )
 
 const (
@@ -102,7 +103,30 @@ func (d *Definition) Object() (schemaext.Object, error) {
 	return schemaext.Object{Ref: d.Ref(), Value: d.Copy()}, nil
 }
 
+func canonicalType(name string) string {
+	if !pgtypename.BuiltIn(name) {
+		return name
+	}
+	return pgtypename.Format(name)
+}
+
+func castType(name string) string {
+	if !pgtypename.BuiltIn(name) {
+		return name
+	}
+	return pgtypename.WithoutModifier(name)
+}
+
 func (d *Definition) normalize() {
+	switch d.Class {
+	case Cast:
+		d.Name = castType(d.Name)
+		d.Target = castType(d.Target)
+	case Foreign:
+		for i, col := range d.Columns {
+			d.Columns[i].Type = canonicalType(col.Type)
+		}
+	}
 	slices.Sort(d.Tags)
 	if d.Function != "" {
 		d.Function = function(d.Function)
@@ -183,8 +207,9 @@ func (c *Change) Effect() schemaext.Effect {
 }
 
 type Operation struct {
-	Object *Definition `json:"object"`
-	Drop   bool        `json:"drop"`
+	Object   *Definition `json:"object"`
+	Previous *Definition `json:"previous,omitempty"`
+	Drop     bool        `json:"drop"`
 }
 
 func (*Operation) Kind() schemaext.Kind { return OperationKind }
@@ -192,7 +217,7 @@ func (o *Operation) Copy() *Operation {
 	if o == nil {
 		return nil
 	}
-	return &Operation{Object: o.Object.Copy(), Drop: o.Drop}
+	return &Operation{Object: o.Object.Copy(), Previous: o.Previous.Copy(), Drop: o.Drop}
 }
 func (o *Operation) CloneExtension() ast.ExtensionPayload { return o.Copy() }
 func (o *Operation) Subject() objectidentity.ID           { return o.Object.Ref() }
@@ -200,16 +225,26 @@ func (o *Operation) Validate() error {
 	if o == nil {
 		return fmt.Errorf("%w: nil database operation", schemaext.ErrInvalidValue)
 	}
-	return o.Object.Validate()
+	if err := o.Object.Validate(); err != nil {
+		return err
+	}
+	if o.Previous != nil {
+		_, err := o.alterServer()
+		return err
+	}
+	return nil
 }
 func (o *Operation) Effect() schemaext.Effect {
 	if o.Drop {
 		return (&Change{Before: o.Object}).Effect()
 	}
-	return (&Change{After: o.Object}).Effect()
+	return (&Change{Before: o.Previous, After: o.Object}).Effect()
 }
 func (o *Operation) SchemaChange() ast.ExtensionChange {
 	act := ast.ExtensionAdd
+	if o.Previous != nil {
+		act = ast.ExtensionModify
+	}
 	if o.Drop {
 		act = ast.ExtensionDrop
 	}
@@ -246,11 +281,11 @@ func shape(data json.RawMessage) error {
 	return nil
 }
 
-func nestedShape(operation bool) func(json.RawMessage) error {
+func nestedShape(representation schemaext.Representation) func(json.RawMessage) error {
 	return func(raw json.RawMessage) error {
 		form := schemaext.ObjectShape{Name: "database change", Allowed: []string{"before", "after"}}
-		if operation {
-			form = schemaext.ObjectShape{Name: "database operation", Allowed: []string{"object", "drop"}, Required: []string{"object", "drop"}}
+		if representation == schemaext.Operation {
+			form = schemaext.ObjectShape{Name: "database operation", Allowed: []string{"object", "drop", "previous"}, Required: []string{"object", "drop"}}
 		}
 		fields, err := schemaext.DecodeObject(raw, form)
 		if err != nil {
@@ -279,10 +314,11 @@ func Codecs() []schemaext.Codec {
 	return append(models(),
 		schemaext.ModelCodec[*Change]{Prototype: &Change{}, Representation: schemaext.Change, Version: 1,
 			Definition: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"before":` + modelSchema + `,"after":` + modelSchema + `}}`),
-			Shape:      nestedShape(false), Validate: (*Change).Validate, Clone: (*Change).Copy}.Codec(),
+			Shape:      nestedShape(schemaext.Change), Validate: (*Change).Validate, Clone: (*Change).Copy}.Codec(),
 		schemaext.ModelCodec[*Operation]{Prototype: &Operation{}, Representation: schemaext.Operation, Version: 1,
-			Definition: json.RawMessage(`{"type":"object","required":["object","drop"],"additionalProperties":false,"properties":{"object":` + modelSchema + `,"drop":{"type":"boolean"}}}`),
-			Shape:      nestedShape(true), Validate: (*Operation).Validate, Clone: (*Operation).Copy}.Codec())
+			Definition: json.RawMessage(`{"type":"object","required":["object","drop"],"additionalProperties":false,"properties":{"object":` + modelSchema + `,
+"previous":` + modelSchema + `,"drop":{"type":"boolean"}}}`),
+			Shape: nestedShape(schemaext.Operation), Validate: (*Operation).Validate, Clone: (*Operation).Copy}.Codec())
 }
 
 var owned = schemaext.OwnedCoverageSource(Owner, models)

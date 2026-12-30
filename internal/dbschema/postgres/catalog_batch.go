@@ -45,7 +45,7 @@ var schemaBind = regexp.MustCompile(`\$1\b`)
 // A lateral read preserves per-schema aggregates, limits, and UNION order.
 // The outer sort uses the caller's schema order and each query's own row
 // order. All names remain values, including names with quotes and dots.
-func (r *Reader) catalogQuery(ctx context.Context, query string, scope string, extra ...any) (*catalogRows, error) {
+func (r *Reader) catalogQuery(ctx context.Context, query, scope string, extra ...any) (*catalogRows, error) {
 	var names any = scope
 	if scope == "" {
 		encoded, err := json.Marshal(r.schemasToRead())
@@ -65,6 +65,10 @@ func (r *Reader) catalogQuery(ctx context.Context, query string, scope string, e
 	}
 	rows, err := r.db.QueryContext(ctx, query, append([]any{names}, extra...)...)
 	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, err
 	}
 	return &catalogRows{Rows: rows, schema: scope, batch: scope == ""}, nil

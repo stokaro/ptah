@@ -119,6 +119,18 @@ func quote(identifier string) string {
 // definition, the primary key's included: the common renderer and the owner's
 // index replacement both use it.
 func IndexDefinition(dialect string, caps capability.Capabilities, index mysqlast.Index, placement string) []string {
+	return IndexDefinitionWithOptions(dialect, caps, index, placement, IndexDefinitionOptions{})
+}
+
+// IndexDefinitionOptions controls optional clauses on an index definition.
+type IndexDefinitionOptions struct {
+	// IfNotExists guards index creation on MariaDB.
+	IfNotExists bool
+}
+
+// IndexDefinitionWithOptions emits the selected clauses on an index definition.
+// The caller checks support before selecting the guard.
+func IndexDefinitionWithOptions(dialect string, caps capability.Capabilities, index mysqlast.Index, placement string, options IndexDefinitionOptions) []string {
 	var parts []string
 	if index.Unique {
 		parts = append(parts, "UNIQUE")
@@ -129,7 +141,11 @@ func IndexDefinition(dialect string, caps capability.Capabilities, index mysqlas
 	if index.Primary {
 		parts = append(parts, "PRIMARY", "KEY")
 	} else {
-		parts = append(parts, "INDEX", QuoteIdentifier(index.Name))
+		parts = append(parts, "INDEX")
+		if options.IfNotExists {
+			parts = append(parts, "IF NOT EXISTS")
+		}
+		parts = append(parts, QuoteIdentifier(index.Name))
 	}
 	if placement != "" {
 		parts = append(parts, placement)

@@ -24,9 +24,18 @@ func NewPreview(info catalog.ServerInfo) *Preview {
 	return &Preview{schema: cmp.Or(info.Schema, info.IdentifierSemantics.DefaultSchema, "public"), definitions: make(map[string]*Definition)}
 }
 
-// Rewrite produces the same SQL for validation and execution. Only execution
-// records the result. Unrecognized statements always face the original guard.
-func (p *Preview) Rewrite(stmt string, record bool) string {
+// Inspect returns the same SQL as Rewrite without recording the result.
+func (p *Preview) Inspect(stmt string) string {
+	if p == nil {
+		return stmt
+	}
+	view := &Preview{schema: p.schema}
+	return view.Rewrite(stmt)
+}
+
+// Rewrite substitutes a local statement and records the database object.
+// Unrecognized statements always face the original guard.
+func (p *Preview) Rewrite(stmt string) string {
 	if p == nil {
 		return stmt
 	}
@@ -36,7 +45,7 @@ func (p *Preview) Rewrite(stmt string, record bool) string {
 	}
 	d, err := ParseCreate(stmt)
 	if err != nil {
-		return p.rewriteChange(stmt, record)
+		return p.rewriteChange(stmt)
 	}
 	if d.Class == Collation {
 		return stmt
@@ -46,42 +55,24 @@ func (p *Preview) Rewrite(stmt string, record bool) string {
 		sql = "CREATE TABLE " + qualified(d.Schema, d.Name) + d.columnList()
 		d.Schema = cmp.Or(d.Schema, p.schema)
 	}
-	if record {
+	if p.definitions != nil {
 		p.definitions[d.Ref().Name.Normalized] = d
 	}
 	return sql
 }
 
-func (p *Preview) rewriteChange(stmt string, record bool) string {
+func (p *Preview) rewriteChange(stmt string) string {
 	parser := scanStatement(stmt)
 	alter := parser.take("ALTER")
 	if !alter && !parser.take("DROP") {
 		return stmt
 	}
-	d := &Definition{}
-	switch {
-	case parser.take("EVENT"):
-		d.Class = Trigger
-		parser.expect("TRIGGER")
-		d.Name = parser.name()
-	case parser.take("SERVER"):
-		d.Class = Server
-		d.Name = parser.name()
-	case parser.take("FOREIGN"):
-		d.Class = Foreign
-		parser.expect("TABLE")
-		d.Schema, d.Name = parser.pair()
-	case parser.take("USER"):
-		parser.mapping(d)
-	case parser.take("CAST"):
-		d.Class = Cast
-		parser.expect("(")
-		d.Name = parser.typeName()
-		parser.expect("AS")
-		d.Target = parser.typeName()
-		parser.expect(")")
-	default:
+	d := parser.changeTarget()
+	if d == nil {
 		return stmt
+	}
+	if alter && d.Class == Server {
+		return p.alterServer(stmt, &parser, d)
 	}
 	if alter {
 		if d.Class != Trigger {
@@ -110,7 +101,7 @@ func (p *Preview) rewriteChange(stmt string, record bool) string {
 		d.Schema = cmp.Or(d.Schema, p.schema)
 	}
 	key := d.Ref().Name.Normalized
-	if record {
+	if p.definitions != nil {
 		if alter {
 			if known := p.definitions[key]; known != nil {
 				known.Mode = d.Mode
@@ -142,4 +133,34 @@ func (p *Preview) Restore(db *catalog.Database) error {
 		}
 	}
 	return nil
+}
+
+func (scan *parser) changeTarget() *Definition {
+	d := &Definition{}
+	switch {
+	case scan.take("EVENT"):
+		d.Class = Trigger
+		scan.expect("TRIGGER")
+		d.Name = scan.name()
+	case scan.take("SERVER"):
+		d.Class = Server
+		d.Name = scan.name()
+	case scan.take("FOREIGN"):
+		d.Class = Foreign
+		scan.expect("TABLE")
+		d.Schema, d.Name = scan.pair()
+	case scan.take("USER"):
+		scan.mapping(d)
+	case scan.take("CAST"):
+		d.Class = Cast
+		scan.expect("(")
+		d.Name = castType(scan.typeName())
+		scan.expect("AS")
+		d.Target = castType(scan.typeName())
+		scan.expect(")")
+	default:
+		return nil
+	}
+
+	return d
 }

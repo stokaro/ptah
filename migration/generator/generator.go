@@ -281,6 +281,9 @@ type DiffPolicy struct {
 	// view alongside the live one and swaps them in one transaction.
 	MaterializedLockSafe bool
 
+	// Clauses controls optional clauses in generated diff statements.
+	Clauses planext.StatementClauses
+
 	// ConcurrentIndex requests CREATE INDEX CONCURRENTLY for every newly added
 	// index. A missing capability fails planning only for an actual addition.
 	ConcurrentIndex bool

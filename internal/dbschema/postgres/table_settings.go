@@ -63,15 +63,11 @@ func (r *Reader) readTableSettings(ctx context.Context, db *catalog.Database) er
 		if replica != "d" {
 			settings = append(settings, &pgsettings.Setting{Class: pgsettings.Replica, Value: map[string]string{"n": "NOTHING", "f": "FULL", "i": "USING INDEX"}[replica], Index: index})
 		}
-		var options []string
-		if err := json.Unmarshal([]byte(parameters), &options); err != nil {
+		options, err := storageParameters(parameters)
+		if err != nil {
 			return err
 		}
 		if len(options) > 0 {
-			for i, v := range options {
-				options[i] = strings.ToLower(v)
-			}
-			slices.Sort(options)
 			settings = append(settings, &pgsettings.Setting{Class: pgsettings.Storage, Parameters: options})
 		}
 		for _, s := range settings {
@@ -94,4 +90,16 @@ func (r *Reader) readTableSettings(ctx context.Context, db *catalog.Database) er
 	}
 	db.FeatureCoverage, err = db.FeatureCoverage.Combine(covered)
 	return err
+}
+
+func storageParameters(parameters string) ([]string, error) {
+	var options []string
+	if err := json.Unmarshal([]byte(parameters), &options); err != nil {
+		return nil, err
+	}
+	for i, v := range options {
+		options[i] = strings.ToLower(v)
+	}
+	slices.Sort(options)
+	return options, nil
 }

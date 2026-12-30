@@ -10,7 +10,7 @@ import (
 // findRLSBypasses measures privileges held without switching roles.
 // SET ROLE would replace the current role's BYPASSRLS attribute.
 func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
-	bypass := map[string]bool{}
+	bypass := make(map[string]bool)
 	for _, role := range db.Roles {
 		if role.BypassRLS {
 			bypass[role.Name] = true
@@ -26,7 +26,7 @@ func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
 	if len(bypass) == 0 {
 		return nil
 	}
-	protected := map[string]bool{}
+	protected := make(map[string]bool)
 	for _, enabled := range db.RLSEnabledTables {
 		protected[relationKey(enabled.Table, opts.DefaultSchema)] = true
 	}
@@ -54,7 +54,7 @@ func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
 }
 
 func reachableBypassTables(db *schemamodel.Database, opts Options, role string) map[string]bool {
-	tables := map[string]bool{}
+	tables := make(map[string]bool)
 	if reach := opts.Reach; reach != nil {
 		inherited := roleClosure(role, reach.Memberships, func(m ReachMembership) bool { return !m.CannotInherit })
 		inherited[publicRole] = !reach.PublicIsRole
@@ -73,5 +73,6 @@ func reachableBypassTables(db *schemamodel.Database, opts Options, role string) 
 			}
 		}
 	}
+
 	return tables
 }

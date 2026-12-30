@@ -414,6 +414,9 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 	policy.ConcurrentIndex = projectPolicy.ConcurrentIndexCreate
 	policy.ConcurrentIndexCreateDisabled = projectPolicy.ConcurrentIndexCreateDisabled
 	policy.ConcurrentIndexDrop = projectPolicy.ConcurrentIndexDrop
+	policy.NotNullLockSafe = projectPolicy.NotNullLockSafe
+	policy.MaterializedLockSafe = projectPolicy.MaterializedLockSafe
+	policy.Clauses = projectPolicy.Clauses
 	policy.AllowTableRebuild = policy.AllowTableRebuild || projectPolicy.AllowsTableRebuild(info.Dialect)
 	info.Capabilities = written
 	planOptions, err := policy.PreviewOptions(diff, result, dbSchema, info)

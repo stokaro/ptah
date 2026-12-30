@@ -185,6 +185,9 @@ type Options struct {
 	// view alongside the live one and swaps them in one transaction.
 	MaterializedLockSafe bool
 
+	// Clauses controls optional clauses in generated diff statements.
+	Clauses StatementClauses
+
 	// SkipChangeKinds lists destructive change kinds the plan omits, with one
 	// clearly-marked comment in place of each omitted change, instead of
 	// deferring to the coarse destructive gate. The planning functions of

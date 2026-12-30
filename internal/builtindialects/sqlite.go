@@ -6,6 +6,7 @@ import "ptah.run/core/platform/descriptor"
 // SQLite's schema semantics over its own transport (#1615).
 func sqlite() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true},
 		Name:          "sqlite",
 		Aliases:       []string{"sqlite3", "libsql", "libsql+ws"},
 		DefaultSchema: "main",

@@ -18,18 +18,16 @@ func (p PostgresDiff) mergedWith(v PostgresDiff) PostgresDiff {
 	}
 }
 
-func (p atlasParser) parsePostgresDiff(block *hclsyntax.Block, cfg *Config) error {
+func (p atlasParser) parseStatementDiff(block *hclsyntax.Block, cfg *Config) error {
 	if p.ignoreDialectDiffBlocks {
 		return p.tolerateUnknownBlock("diff", block)
 	}
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	policy := &cfg.Diff.Postgres
-	fields := map[string]*ConfigBool{"lock_safe": &policy.NotNullLockSafe}
-	if block.Type == "materialized" {
-		fields["lock_safe"] = &policy.MaterializedLockSafe
-		fields["with_no_data"] = &policy.MaterializedWithNoData
+	fields, ok := statementDiffFields(&cfg.Diff)[block.Type]
+	if !ok {
+		return unsupportedBlock(block)
 	}
 	for _, name := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[name]
@@ -50,4 +48,18 @@ func (p atlasParser) parsePostgresDiff(block *hclsyntax.Block, cfg *Config) erro
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
 	return nil
+}
+
+// Both the environment structure check and the decoder use this list.
+// A decoded option missing from the check produces an ignored-setting warning.
+func statementDiffFields(diff *DiffConfig) map[string]map[string]*ConfigBool {
+	policy, guards := &diff.Postgres, &diff.Guards
+	return map[string]map[string]*ConfigBool{
+		"not_null":     {"lock_safe": &policy.NotNullLockSafe},
+		"materialized": {"lock_safe": &policy.MaterializedLockSafe, "with_no_data": &policy.MaterializedWithNoData},
+		"add_table":    {"if_not_exists": &guards.AddTableIfNotExists},
+		"add_column":   {"if_not_exists": &guards.AddColumnIfNotExists},
+		"add_index":    {"if_not_exists": &guards.AddIndexIfNotExists},
+		"drop_table":   {"if_exists": &guards.DropTableIfExists, "cascade": &guards.DropTableCascade},
+	}
 }

@@ -871,7 +871,7 @@ var atlasGuardedSkipAttributes = [...]string{
 var atlasDiffSkipAttributes = slices.Concat([]string{"drop_schema", "drop_table", "drop_column", "drop_index"}, atlasGuardedSkipAttributes[:])
 
 func atlasDiffPolicyStructures() map[string]atlasBlockStructure {
-	return map[string]atlasBlockStructure{
+	policies := map[string]atlasBlockStructure{
 		"concurrent_index": {
 			body: atlasBodyStructure{
 				attributes:             []string{"add", "create", "drop"},
@@ -890,6 +890,10 @@ func atlasDiffPolicyStructures() map[string]atlasBlockStructure {
 			},
 		},
 	}
+	for name, fields := range statementDiffFields(&DiffConfig{}) {
+		policies[name] = atlasBlockStructure{body: atlasTolerantLeafStructure(slices.Sorted(maps.Keys(fields))...)}
+	}
+	return policies
 }
 
 // These blocks have a dedicated parser for their nested expressions.

@@ -375,6 +375,9 @@ type Dialect struct {
 	// database a statement is sent to; see reach.go.
 	Reach Reach `json:"reach,omitzero"`
 
+	// DiffClauses lists the optional clauses accepted in generated migrations.
+	DiffClauses DiffClauses `json:"diff_clauses,omitzero"`
+
 	// Grammar states where the engine's DDL grammar differs, as the shared
 	// DDL parser reads it; see grammar.go.
 	Grammar Grammar `json:"grammar,omitzero"`

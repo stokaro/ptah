@@ -119,6 +119,11 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	if err != nil {
 		return States{}, fmt.Errorf("error reading database schema: %w", err)
 	}
+	if source, ok := ctx.Value(replayKey{}).(replaySource); ok && source.conn == conn {
+		if err := source.baseline.RestorePreview(current); err != nil {
+			return States{}, fmt.Errorf("restore replayed objects: %w", err)
+		}
+	}
 	current = devclean.WithoutKept(current, request.Environment, devclean.DeclaredEnvironment(desired))
 	// Found before the selection narrows either side, and left out after it, so
 	// a selector that names a history table still names a table the run read.
@@ -160,4 +165,17 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 		return States{}, err
 	}
 	return States{Desired: desired, Current: current, Schemas: schemas}, nil
+}
+
+type replayKey struct{}
+
+type replaySource struct {
+	conn     *dbschema.DatabaseConnection
+	baseline devclean.Baseline
+}
+
+// WithReplay supplies the declarations the replay guard kept outside its
+// temporary database. Only the exact replay session uses this state.
+func WithReplay(ctx context.Context, conn *dbschema.DatabaseConnection, baseline devclean.Baseline) context.Context {
+	return context.WithValue(ctx, replayKey{}, replaySource{conn: conn, baseline: baseline})
 }

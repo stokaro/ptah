@@ -11,6 +11,7 @@ import (
 // there.
 func mariaDB() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:       descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true},
 		Name:              "mariadb",
 		VulnerabilityScan: "supported",
 		Aliases:           []string{"maria", "mariadb+unix", "maria+unix"},

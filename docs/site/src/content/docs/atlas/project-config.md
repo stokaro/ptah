@@ -161,6 +161,9 @@ that data block's `vars` scope.
 | `diff.skip.drop_column` | Omits column drops from the same commands. |
 | `diff.skip.drop_index` | Omits standalone index drops and their comment cleanup from the same commands. |
 | `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database the same commands would drop, with everything in it. |
+| `diff.add_table.if_not_exists`, `diff.add_column.if_not_exists`, `diff.add_index.if_not_exists` | Requests `IF NOT EXISTS` on the selected additions. See [statement options](../../reference/configuration/#diff-statement-options). |
+| `diff.drop_table.if_exists`, `diff.drop_table.cascade` | Requests `IF EXISTS` or `CASCADE` on table drops. A cascading drop can remove other objects. |
+| `diff.materialized.with_no_data` | Defers populating the view until a refresh. |
 | `diff.concurrent_index.create` or `diff.concurrent_index.add` | Requests PostgreSQL concurrent index creation where transaction mode allows it. |
 | `diff.concurrent_index.drop` | Requests PostgreSQL `DROP INDEX CONCURRENTLY` for standalone index removals. |
 | `diff "<dialect>"` | A top-level block, or one in an env, for the dialect its label names. `allow_recreate = true` lets a ClickHouse plan create a table again, and keep its rows, where the server has no `ALTER TABLE` for the change; see [Creating a table again](../../databases/clickhouse/#creating-a-table-again). Its `skip` and `concurrent_index` apply to a plan for that dialect, as the section below says. |
@@ -202,12 +205,11 @@ withdraw `PTAH_ALLOW_TABLE_REBUILD=1`, which asks for every dialect on its own;
 the variable set to `0` withdraws no block's request either. Two blocks for one
 dialect in one scope are refused, its aliases included (`diff "clickhouse"`
 beside `diff "ch"`). A label that names no dialect is refused, and so is
-`allow_recreate` under the label of a dialect with no table rebuild. Any other
-attribute, and any nested block but `skip` and `concurrent_index`, is reported
-as having no effect.
+`allow_recreate` under the label of a dialect with no table rebuild. Ptah reports unknown
+attributes and blocks as having no effect.
 
-A `skip` or `concurrent_index` block in a labeled `diff` block applies to a
-plan for the dialect the label names, whatever the dialect. Within one level,
+A labeled `diff` block applies its settings to a plan for the dialect the
+label names. Within one level,
 for each value, the labeled block wins over the unlabeled one. Between the
 levels, an env block replaces the top-level one as the next section says. Here
 a SQLite plan leaves out both the column drops and the index drops:
@@ -233,7 +235,8 @@ the block would change that plan, the plan is refused before anything is
 applied. A value changes the plan when no nearer block sets it, it differs from
 the value the plan follows, and the plan holds a change of the kind it governs:
 a removal for a `skip` value, an index build or drop for a `concurrent_index`
-value on a dialect that builds indexes concurrently. The refusal names the
+value on a dialect that builds indexes concurrently, or a statement affected
+by a guard or other statement option. The refusal names the
 value and the change, as in `the diff "postgres" block of the project file sets
 drop_table = true in its skip block, which Ptah applies only to a plan for
 postgres. This plan is for "sqlite" and holds a change that value decides:
@@ -2171,7 +2174,7 @@ list:
 
 | Scope | Leaf bodies that refuse a nested block |
 | --- | --- |
-| `diff` and `env.diff` | `concurrent_index`, `skip` |
+| `diff` and `env.diff` | `add_column`, `add_index`, `add_table`, `concurrent_index`, `drop_table`, `materialized`, `not_null`, `skip` |
 | `lint` and `env.lint` | `concurrent_index`, `condrop`, `data_depend`, `destructive`, `git`, `incompatible`, `nestedtx` |
 | `env.schema` | `mode`, `repo` |
 | `env.migration` | `repo` |

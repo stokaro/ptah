@@ -64,11 +64,16 @@ type yamlExternalSchema struct {
 // writes. Each is a pointer so an explicit false is distinguishable from an
 // unset value.
 type yamlDiff struct {
-	MaterializedLockSafe *bool     `yaml:"materialized_lock_safe"`
-	Skip                 *[]string `yaml:"skip"`
-	ConcurrentIndex      *bool     `yaml:"concurrent_index"`
-	ConcurrentIndexDrop  *bool     `yaml:"concurrent_index_drop"`
-	OnlineAlter          *bool     `yaml:"online_alter"`
+	AddTable             yamlAddGuard     `yaml:"add_table"`
+	AddColumn            yamlAddGuard     `yaml:"add_column"`
+	AddIndex             yamlAddGuard     `yaml:"add_index"`
+	DropTable            yamlDropGuard    `yaml:"drop_table"`
+	Materialized         yamlMaterialized `yaml:"materialized"`
+	MaterializedLockSafe *bool            `yaml:"materialized_lock_safe"`
+	Skip                 *[]string        `yaml:"skip"`
+	ConcurrentIndex      *bool            `yaml:"concurrent_index"`
+	ConcurrentIndexDrop  *bool            `yaml:"concurrent_index_drop"`
+	OnlineAlter          *bool            `yaml:"online_alter"`
 }
 
 type yamlMigration struct {
@@ -522,6 +527,7 @@ func (c yamlOnlineDDL) applyTo(cfg *Config) {
 // skip kinds against the shared diffpolicy vocabulary.
 func (d yamlDiff) diffConfig() (DiffConfig, error) {
 	var cfg DiffConfig
+	d.statementClauses(&cfg)
 	if d.Skip != nil {
 		cfg.Skip = DiffSkipConfig{
 			DropTable:  ConfigBool{Set: true},
