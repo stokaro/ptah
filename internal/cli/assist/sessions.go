@@ -3,6 +3,7 @@ package assist
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,12 +24,14 @@ type sessionsOptions struct {
 	olderThan time.Duration
 }
 
-// registerWorkspaceFlag points the sessions commands at a project.
+// registerSessionsFlags adds the flags every sessions command takes: the
+// project and the output format. A command that registers them validates the
+// format before it does any work.
 //
-// The same `--workspace` the other surfaces take, because a session belongs to
-// a project and a person asking about their sessions means the ones for the
-// project they are in.
-func registerWorkspaceFlag(cmd *cobra.Command, opts *sessionsOptions) {
+// The project is the same `--workspace` the other surfaces take, because a
+// session belongs to a project and a person asking about their sessions means
+// the ones for the project they are in.
+func registerSessionsFlags(cmd *cobra.Command, opts *sessionsOptions) {
 	cmd.Flags().StringVar(&opts.workspace, agentflags.WorkspaceFlag, "",
 		"Project whose sessions to work with; the working directory when omitted")
 	cmd.Flags().StringVar(&opts.format, formatFlag, formatText, "Output format: text or json")
@@ -92,7 +95,7 @@ func newSessionsListCommand() *cobra.Command {
 			return runSessionsList(cmd, opts)
 		},
 	}
-	registerWorkspaceFlag(cmd, opts)
+	registerSessionsFlags(cmd, opts)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
 }
@@ -155,7 +158,7 @@ where that is visible.`,
 			return runSessionsShow(cmd, opts, args[0])
 		},
 	}
-	registerWorkspaceFlag(cmd, opts)
+	registerSessionsFlags(cmd, opts)
 	cmdutil.ConfigureCommandArgs(cmd, cobra.ExactArgs(1))
 	return cmd
 }
@@ -221,21 +224,36 @@ func newSessionsDeleteCommand() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := openStore(opts)
-			if err != nil {
-				return cmdutil.Fail(cmd, err)
-			}
-			path, err := store.Delete(args[0])
-			if err != nil {
-				return cmdutil.Fail(cmd, err)
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s\n", path)
-			return nil
+			return runSessionsDelete(cmd, opts, args[0])
 		},
 	}
-	registerWorkspaceFlag(cmd, opts)
+	registerSessionsFlags(cmd, opts)
 	cmdutil.ConfigureCommandArgs(cmd, cobra.ExactArgs(1))
 	return cmd
+}
+
+// runSessionsDelete removes one conversation. The JSON document has the shape
+// prune prints, so a script reads what either of them removed the same way.
+func runSessionsDelete(cmd *cobra.Command, opts *sessionsOptions, id string) error {
+	if err := validateFormat(cmd, opts.format); err != nil {
+		return err
+	}
+	store, err := openStore(opts)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	path, err := store.Delete(id)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if opts.format == formatJSON {
+		// The whole identifier, which the file is named by. The argument can be
+		// a prefix of it.
+		removed := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		return writeJSON(cmd.OutOrStdout(), map[string]any{"removed": []string{removed}})
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s\n", path)
+	return nil
 }
 
 // newSessionsPruneCommand returns "sessions prune".
@@ -256,7 +274,7 @@ would be the wrong kind of tidy.`,
 			return runSessionsPrune(cmd, opts)
 		},
 	}
-	registerWorkspaceFlag(cmd, opts)
+	registerSessionsFlags(cmd, opts)
 	cmd.Flags().DurationVar(&opts.olderThan, olderThanFlag, 30*24*time.Hour,
 		"Remove conversations untouched for longer than this")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)

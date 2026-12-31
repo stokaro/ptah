@@ -87,6 +87,16 @@ ptah assist sessions prune
 `prune` removes sessions untouched for thirty days. There is no automatic
 retention policy: records disappear only through an explicit command.
 
+With `--format json`, both commands print the identifiers they removed:
+
+```json
+{
+  "removed": [
+    "20261225T094718-6d9aa84c"
+  ]
+}
+```
+
 ## Keep the audit record separate
 
 The session file records conversation and tool results.
