@@ -92,10 +92,10 @@ func TestRenderMermaidAvoidsSanitizedNameCollisions(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	text := string(output)
-	c.Assert(strings.Count(text, "  auth_users[\"auth.users\"] {\n"), qt.Equals, 1)
-	c.Assert(strings.Count(text, "  auth_users_2[\"auth_users\"] {\n"), qt.Equals, 1)
-	c.Assert(strings.Count(text, "  auth_users_2_2[\"auth_users_2\"] {\n"), qt.Equals, 1)
-	c.Assert(text, qt.Contains, `  auth_users ||--o{ auth_users_2 : "fk_auth_users_user_id"`)
+	c.Assert(strings.Count(text, "  auth_users_3[\"auth.users\"] {\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "  auth_users {\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "  auth_users_2 {\n"), qt.Equals, 1)
+	c.Assert(text, qt.Contains, `  auth_users_3 ||--o{ auth_users : "fk_auth_users_user_id"`)
 }
 
 func TestRenderDOTPreservesStructuralTableIdentity(t *testing.T) {
@@ -403,6 +403,35 @@ func TestRender_MermaidKeepsTheNamesItCannotWrite(t *testing.T) {
 			c.Assert(string(output), qt.Equals, "erDiagram\n"+test.want)
 		})
 	}
+}
+
+// The names that need no change come last, so the ones before them have to step
+// aside.
+func TestRender_MermaidKeepsAnIdentifierForTheNameThatIsOne(t *testing.T) {
+	c := qt.New(t)
+
+	output, err := schemaviz.Render(&schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Dashed", Name: "a-b"}, {StructName: "Plain", Name: "a_b"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Dashed", Name: "x-y", Type: "int"},
+			{StructName: "Dashed", Name: "x y", Type: "int"},
+			{StructName: "Dashed", Name: "x_y", Type: "int"},
+			{StructName: "Plain", Name: "r", Type: "int", Foreign: "a-b(x_y)", ForeignKeyName: "fk"},
+		},
+	}, schemaviz.Options{Format: schemaviz.FormatMermaid, IncludeColumns: true})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(output), qt.Equals, `erDiagram
+  a_b_2["a-b"] {
+    int x_y_2 "x-y"
+    int x_y_3 "x y"
+    int x_y
+  }
+  a_b {
+    int r FK
+  }
+  a_b_2 ||--o{ a_b : "fk"
+`)
 }
 
 func TestRender_MermaidKeepsTheColumnsOfOneTableApart(t *testing.T) {

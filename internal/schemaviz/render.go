@@ -442,7 +442,11 @@ func renderMermaid(model graphModel, opts Options) string {
 		b.WriteString("%%{init: {\"theme\": \"dark\"}}%%\n")
 	}
 	b.WriteString("erDiagram\n")
-	names := mermaidNames(model.Tables)
+	tableNames := make([]string, 0, len(model.Tables))
+	for _, table := range model.Tables {
+		tableNames = append(tableNames, table.QualifiedName())
+	}
+	names := mermaidIdentifiers(tableNames, mermaidEntityKeywords)
 	for _, table := range model.Tables {
 		tableName := table.QualifiedName()
 		fmt.Fprintf(&b, "  %s%s {\n", names[tableName], mermaidAlias(names[tableName], tableName))
@@ -473,12 +477,16 @@ func renderMermaid(model graphModel, opts Options) string {
 	return b.String()
 }
 
-// writeMermaidColumns writes one attribute per column. A column whose name an
-// attribute cannot carry has its real name in the attribute's comment.
+// writeMermaidColumns writes one attribute per column. A column whose name is not
+// its identifier has the name in the attribute's comment.
 func writeMermaidColumns(b *strings.Builder, fields []schemamodel.Field, keys tableKeys) {
-	used := make(map[string]struct{}, len(fields))
+	columnNames := make([]string, 0, len(fields))
 	for _, field := range fields {
-		name := uniqueMermaidIdentifier(field.Name, mermaidAttributeKeywords, used)
+		columnNames = append(columnNames, field.Name)
+	}
+	names := mermaidIdentifiers(columnNames, mermaidAttributeKeywords)
+	for _, field := range fields {
+		name := names[field.Name]
 		fmt.Fprintf(b, "    %s %s", mermaidType(field.Type), name)
 		if labels := keys.labels(field.Name); len(labels) > 0 {
 			b.WriteString(" " + strings.Join(labels, ","))
@@ -488,16 +496,6 @@ func writeMermaidColumns(b *strings.Builder, fields []schemamodel.Field, keys ta
 		}
 		b.WriteString("\n")
 	}
-}
-
-func mermaidNames(tables []schemamodel.Table) map[string]string {
-	used := make(map[string]struct{}, len(tables))
-	names := make(map[string]string, len(tables))
-	for _, table := range tables {
-		tableName := table.QualifiedName()
-		names[tableName] = uniqueMermaidIdentifier(tableName, mermaidEntityKeywords, used)
-	}
-	return names
 }
 
 // The words erDiagram reads as syntax, in any letter case, where a table name
@@ -510,23 +508,32 @@ var (
 	mermaidAttributeKeywords = []string{"fk", "pk", "uk"}
 )
 
-// uniqueMermaidIdentifier returns the identifier for name, and records it in
-// used. A keyword gets an underscore after it, and an identifier that used
-// already holds gets a number.
-func uniqueMermaidIdentifier(name string, keywords []string, used map[string]struct{}) string {
-	base := mermaidIdentifier(name)
-	if slices.Contains(keywords, strings.ToLower(base)) {
-		base += "_"
-	}
-	identifier := base
-	for suffix := 2; ; suffix++ {
-		if _, taken := used[identifier]; !taken {
-			break
+// mermaidIdentifiers gives each of names an identifier of its own. A keyword gets
+// an underscore after it, and an identifier that is taken gets a number. A name
+// that is an identifier already keeps it, whatever names come before it.
+func mermaidIdentifiers(names, keywords []string) map[string]string {
+	identifiers := make(map[string]string, len(names))
+	taken := make(map[string]bool, len(names))
+	var adjusted []string
+	for _, name := range names {
+		if mermaidIdentifier(name) != name || slices.Contains(keywords, strings.ToLower(name)) {
+			adjusted = append(adjusted, name)
+			continue
 		}
-		identifier = fmt.Sprintf("%s_%d", base, suffix)
+		identifiers[name], taken[name] = name, true
 	}
-	used[identifier] = struct{}{}
-	return identifier
+	for _, name := range adjusted {
+		base := mermaidIdentifier(name)
+		if slices.Contains(keywords, strings.ToLower(base)) {
+			base += "_"
+		}
+		identifier := base
+		for suffix := 2; taken[identifier]; suffix++ {
+			identifier = fmt.Sprintf("%s_%d", base, suffix)
+		}
+		identifiers[name], taken[identifier] = identifier, true
+	}
+	return identifiers
 }
 
 // mermaidAlias is the display name of an entity whose identifier is not the name

@@ -196,13 +196,14 @@ describe the same diagram from the same source.
 ptah viz --root-dir ./models --exclude-tables task_comments,task_tags
 ```
 
-## Names Mermaid cannot write
+## Names in a Mermaid diagram
 
-An `erDiagram` identifier holds ASCII letters, digits and underscores, and it
-cannot be a word of the grammar such as `class` or `end`. Ptah replaces every
-other character with an underscore and adds a number when two identifiers become
-equal. The real name stays in the diagram: a table has it as the alias of its
-entity, and a column has it as the comment of its attribute.
+The `erDiagram` identifiers Ptah writes hold ASCII letters, digits and
+underscores only. It replaces any other character with an underscore, adds an
+underscore to a word of the grammar such as `class` or `end`, and adds a number
+to an identifier that another name already has. The real name stays in the
+diagram: a table has it as the alias of its entity, and a column has it as the
+comment of its attribute.
 
 ```text
 erDiagram
