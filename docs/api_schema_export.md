@@ -84,6 +84,11 @@ entry is emitted so the recommended redocly ruleset reports no errors. The
 `components.schemas` block can be `$ref`'d from, or merged into, a hand-authored
 specification.
 
+OpenAPI allows only ASCII letters, digits, `.`, `-` and `_` in a component key.
+When a table name has any other character, its key has `_` in that place, and a
+number when another table already has the key. The export warns and names the
+table and the key. Declare an `openapi_name` on the table to choose the key.
+
 ## GraphQL output
 
 The default export is types-only. Each table produces:

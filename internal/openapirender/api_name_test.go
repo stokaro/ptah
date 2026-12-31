@@ -1,6 +1,8 @@
 package openapirender_test
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -289,4 +291,88 @@ func TestRenderRefusesAnInvalidOpenAPIComponentName(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches,
 		`table "invoices" declares openapi_name "invoice documents", which is not a valid OpenAPI component name`)
 	c.Assert(res.Data, qt.HasLen, 0)
+}
+
+// tablesNamed is a schema of tables with the given names and one column each.
+func tablesNamed(names ...string) *schemamodel.Database {
+	db := &schemamodel.Database{}
+	for _, name := range names {
+		db.Tables = append(db.Tables, schemamodel.Table{StructName: name, Name: name})
+		db.Fields = append(db.Fields, schemamodel.Field{StructName: name, Name: "id", Type: "INTEGER", Primary: true})
+	}
+	return db
+}
+
+func schemasOf(c *qt.C, data []byte) map[string]any {
+	c.Helper()
+	var doc map[string]any
+	c.Assert(yaml.Unmarshal(data, &doc), qt.IsNil)
+	return doc["components"].(map[string]any)["schemas"].(map[string]any)
+}
+
+func TestRenderWritesAValidComponentKeyForEveryTableName(t *testing.T) {
+	tests := []struct {
+		name     string
+		tables   []string
+		wantKeys []string
+		// wantPaths and wantMessages are the warnings, one per adjusted name.
+		wantPaths, wantMessages []string
+	}{
+		{
+			name:     "a valid name stays as it is",
+			tables:   []string{"order_items", "a.b-c"},
+			wantKeys: []string{"a.b-c", "order_items"},
+		},
+		{
+			name:      "a space and a letter outside ASCII",
+			tables:    []string{"order items", "größe"},
+			wantKeys:  []string{"gr__e", "order_items"},
+			wantPaths: []string{"components.schemas.order_items", "components.schemas.gr__e"},
+			wantMessages: []string{
+				`the name of table "order items" is not a valid OpenAPI component name, so its key is "order_items"; ` +
+					`declare an openapi_name to choose the key`,
+				`the name of table "größe" is not a valid OpenAPI component name, so its key is "gr__e"; ` +
+					`declare an openapi_name to choose the key`,
+			},
+		},
+		{
+			name:      "a table with a valid name keeps its key",
+			tables:    []string{"order items", "order_items", "order+items"},
+			wantKeys:  []string{"order_items", "order_items_2", "order_items_3"},
+			wantPaths: []string{"components.schemas.order_items_2", "components.schemas.order_items_3"},
+			wantMessages: []string{
+				`the name of table "order items" is not a valid OpenAPI component name, so its key is "order_items_2"; ` +
+					`declare an openapi_name to choose the key`,
+				`the name of table "order+items" is not a valid OpenAPI component name, so its key is "order_items_3"; ` +
+					`declare an openapi_name to choose the key`,
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			res, err := openapirender.Render(tablesNamed(test.tables...), openapirender.Options{})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(slices.Sorted(maps.Keys(schemasOf(c, res.Data))), qt.DeepEquals, test.wantKeys)
+			var paths, messages []string
+			for _, diagnostic := range res.Diagnostics {
+				paths = append(paths, diagnostic.Path)
+				messages = append(messages, diagnostic.Message)
+			}
+			c.Assert(paths, qt.DeepEquals, test.wantPaths)
+			c.Assert(messages, qt.DeepEquals, test.wantMessages)
+		})
+	}
+}
+
+func TestRenderTakesNoKeyForATableTheFilterLeavesOut(t *testing.T) {
+	c := qt.New(t)
+
+	res, err := openapirender.Render(tablesNamed("order items", "users"), openapirender.Options{ExcludeTables: []string{"order items"}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(slices.Sorted(maps.Keys(schemasOf(c, res.Data))), qt.DeepEquals, []string{"users"})
+	c.Assert(res.Diagnostics, qt.HasLen, 0)
 }

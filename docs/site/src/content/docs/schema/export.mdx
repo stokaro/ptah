@@ -199,6 +199,11 @@ The document is minimal but valid: `paths` is empty and a placeholder `servers`
 entry is included so `redocly lint` passes. `components.schemas` can be `$ref`'d
 from, or merged into, a hand-authored specification.
 
+OpenAPI allows only ASCII letters, digits, `.`, `-` and `_` in a component key.
+When a table name has any other character, its key has `_` in that place, and a
+number when another table already has the key. The export warns and names the
+table and the key. Declare an `openapi_name` on the table to choose the key.
+
 ## GraphQL
 
 Each table becomes an object type. Only readable columns contribute relations
