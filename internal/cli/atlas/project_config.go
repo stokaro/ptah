@@ -166,6 +166,20 @@ func (p atlasProject) localDirWithQuery(raw string) (atlasargs.LocalDir, error) 
 	return atlasProjectConfigLocalDirWithQueryFromBaseDir(raw, p.root.Path())
 }
 
+// migrationDirFromProject reports whether atlas.hcl names the migration
+// directory of the run, and refuses a dir that comes from --dir, PTAH_DIR or
+// the default and names no scheme.
+//
+// Only such a value still carries its scheme: the project loader strips it. The
+// pinned community binary opens the directory first, so `migrate apply`, `set`
+// and `status` ask this ahead of a missing --url and of every other bad value.
+func migrationDirFromProject(cmd *cobra.Command, loaded bool, project projectconfig.Config, dir string) (bool, error) { //revive:disable-line:flag-parameter loaded says whether project was read at all
+	if loaded && !cmd.Flags().Changed("dir") && project.StringValue(projectconfig.StringMigrationDir).Present {
+		return true, nil
+	}
+	return false, atlasargs.RequireDirScheme(dir)
+}
+
 // resolveMigrationDirFlag resolves an explicit `--dir` value, and adopts a
 // registry reference as this command's virtual migration directory.
 //
@@ -2002,8 +2016,8 @@ func expandValidationSources(args []string, project atlasProject, flags atlasPro
 		if err != nil {
 			return nil, fmt.Errorf("atlas.hcl schema.src: %w", err)
 		}
-		for _, url := range urls {
-			out = append(out, "--schema-file="+url)
+		for _, source := range urls {
+			out = append(out, "--schema-file="+source)
 		}
 	}
 	return out, nil

@@ -127,16 +127,10 @@ func runAtlasMigrateStatus(
 	// `missing scheme for dir url. Did you mean "file://mig"?`; the control
 	// `--dir file://mig --dir-format nosuchfmt` prints `unknown dir format
 	// "nosuchfmt"`, so the dir-format diagnostic is reachable and only the
-	// scheme outranks it. Ptah answered `database URL is required` here.
-	//
-	// Only the flag preserves the original scheme. The project loader strips it.
-	dirFromProject := loaded &&
-		!cmd.Flags().Changed("dir") &&
-		projectCfg.StringValue(projectconfig.StringMigrationDir).Present
-	if !dirFromProject {
-		if err := atlasargs.RequireDirScheme(opts.dir); err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
+	// scheme outranks it.
+	dirFromProject, err := migrationDirFromProject(cmd, loaded, projectCfg, opts.dir)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	if err := validateAtlasMigrateStatusOptions(opts); err != nil {
 		return cmdutil.Fail(cmd, err)

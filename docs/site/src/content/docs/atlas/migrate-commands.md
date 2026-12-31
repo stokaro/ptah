@@ -3255,8 +3255,8 @@ is rewritten, on a directory the gate refuses. A `--dir` naming a directory that
 does not exist yet is not a checksum error on either tool — both verbs create
 it, which is how the first migration of a project gets written.
 
-The six shared scheme-hint consumers — `hash`, `validate`, `status`, `lint`,
-`new`, and `diff` — require their command-line `--dir` to name a scheme:
+`apply`, `set`, `hash`, `validate`, `status`, `lint`, `new` and `diff` require
+their command-line `--dir` to name a scheme:
 
 ```bash
 ptah-compat migrate new add_users --dir migrations
@@ -3264,8 +3264,8 @@ ptah-compat migrate new add_users --dir migrations
 ```
 
 The stderr line ends with the bytes `20 0a`: one ASCII space followed by the
-line feed. Nothing is created. The requirement applies to `PTAH_DIR` as well as
-the flag.
+line feed. Nothing is created, and no database is opened. The requirement applies
+to `PTAH_DIR` as well as the flag.
 
 For `migration.dir` in `atlas.hcl`, use `file://migrations`. The project
 loader [also accepts a bare path](../retained-divergences/#a-directory-without-a-scheme-in-a-project-file).

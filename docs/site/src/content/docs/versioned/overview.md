@@ -124,8 +124,8 @@ Atlas-compatible command paths for the same lifecycle live in the separate
 `ptah-compat` drop-in binary:
 
 ```bash
-ptah-compat migrate hash --dir ./migrations
-ptah-compat migrate apply --url "$DATABASE_URL" --dir ./migrations
+ptah-compat migrate hash --dir file://migrations
+ptah-compat migrate apply --url "$DATABASE_URL" --dir file://migrations
 ```
 
 ## Next steps

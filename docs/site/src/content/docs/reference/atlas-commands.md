@@ -895,7 +895,7 @@ as it is on the other seven verbs that accept a `--dir` query — `apply`,
 query outright, as the shared rules above record.
 
 `--dir` must name a scheme on `migrate new`, `diff`, `hash`, `validate`,
-`status`, and `lint`: `--dir migrations` is refused on those consumers with
+`status`, `lint`, `apply` and `set`: `--dir migrations` is refused on those verbs with
 `missing scheme for dir url. Did you mean "file://migrations"?` and creates
 nothing. The stderr line ends with the bytes `20 0a`: one ASCII space followed
 by the line feed. The same applies to its `PTAH_DIR` twin. A directory selected
