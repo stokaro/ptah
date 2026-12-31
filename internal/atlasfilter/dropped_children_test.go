@@ -65,6 +65,31 @@ func TestRefuseDroppedChildren_FailurePath(t *testing.T) {
 	}
 }
 
+// The plan and the read can spell one table differently: a server that folds
+// names reads T and t as one, and a side can name no schema.
+func TestRefuseDroppedChildren_NamesOneTableInTwoSpellings(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		relation atlasfilter.Resource
+		folding  catalog.NameFolding
+	}{
+		{name: "folded names", relation: atlasfilter.Resource{Schema: "PUBLIC", Name: "V"}, folding: catalog.NameFoldingFolds},
+		{name: "no schema", relation: atlasfilter.Resource{Name: "v"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{
+				Selections: ownerSelections(), Exclude: []string{"*[type=trigger]"}, DefaultSchema: "public", NameFolding: test.folding,
+			}
+
+			err := atlasfilter.RefuseDroppedChildren(scope, []atlasfilter.Resource{test.relation},
+				func() (*catalog.Database, error) { return liveChildren(), nil })
+
+			c.Assert(err, qt.ErrorMatches, `.*trigger "trg" would go with "public\.v".*`)
+		})
+	}
+}
+
 // A selector that leaves out no kind a relation holds, and one a project
 // setting stands for, needs no read of the database.
 func TestRefuseDroppedChildren_ReadsNothing(t *testing.T) {

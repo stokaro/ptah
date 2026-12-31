@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/selectext"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/mysqlname"
 )
 
 // DroppedChildError reports exclude selectors that leave out a whole kind, such
@@ -47,9 +48,8 @@ func (e *DroppedChildError) Error() string {
 
 // RefuseDroppedChildren returns a [DroppedChildError] when an exclude selector
 // of scope leaves out a whole kind and one of relations, which the run drops,
-// holds an object of it. Each relation names its schema. A selector a project
-// setting stands for says that the run does not manage the kind, and is not one
-// of them.
+// holds an object of it. A selector a project setting stands for says that the
+// run does not manage the kind, and is not one of them.
 //
 // read returns the live state of the relations. It is called only when a
 // selector leaves out a kind that a relation can hold, so another run reads
@@ -75,7 +75,7 @@ func RefuseDroppedChildren(scope Scope, relations []Resource, read func() (*cata
 		return err
 	}
 	children := slices.DeleteFunc(relationChildren(live, words), func(child relationChild) bool {
-		return !slices.ContainsFunc(relations, child.heldBy)
+		return !slices.ContainsFunc(relations, func(relation Resource) bool { return child.heldBy(relation, scope.NameFolding) })
 	})
 	refusal := &DroppedChildError{Sources: scope.ExcludeSources}
 	for _, pattern := range patterns {
@@ -119,10 +119,15 @@ type relationChild struct {
 	schema, relation, name string
 }
 
-// heldBy reports whether relation holds the child. A read that names no schema
-// for the child reads one schema, so the relation's name decides.
-func (c relationChild) heldBy(relation Resource) bool {
-	return c.relation == relation.Name && (c.schema == relation.Schema || c.schema == "")
+// heldBy reports whether relation holds the child, on a server that reads names
+// as folding says. Where either side names no schema, the relation's name
+// decides, so an object the run could lose is not missed.
+func (c relationChild) heldBy(relation Resource, folding catalog.NameFolding) bool {
+	same := func(one, other string) bool {
+		return one == other || folding == catalog.NameFoldingFolds && mysqlname.Lowered(one) == mysqlname.Lowered(other)
+	}
+	return same(c.relation, relation.Name) &&
+		(c.schema == "" || relation.Schema == "" || same(c.schema, relation.Schema))
 }
 
 func (c relationChild) namedBy(pattern resourcePattern, defaultSchema string) bool {
