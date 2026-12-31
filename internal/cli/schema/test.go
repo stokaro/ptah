@@ -186,7 +186,8 @@ func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
 		Use:          "test",
 		Short:        "Run declarative schema tests",
 		SilenceUsage: true,
-		Long: `Run declarative schema test cases against a throwaway database.
+		Long: `Run declarative test cases against a throwaway database that holds the desired
+schema.
 
 The desired schema is converged through live introspection and planning before
 test steps run. One selector names it, and each says what it takes:
