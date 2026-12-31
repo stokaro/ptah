@@ -8,8 +8,8 @@ import (
 	"ptah.run/core/ptaherr"
 )
 
-// Membership refuses a membership of one role in another, which only the YDB
-// renderer writes, wrapping [ptaherr.ErrUnsupportedFeature]. statement is the
+// Membership refuses a membership of one role in another on a target that
+// cannot hold it, wrapping [ptaherr.ErrUnsupportedFeature]. statement is the
 // clause refused, such as `ADD member TO role`.
 //
 // A target without [capability.RoleMembership] is refused by the key, the

@@ -5,17 +5,17 @@
 //
 //   - Tables require an explicit engine. The MergeTree family additionally
 //     requires an ORDER BY clause (or, equivalently, a PRIMARY KEY).
-//   - Foreign keys are accepted by the parser only on a handful of engines
-//     and are never enforced; Ptah emits them as commented-out hints.
+//   - Foreign keys are never enforced, so a schema that declares one is
+//     refused before it renders.
 //   - There is no auto-increment / SERIAL.
 //   - Secondary indexes are data-skipping (ADD INDEX … TYPE … GRANULARITY n).
-//   - Functions, extensions and RLS policies use syntax that is incompatible
-//     with the PostgreSQL-shaped AST nodes Ptah produces; this renderer emits
-//     a -- CLICKHOUSE: not supported comment for them so they fall out of the
-//     migration cleanly instead of producing invalid SQL.
-//   - Roles and grants are not in that set. ClickHouse has both, with a syntax
-//     of its own, so rbac.go renders them and refuses only what the server
-//     cannot represent.
+//   - Triggers, sequences, standalone types and routines other than a lambda
+//     have no form here. The renderer writes a -- CLICKHOUSE: ... is not
+//     supported comment in their place and reports each as an omission.
+//   - A shared row-level security node is refused. ClickHouse has row policies
+//     of its own, which the ClickHouse owner declares and renders.
+//   - Roles and grants exist with a syntax of their own, so rbac.go renders
+//     them and refuses only what the server cannot represent.
 //   - Materialized views exist and store their result, but they are dropped
 //     with DROP VIEW and they have no REFRESH statement, so the three
 //     materialized-view visitors do not share one spelling.
@@ -404,8 +404,9 @@ func resolveTableEngineSpec(node *ast.CreateTableNode) tableEngineSpec {
 	return spec
 }
 
-// columnNames returns the list of column-level PRIMARY KEY columns in the
-// order they were declared. This is the fallback ORDER BY for MergeTree
+// tablePrimaryKeyColumns returns the columns that carry a column-level PRIMARY
+// KEY, in the order they were declared, or the columns of a table-level PRIMARY
+// KEY when no column carries one. This is the fallback ORDER BY for MergeTree
 // tables whose annotation didn't specify one explicitly.
 func tablePrimaryKeyColumns(node *ast.CreateTableNode) []string {
 	var cols []string
@@ -749,8 +750,9 @@ func keyEntry(entry string) string {
 }
 
 // renderTableBody renders the column list and any CHECK constraints for a
-// CREATE TABLE statement. Other constraint types are silently dropped because
-// ClickHouse has no equivalent.
+// CREATE TABLE statement. A UNIQUE constraint is refused, because ClickHouse
+// has no form for it; a table-level PRIMARY KEY reaches the engine clause
+// through [tablePrimaryKeyColumns] instead of the body.
 //
 // Column-level CHECKs are promoted to table-level constraints. ClickHouse has
 // no column-level CHECK clause but does have `CONSTRAINT <name> CHECK <expr>`,

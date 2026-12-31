@@ -36,9 +36,10 @@ import (
 // established behavior for a schema reached only through an object's qualifier.
 //
 // The renderers decide what survives: PostgreSQL writes COMMENT ON SCHEMA, SQL
-// Server writes the comment as a leading `--` line, and the MySQL-family
-// renderer writes DEFAULT CHARACTER SET and COLLATE. Attaching all three here
-// keeps that decision in one place per dialect rather than in the planner.
+// Server stores the comment as an extended property with
+// sp_addextendedproperty, and the MySQL-family renderer writes DEFAULT
+// CHARACTER SET and COLLATE. Attaching all three here keeps that decision in
+// one place per dialect rather than in the planner.
 //
 // A name two declarations fold onto yields the bare creation as well. Two
 // schemas that compare equal name no one declaration, and attaching one of

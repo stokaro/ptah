@@ -1494,10 +1494,10 @@ func foreignKeysUnsupportedError(dialect string) error {
 //
 // A table-owned declaration that names no host is refused with an error
 // satisfying errors.Is(err, [ptaherr.ErrInvalidSchemaDiff]). A constraint, an
-// index, a row-level security enablement or policy, a trigger and a hypertable
-// each reach a target through the table they name, in StructName or in the
-// table field; a declaration carrying neither is otherwise dropped or rendered
-// against an empty identifier (stokaro/ptah#2612).
+// index, a row-level security enablement or policy and a trigger each reach a
+// target through the table they name, in StructName or in the table field; a
+// declaration carrying neither is otherwise dropped or rendered against an
+// empty identifier (stokaro/ptah#2612).
 //
 // An index that names no column and no expression, a UNIQUE or PRIMARY KEY
 // constraint that names no column, and a CHECK constraint carrying no
@@ -2806,13 +2806,12 @@ func indexIncludeAccessMethod(
 		allowed = method == "" || method == "BTREE"
 		supportedMethods = "the default or BTREE access method"
 	case platform.SQLServer:
-		// Ptah writes every SQL Server index as a nonclustered rowstore index,
-		// which takes INCLUDE, and reports any other declared access method as
-		// lost. The payload is accepted beside the methods that describe what
-		// is built, so it never rides on a declaration the render discards. A
-		// clustered index refuses one, `Cannot specify included columns for a
-		// clustered index` (Msg 10601, measured on 16.0.4295.3 and 17.0.5005.3),
-		// and no declaration renders one.
+		// The default and BTREE both render a nonclustered rowstore index,
+		// which takes INCLUDE. A clustered index is refused here because the
+		// server refuses it: `Cannot specify included columns for a clustered
+		// index` (Msg 10601, measured on 16.0.4295.3 and 17.0.5005.3). A method
+		// the render reports as lost is refused too, so the payload never rides
+		// on a declaration the render discards.
 		allowed = method == "" || method == "BTREE"
 		supportedMethods = "the default or BTREE access method"
 	default:
@@ -2847,16 +2846,11 @@ func indexIncludeAccessMethod(
 //	clickhouse 26.7          no UNIQUE constraint at all (Expected one of: CHECK, ASSUME)
 //
 // One row is worth reading twice, because copying the index set would get it
-// wrong: CockroachDB is allowed on a UNIQUE constraint, where it is a synonym
-// for STORING, and refused on a primary key. It is also refused for an INDEX
-// by validateIndexInclude, which the same measurement shows to be an
-// over-refusal; widening that needs the reader and comparator to follow, so it
-// is recorded in stokaro/ptah#2584 rather than done here.
+// wrong: CockroachDB takes the payload on an index and on a UNIQUE constraint,
+// where it is a synonym for STORING, and refuses it on a primary key.
 //
-// ClickHouse reaches the default arm and is refused, which is narrower than the
-// truth: it drops the whole UNIQUE constraint with no diagnostic, INCLUDE or not
-// (stokaro/ptah#2586). Refusing the payload reports less than that defect, and
-// strictly more than the silence it replaces.
+// ClickHouse is in neither list. It has no UNIQUE constraint, and its renderer
+// refuses one with or without a payload.
 func constraintIncludeTargets(constraintKind string) []string {
 	switch constraintKind {
 	case ast.UniqueConstraint.String():
