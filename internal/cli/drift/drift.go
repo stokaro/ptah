@@ -163,15 +163,15 @@ type runOptions struct {
 }
 
 type driftReport struct {
-	ContractVersion  int              `json:"contract_version"`
-	Command          string           `json:"command"`
-	Drift            bool             `json:"drift"`
-	Failed           bool             `json:"failed"`
-	FailureThreshold string           `json:"failure_threshold"`
-	HighestSeverity  safety.Severity  `json:"highest_severity"`
-	Dialect          string           `json:"dialect,omitempty"`
-	Sources          string           `json:"sources,omitempty"`
-	DatabaseURL      string           `json:"database_url,omitempty"`
+	ContractVersion  int             `json:"contract_version"`
+	Command          string          `json:"command"`
+	Drift            bool            `json:"drift"`
+	Failed           bool            `json:"failed"`
+	FailureThreshold string          `json:"failure_threshold"`
+	HighestSeverity  safety.Severity `json:"highest_severity"`
+	Dialect          string          `json:"dialect,omitempty"`
+	Sources          string          `json:"sources,omitempty"`
+	DatabaseURL      string          `json:"database_url,omitempty"`
 	// IgnoredTables are the tables --ignore left out of the check, by the name
 	// the comparison has for them. An --ignore entry that names no table is in
 	// UnmatchedIgnore instead.

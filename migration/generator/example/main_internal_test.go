@@ -28,15 +28,18 @@ type User struct {
 	return dir
 }
 
+// secret is the password each address below carries.
+const secret = "sup3rsecret"
+
 // TestRun_NeverShowsTheDatabaseURL gives the password in every place a database
 // address can hold one. No server listens on port 1, so each run fails after
 // the program has printed what it is about to do.
 func TestRun_NeverShowsTheDatabaseURL(t *testing.T) {
 	tests := []struct{ name, url string }{
-		{name: "user information", url: "postgres://u:sup3rsecret@localhost:1/db"},
-		{name: "a URL no parser reads", url: "postgres://u:sup3rsecret%ss@localhost:1/db"},
-		{name: "a driver address", url: "mysql://ptah:sup3rsecret@tcp(localhost:1)/db"},
-		{name: "a query parameter", url: "postgres://localhost:1/db?user=u&password=sup3rsecret"},
+		{name: "user information", url: "postgres://u:" + secret + "@localhost:1/db"},
+		{name: "a URL no parser reads", url: "postgres://u:" + secret + "%ss@localhost:1/db"},
+		{name: "a driver address", url: "mysql://ptah:" + secret + "@tcp(localhost:1)/db"},
+		{name: "a query parameter", url: "postgres://localhost:1/db?user=u&password=" + secret},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -46,9 +49,9 @@ func TestRun_NeverShowsTheDatabaseURL(t *testing.T) {
 			err := run(t.Context(), &out, []string{writeModels(c), test.url, t.TempDir()})
 
 			c.Assert(err, qt.IsNotNil)
-			c.Assert(err.Error(), qt.Not(qt.Contains), "sup3rsecret")
+			c.Assert(err.Error(), qt.Not(qt.Contains), secret)
 			c.Assert(out.String(), qt.Contains, "Generating migration...")
-			c.Assert(out.String(), qt.Not(qt.Contains), "sup3rsecret")
+			c.Assert(out.String(), qt.Not(qt.Contains), secret)
 		})
 	}
 }
