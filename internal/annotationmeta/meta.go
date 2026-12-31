@@ -430,8 +430,8 @@ var directives = []Directive{
 			attr("primary", "Marks the column as part of the primary key.", valueBoolean, false, true),
 			attr("auto_increment", "Marks the column as auto-incrementing.", valueBoolean, false, true),
 			attr("identity_generation", "SQL identity generation mode.", valueString, false, false),
-			attr("identity_start", "SQL identity start value.", valueString, false, false),
-			attr("identity_increment", "SQL identity increment value.", valueString, false, false),
+			attr("identity_start", "SQL identity start value, an integer.", valueString, false, false),
+			attr("identity_increment", "SQL identity increment value, an integer.", valueString, false, false),
 			attr("identity_options", "Raw SQL identity options.", valueSQL, false, false),
 			attr("unique", "Adds a single-column unique constraint.", valueBoolean, false, true),
 			attr("unique_expr", "Uniqueness over an expression. Not implemented: rendering refuses a column that declares it.", valueSQL, false, false),
@@ -475,7 +475,7 @@ var directives = []Directive{
 		Scopes:        []Scope{ScopeStruct, ScopeField},
 		AllowPlatform: true,
 		Attributes: []Attribute{
-			attr("name", "Index name.", valueString, false, false),
+			attr("name", "Index name.", valueString, true, false),
 			attr("fields", "Comma-separated column names. A Go field name is not translated to its column.", valueList, false, false),
 			alias("columns", "fields", "Legacy synonym for fields.", valueList, false),
 			attr(
@@ -594,7 +594,7 @@ var directives = []Directive{
 		Description: "Declares a database function.",
 		Scopes:      []Scope{ScopeStruct},
 		Attributes: []Attribute{
-			attr("name", "Function name.", valueString, false, false),
+			attr("name", "Function name.", valueString, true, false),
 			attr("schema", "Target schema/namespace.", valueString, false, false),
 			attr("params", "Function parameter list.", valueString, false, false),
 			attr("returns", "Return type.", valueString, false, false),
@@ -615,7 +615,7 @@ var directives = []Directive{
 		Description: "Declares a stored procedure: a routine that returns nothing and is invoked with CALL.",
 		Scopes:      []Scope{ScopeStruct},
 		Attributes: []Attribute{
-			attr("name", "Procedure name.", valueString, false, false),
+			attr("name", "Procedure name.", valueString, true, false),
 			attr("schema", "Target schema/namespace.", valueString, false, false),
 			attr("params", "Procedure parameter list.", valueString, false, false),
 			attr("language", "Procedure language. Omitted means the target's own: plpgsql on PostgreSQL, SQL on MySQL, MariaDB and SQL Server, PL/SQL on Oracle.", valueString, false, false),
@@ -779,7 +779,7 @@ var directives = []Directive{
 		Description: "Declares a database role.",
 		Scopes:      []Scope{ScopeStruct},
 		Attributes: []Attribute{
-			attr("name", "Role name.", valueString, false, false),
+			attr("name", "Role name.", valueString, true, false),
 			attr("login", "Creates the role with LOGIN.", valueBoolean, false, true),
 			sensitiveAttr("password", "Role password.", valueString, false, false),
 			attr("superuser", "Creates the role as SUPERUSER.", valueBoolean, false, true),

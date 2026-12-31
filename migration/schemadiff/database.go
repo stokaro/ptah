@@ -155,8 +155,8 @@ func CompareWithDatabaseReportingUndecidedAdditions(
 	if desired == nil || database == nil {
 		return nil, Diagnostics{}, fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
 	}
-	if conn == nil {
-		return nil, Diagnostics{}, fmt.Errorf("compare schemas: database connection is nil")
+	if noResolver(conn) {
+		return nil, Diagnostics{}, fmt.Errorf("%w: comparison requires a database connection", ptaherr.ErrInvalidSchemaDiff)
 	}
 	info := conn.Info()
 	// Resolve the comparison-owned toggle before catalog queries. Direct
@@ -1091,8 +1091,9 @@ type GeneratedExpressionRefusal struct {
 // columns database reports, in a transaction that is rolled back, so conn
 // needs those column types and nothing else.
 //
-// A nil desired or a nil database returns nil, nil, and a nil conn returns an
-// error. Only a server whose descriptor names the pg-catalog probes is asked;
+// A nil desired or a nil database returns nil, nil. A nil conn, including an
+// interface holding a nil pointer, is refused with an error satisfying
+// errors.Is(err, ptaherr.ErrInvalidSchemaDiff). Only a server whose descriptor names the pg-catalog probes is asked;
 // on every other dialect the result is nil. A column the server refused to
 // spell has an answer with Resolved false and one refusal, in probe order,
 // that carries the server's reason.
@@ -1105,8 +1106,8 @@ func ResolveGeneratedExpressions(
 	if desired == nil || database == nil {
 		return nil, nil, nil
 	}
-	if conn == nil {
-		return nil, nil, fmt.Errorf("resolve generated expressions: database connection is nil")
+	if noResolver(conn) {
+		return nil, nil, fmt.Errorf("%w: resolving generated expressions requires a database connection", ptaherr.ErrInvalidSchemaDiff)
 	}
 	info := conn.Info()
 	semantics, err := conn.ResolveIdentifierSemantics(ctx, collectIdentifierNames(desired, database, info.Schema, info.Dialect))

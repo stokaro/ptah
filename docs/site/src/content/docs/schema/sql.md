@@ -1359,6 +1359,12 @@ the column list takes a column or a function of one column, as in
 `PRIMARY KEY (toDate(ts), id)`. Write any other expression in the `ORDER BY`
 after the engine.
 
+A table takes one primary key. A file that adds a second one is refused at the
+statement that adds it: a `CREATE TABLE` with two keys, on its columns or beside
+them, and an `ALTER TABLE` that adds a key, or a column with one, to a table that
+has a key. On ClickHouse, the columns that say `PRIMARY KEY` form one key, and a
+`PRIMARY KEY` clause beside them is refused.
+
 On SQLite, an unnamed `UNIQUE` constraint matches the live key by its columns.
 SQLite's internal `sqlite_autoindex_...` name remains available for selection.
 
@@ -1616,6 +1622,11 @@ Each path is relative to the file that writes it and must stay inside the entry
 point's directory. Symbolic links must also resolve inside that directory.
 An absolute path, a path that climbs out with `..`, a missing
 file, one that is not `.sql`, and a cycle are each refused by name.
+
+A file that several files import runs once for each import, so its statements
+must allow that, as `CREATE TABLE IF NOT EXISTS` does. Import a shared file
+once, before the files that need it. A chain may nest 32 levels and read files
+it has already read 1,000 times; Ptah refuses one that goes further.
 
 ## Diff two SQL files locally
 

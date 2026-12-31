@@ -101,6 +101,12 @@ example, `role: " reader "` names the principal with both spaces, not
 `reader`. Use the same spelling in the `roles` entry when the document
 manages that principal.
 
+Column names keep their bytes too, and so does each item of a sequence that
+names columns, such as `primary_key`, `fields`, `columns`, `include` and
+`foreign_columns`: `fields: [" note"]` indexes the column ` note`, not `note`.
+In the one-line form, `fields: "a, b"`, the comma separates the names and the
+space around them is dropped.
+
 ## Declare API export metadata
 
 YAML can carry the API contract identity without changing the database

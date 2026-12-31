@@ -1174,6 +1174,11 @@ description was read from, such as `/local`. It is where the read was made,
 not part of the schema: a YDB render names a grant on the database itself by
 it and refuses that grant when it is empty, as it is for a declaration.
 
+An empty `Capabilities` means the caller stated no target facts. A built-in
+target then uses the dialect preset, in `SchemaRequest`, in `renderer.Request`
+and in `schemavalidation.Request`, as `planext.Options` does for planning. A
+provider receives the set unchanged.
+
 A schema refusal is a completed reply with validation diagnostics and no SQL
 or omissions. `renderer.RenderSchema` checks the reply and converts a refusal
 into `SchemaRefusalError`, whose diagnostic data and typed schema/capability
@@ -2894,7 +2899,8 @@ A `dbschema.DatabaseConnection` is a probe session.
 `schemadiff.Connection` is what a database-aware comparison takes: a probe
 session that also reports the server's `Info` and resolves identifier
 semantics. A `dbschema.DatabaseConnection` implements it, and the comparison
-does not link the schema readers through it. A nil `Connection` is refused.
+does not link the schema readers through it. A nil `Connection`, one that holds
+a nil pointer included, is refused with `ErrInvalidSchemaDiff`.
 
 `schemadiff.ResolveGeneratedExpressions` asks a `Connection`, usually a dev
 database, how it stores each declared generated column that the current state

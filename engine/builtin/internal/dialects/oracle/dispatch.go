@@ -41,10 +41,6 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 		return r.renderAlterTable(n)
 	case *ast.DropTableNode:
 		return r.renderDropTable(n)
-	case *ast.ColumnNode:
-		return r.renderColumnNode(n)
-	case *ast.ConstraintNode:
-		return r.renderConstraintNode(n)
 	case *ast.IndexNode:
 		return r.renderIndex(n)
 	case *ast.DropIndexNode:
@@ -170,11 +166,13 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 	case *ast.StatementList:
 		return r.renderStatementList(n)
 
-	// An operation and a type definition are parts of a statement, not
-	// statements. Each is read out of the ALTER or the CREATE TYPE that carries
-	// it, so one reaching this renderer alone names no table and no type and
+	// A column, a constraint, an operation and a type definition are parts of
+	// a statement, not statements. Each is read out of the CREATE or the ALTER
+	// that carries it, so one reaching this renderer alone names no table and no type and
 	// there is nothing to render it against.
-	case *ast.AddColumnOperation,
+	case *ast.ColumnNode,
+		*ast.ConstraintNode,
+		*ast.AddColumnOperation,
 		*ast.DropColumnOperation,
 		*ast.ModifyColumnOperation,
 		*ast.RenameColumnOperation,

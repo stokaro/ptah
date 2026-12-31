@@ -1192,7 +1192,7 @@
               "type": "string"
             },
             "identity_increment": {
-              "description": "SQL identity increment value.",
+              "description": "SQL identity increment value, an integer.",
               "type": "string"
             },
             "identity_options": {
@@ -1200,7 +1200,7 @@
               "type": "string"
             },
             "identity_start": {
-              "description": "SQL identity start value.",
+              "description": "SQL identity start value, an integer.",
               "type": "string"
             },
             "name": {
@@ -1393,6 +1393,9 @@
               "type": "string"
             }
           },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "directive": {
@@ -1782,6 +1785,9 @@
               "x-ptah-alias-for": "condition"
             }
           },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "directive": {
@@ -2031,6 +2037,9 @@
               "type": "string"
             }
           },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "directive": {
@@ -2524,6 +2533,9 @@
               "x-ptah-bare-boolean": true
             }
           },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "directive": {

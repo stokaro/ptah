@@ -70,6 +70,49 @@ func TestResolveIdentifierSemantics_FailurePath(t *testing.T) {
 	}
 }
 
+// TestConnection_NilIsRefused_FailurePath passes no connection to each
+// function that takes a [schemadiff.Connection], as a nil interface and as an
+// interface holding a nil pointer.
+func TestConnection_NilIsRefused_FailurePath(t *testing.T) {
+	desired := &schemamodel.Database{}
+	held := &catalog.Database{}
+	for _, test := range []struct {
+		name string
+		conn schemadiff.Connection
+	}{
+		{name: "a nil interface"},
+		{name: "a nil pointer", conn: (*dbschema.DatabaseConnection)(nil)},
+	} {
+		t.Run(test.name+" to CompareWithDatabase", func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), test.conn, desired, held, nil, must.Must(builtin.New()))
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+			c.Assert(err, qt.ErrorMatches, `.*comparison requires a database connection`)
+			c.Assert(diff, qt.IsNil)
+		})
+		t.Run(test.name+" to CompareWithDatabaseReportingUndecidedAdditions", func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, _, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(c.Context(), test.conn, desired, held, nil, must.Must(builtin.New()))
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+			c.Assert(diff, qt.IsNil)
+		})
+		t.Run(test.name+" to ResolveGeneratedExpressions", func(t *testing.T) {
+			c := qt.New(t)
+
+			resolved, refusals, err := schemadiff.ResolveGeneratedExpressions(c.Context(), test.conn, desired, held)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+			c.Assert(err, qt.ErrorMatches, `.*resolving generated expressions requires a database connection`)
+			c.Assert(resolved, qt.IsNil)
+			c.Assert(refusals, qt.IsNil)
+		})
+	}
+}
+
 // nonASCIIViews declares a view whose name carries a non-ASCII rune beside
 // one whose name does not, in the order given.
 func nonASCIIViews(names ...string) *schemamodel.Database {

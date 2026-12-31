@@ -128,7 +128,7 @@ func read(expression, scheme string, lexing lexer.Options, erase, declared bool)
 	if !read || len(tokens) == 0 {
 		return "", false, false
 	}
-	r := reader{tokens: tokens, table: table, lexing: lexing, eraseCasts: erase, declared: declared}
+	r := reader{tokens: tokens, table: table, lexing: lexing, eraseCasts: erase, declared: declared, lists: parenthesizedLists(tokens)}
 	op, read := r.expression(0)
 	if !read || r.pos != len(r.tokens) {
 		return "", false, false
@@ -1120,6 +1120,9 @@ type reader struct {
 	// lexing reads the type a string names in CAST(x, 'T') the way the
 	// expression was read.
 	lexing lexer.Options
+	// lists holds the index of each opening parenthesis whose group holds a
+	// comma of its own; see [parenthesizedLists].
+	lists map[int]bool
 	// plusOperands holds the index of each token a plus the reader read as
 	// [table.unaryPlus] is written right before.
 	plusOperands map[int]bool
@@ -1127,6 +1130,30 @@ type reader struct {
 	casts bool
 	// eraseCasts takes every cast away from the key; see [ReadWithoutCasts].
 	eraseCasts bool
+}
+
+// parenthesizedLists returns the index of each opening parenthesis in tokens
+// whose group holds a comma outside any parenthesis or bracket in it. It says
+// what follows IN, a list or one member, before either is read: reading the
+// operand to learn that and reading it again would double the work at every
+// nested IN. In tokens that do not nest the answer is of no use, and no
+// expression is read from them.
+func parenthesizedLists(tokens []token) map[int]bool {
+	lists := make(map[int]bool)
+	var open []int
+	for index, tok := range tokens {
+		switch tok.kind {
+		case kindOpen, kindOpenBracket:
+			open = append(open, index)
+		case kindClose, kindCloseBracket:
+			open = open[:max(len(open)-1, 0)]
+		case kindComma:
+			if len(open) > 0 && tokens[open[len(open)-1]].kind == kindOpen {
+				lists[open[len(open)-1]] = true
+			}
+		}
+	}
+	return lists
 }
 
 func (r *reader) peek() (token, bool) {
@@ -1617,8 +1644,9 @@ func negatedOperator(operator string) string {
 // engine groups it.
 func (r *reader) members() (list string, single *operation, ok bool) {
 	level := r.table.membership
-	if list, ok := r.list(); ok {
-		return list, nil, !r.bindsTighter(level)
+	if r.lists[r.pos] {
+		list, ok := r.list()
+		return list, nil, ok && !r.bindsTighter(level)
 	}
 	if r.table.singleMemberIn {
 		if !r.consume(kindOpen) {
@@ -1638,32 +1666,16 @@ func (r *reader) members() (list string, single *operation, ok bool) {
 }
 
 // list reads the parenthesized list of two or more expressions at the
-// reader's position and writes it, and leaves the reader where it is where
-// no such list starts there.
+// reader's position, one of [reader.lists], and writes it.
 func (r *reader) list() (string, bool) {
-	start := r.pos
 	if !r.consume(kindOpen) {
 		return "", false
 	}
-	var items []string
-	for {
-		item, ok := r.expression(0)
-		if !ok {
-			break
-		}
-		items = append(items, item.text)
-		if r.consume(kindClose) {
-			if len(items) > 1 {
-				return "(" + strings.Join(items, ", ") + ")", true
-			}
-			break
-		}
-		if !r.consume(kindComma) {
-			break
-		}
+	items, ok := r.elements(kindClose)
+	if !ok {
+		return "", false
 	}
-	r.pos = start
-	return "", false
+	return "(" + strings.Join(items, ", ") + ")", true
 }
 
 // postfix returns the postfix operator whose words start at the reader's

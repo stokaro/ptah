@@ -353,17 +353,25 @@ func (s Set) Encodes(kind schemaext.Kind) bool {
 // coverage -- in one call per extension, also when the document holds none of
 // them, since an owner may refuse a coverage record it cannot write. It
 // returns every block and every attribute of the writer's blocks they write,
-// extension by extension. It refuses a block without a type, a name or a
-// known placement, an attribute without a name, written twice or of a kind
-// the writer cannot write, a child of a block in a table, a child without a
-// type or a name, written twice, a child's
-// attribute refused as a block's is, a block that writes an object of a kind
-// its extension does not claim, a header line that is empty or holds a line
-// break, attributes for a block of the writer's the extension was not handed
-// or written for one block twice, an attribute two extensions write to one
-// block, and a platform override of a block that is no table, under a label
-// and key no [TablePlatform] shape of the extension takes, or twice: a label
-// has one owner, so no other extension writes the override. The header lines are returned in the order of the extensions.
+// extension by extension. The header lines are returned in the order of the
+// extensions.
+//
+// It refuses a block without a type or a known placement, a top-level block
+// without a name that is not [EncodedBlock.Unlabeled], and a block
+// [WithinTable] with one. It refuses an attribute without a name, written
+// twice or with a value the writer cannot write, on a block, on a child and
+// on an index alike. It refuses a child without a type, one without a name that
+// is not Unlabeled, and two children of one type and name. It refuses a block
+// that writes an object of a kind its extension does not claim, a header line
+// that is empty or holds a line break, attributes for a block of the writer's
+// the extension was not handed or written for one block twice, and an attribute
+// two extensions write to one block. It refuses an index at a table the
+// extension was not handed, without a name or a column, written twice, or of a
+// type or with an attribute the extension does not read. It refuses a platform
+// override of a block that is no table, under a label and key no
+// [TablePlatform] shape of the extension takes, or twice: a label has one
+// owner, so no other extension writes the override.
+//
 // An encoder's own error is returned as it is: it refuses the document, as a
 // value the owner cannot write would otherwise be written wrong.
 func (s Set) Encode(ctx context.Context, document EncodeRequest) (EncodeResult, error) {
@@ -405,7 +413,7 @@ func (s Set) Encode(ctx context.Context, document EncodeRequest) (EncodeResult, 
 // checkEncodedIndexes refuses an index the extension at index writes at a
 // table the request does not hold, without a name or a column, twice at one
 // table, of a type the extension does not read, or with an attribute its
-// shape of the index block does not name.
+// shape of the index block does not name or the writer cannot write.
 func (s Set) checkEncodedIndexes(index int, request EncodeRequest, indexes []EncodedIndex) error {
 	extension := s.extensions[index]
 	var names []string
@@ -430,6 +438,10 @@ func (s Set) checkEncodedIndexes(index int, request EncodeRequest, indexes []Enc
 			if !slices.Contains(names, attribute.Name) || slices.ContainsFunc(encoded.Attributes[:i], func(other EncodedAttribute) bool { return other.Name == attribute.Name }) {
 				return fmt.Errorf("%w: HCL encoder of %s wrote attribute %q of index %q twice or as one its index shape does not name",
 					schemaext.ErrInvalidValue, extension.Owner, attribute.Name, encoded.Name)
+			}
+			if !writable(attribute.Value) {
+				return fmt.Errorf("%w: HCL encoder of %s wrote attribute %q of index %q as %q, which the writer cannot write",
+					schemaext.ErrInvalidValue, extension.Owner, attribute.Name, encoded.Name, attribute.Value.Kind)
 			}
 		}
 	}

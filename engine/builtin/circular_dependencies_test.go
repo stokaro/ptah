@@ -1360,8 +1360,83 @@ func TestGetOrderedCreateStatements_SQLServerCascadeCycle_FailurePath(t *testing
 	statements, err := builtin.GetOrderedCreateStatements(database, "sqlserver")
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `sqlserver does not allow ON DELETE cycles or multiple cascade paths reaching table .*`)
+	c.Assert(err.Error(), qt.Equals, `sqlserver does not allow ON DELETE cycles or multiple cascade paths reaching table "left_nodes": `+
+		`a change of "left_nodes" comes back to it through "fk_right_left" then "fk_left_right"`)
 	c.Assert(statements, qt.IsNil)
+}
+
+// TestGetOrderedCreateStatements_SQLServerCascadeRefusal_FailurePath renders one
+// schema many times. Each render gives the same refusal, which names the
+// foreign keys from the table where two cascades part.
+func TestGetOrderedCreateStatements_SQLServerCascadeRefusal_FailurePath(t *testing.T) {
+	// references declares table with one foreign key per referenced table. A
+	// name of a key is empty for one the author left unnamed.
+	references := func(database *schemamodel.Database, table string, keys ...[2]string) {
+		database.Tables = append(database.Tables, schemamodel.Table{StructName: table, Name: table})
+		database.Fields = append(database.Fields, schemamodel.Field{StructName: table, Name: "id", Type: "INTEGER", Primary: true})
+		for _, key := range keys {
+			database.Fields = append(database.Fields, schemamodel.Field{
+				StructName: table, Name: key[1] + "_id", Type: "INTEGER", Nullable: true,
+				Foreign: key[1] + "(id)", ForeignKeyName: key[0], OnDelete: "CASCADE",
+			})
+		}
+	}
+	paths := &schemamodel.Database{}
+	references(paths, "a_root")
+	references(paths, "b_root", [2]string{"fk_b_a", "a_root"})
+	references(paths, "c_left", [2]string{"fk_c_b", "b_root"})
+	references(paths, "d_right", [2]string{"fk_d_b", "b_root"})
+	references(paths, "e_leaf", [2]string{"fk_e_c", "c_left"}, [2]string{"", "d_right"})
+	cycle := &schemamodel.Database{}
+	references(cycle, "a_start")
+	references(cycle, "b", [2]string{"fk_b_start", "a_start"}, [2]string{"fk_b_d", "d"})
+	references(cycle, "c", [2]string{"fk_c_b", "b"})
+	references(cycle, "d", [2]string{"fk_d_c", "c"})
+	self := &schemamodel.Database{}
+	references(self, "node", [2]string{"fk_parent", "node"})
+	twice := &schemamodel.Database{}
+	references(twice, "a_root")
+	references(twice, "b", [2]string{"fk_1", "a_root"})
+	twice.Constraints = []schemamodel.Constraint{{
+		StructName: "b", Table: "b", Name: "fk_2", Type: "FOREIGN KEY", Columns: []string{"id"},
+		ForeignTable: "a_root", ForeignColumn: "id", ForeignColumns: []string{"id"}, OnDelete: "CASCADE",
+	}}
+	tests := []struct {
+		name     string
+		database *schemamodel.Database
+		want     string
+	}{
+		{
+			name: "two paths below a common start", database: paths,
+			want: `reaching table "e_leaf": a change of "b_root" reaches it through "fk_c_b" then "fk_e_c", ` +
+				`and through "fk_d_b" then the unnamed key on "e_leaf" (d_right_id)`,
+		},
+		{
+			name: "a cycle below a start outside it", database: cycle,
+			want: `reaching table "b": a change of "b" comes back to it through "fk_c_b" then "fk_d_c" then "fk_b_d"`,
+		},
+		{
+			name: "a table that references itself", database: self,
+			want: `reaching table "node": a change of "node" comes back to it through "fk_parent"`,
+		},
+		{
+			name: "two keys between two tables", database: twice,
+			want: `reaching table "b": a change of "a_root" reaches it through "fk_1", and through "fk_2"`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for range 20 {
+				c := qt.New(t)
+
+				statements, err := builtin.GetOrderedCreateStatements(test.database, "sqlserver")
+
+				c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+				c.Assert(err.Error(), qt.Equals, `sqlserver does not allow ON DELETE cycles or multiple cascade paths `+test.want)
+				c.Assert(statements, qt.IsNil)
+			}
+		})
+	}
 }
 
 func TestGetOrderedCreateStatements_SQLServerMultipleCascadePaths_FailurePath(t *testing.T) {
@@ -1371,7 +1446,9 @@ func TestGetOrderedCreateStatements_SQLServerMultipleCascadePaths_FailurePath(t 
 	statements, err := builtin.GetOrderedCreateStatements(database, "sqlserver")
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `sqlserver does not allow ON DELETE cycles or multiple cascade paths reaching table "leaves"`)
+	c.Assert(err.Error(), qt.Equals, `sqlserver does not allow ON DELETE cycles or multiple cascade paths reaching table "leaves": `+
+		`a change of "roots" reaches it through the unnamed key on "left_nodes" (root_id) then the unnamed key on "leaves" (left_id), `+
+		`and through the unnamed key on "right_nodes" (root_id) then the unnamed key on "leaves" (right_id)`)
 	c.Assert(statements, qt.IsNil)
 }
 

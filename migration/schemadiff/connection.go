@@ -15,9 +15,10 @@ import (
 // implements it. The comparison takes the interface so that it does not link
 // the schema readers that package carries.
 //
-// A nil Connection is refused with an error. An error from
-// ResolveIdentifierSemantics fails the comparison. WithRolledBackTransaction
-// follows the [schemaext.ProbeSession] contract.
+// A nil Connection, including an interface holding a nil pointer, is refused
+// with an error satisfying errors.Is(err, ptaherr.ErrInvalidSchemaDiff). An
+// error from ResolveIdentifierSemantics fails the comparison.
+// WithRolledBackTransaction follows the [schemaext.ProbeSession] contract.
 type Connection interface {
 	schemaext.ProbeSession
 	Info() catalog.ServerInfo

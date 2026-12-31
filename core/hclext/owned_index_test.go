@@ -121,6 +121,12 @@ func TestSet_Encode_RefusesAnOwnersIndex(t *testing.T) {
 		{"an attribute its shape does not name", tree(func(index *hclext.EncodedIndex) {
 			index.Attributes = []hclext.EncodedAttribute{{Name: "depth", Value: hclext.Value{Kind: hclext.Number, Text: "2"}}}
 		}), `.*wrote attribute "depth" of index "by_id" twice or as one its index shape does not name`},
+		{"a reference that names nothing", tree(func(index *hclext.EncodedIndex) {
+			index.Attributes = []hclext.EncodedAttribute{{Name: "fanout", Value: hclext.Value{Kind: hclext.Ref}}}
+		}), `.*HCL encoder of example.org/tree wrote attribute "fanout" of index "by_id" as "reference", which the writer cannot write`},
+		{"a number that is none", tree(func(index *hclext.EncodedIndex) {
+			index.Attributes = []hclext.EncodedAttribute{{Name: "fanout", Value: hclext.Value{Kind: hclext.Number, Text: "= }"}}}
+		}), `.*HCL encoder of example.org/tree wrote attribute "fanout" of index "by_id" as "number", which the writer cannot write`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

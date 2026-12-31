@@ -369,10 +369,6 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 		return r.renderAlterTable(n)
 	case *ast.DropTableNode:
 		return r.renderDropTable(n)
-	case *ast.ColumnNode:
-		return r.renderColumnNode(n)
-	case *ast.ConstraintNode:
-		return r.renderConstraintNode(n)
 	case *ast.IndexNode:
 		return r.renderIndex(n)
 	case *ast.DropIndexNode:
@@ -484,11 +480,14 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 	case *ast.StatementList:
 		return r.renderStatementList(n)
 
-	// The fragments. An alter operation, a type definition and a type
-	// operation have no table or type name of their own: the ALTER or CREATE
+	// The fragments. A column, a constraint, an alter operation, a type
+	// definition and a type operation have no table or type name of their
+	// own: the ALTER or CREATE
 	// that carries one names the object, and that statement's handler renders
 	// the fragment inside it.
-	case *ast.AddColumnOperation,
+	case *ast.ColumnNode,
+		*ast.ConstraintNode,
+		*ast.AddColumnOperation,
 		*ast.AddConstraintOperation,
 		*ast.ValidateConstraintOperation,
 		*ast.AlterConstraintOperation,
@@ -1294,18 +1293,6 @@ func (r *Renderer) commentLiteral(comment string) string {
 		return "NULL"
 	}
 	return r.escapeValue(comment)
-}
-
-func (r *Renderer) renderColumnNode(node *ast.ColumnNode) error {
-	// This is typically called from within other visitors
-	// The actual rendering is done by RenderColumn
-	return nil
-}
-
-func (r *Renderer) renderConstraintNode(node *ast.ConstraintNode) error {
-	// This is typically called from within other visitors
-	// The actual rendering is done by RenderConstraint
-	return nil
 }
 
 func (r *Renderer) renderIndex(node *ast.IndexNode) error {

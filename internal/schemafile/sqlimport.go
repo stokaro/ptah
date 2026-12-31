@@ -43,6 +43,16 @@ var ErrSQLImportEscapes = errors.New("SQL schema import escapes the entry point 
 // acyclic and still unbounded.
 const maxSQLImportDepth = 32
 
+// maxSQLImportRepeats bounds how often one entry point may read a file it has
+// read already.
+//
+// A file that two others import runs once for each of them, as every statement
+// of the chain does, and so does everything below it. Two imports of the next
+// file at each level double the reads there, so 32 levels are more reads than
+// can finish. The files read for the first time are not counted: a schema may
+// be split into any number of them.
+const maxSQLImportRepeats = 1000
+
 // sqlImportPaths returns the paths a SQL document imports, in the order the
 // document writes them.
 //
@@ -147,7 +157,7 @@ func loadSQLWithImports(ctx context.Context,
 	path string, opts Options, document *schemamodel.Database, reads *sqlschema.Document,
 ) error {
 	opts.orderedSQL = true
-	return walkSQLImports(filepath.Dir(path), path, make(map[string]struct{}), 0, func(path string, data []byte) error {
+	return walkSQLImports(path, func(path string, data []byte) error {
 		own, _, err := readSQLFile(ctx, path, data, opts, reads)
 		if err != nil {
 			return err
@@ -156,23 +166,66 @@ func loadSQLWithImports(ctx context.Context,
 	})
 }
 
-// walkSQLImports hands visit a SQL schema file and then everything it imports,
-// each import in the order written and before the next one, so the files reach
-// visit in the order the chain runs them.
-//
-// visited holds the absolute paths already on this branch of the chain, which
-// is what makes a cycle an error rather than a hang.
-func walkSQLImports(
-	root, path string, visited map[string]struct{}, depth int, visit func(path string, data []byte) error,
-) error {
+// walkSQLImports hands visit the SQL schema file at entry and then everything
+// it imports, each import in the order written and before the next one, so the
+// files reach visit in the order the chain runs them.
+func walkSQLImports(entry string, visit func(path string, data []byte) error) error {
+	walk := sqlImportWalk{
+		root: filepath.Dir(entry), visit: visit, branch: make(map[string]struct{}), read: make(map[string]struct{}),
+	}
+	return walk.file(entry, 0)
+}
+
+// sqlImportWalk is one walk of [walkSQLImports].
+type sqlImportWalk struct {
+	// root is the directory of the entry point, which no import leaves.
+	root  string
+	visit func(path string, data []byte) error
+	// branch holds the absolute paths on this branch of the chain, which is
+	// what makes a cycle an error rather than a hang.
+	branch map[string]struct{}
+	// read holds each file the walk has read, by the path without symbolic
+	// links, and repeats is the number of times it read one of them again;
+	// see [maxSQLImportRepeats].
+	read    map[string]struct{}
+	repeats int
+}
+
+// countRead counts the read of path, and refuses the one past
+// [maxSQLImportRepeats].
+func (w *sqlImportWalk) countRead(path string) error {
+	file := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		file = resolved
+	}
+	if _, repeated := w.read[file]; !repeated {
+		w.read[file] = struct{}{}
+		return nil
+	}
+	w.repeats++
+	if w.repeats > maxSQLImportRepeats {
+		return fmt.Errorf(
+			"%s chain reads files it has read before more than %d times, the last one %s; import a file that others share once, before them",
+			sqlImportMarker, maxSQLImportRepeats, path)
+	}
+	return nil
+}
+
+// file reads the file at path, depth imports below the entry point, and
+// everything it imports.
+func (w *sqlImportWalk) file(path string, depth int) error {
 	if depth > maxSQLImportDepth {
 		return fmt.Errorf("%s chain is deeper than %d files", sqlImportMarker, maxSQLImportDepth)
 	}
-	if _, seen := visited[path]; seen {
+	if _, seen := w.branch[path]; seen {
 		return fmt.Errorf("%w: %s imports itself", ErrSQLImportCycle, path)
 	}
-	visited[path] = struct{}{}
-	defer delete(visited, path)
+	w.branch[path] = struct{}{}
+	defer delete(w.branch, path)
+	if err := w.countRead(path); err != nil {
+		return err
+	}
+	root := w.root
 
 	var data []byte
 	var err error
@@ -191,7 +244,7 @@ func walkSQLImports(
 	if err != nil {
 		return fmt.Errorf("parse SQL schema file %s: %w", path, err)
 	}
-	if err := visit(path, data); err != nil {
+	if err := w.visit(path, data); err != nil {
 		return err
 	}
 	for _, value := range imports {
@@ -216,7 +269,7 @@ func walkSQLImports(
 			return fmt.Errorf(
 				"%s %q: only %s files can be imported", sqlImportMarker, value, dirSQLExtension)
 		}
-		if err := walkSQLImports(root, resolved, visited, depth+1, visit); err != nil {
+		if err := w.file(resolved, depth+1); err != nil {
 			return err
 		}
 	}

@@ -766,6 +766,9 @@ func appendPrivilegeDeclaration(
 func appendCreateTable(
 	database *schemamodel.Database, document *Document, node *ast.CreateTableNode, sourcePlatform string,
 ) error {
+	if err := refuseSecondCreatedKey(node, sourcePlatform); err != nil {
+		return err
+	}
 	base := document.base
 	tableSchema := ToTable(node, sourcePlatform)
 	tableSchema.RenamedFrom = document.renames[renameTarget{table: node}].name
@@ -1252,6 +1255,11 @@ func applyAlterTableAddColumn(
 		// reader, whatever the statement says of the column.
 		return nil
 	}
+	if field.Primary {
+		if err := target.refuseSecondPrimaryKey("ADD COLUMN " + operation.Column.Name + " PRIMARY KEY"); err != nil {
+			return err
+		}
+	}
 	if err := refuseMySQLColumnCheckReference(field, append(names, field.Name), target); err != nil {
 		return err
 	}
@@ -1328,7 +1336,7 @@ func markPrimaryFields(fields []schemamodel.Field, structName string, columns []
 // "has no owning table" -- and answering it with silence would leave a second
 // hole of exactly the kind this function exists to close.
 func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNode, sourcePlatform string) error {
-	if err := target.refuseSecondPrimaryKey(); err != nil {
+	if err := target.refuseSecondPrimaryKey("ADD PRIMARY KEY"); err != nil {
 		return err
 	}
 	target.table.PrimaryKeyName = primaryKeyName(constraint, sourcePlatform)
@@ -1355,12 +1363,45 @@ func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNod
 	return nil
 }
 
-// refuseSecondPrimaryKey refuses a primary key an ALTER TABLE adds to a
-// table that declares one. PostgreSQL 18.6: `multiple primary keys for table
-// "t" are not allowed`.
-func (t alterTarget) refuseSecondPrimaryKey() error {
+// refuseSecondPrimaryKey refuses a primary key clause of an ALTER TABLE adds to
+// a table that declares one. PostgreSQL 18.6: `multiple primary keys for table
+// "t" are not allowed`. MySQL 8.4 answers 1068 to a MODIFY that says PRIMARY
+// KEY of the column that is the key already.
+func (t alterTarget) refuseSecondPrimaryKey(clause string) error {
 	if len(t.table.PrimaryKey) > 0 || t.hasPrimaryField() {
-		return fmt.Errorf("ALTER TABLE %s ADD PRIMARY KEY: the table already declares a primary key", t.written)
+		return fmt.Errorf("ALTER TABLE %s %s: the table already declares a primary key", t.written, clause)
+	}
+	return nil
+}
+
+// refuseSecondCreatedKey refuses a CREATE TABLE that declares more than one
+// primary key, on its columns or beside them. PostgreSQL 16.16, MySQL 8.4 and
+// SQLite 3.54 refuse each such statement, one that states the same column twice
+// included.
+//
+// ClickHouse 26.12 reads the columns that say PRIMARY KEY as one key over all of
+// them, and refuses them beside a PRIMARY KEY in the column list or in the
+// storage clause (Code 36, `Multiple primary keys are not allowed`).
+func refuseSecondCreatedKey(node *ast.CreateTableNode, sourcePlatform string) error {
+	keys := 0
+	for _, column := range node.Columns {
+		if column.Primary {
+			keys++
+		}
+	}
+	if factsOf(sourcePlatform).keyExpressions {
+		keys = min(keys, 1)
+	}
+	if node.Options["PRIMARY_KEY"] != "" {
+		keys++
+	}
+	for _, constraint := range node.Constraints {
+		if constraint.Type == ast.PrimaryKeyConstraint {
+			keys++
+		}
+	}
+	if keys > 1 {
+		return fmt.Errorf("CREATE TABLE %s declares more than one primary key", node.Name)
 	}
 	return nil
 }

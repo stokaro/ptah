@@ -30,7 +30,7 @@ func Annotations() annotation.Extension {
 			{Name: "leakproof", Value: "boolean", Boolean: true, Description: "Marks the function LEAKPROOF, letting a filter using it be pushed past a security barrier."},
 			{Name: "parallel", Value: "string", Description: "Parallel level: SAFE, RESTRICTED or UNSAFE."},
 			{Name: "strict", Value: "boolean", Boolean: true, Description: "Marks the function STRICT: it returns NULL without running when any argument is NULL."},
-		}, Decode: properties}},
+		}, Decode: annotationProperties}},
 		Coverage: annotation.Unlimited(Coverage), Encoder: annotationEncoder{}, Encodes: []schemaext.Kind{pgroutine.PropertiesKind},
 	}
 }
@@ -40,9 +40,28 @@ func YAML() yamlext.Extension {
 	return yamlext.Extension{Owner: pgroutine.PropertiesOwner, Kinds: []schemaext.Kind{pgroutine.PropertiesKind},
 		EntryAttributes: []yamlext.EntryAttributes{{Entry: yamlext.EntryFunction, Attributes: []string{"leakproof", "parallel", "strict"}, Decode: properties}}, Coverage: Coverage}
 }
+
+// annotationProperties is [properties] for a Go annotation, whose refusal
+// names the attribute it is about.
+func annotationProperties(attributes map[string]string) (schemaext.Facets, error) {
+	facets, attribute, err := readProperties(attributes)
+	if err != nil {
+		return schemaext.Facets{}, &annotation.DeclarationError{Attribute: attribute, Err: err}
+	}
+	return facets, nil
+}
+
+// properties reads the attributes into the function's properties.
 func properties(attributes map[string]string) (schemaext.Facets, error) {
+	facets, _, err := readProperties(attributes)
+	return facets, err
+}
+
+// readProperties is [properties] with the attribute an error is about in
+// refused.
+func readProperties(attributes map[string]string) (facets schemaext.Facets, refused string, err error) {
 	if raw, found := attributes["parallel"]; found && strings.TrimSpace(raw) == "" {
-		return schemaext.Facets{}, fmt.Errorf("%w: parallel must be SAFE, RESTRICTED or UNSAFE", schemaext.ErrInvalidValue)
+		return schemaext.Facets{}, "parallel", fmt.Errorf("%w: parallel must be SAFE, RESTRICTED or UNSAFE", schemaext.ErrInvalidValue)
 	}
 	p := pgroutine.Properties{Parallel: attributes["parallel"]}
 	for _, item := range []struct {
@@ -52,12 +71,14 @@ func properties(attributes map[string]string) (schemaext.Facets, error) {
 		if raw, found := attributes[item.name]; found {
 			value, err := strconv.ParseBool(raw)
 			if err != nil {
-				return schemaext.Facets{}, fmt.Errorf("%w: %s must be a boolean, not %q", schemaext.ErrInvalidValue, item.name, raw)
+				return schemaext.Facets{}, item.name, fmt.Errorf("%w: %s must be a boolean, not %q", schemaext.ErrInvalidValue, item.name, raw)
 			}
 			*item.destination = value
 		}
 	}
-	return pgroutine.WithProperties(schemaext.Facets{}, p)
+	// Parallel is the one property with a value the model can refuse.
+	facets, err = pgroutine.WithProperties(schemaext.Facets{}, p)
+	return facets, "parallel", err
 }
 
 type annotationEncoder struct{}

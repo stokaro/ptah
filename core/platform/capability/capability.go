@@ -18,7 +18,9 @@
 // those flags: it never changes once made, so it is passed on and shared
 // without copying, and a change is a new set from With. The zero value is
 // valid and behaves conservatively: Has reports false for everything, so
-// consumers fall back to the most compatible emission.
+// consumers fall back to the most compatible emission. A render, validation or
+// planning request to a built-in target takes the zero value as facts left out,
+// and uses the dialect's preset ([ForDialect]).
 //
 // Some capabilities relate to each other: a capability may require another
 // (IF EXISTS on constraint drops presupposes the generic DROP CONSTRAINT

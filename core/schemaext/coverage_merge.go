@@ -75,10 +75,7 @@ func mergeKnowledge(a, b Knowledge) (Knowledge, error) {
 		if a.State == Unrepresentable || b.State == Unrepresentable {
 			state = Unrepresentable
 		}
-		reasons := []string{a.Reason, b.Reason}
-		slices.Sort(reasons)
-		reasons = slices.DeleteFunc(slices.Compact(reasons), func(reason string) bool { return reason == "" })
-		return Knowledge{State: state, Reason: strings.Join(reasons, "; ")}, nil
+		return Knowledge{State: state, Reason: joinReasons(a.Reason, b.Reason)}, nil
 	}
 	if a.State == Complete {
 		return b, nil
@@ -87,6 +84,20 @@ func mergeKnowledge(a, b Knowledge) (Knowledge, error) {
 		return a, nil
 	}
 	return Knowledge{}, fmt.Errorf("%w: conflicting feature coverage claims %q and %q", ErrInvalidValue, a.State, b.State)
+}
+
+// reasonSeparator stands between the reasons of a merged claim.
+const reasonSeparator = "; "
+
+// joinReasons is every distinct reason of a and b, in order. Either may be
+// joined itself, so both are read at the separator first: merging one source
+// again adds nothing, and neither the number nor the order of the sources
+// changes the result. A reason that holds the separator is read as its parts.
+func joinReasons(a, b string) string {
+	reasons := append(strings.Split(a, reasonSeparator), strings.Split(b, reasonSeparator)...)
+	slices.Sort(reasons)
+	reasons = slices.DeleteFunc(slices.Compact(reasons), func(reason string) bool { return reason == "" })
+	return strings.Join(reasons, reasonSeparator)
 }
 
 // mergeTargets is the scope of a claim both sources may make: every target

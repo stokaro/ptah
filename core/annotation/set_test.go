@@ -96,6 +96,10 @@ func TestNewSet_FailurePath(t *testing.T) {
 	noDecoder := widget("example.org/widget", "ptah:schema:widget")
 	noDecoder.Decode = nil
 	unnamed := widget("example.org/widget", " ")
+	repeatedDirective := widget("example.org/widget", "ptah:schema:widget")
+	repeatedDirective.Directives = append(repeatedDirective.Directives, repeatedDirective.Directives...)
+	repeatedLimit := widget("example.org/widget", "ptah:schema:widget")
+	repeatedLimit.Limits = []string{"gauge", "gauge"}
 	tests := []struct {
 		name       string
 		extensions []annotation.Extension
@@ -109,6 +113,14 @@ func TestNewSet_FailurePath(t *testing.T) {
 			widget("example.org/first", "ptah:schema:widget"),
 			{Owner: "example.org/second", Directives: []annotation.Directive{{Name: "ptah:schema:widget"}}, Decode: noContributions, Coverage: annotation.Unlimited(levelCoverage)},
 		}, wantErr: `duplicate.*directive "ptah:schema:widget" is declared by example.org/first and example.org/second`},
+		{name: "a directive one owner declares twice", extensions: []annotation.Extension{repeatedDirective},
+			wantErr: `duplicate.*directive "ptah:schema:widget" is declared by example.org/widget and example.org/widget`},
+		{name: "a directive the second owner declares twice", extensions: []annotation.Extension{
+			widget("example.org/first", "ptah:schema:other"),
+			{Owner: "example.org/second", Directives: repeatedDirective.Directives, Decode: noContributions, Coverage: annotation.Unlimited(levelCoverage)},
+		}, wantErr: `duplicate.*directive "ptah:schema:widget" is declared by example.org/second and example.org/second`},
+		{name: "a limit kind one owner reads twice", extensions: []annotation.Extension{repeatedLimit},
+			wantErr: `duplicate.*not-described kind "gauge" is read by example.org/widget and example.org/widget`},
 		{name: "a model two owners produce", extensions: []annotation.Extension{
 			widget("example.org/first", "ptah:schema:widget"), widget("example.org/second", "ptah:schema:other"),
 		}, wantErr: `duplicate.*model "example.org/widget/level" is produced by example.org/first and example.org/second`},
