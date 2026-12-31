@@ -205,15 +205,12 @@ selection then names the source's schema, and the object lands in the schema
 `app`, `--schema app` keeps `app.users`, and the run creates it as
 `public.users` on a `--db-url` that sets no `search_path`.
 
-`schema test` names its desired schema with one selector: `--root-dir` for a
-directory of Go annotations, `--schema-file` for a `.sql`, `.yaml`, `.yml`,
-`.hcl`, or `.dbml` file, and `--source-db-url` for a database whose live schema
-is introspected. Naming two is refused before the throwaway database is
-provisioned. So is a `--root-dir` that names a file or a database URL, and the
-error names the selector to use. HCL files also accept repeatable
-`--var name=value` values. The same values reach a `.test.hcl` document's own
-`variable` blocks: a supplied value wins over a `default` and satisfies a block
-that has none, and a block with neither is refused by name.
+`schema test` names its desired schema with one selector: `--root-dir`,
+`--schema-file` or `--source-db-url`. Naming two is refused before the throwaway
+database is provisioned. So is a `--root-dir` that names a file or a database URL,
+and the error names the selector to use. `--var` values reach HCL schema files and
+the `variable` blocks of a `.test.hcl` document. A supplied value wins over a
+`default`, and a block with neither is refused by name.
 
 ## Datasets
 
@@ -285,9 +282,8 @@ times: once for the statement's failure and once for each other failure a
 confirming run meets. Two rows that fail only together are reported at the
 later one.
 
-The second run makes a failure that comes and goes, such as one a trigger
-decides by a sequence or the clock, less likely to be named at a row that did
-not cause it, but it can still be. A failure that happens to repeat at another
+A failure that comes and goes, such as one a trigger decides by the clock, can still
+be named at a row that did not cause it. A failure that happens to repeat at another
 row is reported there, and a failure whose SQLSTATE changes from run to run can
 be named at a later row than the one that raised it. When the failure does not
 repeat, or a third search ends without a row, the report names the lines of the
