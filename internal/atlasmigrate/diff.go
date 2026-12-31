@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -605,9 +606,28 @@ func openVerifiedMigrationDir(opts DiffOptions) (openedMigrationDir, error) {
 	return openedMigrationDir{writer: writer, snapshots: snapshots}, nil
 }
 
+// refuseLinkToNothing refuses dir, a path that leads to no directory, where it
+// is a symbolic link or goes through one, and so is not merely missing.
+func refuseLinkToNothing(dir string) error {
+	path := filepath.Clean(dir)
+	_, err := os.Lstat(path)
+	for errors.Is(err, fs.ErrNotExist) && filepath.Dir(path) != path {
+		path = filepath.Dir(path)
+		_, err = os.Lstat(path)
+	}
+	if err != nil {
+		return fmt.Errorf("open migration directory: %w", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("open migration directory: follow the symbolic link: %w", err)
+	}
+	return nil
+}
+
 // openMigrationDirForPreview binds the migration directory for a dry run, which
 // creates and recovers nothing. A missing directory, or one with a missing
-// parent, is an empty history, as it is for the run that would create it.
+// parent, is an empty history, as it is for the run that would create it. A
+// link to nothing is refused, since that run cannot create a directory there.
 func openMigrationDirForPreview(opts DiffOptions) (openedMigrationDir, error) {
 	writer, err := migrationwrite.OpenMigrationWriterDir(opts.Root, opts.Dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -615,9 +635,12 @@ func openMigrationDirForPreview(opts DiffOptions) (openedMigrationDir, error) {
 	}
 	var history fs.FS = fsnapshot.Snapshot{}
 	if writer != nil && writer.Exists() {
-		if history, err = writer.FS(); err != nil {
-			return openedMigrationDir{}, errors.Join(err, writer.Close())
-		}
+		history, err = writer.FS()
+	} else {
+		err = refuseLinkToNothing(opts.Dir)
+	}
+	if err != nil {
+		return openedMigrationDir{}, errors.Join(err, writer.Close())
 	}
 	snapshots, err := captureVerifiedSnapshots(history, opts)
 	if err != nil {
