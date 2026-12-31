@@ -1309,8 +1309,8 @@ Some settings change the read itself, and the replay names them where it can:
   `max_execution_time=0.000001` or `max_expanded_ast_elements=0`, fails it as
   well. The server does not say where the limit is set, so the error names the
   places to check: the URL's settings that are limits, those the replay refuses
-  included, the settings profile of the connection's user, and the server's
-  default. A default can stop a statement on a server nobody configured:
+  included, the settings of the connection's user, its roles or its profile, and
+  the server's default. A default can stop a statement on a server nobody configured:
   `max_query_size` is 262144 bytes, and a longer `CREATE VIEW` is refused
   (code 62). Where the `SETTINGS` clause of the statement itself sets the
   limit to the maximum the server reports, the error names the statement and

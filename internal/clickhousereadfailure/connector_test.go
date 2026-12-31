@@ -17,9 +17,9 @@ import (
 
 const (
 	setLimitText = "code: 191, message: Limit for rows or bytes in set exceeded, max rows: 1.00, current rows: 2.00"
-	inURLSetHint = "; a limit in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the read"
+	inURLSetHint = "; a limit in the URL's settings max_rows_in_set, in the settings of the connection's user, its roles or its profile or in the server's default stopped the read"
 	// inURLStatementHint is inURLSetHint for a statement.
-	inURLStatementHint = "; a limit in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the statement"
+	inURLStatementHint = "; a limit in the URL's settings max_rows_in_set, in the settings of the connection's user, its roles or its profile or in the server's default stopped the statement"
 )
 
 func setLimit() error {
@@ -178,7 +178,7 @@ func TestConnector_FailurePath(t *testing.T) {
 		db := openFake(c, &fakeConn{execErr: setLimit()})
 		result, err := db.ExecContext(context.Background(), "INSERT INTO t SELECT 1 WHERE 1 IN (SELECT number FROM numbers(2))")
 		c.Assert(err, qt.ErrorMatches, setLimitText+
-			"; a limit in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the statement")
+			"; a limit in the URL's settings max_rows_in_set, in the settings of the connection's user, its roles or its profile or in the server's default stopped the statement")
 		c.Assert(result, qt.IsNil)
 	})
 	t.Run("a statement's failure that is no limit's keeps the server's text", func(t *testing.T) {
@@ -232,7 +232,7 @@ func TestConnector_FailurePath(t *testing.T) {
 // 26.12 and 24.10 answer to a statement that sets the setting.
 func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
 	const (
-		byUser    = "in the settings profile of the connection's user or in the server's default stopped the statement"
+		byUser    = "in the settings of the connection's user, its roles or its profile or in the server's default stopped the statement"
 		elsewhere = "in the URL's settings max_rows_in_set, " + byUser
 	)
 	tests := []struct {

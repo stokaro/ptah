@@ -167,12 +167,14 @@ const timeLimitCode = 159
 // timeLimitSettings are the settings whose breach is [timeLimitCode].
 var timeLimitSettings = []string{"max_execution_time", "max_execution_time_leaf"}
 
-// profileOfTheUser is where the settings of a session come from beside the
-// URL.
-const profileOfTheUser = "the settings profile of the connection's user"
+// settingsOfTheUser is where the settings of a session come from beside the
+// URL. Measured on 26.12 and 24.10, CREATE USER u SETTINGS max_ast_depth = 5 sets
+// a limit as a profile does, and so does CREATE ROLE r SETTINGS for a role the
+// user has.
+const settingsOfTheUser = "the settings of the connection's user, its roles or its profile"
 
-// serverDefault is where a limit comes from that neither the URL nor the
-// profile sets. It can stop a statement on a server nobody configured:
+// serverDefault is where a limit comes from that neither the URL nor the user
+// sets. It can stop a statement on a server nobody configured:
 // max_query_size is 262144 bytes there, so a CREATE VIEW longer than 256 KiB is
 // refused with code 62, and max_ast_elements is 50000.
 const serverDefault = "the server's default"
@@ -188,14 +190,13 @@ const serverDefault = "the server's default"
 //     server reports. The statement's value takes the place of every other one,
 //     so nothing else is named. A clause of a subquery that gives that maximum,
 //     and a value that cannot be compared with it, are one of the places below;
-//   - a time limit, in the URL's time limits where it sets one, in the
-//     settings profile of the connection's user or in the server's default. The
-//     server does not say which of them holds, so the hint names the places
-//     to check;
+//   - a time limit, in the URL's time limits where it sets one, in the settings
+//     of the connection's user, its roles or its profile or in the server's
+//     default. The server does not say which of them holds, so the hint names
+//     the places to check;
 //   - a setting the read sets and the session may not change, under
-//     readonly or a constraint of the settings profile;
-//   - another limit the read exceeds, in the URL's limits, in the settings
-//     profile or in the server's default. A limit is a name
+//     readonly or a constraint of the user, a role or the settings profile;
+//   - another limit the read exceeds, in the same places. A limit is a name
 //     [clickhouselimits.IsLimit] reports, one the replay guard refuses included,
 //     so the hint names no setting the guard does not read as a limit;
 //   - a setting value the server cannot read, in the URL's query string, with
@@ -255,7 +256,7 @@ func refusedSettingHint(exception *clickhousedriver.Exception, origin Origin, st
 	}
 	if match := constrainedSettingName.FindStringSubmatch(exception.Message); exception.Code == constraintCode && match != nil {
 		return "the session may not change " + match[1] + ", which " + stopped + " sets: a constraint on it in " +
-			profileOfTheUser + " forbids the value", true
+			settingsOfTheUser + " forbids the value", true
 	}
 	return "", false
 }
@@ -325,17 +326,16 @@ func (o Origin) where(limit func(string) bool) string {
 
 // places are the places somebody sets a setting that limit reports: in the
 // URL's settings of that kind, named, where there are any, or in the URL's query
-// string where origin does not know it, and in the settings profile of the
-// connection's user.
+// string where origin does not know it, and in the [settingsOfTheUser].
 func (o Origin) places(limit func(string) bool) []string {
 	if !o.urlKnown {
-		return []string{"the URL's query string", profileOfTheUser}
+		return []string{"the URL's query string", settingsOfTheUser}
 	}
 	limits := slices.DeleteFunc(slices.Clone(o.urlSettings), func(name string) bool { return !limit(name) })
 	if len(limits) == 0 {
-		return []string{profileOfTheUser}
+		return []string{settingsOfTheUser}
 	}
-	return []string{"the URL's settings " + strings.Join(limits, ", "), profileOfTheUser}
+	return []string{"the URL's settings " + strings.Join(limits, ", "), settingsOfTheUser}
 }
 
 // listed joins places for a sentence that puts "in" in front of the first.

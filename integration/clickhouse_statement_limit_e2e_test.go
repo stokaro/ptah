@@ -23,7 +23,7 @@ func TestMigrationsUpNamesTheLimitTheStatementSets_HappyPathE2E(t *testing.T) {
 		memoryLimit = "INSERT INTO t SELECT length(groupArray(number)) FROM numbers(10000000) SETTINGS max_memory_usage = 1000000"
 		innerLimit  = "INSERT INTO t SELECT number FROM (SELECT number FROM numbers(9) WHERE number IN (SELECT number FROM numbers(9)) SETTINGS max_rows_in_set = 2)"
 		own         = "; the statement's own SETTINGS clause sets "
-		places      = "in the settings profile of the connection's user or in the server's default stopped the statement"
+		places      = "in the settings of the connection's user, its roles or its profile or in the server's default stopped the statement"
 	)
 	// The server's default for max_query_size is 262144 bytes.
 	longView := "CREATE VIEW v AS SELECT '" + strings.Repeat("x", 270_000) + "' AS s"
