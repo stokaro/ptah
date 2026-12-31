@@ -82,6 +82,9 @@ type alterStatement struct {
 	// rename columns to, which a key of the statement may name; see
 	// [alterTarget.keyColumns].
 	laterColumns []string
+	// primaryKeyAdded reports that the statement added the primary key the
+	// table holds; see [alterTarget.dropsNamedPrimaryKey].
+	primaryKeyAdded bool
 	// clause is the index a MySQL `ADD FOREIGN KEY name (columns)` clause
 	// names, which the parser hands over as an operation of its own just
 	// before the key's, until that key takes it.
@@ -108,6 +111,60 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 	statement.nextCheck = mysqlname.NextCheckNumber(target.table.Name, held)
 	statement.checkNames = slices.Concat(held, addedCheckNames(operations, target.sourcePlatform))
 	return statement
+}
+
+// primaryKeyDropFirst returns operations in the order the server runs them
+// where one of them drops the primary key the table holds, on an engine that
+// drops it before it adds anything
+// ([descriptor.Statements.PrimaryKeyDropRunsFirst]). Read as written, `ADD
+// COLUMN c int PRIMARY KEY, DROP CONSTRAINT a_pkey` adds a second key, and the
+// drop then takes the new key away.
+//
+// A DROP COLUMN and a DROP NOT NULL written before the drop still run before
+// it. Measured on PostgreSQL 18, `ALTER COLUMN id DROP NOT NULL, DROP CONSTRAINT
+// a_pkey` answers `column "id" is in a primary key`, and the other order leaves
+// id nullable.
+//
+// names reports whether a DROP CONSTRAINT names that key. The conversion
+// answers it from the model and the follower of the stored names from the
+// names the server holds, and both take the order from here, so they cannot
+// disagree about what a statement leaves.
+func primaryKeyDropFirst(operations []ast.AlterOperation, sourcePlatform string, names func(constraint string) bool) []ast.AlterOperation {
+	if !factsOf(sourcePlatform).statements.PrimaryKeyDropRunsFirst {
+		return operations
+	}
+	dropsKey := func(operation ast.AlterOperation) bool {
+		drop, ok := operation.(*ast.DropConstraintOperation)
+		return ok && (drop.PrimaryKey || droppedConstraintKind(drop) == "" && names(drop.ConstraintName))
+	}
+	last := -1
+	for i, operation := range operations {
+		if dropsKey(operation) {
+			last = i
+		}
+	}
+	var drops, others []ast.AlterOperation
+	for _, operation := range operations[:last+1] {
+		if dropsKey(operation) || dropsColumnOrNotNull(operation) {
+			drops = append(drops, operation)
+			continue
+		}
+		others = append(others, operation)
+	}
+	return slices.Concat(drops, others, operations[last+1:])
+}
+
+// dropsColumnOrNotNull reports a DROP COLUMN or an ALTER COLUMN ... DROP NOT
+// NULL.
+func dropsColumnOrNotNull(operation ast.AlterOperation) bool {
+	switch typed := operation.(type) {
+	case *ast.DropColumnOperation:
+		return true
+	case *ast.AlterColumnOperation:
+		return typed.Action == ast.AlterColumnDropNotNull
+	default:
+		return false
+	}
 }
 
 // laterColumnNames lists the names operations add columns under or rename
@@ -360,7 +417,7 @@ func applyModifyColumn(
 	}
 	replacement := fieldFromColumn(operation.Column, target.structName, sourcePlatform)
 	if replacement.Primary {
-		if err := target.refuseSecondPrimaryKey("MODIFY " + operation.Column.Name + " PRIMARY KEY"); err != nil {
+		if err := target.claimPrimaryKey("MODIFY " + operation.Column.Name + " PRIMARY KEY"); err != nil {
 			return err
 		}
 	}
@@ -1079,7 +1136,7 @@ func (t alterTarget) clearPrimaryKey() {
 // removeNamedConstraint removes the object that carries name, and reports
 // whether there was one.
 func (t alterTarget) removeNamedConstraint(name, kind string) bool {
-	if kind == "" && t.hasNamedPrimaryKey(name) {
+	if kind == "" && t.dropsNamedPrimaryKey(name) {
 		t.clearPrimaryKey()
 		return true
 	}
@@ -1151,6 +1208,18 @@ func (t alterTarget) renameFieldConstraint(field *schemamodel.Field, from, to st
 		return true
 	}
 	return false
+}
+
+// dropsNamedPrimaryKey reports whether a DROP CONSTRAINT of name drops the
+// table's primary key. On an engine that runs the drop first, a key the same
+// statement adds is not there to drop: PostgreSQL 18 answers `constraint "p" of
+// relation "t" does not exist` to `ADD CONSTRAINT p PRIMARY KEY (b), DROP
+// CONSTRAINT p`, and keeps the new key where the drop says IF EXISTS.
+func (t alterTarget) dropsNamedPrimaryKey(name string) bool {
+	if t.statement.primaryKeyAdded && factsOf(t.sourcePlatform).statements.PrimaryKeyDropRunsFirst {
+		return false
+	}
+	return t.hasNamedPrimaryKey(name)
 }
 
 func (t alterTarget) hasNamedPrimaryKey(name string) bool {

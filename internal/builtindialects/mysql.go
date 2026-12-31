@@ -292,7 +292,10 @@ func mysql() descriptor.Dialect {
 		// the FOREIGN KEY index name and functional key parts are the family's
 		// table body; MariaDB has no functional key parts. MySQL takes no IF
 		// [NOT] EXISTS on a column (stokaro/ptah#3877).
-		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
+		//
+		// Measured on 8.4: ADD PRIMARY KEY (b), DROP PRIMARY KEY leaves the
+		// key over b, and with no key to drop the answer is ERROR 1091.
+		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true, PrimaryKeyDropRunsFirst: true},
 		Grammar: descriptor.Grammar{
 			Columns: descriptor.ColumnGrammar{
 				DefaultOperatorRefusal: "MySQL 26.10 takes an expression default only in parentheses and answers " +

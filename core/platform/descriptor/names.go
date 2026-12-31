@@ -366,6 +366,13 @@ type Statements struct {
 	// of its own kind. Which kinds share the tables' namespace is
 	// [Identifiers.TableNamespace].
 	RelationsShareNames bool `json:"relations_share_names,omitempty"`
+	// PrimaryKeyDropRunsFirst reports that an ALTER TABLE drops the primary
+	// key the table holds before it adds a column or a key, wherever the
+	// clauses stand, so `ADD COLUMN c int PRIMARY KEY, DROP CONSTRAINT t_pkey`
+	// replaces the key. Without it the clauses run in the order written, and
+	// the server refuses the new key while the old one stands, as
+	// CockroachDB does.
+	PrimaryKeyDropRunsFirst bool `json:"primary_key_drop_runs_first,omitempty"`
 	// DoBlocks is the procedural language an anonymous DO block of a schema
 	// file is written in where the file declares roles in one, one of
 	// [DoBlockLanguages]. Empty means the engine has no such block. A read
