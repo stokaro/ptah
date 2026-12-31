@@ -535,12 +535,6 @@ func cleanupSystemExtensions(dialect string) []string {
 	return keptCleanupExtensions([]string{"plpgsql"}, serverobjects.Extensions(dialect))
 }
 
-// withoutTransaction returns the capabilities as they apply on a server that
-// refuses DDL inside one.
-//
-// The two fields move together and in opposite directions, which is the whole
-// content of this function: the savepoint goes because there is no transaction
-// to roll back inside, and the retry stays because nothing about it needed one.
 // defaultPrivilegeRevokeReader reads the default privileges a cleanup revokes.
 type defaultPrivilegeRevokeReader func(
 	ctx context.Context,
@@ -580,6 +574,12 @@ func (c postgresCleanupCapabilities) globalDefaultPrivilegeResets() globalDefaul
 	return pgdefaultacl.ReadGlobalResets
 }
 
+// withoutTransaction returns the capabilities as they apply on a server that
+// refuses DDL inside one.
+//
+// The two fields move together and in opposite directions, which is the whole
+// content of this function: the savepoint goes because there is no transaction
+// to roll back inside, and the retry stays because nothing about it needed one.
 func (c postgresCleanupCapabilities) withoutTransaction() postgresCleanupCapabilities {
 	c.retryFailedDDL = false
 	c.retryFailedDDLWithoutTransaction = true

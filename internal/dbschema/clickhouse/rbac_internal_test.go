@@ -134,7 +134,7 @@ func refuseColumnsAddedAfter2410(query string) error {
 }
 
 // refuseSecretBearingSurface refuses any statement that reaches for a
-// credential-bearing currentCatalog or command.
+// credential-bearing catalog or command.
 func refuseSecretBearingSurface(query string) error {
 	upper := strings.ToUpper(query)
 	for _, surface := range secretBearingSurfaces {
@@ -302,7 +302,7 @@ func orderedGrantRows(query string, rows []grantRow) []grantRow {
 	return ordered
 }
 
-// answerRoles hands back the whole currentCatalog, and refuses a statement that tried
+// answerRoles hands back the whole catalog, and refuses a statement that tried
 // to narrow it.
 //
 // Narrowing in SQL is not wrong in itself; answering it here without evaluating
@@ -326,7 +326,7 @@ func answerRoles(query string, rows []roleRow) (dbtest.QueryResult, error) {
 	return result, nil
 }
 
-// uint8OfBool renders a Go bool the way the currentCatalog stores one: system.grants
+// uint8OfBool renders a Go bool the way the catalog stores one: system.grants
 // carries is_partial_revoke and grant_option as UInt8, which is what the reader
 // scans them into.
 var uint8OfBool = map[bool]uint8{false: 0, true: 1}
@@ -354,7 +354,7 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 		return answerGrants(query, args, server.grants)
 	// The reader describes row policies now that ClickHouse carries
 	// capability.RowLevelSecurity. These tests are about roles and grants, so
-	// the currentCatalog answers empty rather than falling to the unexpected-statement
+	// the catalog answers empty rather than falling to the unexpected-statement
 	// arm, which would report an RBAC failure for a policy statement
 	// (stokaro/ptah#1736).
 	case strings.Contains(query, "FROM system.row_policies"):
@@ -382,7 +382,7 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 }
 
 // newRBACServer returns a reader connected to rbacDatabase on a server holding
-// the given currentCatalog, plus every statement it sends, in order.
+// the given catalog, plus every statement it sends, in order.
 func newRBACServer(c *qt.C, server rbacServer, caps capability.Capabilities) (*Reader, *[]string) {
 	var sent []string
 	db := dbtest.OpenOneConnection(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
@@ -759,7 +759,7 @@ func accessDenied(currentCatalog string) error {
 	}
 }
 
-// newRBACServerFailing is [newRBACServer] on a server that answers one currentCatalog
+// newRBACServerFailing is [newRBACServer] on a server that answers one catalog
 // with the given error and everything else normally.
 func newRBACServerFailing(
 	c *qt.C, server rbacServer, caps capability.Capabilities, currentCatalog string, failure error,
@@ -775,7 +775,7 @@ func newRBACServerFailing(
 	return NewClickHouseReaderWithCapabilities(db.SQL, rbacDatabase, "26.7.3.19", caps), &sent
 }
 
-// unknownIdentifier is a currentCatalog error that is NOT a privilege refusal: the
+// unknownIdentifier is a catalog error that is NOT a privilege refusal: the
 // shape a system table changing under Ptah would produce.
 func unknownIdentifier() error {
 	return &clickhousedriver.Exception{
@@ -822,7 +822,7 @@ func TestReadSchemaDegradesWhenTheAccountMayNotReadTheAccessCatalog(t *testing.T
 			c.Assert(schema.Grants, qt.HasLen, 0)
 			c.Assert(schema.NotDescribed.Describes(coverage.Role, "reader"), qt.IsFalse,
 				qt.Commentf("a read that could not look must not claim the role is absent"))
-			// And it says why: Ptah watched this server refuse the currentCatalog, so
+			// And it says why: Ptah watched this server refuse the catalog, so
 			// a surface can tell the user to grant the privilege rather than
 			// only that something was held back (stokaro/ptah#1346).
 			c.Assert(schema.NotDescribed.Objects, qt.DeepEquals,
@@ -833,7 +833,7 @@ func TestReadSchemaDegradesWhenTheAccountMayNotReadTheAccessCatalog(t *testing.T
 
 // TestReadSchemaFailsOnEveryOtherRBACError is the control on the degradation
 // above. Without it a reader that swallowed every RBAC failure would satisfy
-// that test completely, and a currentCatalog that changed shape under Ptah would read
+// that test completely, and a catalog that changed shape under Ptah would read
 // as a server with no roles.
 func TestReadSchemaFailsOnEveryOtherRBACError(t *testing.T) {
 	c := qt.New(t)
@@ -955,7 +955,7 @@ func TestRBACReadsTouchNoCredentialBearingSurface(t *testing.T) {
 		name    string
 		surface string
 	}{
-		{name: "the users currentCatalog", surface: "system.users"},
+		{name: "the users catalog", surface: "system.users"},
 		{name: "the authentication parameters", surface: "auth_params"},
 		{name: "SHOW CREATE, which renders IDENTIFIED WITH", surface: "SHOW CREATE"},
 		{name: "SHOW GRANTS, whose user form names a user", surface: "SHOW GRANTS"},
@@ -1004,7 +1004,7 @@ func TestTheSimulatedServerRefusesWhatItMustRefuse(t *testing.T) {
 			wantErr: "simulated 24.10.4.191: SELECT \\* over system.grants answers 8 columns here and 10 on 26.7",
 		},
 		{
-			name:    "the users currentCatalog",
+			name:    "the users catalog",
 			query:   "SELECT name, auth_params FROM system.users",
 			wantErr: "the reader must never name SYSTEM.USERS",
 		},
@@ -1042,7 +1042,7 @@ func TestTheSimulatedServerRefusesWhatItMustRefuse(t *testing.T) {
 func TestOnServerNamesTheVersionOnlyWhenThereIsOne(t *testing.T) {
 	// The version is carried for the diagnostic and for nothing else: the
 	// projection names the columns the oldest declared line has, so no read
-	// branches on it. What it buys is that a currentCatalog failure says which server
+	// branches on it. What it buys is that a catalog failure says which server
 	// refused, since a failure here is far more likely to be about the version
 	// than about the schema.
 	tests := []struct {

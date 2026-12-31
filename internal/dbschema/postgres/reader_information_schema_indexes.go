@@ -45,7 +45,7 @@ const informationSchemaIndexQuery = `
 		WHERE i.table_schema = $1
 		ORDER BY i.table_name, i.index_name, c.ordinal_position`
 
-// spannerPrimaryKeyIndexName is the name Spanner gives the index that IS the
+// spannerPrimaryKeyIndexType is the type Spanner reports for the index that IS the
 // table's primary key. It is a property of the table rather than an object
 // anyone created, and it is reported as such: IsPrimary, keeping the same shape
 // the PostgreSQL reader gives an index whose pg_index.indisprimary is true.

@@ -92,7 +92,7 @@ func NewPostgreSQLReader(db sqlrunner.Runner, schema string) *Reader {
 }
 
 // NewPostgreSQLReaderWithCapabilities creates a PostgreSQL-family schema reader
-// whose PostgreSQL-specific currentCatalog reads are gated by target capabilities.
+// whose PostgreSQL-specific catalog reads are gated by target capabilities.
 //
 // The dialect defaults to PostgreSQL itself. A caller reading one of the other
 // three products on this wire protocol must say so with
@@ -496,9 +496,9 @@ func (r *Reader) readSchemaInfo(ctx context.Context, schemaName string) (catalog
 		FROM pg_namespace n
 		WHERE n.nspname = $1`
 	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		// A currentCatalog that refuses obj_description refuses the whole statement,
+		// A catalog that refuses obj_description refuses the whole statement,
 		// so asking for the comment costs the schema. Reading without it
-		// returns a schema with no comment, which is what a currentCatalog that
+		// returns a schema with no comment, which is what a catalog that
 		// cannot store one has (stokaro/ptah#942).
 		schemasQuery = `
 		SELECT
@@ -516,7 +516,6 @@ func (r *Reader) readSchemaInfo(ctx context.Context, schemaName string) (catalog
 	return schema, nil
 }
 
-// readTables reads all tables and their columns
 // unloggedExpr renders the projection that reports whether a table's writes
 // skip the write-ahead log.
 //
@@ -532,6 +531,7 @@ func (r *Reader) unloggedExpr() string {
 	return "COALESCE(c.relpersistence = 'u', false) AS unlogged"
 }
 
+// readTables reads all tables and their columns.
 func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 	var tables []catalog.Table
 	for _, schemaName := range r.catalogScopes() {
@@ -548,7 +548,7 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 // statistics views can answer: the statistics carry no usable row count.
 const rowStatsUnknownStatisticsOnly = `NOT COALESCE(c.reltuples >= 0 OR COALESCE(st.n_live_tup, 0) > 0, false)`
 
-// rowStatsUnknownReltuplesOnly is the same question on a currentCatalog with no
+// rowStatsUnknownReltuplesOnly is the same question on a catalog with no
 // statistics views, where pg_class.reltuples is the only estimate there is.
 const rowStatsUnknownReltuplesOnly = `NOT COALESCE(c.reltuples >= 0, false)`
 
@@ -581,7 +581,7 @@ const rowStatsUnknownReltuplesOnly = `NOT COALESCE(c.reltuples >= 0, false)`
 // projection degrades to the statistics-only test on a server without the
 // function instead of failing the read.
 func (r *Reader) rowStatsUnknownProjection(ctx context.Context) (string, error) {
-	// A currentCatalog with no statistics views has no st to read, and asking for one
+	// A catalog with no statistics views has no st to read, and asking for one
 	// is a missing-FROM-clause error rather than a null (stokaro/ptah#942).
 	statistics := rowStatsUnknownStatisticsOnly
 	if !r.caps.Has(capability.CatalogRowStatistics) {
@@ -659,7 +659,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 	//
 	// relkind = 'p' is the declaratively partitioned parent.
 	// information_schema.tables reports it as an ordinary BASE TABLE, so the
-	// currentCatalog is the only place the distinction survives, and PostgreSQL
+	// catalog is the only place the distinction survives, and PostgreSQL
 	// rejects both CREATE INDEX CONCURRENTLY and DROP INDEX CONCURRENTLY on
 	// such a relation.
 	rowStatsUnknown, err := r.rowStatsUnknownProjection(ctx)
@@ -735,7 +735,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 // generatedKindExpr renders the projection carrying a generated column's kind,
 // or a constant on a target whose pg_attribute has no attgenerated to read.
 //
-// The key names a spelling rather than a currentCatalog column, and here the two are
+// The key names a spelling rather than a catalog column, and here the two are
 // the same fact: PostgreSQL 12 added `GENERATED ALWAYS AS (<expr>) STORED` and
 // added pg_attribute.attgenerated to record it, so a PostgreSQL-family server
 // that refuses the clause has no column for it either. Measured on
@@ -751,7 +751,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 // generated column as ordinary, and on this target it cannot be either: the
 // server has no generated columns to misread (stokaro/ptah#1901).
 //
-// Asking the currentCatalog instead, the way [Reader.supportsRelationSize] does,
+// Asking the catalog instead, the way [Reader.supportsRelationSize] does,
 // would also work and costs a round trip. It is not needed: this fact is
 // already transcribed from a live server into the preset, and reading it from
 // there keeps an offline plan and a live read deciding the same way.
@@ -777,35 +777,20 @@ func (r *Reader) generatedExpressionExpr() string {
 	return `COALESCE(CASE WHEN a.attgenerated <> '' THEN pg_get_expr(ad.adbin, ad.adrelid) ELSE '' END, '') AS generated_expression`
 }
 
-// ownedSequenceExpr renders the projection naming the sequence a serial column
-// owns, or a constant on a target without sequences.
-//
-// It takes two keys, because it asks two questions. A target with no sequences
-// has no answer to give, and a target without pg_catalog's helpers has no way
-// to fetch one: Spanner refuses this projection twice over, and
-// `Postgres function format(text, text, text) is not supported` comes first,
-// before pg_get_serial_sequence is even reached (stokaro/ptah#942).
-//
-// The second key is redundant only on a target that declares no sequences at
-// all. It stops being redundant the moment the standalone object is earned on
-// that target and the shorthand is not: a serial column is refused
-// while a CREATE SEQUENCE is rendered, so "has sequences" no longer implies
-// "can be asked which sequence a serial column owns" (stokaro/ptah#1856).
 // columnCommentExpr projects a column's own comment, where the target has the
-// currentCatalog helper that reads one.
+// catalog helper that reads one.
 //
 // information_schema has no column for it, so col_description over the
 // pg_attribute join this query already carries is the way to reach it without a
 // second query. That function is pg_catalog's, and a target emulating the
-// currentCatalog does not necessarily have it: measured on Spanner through PGAdapter,
+// catalog does not necessarily have it: measured on Spanner through PGAdapter,
 // which builds pg_class and pg_attribute as views over information_schema and
 // answers `function col_description(bigint, bigint) does not exist` (SQLSTATE
 // 42883). The projection is one expression in a shared query, so its absence
 // took the whole column read with it rather than one field
 // (stokaro/ptah#2101).
 //
-// A target without the helper reports every comment empty, which is what it
-// was reporting before this column existed.
+// A target without the helper reports every comment empty.
 func (r *Reader) columnCommentExpr() string {
 	if !r.caps.Has(capability.PostgresCatalogFunctions) {
 		return "'' AS column_comment"
@@ -914,7 +899,7 @@ func (r *Reader) namedType(schema, spelled string) string {
 //
 // A correlated subquery rather than a join, deliberately. This projection is
 // already several joins deep, and PGAdapter refuses a query past twenty of them
-// outright -- one extra reference took a whole currentCatalog read with it once
+// outright -- one extra reference took a whole catalog read with it once
 // (stokaro/ptah#2101 has the shape, stokaro/ptah#2161 the key).
 //
 // conkey holds one element for a NOT NULL, which is what makes the array
@@ -938,6 +923,20 @@ func (r *Reader) notNullConstraintNameExpr() string {
 			), '') AS not_null_constraint_name`
 }
 
+// ownedSequenceExpr renders the projection naming the sequence a serial column
+// owns, or a constant on a target without sequences.
+//
+// It takes two keys, because it asks two questions. A target with no sequences
+// has no answer to give, and a target without pg_catalog's helpers has no way
+// to fetch one: Spanner refuses this projection twice over, and
+// `Postgres function format(text, text, text) is not supported` comes first,
+// before pg_get_serial_sequence is even reached (stokaro/ptah#942).
+//
+// The second key is redundant only on a target that declares no sequences at
+// all. It stops being redundant the moment the standalone object is earned on
+// that target and the shorthand is not: a serial column is refused
+// while a CREATE SEQUENCE is rendered, so "has sequences" no longer implies
+// "can be asked which sequence a serial column owns" (stokaro/ptah#1856).
 func (r *Reader) ownedSequenceExpr() string {
 	if !r.caps.Has(capability.Sequences) || !r.caps.Has(capability.PostgresCatalogFunctions) {
 		return "'' AS owned_sequence_name"
@@ -957,9 +956,9 @@ func (r *Reader) ownedSequenceExpr() string {
 // tableCommentExpr renders the projection carrying a table's stored comment,
 // or a constant where pg_catalog's helpers do not resolve.
 //
-// The currentCatalog is named. `obj_description(oid)` with one argument searches every
-// system currentCatalog, and PostgreSQL's own documentation deprecates it for that
-// reason: an OID is unique within a currentCatalog and not across them. Measured on
+// The catalog is named. `obj_description(oid)` with one argument searches every
+// system catalog, and PostgreSQL's own documentation deprecates it for that
+// reason: an OID is unique within a catalog and not across them. Measured on
 // CockroachDB 25.4, an uncommented table answered
 //
 //	Calculates y-intercept of the least-squares-fit linear equation determined
@@ -982,7 +981,7 @@ func (r *Reader) tableCommentExpr() string {
 // estimatedRowsExpr renders the row-count estimate, falling back to pg_class
 // alone where the statistics views are absent.
 //
-// reltuples survives on a currentCatalog with no pg_stat_all_tables -- measured on
+// reltuples survives on a catalog with no pg_stat_all_tables -- measured on
 // Spanner, which answers `0.0` for it and `relation "pg_stat_all_tables" does
 // not exist` for the view. Keeping the pg_class half rather than dropping the
 // estimate entirely is what lets the tri-state below still mean something
@@ -1005,7 +1004,7 @@ func (r *Reader) rowStatisticsJoin() string {
 // domainBaseTypeExpr renders a domain's base type as the server spells it, or
 // a constant where pg_catalog's helpers do not resolve.
 //
-// A currentCatalog without format_type has no domains either -- domains are a
+// A catalog without format_type has no domains either -- domains are a
 // PostgreSQL type-system feature -- so the query returns no rows and the
 // constant is never read. It exists because the function name is resolved
 // before the empty result is (stokaro/ptah#942).
@@ -1095,7 +1094,7 @@ func (r *Reader) constraintDefinitionExpr() string {
 // [Reader.typeOffThePath] asks the server for that spelling.
 //
 // The expression it replaces reads format_type inside a CASE that only an array
-// or a domain column takes. That is not enough on a currentCatalog without the
+// or a domain column takes. That is not enough on a catalog without the
 // function: the name is resolved before any row is, so a branch no row would
 // take still refuses the statement. Spanner has neither arrays nor domains, so
 // the constant loses nothing there (stokaro/ptah#942).
@@ -1142,7 +1141,7 @@ func (r *Reader) typeOffThePath() string {
 						AND member.objid = a.atttypid AND member.deptype = 'e')`
 }
 
-// readColumnsForSchema reads all columns in a schema in one currentCatalog query and
+// readColumnsForSchema reads all columns in a schema in one catalog query and
 // groups them by table name.
 func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (map[string][]catalog.Column, error) {
 	columnsQuery := `
@@ -1727,14 +1726,14 @@ func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database
 //
 // classid is part of the predicate rather than left to objid alone: a pg_depend
 // row names its object by (classid, objid), and OIDs are drawn from one counter
-// shared by every currentCatalog, so objid on its own can collide with a row of another
+// shared by every catalog, so objid on its own can collide with a row of another
 // class.
 //
 // Ownership is asked of pg_depend rather than of the type's NAME. A user type
 // named close to an extension's -- `lo_own` beside `lo` -- is a user type, and a
 // name filter would have to spell `NOT LIKE` with an ESCAPE clause to avoid
 // treating its underscore as a wildcard, a mistake this reader has already had
-// to correct elsewhere (stokaro/ptah#1291). The currentCatalog edge has no such
+// to correct elsewhere (stokaro/ptah#1291). The catalog edge has no such
 // failure mode.
 const extensionOwnedTypeExclusion = `
 		AND NOT EXISTS (
@@ -1851,7 +1850,7 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 //
 // The join above answers "what does this domain enforce"; ALTER DOMAIN asks
 // "which constraint do I drop", and no amount of splitting the joined form on
-// AND recovers a name the currentCatalog never put in it. Without the names a changed
+// AND recovers a name the catalog never put in it. Without the names a changed
 // CHECK has only one route -- drop the domain and create it again -- and that
 // route fails on any domain a column actually uses, which is every domain worth
 // having (stokaro/ptah#1717).
@@ -2068,7 +2067,7 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 }
 
 // requiredExtensionsProjection builds the correlated sub-select that names the
-// extensions an index resolves to through the currentCatalog rather than through its
+// extensions an index resolves to through the catalog rather than through its
 // own text. indclassExpr is the index's pg_index.indclass vector and
 // accessMethodExpr its pg_class.relam.
 //
@@ -2079,7 +2078,7 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 //
 //	CREATE INDEX t_gin ON t USING gin (n int4_ops);   -- n is integer
 //
-// comes back from the currentCatalog as `CREATE INDEX t_gin ON public.t USING gin (n)`,
+// comes back from the catalog as `CREATE INDEX t_gin ON public.t USING gin (n)`,
 // and the same DDL replayed where btree_gin is absent fails with `data type
 // integer has no default operator class for access method "gin"` (42704).
 // pg_index.indclass holds the class each key resolved to, so the reader can
@@ -2118,7 +2117,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 	// A server without pg_catalog's introspection helpers has no
 	// pg_get_indexdef either, and the query below is pg_index/pg_class/pg_am/
 	// pg_get_indexdef throughout, so there is nothing here to degrade: the read
-	// asks the SQL-standard currentCatalog instead. The capability is the one the
+	// asks the SQL-standard catalog instead. The capability is the one the
 	// probe already measures on every run, so the branch cannot drift from what
 	// the server actually answers (stokaro/ptah#942).
 	if !r.caps.Has(capability.PostgresCatalogFunctions) {
@@ -2179,7 +2178,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- is therefore named even when it is the type's default, because the
 			-- name is the only place its parameters can hang. See #1242.
 			--
-			-- The three currentCatalog values are carried out separately and combined by
+			-- The three catalog values are carried out separately and combined by
 			-- postgresOperatorClassSpelling rather than by a CASE here. Which of
 			-- them wins is the part that is easy to get wrong -- testing default
 			-- before parameters silently drops the parameters of a default class
@@ -2253,7 +2252,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- PostgreSQL 17.10, the pinned Atlas community binary v1.3.0 reads
 			-- this one and emits both COMMENT ON INDEX "i" IS 'keep me' and
 			-- comment = "keep me" inside the index block, where Ptah emitted
-			-- neither: the comment was dropped between the currentCatalog and the
+			-- neither: the comment was dropped between the catalog and the
 			-- model, psql accepted the replay at exit 0, and the index simply
 			-- had no comment. See #1242.
 			` + r.indexCommentExpr() + `,
@@ -2266,7 +2265,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			NOT ix.indisvalid AND i.relkind = 'i' as index_invalid,
 			-- Whether this index is a partition's copy of an index on its
 			-- partitioned parent. PostgreSQL records the attachment in
-			-- pg_inherits over index relations, the same currentCatalog that records
+			-- pg_inherits over index relations, the same catalog that records
 			-- a partition's attachment to its parent table, and an index row
 			-- there exists only for that reason.
 			--
@@ -2354,7 +2353,7 @@ func (r *Reader) indexHashesFirstKeyExpr() string {
 }
 
 // postgresIndexRow is one row of the index introspection query. Each field
-// names the currentCatalog value it carries, so the mapping below can be read without
+// names the catalog value it carries, so the mapping below can be read without
 // counting scan positions.
 type postgresIndexRow struct {
 	schemaName string
@@ -2555,10 +2554,6 @@ func postgresIndexStorageParams(value string) (map[string]string, error) {
 	return params, nil
 }
 
-// decodePostgresNameList decodes a JSON array of names fetched alongside an
-// index row -- the INCLUDE payload columns, the extensions the index resolves
-// to -- and reports nil for an absent or empty one. Neither list is expected to
-// be present on most indexes, so empty is not an error.
 // extensionRequirements names the extensions an index or a constraint needs by
 // the identity the extension owner gives them outside its own package, so the
 // common model records them without naming the owner. They are sorted by
@@ -2574,6 +2569,10 @@ func extensionRequirements(names []string) []objectidentity.ID {
 	return refs
 }
 
+// decodePostgresNameList decodes a JSON array of names fetched alongside an
+// index row -- the INCLUDE payload columns, the extensions the index resolves
+// to -- and reports nil for an absent or empty one. Neither list is expected to
+// be present on most indexes, so empty is not an error.
 func decodePostgresNameList(value string) ([]string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" || trimmed == "[]" {
@@ -2590,7 +2589,7 @@ func decodePostgresNameList(value string) ([]string, error) {
 }
 
 // postgresKeyOperatorClass is the operator class of one index key as the
-// currentCatalog reports it, before it is reduced to the spelling emitted DDL needs.
+// catalog reports it, before it is reduced to the spelling emitted DDL needs.
 type postgresKeyOperatorClass struct {
 	// Name is pg_opclass.opcname.
 	Name string `json:"name"`
@@ -3145,8 +3144,6 @@ func postgresNotValidFromDefinition(definition string) bool {
 	return strings.HasSuffix(strings.TrimSpace(definition), " NOT VALID")
 }
 
-// closingParenthesis returns the index of the parenthesis that closes the one
-// text opens with, skipping any inside a quoted identifier, or -1.
 // postgresNotEnforcedFromDefinition reports whether pg_get_constraintdef
 // describes a constraint the server does not check. PostgreSQL 18.6 ends such
 // a CHECK or foreign key with ` NOT ENFORCED`, after its deferral clauses:
@@ -3218,6 +3215,8 @@ func indexOutsideQuotes(text, word string) int {
 	return -1
 }
 
+// closingParenthesis returns the index of the parenthesis that closes the one
+// text opens with, skipping any inside a quoted identifier, or -1.
 func closingParenthesis(text string) int {
 	depth := 0
 	quoted := false
@@ -3308,18 +3307,18 @@ func (r *Reader) readExtensions(ctx context.Context) ([]installedExtension, erro
 	return extensions, nil
 }
 
-// readExtensionMembers reads, per extension, the currentCatalog names that extension
+// readExtensionMembers reads, per extension, the catalog names that extension
 // supplies, keyed by extension name.
 //
 // This exists because an extension is almost never referenced by its own name.
 // A document that depends on `isn` says `isbn`; one that depends on `pgcrypto`
-// says `gen_salt`. Asking the currentCatalog is what makes "does anything still need
+// says `gen_salt`. Asking the catalog is what makes "does anything still need
 // this extension" answerable without a hand-maintained table of well-known
 // extensions, which would be both unbounded and wrong the moment someone
 // installs an extension nobody listed.
 //
 // pg_depend with deptype 'e' is the extension-membership edge, and the member's
-// name lives in a different currentCatalog per object class, hence the union. The five
+// name lives in a different catalog per object class, hence the union. The five
 // classes covered are the ones whose names can appear as an identifier in a
 // rendered schema document: types (column types, domains), functions (defaults,
 // checks, generated and index expressions, view and trigger bodies), relations
@@ -3498,7 +3497,7 @@ func (r *Reader) readExtensionMembers(ctx context.Context) (map[string][]string,
 //
 // It deliberately excludes implicit sequences that back a SERIAL / BIGSERIAL /
 // identity column. PostgreSQL makes a SERIAL-generated sequence and a manually
-// created sequence attached with OWNED BY currentCatalog-identical at the ownership
+// created sequence attached with OWNED BY catalog-identical at the ownership
 // level (both carry an auto pg_depend edge to a column), and pg_get_serial_sequence
 // keys on that same ownership edge — so neither deptype nor pg_get_serial_sequence
 // alone can separate them. The distinguishing signal is the owning column's
@@ -3522,7 +3521,7 @@ func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) 
 	return sequences, nil
 }
 
-// readSequencesForSchema reads one schema's sequences through whichever currentCatalog
+// readSequencesForSchema reads one schema's sequences through whichever catalog
 // the target carries.
 func (r *Reader) readSequencesForSchema(ctx context.Context, schemaName string) ([]catalog.Sequence, error) {
 	if !r.caps.Has(capability.PostgresCatalogFunctions) {
@@ -3613,7 +3612,7 @@ func (r *Reader) readSequencesFromInformationSchema(ctx context.Context, schemaN
 //
 // Spanner reports INT64, which is the same 64-bit integer PostgreSQL's own
 // information_schema calls bigint. Leaving the engine's spelling in place would
-// make a declared `AS bigint` differ from the currentCatalog on every comparison and
+// make a declared `AS bigint` differ from the catalog on every comparison and
 // plan a type change that has nothing to change (stokaro/ptah#1856).
 func standardSequenceType(reported string) string {
 	if strings.EqualFold(reported, "INT64") {
@@ -3622,7 +3621,7 @@ func standardSequenceType(reported string) string {
 	return reported
 }
 
-// reportedInt64 turns a currentCatalog value the view may leave NULL into a pointer,
+// reportedInt64 turns a catalog value the view may leave NULL into a pointer,
 // so "not reported" stays distinguishable from zero.
 func reportedInt64(value sql.NullString) *int64 {
 	if !value.Valid {
@@ -3635,7 +3634,7 @@ func reportedInt64(value sql.NullString) *int64 {
 	return &parsed
 }
 
-// firstReportedInt64 returns the first of its arguments the currentCatalog reported.
+// firstReportedInt64 returns the first of its arguments the catalog reported.
 func firstReportedInt64(values ...sql.NullString) *int64 {
 	for _, value := range values {
 		if parsed := reportedInt64(value); parsed != nil {
@@ -3690,7 +3689,7 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 				WHEN dep.refobjid IS NULL THEN false
 				WHEN dep.deptype = 'i' THEN ` + identitySequence + `
 				-- A sequence a DOMAIN column draws from is not implicit, however
-				-- the currentCatalog edges look. "Implicit" here means "writing the
+				-- the catalog edges look. "Implicit" here means "writing the
 				-- owning column back recreates this sequence on its own", and
 				-- only the SERIAL shorthand and an identity column do that.
 				-- Neither is available to a domain column: SERIAL always builds
@@ -4295,7 +4294,7 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 			pg_get_function_arguments(p.oid) AS parameters,
 			pg_get_function_identity_arguments(p.oid) AS identity_arguments,
 			-- COALESCE because pg_get_function_result is NULL for a procedure,
-			-- which is the currentCatalog stating the property that separates the two
+			-- which is the catalog stating the property that separates the two
 			-- kinds (stokaro/ptah#1722).
 			COALESCE(pg_get_function_result(p.oid), '') AS returns,
 			-- Whether the function returns a set. CockroachDB leaves SETOF out of
@@ -4446,7 +4445,7 @@ func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, f
 
 // rolesInScopeClauses returns the branches of the role-scoping union, one per
 // reason a role counts as used by the inspected schemas. Each branch reads the
-// currentCatalog column that carries the reason, so the reason a role is reported is
+// catalog column that carries the reason, so the reason a role is reported is
 // always a fact about the inspected scope rather than about the server.
 //
 // The `scope` CTE the branches join against is defined by readRoles.
@@ -4755,7 +4754,7 @@ func (r *Reader) readRolesInto(ctx context.Context, schema *catalog.Database, de
 }
 
 // readRolesOutOfScope reads the roles the server has that readRoles left out:
-// the exact complement, over the same currentCatalog and the same reserved-name
+// the exact complement, over the same catalog and the same reserved-name
 // exclusions.
 //
 // Scoping the description (stokaro/ptah#1267) is right for describing a schema
@@ -4974,7 +4973,7 @@ func (r *Reader) queryRoles(
 
 // ownerKinds maps pg_class.relkind onto the vocabulary the rest of Ptah uses.
 // A relkind with no entry is not reported: an index or a TOAST table has an
-// owner in the currentCatalog and is not an object an operator reasons about owning.
+// owner in the catalog and is not an object an operator reasons about owning.
 var ownerKinds = map[string]string{
 	"r": "table",
 	"p": "table",
@@ -5727,9 +5726,9 @@ func compareRevoked(a, b bool) int {
 	}
 }
 
-// readAllViews reads views from whichever currentCatalog the server has. A view is not
+// readAllViews reads views from whichever catalog the server has. A view is not
 // an object kind a preset rules out -- every dialect this reader serves has
-// views -- so the choice is which currentCatalog can answer, not whether to ask.
+// views -- so the choice is which catalog can answer, not whether to ask.
 func (r *Reader) readAllViews(ctx context.Context) ([]catalog.View, error) {
 	if r.caps.Has(capability.PostgresCatalogFunctions) {
 		return r.readViews(ctx)
@@ -6093,7 +6092,7 @@ func (r *Reader) readCapabilityGatedObjects(ctx context.Context, schema *catalog
 	// same reason they do not: a server whose preset says it has no triggers
 	// HAS none, so reporting none is the truth rather than a read that did not
 	// look. Each of these reads is a pg_proc/pg_matviews/pg_trigger query, so
-	// without the gate a server that has neither the objects nor the currentCatalog
+	// without the gate a server that has neither the objects nor the catalog
 	// failed the whole read asking whether objects exist that its own preset
 	// already says cannot.
 	if r.caps.Has(capability.Functions) {
@@ -6114,7 +6113,7 @@ func (r *Reader) readCapabilityGatedObjects(ctx context.Context, schema *catalog
 	// Read before the views are stored, because it decides which of them are
 	// views at all: a continuous aggregate arrives in the view read and is not
 	// one. It takes the extension list because that is what says whether the
-	// currentCatalog exists: asking a server that has no TimescaleDB would fail the
+	// catalog exists: asking a server that has no TimescaleDB would fail the
 	// statement, and a failed statement aborts the enclosing transaction --
 	// every later read then answers SQLSTATE 25P02 (stokaro/ptah#1026).
 	aggregates, err := r.readContinuousAggregates(ctx, pgextension.Names(schema.FeatureObjects))

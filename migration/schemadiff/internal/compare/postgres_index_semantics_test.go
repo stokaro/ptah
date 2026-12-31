@@ -625,7 +625,7 @@ func TestPostgresIndexSemantics_ChangeStaysInItsOwnSchema(t *testing.T) {
 // TestPostgresIndexSemantics_OtherDialectsAreUnaffected is the isolation
 // control issue #1272 requires. The comparison lives in shared infrastructure,
 // so every dialect routes through the same function; only PostgreSQL was
-// measured, and a dialect whose currentCatalog semantics have not been measured keeps
+// measured, and a dialect whose catalog semantics have not been measured keeps
 // the name-only comparison it had rather than getting guessed ones.
 //
 // Each row is the access-method fixture -- the axis with the widest reach,
