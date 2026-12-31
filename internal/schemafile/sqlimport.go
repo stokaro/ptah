@@ -53,9 +53,18 @@ const maxSQLImportDepth = 32
 // be split into any number of them.
 //
 // An ordinary schema repeats reads too: 60 modules that each import a base of
-// 20 files read 1,239 of them again. The limit stands well above such a shape,
-// and a chain that doubles at each level reaches it in a few seconds.
+// 20 files read 1,239 of them again. The limit stands well above such a shape.
+// It bounds the work of a chain only while its files are small, because each
+// read runs the whole file; see [maxSQLImportRepeatedBytes].
 const maxSQLImportRepeats = 20000
+
+// maxSQLImportRepeatedBytes bounds the size of the reads
+// [maxSQLImportRepeats] counts, added up.
+//
+// A chain that doubles at each level and ends in a file of 30 KB of tables read
+// 20,000 files again in 139 seconds and 8.3 GB of memory. This limit stops it
+// after 7 seconds and 0.6 GB.
+const maxSQLImportRepeatedBytes = 16 << 20
 
 // sqlImportPaths returns the paths a SQL document imports, in the order the
 // document writes them.
@@ -189,15 +198,17 @@ type sqlImportWalk struct {
 	// what makes a cycle an error rather than a hang.
 	branch map[string]struct{}
 	// read holds each file the walk has read, by the path without symbolic
-	// links, and repeats is the number of times it read one of them again;
-	// see [maxSQLImportRepeats].
-	read    map[string]struct{}
-	repeats int
+	// links. repeats is the number of times it read one of them again, and
+	// repeatedBytes the size of those reads; see [maxSQLImportRepeats] and
+	// [maxSQLImportRepeatedBytes].
+	read          map[string]struct{}
+	repeats       int
+	repeatedBytes int
 }
 
-// countRead counts the read of path, and refuses the one past
-// [maxSQLImportRepeats].
-func (w *sqlImportWalk) countRead(path string) error {
+// countRead counts the read of path, which holds size bytes, and refuses the
+// one past [maxSQLImportRepeats] or [maxSQLImportRepeatedBytes].
+func (w *sqlImportWalk) countRead(path string, size int) error {
 	file := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		file = resolved
@@ -207,10 +218,16 @@ func (w *sqlImportWalk) countRead(path string) error {
 		return nil
 	}
 	w.repeats++
+	w.repeatedBytes += size
 	if w.repeats > maxSQLImportRepeats {
 		return fmt.Errorf(
 			"%s chain reads files it has read before more than %d times, the last one %s; import a file that others share once, before them",
 			sqlImportMarker, maxSQLImportRepeats, path)
+	}
+	if w.repeatedBytes > maxSQLImportRepeatedBytes {
+		return fmt.Errorf(
+			"%s chain reads more than %d MiB of files it has read before, the last one %s; import a file that others share once, before them",
+			sqlImportMarker, maxSQLImportRepeatedBytes>>20, path)
 	}
 	return nil
 }
@@ -226,9 +243,6 @@ func (w *sqlImportWalk) file(path string, depth int) error {
 	}
 	w.branch[path] = struct{}{}
 	defer delete(w.branch, path)
-	if err := w.countRead(path); err != nil {
-		return err
-	}
 	root := w.root
 
 	var data []byte
@@ -243,6 +257,9 @@ func (w *sqlImportWalk) file(path string, depth int) error {
 	}
 	if err != nil {
 		return fmt.Errorf("read SQL schema file: %w", err)
+	}
+	if err := w.countRead(path, len(data)); err != nil {
+		return err
 	}
 	imports, err := sqlImportPaths(data)
 	if err != nil {
