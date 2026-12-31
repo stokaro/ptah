@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"ptah.run/internal/modelendpoint"
 )
 
 // CredentialRef names where a credential lives, and never what it is.
@@ -106,11 +108,8 @@ func (r CredentialRef) resolve() (string, error) {
 	}
 	switch r.Scheme {
 	case "env":
-		value := os.Getenv(r.Locator)
-		if strings.TrimSpace(value) == "" {
-			return "", fmt.Errorf("%w: environment variable %s is unset or empty", ErrCredentialUnset, r.Locator)
-		}
-		return value, nil
+		return usableValue(os.Getenv(r.Locator),
+			"environment variable "+r.Locator, "is unset or empty")
 	case "file":
 		return r.resolveFile()
 	default:
@@ -154,9 +153,18 @@ func (r CredentialRef) resolveFile() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read credential file %s: %w", r.Locator, err)
 	}
-	value := strings.TrimSpace(string(body))
+	return usableValue(string(body), "credential file "+r.Locator, "is empty")
+}
+
+// usableValue is the credential a source holds. Every source gives the same
+// result for the same bytes, and the errors name the source and never the value.
+func usableValue(raw, source, empty string) (string, error) {
+	value, err := modelendpoint.Credential(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s %w", source, err)
+	}
 	if value == "" {
-		return "", fmt.Errorf("%w: credential file %s is empty", ErrCredentialUnset, r.Locator)
+		return "", fmt.Errorf("%w: %s %s", ErrCredentialUnset, source, empty)
 	}
 	return value, nil
 }

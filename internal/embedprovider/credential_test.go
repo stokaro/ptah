@@ -111,6 +111,27 @@ func TestCredentialRef_AFileTheOwnerAloneCanReadIsAccepted(t *testing.T) {
 	c.Assert(value, qt.Equals, "the-value")
 }
 
+// The same bytes are the same credential, whichever source holds them.
+func TestCredentialRef_EverySourceReadsTheSameBytesTheSame(t *testing.T) {
+	for _, raw := range []string{"the-value", "the-value\n", "the-value\r\n", "  the-value  "} {
+		t.Run(raw, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv("PTAH_TEST_TOKEN", raw)
+			path := filepath.Join(c.TempDir(), "token")
+			c.Assert(os.WriteFile(path, []byte(raw), 0o600), qt.IsNil)
+
+			for _, reference := range []embedprovider.CredentialRef{
+				{Scheme: "env", Locator: "PTAH_TEST_TOKEN"}, {Scheme: "file", Locator: path},
+			} {
+				value, err := reference.Resolve()
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(value, qt.Equals, "the-value")
+			}
+		})
+	}
+}
+
 // TestCredentialRef_AbsentResolvesToNothingWithoutAnError is the local-endpoint
 // case, which is a first-class architecture requirement rather than a
 // degradation.
