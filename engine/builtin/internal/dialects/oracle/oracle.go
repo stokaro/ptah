@@ -463,10 +463,6 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	return nil
 }
 
-func (r *Renderer) renderColumnNode(_ *ast.ColumnNode) error { return nil }
-
-func (r *Renderer) renderConstraintNode(_ *ast.ConstraintNode) error { return nil }
-
 func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)

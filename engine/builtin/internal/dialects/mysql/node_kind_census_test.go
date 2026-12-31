@@ -74,24 +74,9 @@ func mysqlRenderedKinds() []mysqlCensusRow {
 			want: "-- MYSQL does not support ALTER TYPE - type changes are handled through ALTER TABLE MODIFY COLUMN\n",
 		},
 		{
-			// A column renders as part of the table that owns it, so a column
-			// on its own writes nothing. The empty string is the measurement:
-			// a handler that started emitting a bare column definition here
-			// would be a change, not a fix.
-			kind: "ColumnNode",
-			node: ast.NewColumn("email", "VARCHAR(255)"),
-			want: "",
-		},
-		{
 			kind: "CommentNode",
 			node: ast.NewComment("a note"),
 			want: "-- a note\n",
-		},
-		{
-			// Same as ColumnNode: a constraint belongs to its table.
-			kind: "ConstraintNode",
-			node: ast.NewUniqueConstraint("uq_users_email", "email"),
-			want: "",
 		},
 		{
 			kind: "CreateDatabaseNode",
@@ -283,6 +268,23 @@ func mysqlRefusedKinds() []mysqlCensusRow {
 	}
 }
 
+// mysqlCarriedKinds lists the node kinds that are part of a statement: a table
+// or an ALTER TABLE carries each, and MySQL renders it there.
+func mysqlCarriedKinds() []mysqlCensusRow {
+	return []mysqlCensusRow{
+		{
+			kind: "ColumnNode",
+			node: ast.NewColumn("email", "VARCHAR(255)"),
+			want: `(?s).*mysql: \*ast\.ColumnNode renders as part of the statement that carries it, not on its own`,
+		},
+		{
+			kind: "ConstraintNode",
+			node: ast.NewUniqueConstraint("uq_users_email", "email"),
+			want: `(?s).*mysql: \*ast\.ConstraintNode renders as part of the statement that carries it, not on its own`,
+		},
+	}
+}
+
 // mysqlCensusTable is the CREATE TABLE fixture, built where a composite literal
 // cannot express it.
 func mysqlCensusTable() *ast.CreateTableNode {
@@ -328,6 +330,23 @@ func TestMySQLDispatch_EveryNodeKindCensus_FailurePath(t *testing.T) {
 	}
 }
 
+// TestMySQLDispatch_ACarriedKindNeedsItsStatement_FailurePath pins that a part
+// of a statement is refused without it, so that the caller does not read an
+// empty string as an object MySQL skips.
+func TestMySQLDispatch_ACarriedKindNeedsItsStatement_FailurePath(t *testing.T) {
+	for _, row := range mysqlCarriedKinds() {
+		t.Run(row.kind, func(t *testing.T) {
+			c := qt.New(t)
+
+			sql, err := builtin.RenderSQL(platform.MySQL, row.node)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+			c.Assert(err, qt.ErrorMatches, row.want)
+			c.Assert(sql, qt.Equals, "")
+		})
+	}
+}
+
 // censusKindFloor is how many node kinds the two censuses answer for.
 //
 // The count is pinned because a table that quietly lost a row reports nothing
@@ -342,9 +361,9 @@ func TestMySQLDispatch_EveryNodeKindCensus_FailurePath(t *testing.T) {
 // Default privileges use owner operations through ExtensionNode.
 const censusKindFloor = 39
 
-// censusRows is the two censuses joined, which is the set this file answers for.
+// censusRows is the three censuses joined, which is the set this file answers for.
 func censusRows() []mysqlCensusRow {
-	return append(mysqlRenderedKinds(), mysqlRefusedKinds()...)
+	return slices.Concat(mysqlRenderedKinds(), mysqlRefusedKinds(), mysqlCarriedKinds())
 }
 
 // TestMySQLDispatch_TheCensusCoversEveryNodeKind is the floor under the two

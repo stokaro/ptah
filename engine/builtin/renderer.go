@@ -282,7 +282,9 @@ func RenderSQL(dialect string, nodes ...ast.Node) (string, error) {
 // feature satisfies errors.Is(err, [ptaherr.ErrUnsupportedFeature]); an
 // unsupported dialect satisfies errors.Is with
 // [ptaherr.ErrUnsupportedDialect], and a malformed node with
-// [ptaherr.ErrInvalidSchemaDiff]. A [renderer.BatchRefusalError] preserves
+// [ptaherr.ErrInvalidSchemaDiff], as does a part of a statement, such as a
+// column, a constraint or an alter operation, passed without the statement
+// that carries it. A [renderer.BatchRefusalError] preserves
 // declaration diagnostics and unwraps to the typed cause. A [ptaherr.RenderError]
 // identifies the caller's input node. Local declaration errors retain their
 // messages and satisfy the schema sentinel on visitor and batch entry points;

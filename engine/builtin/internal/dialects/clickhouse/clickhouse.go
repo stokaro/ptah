@@ -1240,15 +1240,6 @@ func (r *Renderer) modifyDefault(quotedTable, column string, op *ast.ModifyColum
 	return nil
 }
 
-// renderColumnNode answers a column that arrives on its own, which is nothing.
-// A column reaches the output as part of the table or the ALTER that carries
-// it, and renderColumn is what writes it there.
-func (r *Renderer) renderColumnNode(*ast.ColumnNode) error { return nil }
-
-// renderConstraint mirrors renderColumnNode: constraints are rendered inline by
-// the table / alter handlers, so one on its own writes nothing.
-func (r *Renderer) renderConstraint(*ast.ConstraintNode) error { return nil }
-
 // renderIndex emits a ClickHouse data-skipping index. The type and granularity
 // come from the ClickHouse owner's index settings; without them the index is a
 // `minmax` index with GRANULARITY 1. A declaration states `set(N)`,

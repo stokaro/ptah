@@ -108,9 +108,11 @@ func interceptedRefusals() []boundaryFixture {
 	}
 }
 
-// interceptedAcceptances is the control for interceptedRefusals: the same seven
+// interceptedAcceptances is the control for interceptedRefusals: the same
 // kinds, each carrying an input its preflight lets through. A preflight that
-// refused everything would pass the failure table on its own.
+// refused everything would pass the failure table on its own. A column and a
+// constraint have no row, since no target renders one without its statement;
+// see TestStandaloneFragment_AColumnOrAConstraintNeedsItsStatement.
 func interceptedAcceptances() []boundaryFixture {
 	return []boundaryFixture{
 		{
@@ -118,7 +120,7 @@ func interceptedAcceptances() []boundaryFixture {
 			dialect: platform.Postgres,
 			node: &ast.StatementList{Statements: []ast.Node{
 				ast.NewCreateSchema("app"),
-				ast.NewColumn("label", "INTEGER"),
+				ast.NewCreateTable("products").AddColumn(ast.NewColumn("label", "INTEGER")),
 			}},
 		},
 		{name: "create table", dialect: platform.Postgres, node: foreignKeyTableWithLocalColumn()},
@@ -130,8 +132,6 @@ func interceptedAcceptances() []boundaryFixture {
 				Operations: []ast.AlterOperation{&ast.AddColumnOperation{Column: ast.NewColumn("label", "INTEGER")}},
 			},
 		},
-		{name: "column", dialect: platform.Postgres, node: ast.NewColumn("label", "INTEGER")},
-		{name: "constraint", dialect: platform.Postgres, node: uniqueConstraintWithInclude()},
 		{name: "index", dialect: platform.Postgres, node: indexWithInclude()},
 		{
 			name:    "create materialized view",
