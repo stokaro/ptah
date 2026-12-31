@@ -691,3 +691,39 @@ func TestDecide_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// The deciding layer is the place to edit. A repository line that repeats what
+// the flags already say is not that place, and it is no attempt to widen either.
+func TestAssemble_AProjectRuleThatChangesNothingIsNotCredited(t *testing.T) {
+	writeTests := agentpolicy.Request{Capability: agentpolicy.ArtifactWrite, Artifact: agentpolicy.ClassTests}
+	rule := func(verdict agentpolicy.Verdict) []agentpolicy.Rule {
+		return []agentpolicy.Rule{{Capability: writeTests.Capability, Artifact: writeTests.Artifact, Verdict: verdict}}
+	}
+	tests := []struct {
+		name       string
+		invocation agentpolicy.Verdict
+		project    agentpolicy.Verdict
+		want       agentpolicy.Layer
+	}{
+		{name: "a repeated refusal", invocation: agentpolicy.VerdictDeny, project: agentpolicy.VerdictDeny, want: agentpolicy.LayerInvocation},
+		{name: "a repeated question", invocation: agentpolicy.VerdictAsk, project: agentpolicy.VerdictAsk, want: agentpolicy.LayerInvocation},
+		{name: "a rule that narrows", invocation: agentpolicy.VerdictAsk, project: agentpolicy.VerdictDeny, want: agentpolicy.LayerProject},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			policy, err := agentpolicy.Assemble(
+				agentpolicy.LayerRules{Layer: agentpolicy.LayerInvocation, Source: "flags", Rules: rule(test.invocation)},
+				agentpolicy.LayerRules{Layer: agentpolicy.LayerProject, Source: ".ptah/agent-policy", Rules: rule(test.project)},
+			)
+			c.Assert(err, qt.IsNil)
+
+			decision, err := policy.Decide(writeTests)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(decision.Verdict, qt.Equals, test.project)
+			c.Assert(decision.Layer, qt.Equals, test.want)
+			c.Assert(policy.Ignored(), qt.HasLen, 0)
+		})
+	}
+}
