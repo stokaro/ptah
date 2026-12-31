@@ -2045,7 +2045,9 @@ a failure policy and a resumable record across many databases are the native
 drifted or failed; see
 [Report every target of an env](../../versioned/drift/#report-every-target-of-an-env).
 Commands that require one project instance reject a multi-instance selection
-instead of choosing one.
+instead of choosing one. Several env blocks with the selected name are such a
+selection too. When `for_each` is empty, the env has no instance and every
+command that selects it fails.
 
 ## Structural validation and ignored names
 

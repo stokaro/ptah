@@ -1,10 +1,12 @@
 package projectconfig
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"maps"
 	"math/big"
 	"os"
@@ -370,12 +372,23 @@ func ParseAtlasFSCollectionWithOptions(
 // sentence about a "collection-valued API" -- an internal detail an operator
 // cannot act on, and one that read like a bug rather than like a limit of the
 // verb they ran (stokaro/ptah#1696).
+//
+// A config with no [Config.EnvInstance] comes from a block without for_each, so
+// beside another config it means that several blocks define the env.
 func singularAtlasConfig(configs []Config, envName, verb string) (Config, error) {
-	switch len(configs) {
-	case 1:
+	switch {
+	case len(configs) == 1:
 		return configs[0], nil
-	case 0:
+	case len(configs) == 0:
 		return Config{}, fmt.Errorf("atlas env %q selected no project config instances", envName)
+	case slices.ContainsFunc(configs, func(config Config) bool { return config.EnvInstance == 0 }):
+		return Config{}, fmt.Errorf(
+			"%s takes one environment, and %s declares env %q more than once. "+
+				"Give each env block a name of its own, and select one of them",
+			verbOrCommand(verb),
+			AtlasFileName,
+			envName,
+		)
 	default:
 		return Config{}, fmt.Errorf(
 			"%s cannot run against a for_each env: %s env %q expands to %d environments, "+
@@ -720,13 +733,30 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions
 		}
 	}
 	if len(configs) == 0 {
-		return nil, fmt.Errorf("atlas env %q not found", envName)
+		return nil, p.noEnvInstance(envName, selected)
 	}
 	ignored := p.ignoredConstructs(selected)
 	for i := range configs {
 		configs[i].IgnoredConstructs = slices.Clone(ignored)
 	}
 	return configs, nil
+}
+
+// noEnvInstance says why the selected env blocks produced no environment: a
+// for_each with no elements, or a name that evaluates to another one. Each
+// for_each has already been evaluated and checked by parseAtlasEnvInstances.
+func (p atlasParser) noEnvInstance(envName string, selected []atlasEnvBlock) error {
+	for _, env := range selected {
+		attr, ok := env.block.Body.Attributes["for_each"]
+		if !ok {
+			continue
+		}
+		if value, diags := attr.Expr.Value(p.ctx); !diags.HasErrors() && value.LengthInt() == 0 {
+			return fmt.Errorf("atlas env %q has no instances: its for_each is empty at %s:%d",
+				envName, attr.NameRange.Filename, attr.NameRange.Start.Line)
+		}
+	}
+	return fmt.Errorf("atlas env %q not found", envName)
 }
 
 func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
@@ -1284,7 +1314,7 @@ func (p atlasParser) parseEnv(env atlasEnvBlock, name string) (Config, error) {
 	}
 	cfg.presence.mark(fieldEnvName)
 
-	for attrName, attr := range env.block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(env.block.Body.Attributes) {
 		if err := p.parseEnvAttr(attrName, attr, &cfg); err != nil {
 			return Config{}, err
 		}
@@ -1371,7 +1401,7 @@ func (p atlasParser) parseSchema(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	for attrName, attr := range block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		switch attrName {
 		case "src":
 			if err := p.parseSchemaSources(attr, cfg); err != nil {
@@ -1473,7 +1503,7 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	for attrName, attr := range block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		switch attrName {
 		case "funcs", "objects", "permissions", "roles", "schemas", "sensitive", "tables", "triggers", "types", "views":
 		default:
@@ -1734,7 +1764,7 @@ func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
 	if err := p.parseMigrationBlocks(block, &migration); err != nil {
 		return err
 	}
-	for attrName, attr := range block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if err := p.parseMigrationAttr(attrName, attr, &migration, cfg); err != nil {
 			return err
 		}
@@ -2880,7 +2910,7 @@ const atlasSupportedVariableTypes = atlashcl.VariableTypes
 
 func (p atlasParser) parseVariableBlock(block *hclsyntax.Block) (atlasVariable, error) {
 	variable := atlasVariable{name: block.Labels[0]}
-	for attrName, attr := range block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		switch attrName {
 		case "default", "description", "sensitive", "type":
 		default:
@@ -2920,7 +2950,13 @@ func (p atlasParser) parseVariableBlock(block *hclsyntax.Block) (atlasVariable, 
 	}
 	value, diags := attr.Expr.Value(p.ctx)
 	if diags.HasErrors() {
-		return atlasVariable{}, unsupportedAttr("default", attr)
+		if variable.sensitive {
+			return atlasVariable{}, fmt.Errorf(
+				"cannot evaluate atlas.hcl %q at %s:%d: the underlying diagnostic is withheld because it may "+
+					"quote the value of the sensitive variable %q",
+				attr.Name, attr.NameRange.Filename, attr.NameRange.Start.Line, variable.name)
+		}
+		return atlasVariable{}, p.evaluationFailed(attr.Name, attr, diags)
 	}
 	if variable.typed() {
 		converted, err := convert.Convert(value, variable.typ)
@@ -3056,7 +3092,7 @@ func (p atlasParser) externalSchemaDataSource(block *hclsyntax.Block) (externalS
 	}
 	name := block.Labels[1]
 	source := externalSchemaDataSource{format: "sql"}
-	for attrName, attr := range block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if err := p.parseExternalSchemaAttr(name, attrName, attr, &source); err != nil {
 			return externalSchemaDataSource{}, err
 		}
@@ -3263,7 +3299,7 @@ func (p atlasParser) hclSchemaDataSource(block *hclsyntax.Block) (cty.Value, err
 	if len(block.Body.Blocks) > 0 {
 		return cty.NilVal, unsupportedBlock(block.Body.Blocks[0])
 	}
-	for attrName, attr := range block.Body.Attributes {
+	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		switch attrName {
 		case "path", "paths", "vars":
 		default:
@@ -4367,6 +4403,22 @@ func ctyStringList(values []string) cty.Value {
 		items = append(items, cty.StringVal(value))
 	}
 	return cty.ListVal(items)
+}
+
+// attributesInSourceOrder yields the attributes of a body as the file writes
+// them. A reader that stops at the first mistake walks a body through it, so a
+// file with several mistakes always reports the first one.
+func attributesInSourceOrder(attrs hclsyntax.Attributes) iter.Seq2[string, *hclsyntax.Attribute] {
+	ordered := slices.SortedFunc(maps.Values(attrs), func(left, right *hclsyntax.Attribute) int {
+		return cmp.Compare(left.NameRange.Start.Byte, right.NameRange.Start.Byte)
+	})
+	return func(yield func(string, *hclsyntax.Attribute) bool) {
+		for _, attr := range ordered {
+			if !yield(attr.Name, attr) {
+				return
+			}
+		}
+	}
 }
 
 func sortedAttributeNames(attrs hclsyntax.Attributes) []string {

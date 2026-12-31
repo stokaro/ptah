@@ -634,7 +634,7 @@ func validateAtlasDataSourceBody(block *hclsyntax.Block, allowed ...string) erro
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
-	for name, attr := range block.Body.Attributes {
+	for name, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if !slices.Contains(allowed, name) {
 			return unsupportedAttr(name, attr)
 		}

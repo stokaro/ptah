@@ -945,7 +945,9 @@ key order. As a Ptah extension, typed list and map values are accepted for env
 order and stops at the first failure. With `--format '{{ json . }}'`, each
 attempt writes one JSON document and adjacent documents are separated by one
 newline. Other commands and the singular project-config Go APIs reject a
-selection that produces more than one instance instead of choosing one.
+selection that produces more than one instance instead of choosing one. Several
+env blocks with the selected name are such a selection too. A selection whose
+`for_each` is empty has no instance and fails.
 
 ## Precedence
 

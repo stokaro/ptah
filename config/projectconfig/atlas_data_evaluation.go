@@ -143,7 +143,7 @@ func (e *atlasEvaluator) collectLocals(blocks []*hclsyntax.Block) error {
 		if len(block.Body.Blocks) > 0 {
 			return unsupportedBlock(block.Body.Blocks[0])
 		}
-		for name, attr := range block.Body.Attributes {
+		for name, attr := range attributesInSourceOrder(block.Body.Attributes) {
 			if _, ok := e.localAttrs[name]; ok {
 				return fmt.Errorf(
 					"duplicate atlas.hcl local %q at %s:%d",
