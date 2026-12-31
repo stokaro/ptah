@@ -21,7 +21,7 @@ import (
 
 // Options returns the lexer behavior for dialect-sensitive SQL tokenization:
 // the scanner a provider registered for dialect (lexerext.Provide), the
-// rules a provider declared for it ([RegisterLexical]), or [FromDescriptor]
+// rules a provider declared for it ([DeclareLexical]), or [FromDescriptor]
 // over the descriptor the process registry holds for dialect. An empty or
 // unknown dialect gets SQL-standard strings and nothing else.
 func Options(dialect string) lexer.Options {
@@ -170,10 +170,22 @@ func ClientDelimiters(sql, dialect string, caps capability.Capabilities) clientd
 		return clientdelimiter.Script{Text: sql}
 	}
 	rules, ok := ClientDelimiterRules(dialect, caps)
-	if !ok {
+	if !ok || !statesRules(dialect) {
 		return clientdelimiter.Read(sql)
 	}
 	return clientdelimiter.ReadFor(sql, rules)
+}
+
+// statesRules reports whether a descriptor or a provider's declaration states how
+// text of dialect is read. [Options] reads a # of any other name by the lexer's
+// heuristic, and a script read here without that rule would take the apostrophe
+// of `# it's` for the start of a string.
+func statesRules(dialect string) bool {
+	if scriptsByDialect.Get(dialect).described {
+		return true
+	}
+	_, found := declaredOptions(dialect)
+	return found
 }
 
 // readsClientDelimiters reports whether a script written for dialect may carry
