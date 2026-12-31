@@ -21,6 +21,7 @@ import (
 const (
 	mcpToolReferencePage = "../../docs/site/src/content/docs/reference/mcp-tools.md"
 	commandReferencePage = "../../docs/site/src/content/docs/reference/native-commands.md"
+	agentErrorsPage      = "../../docs/agent-errors.md"
 	agentPolicyPage      = "../../docs/site/src/content/docs/operate/ai-agent-permissions.md"
 )
 
@@ -130,15 +131,14 @@ func TestToolDocs_TablesAreFound(t *testing.T) {
 // TestToolDocs_TheDocsDoNotNameAToolTheServerDoesNotServe pins one name in
 // particular.
 //
-// Both pages named describe_workspace, which no configuration of this server
-// offers. A reader following it writes a call that cannot succeed, and the
+// No configuration of this server offers describe_workspace. A reader following it writes a call that cannot succeed, and the
 // table check above cannot see it because it sat in prose. The ADRs may say the
 // name -- recording that a tool was renamed is what a decision record is for --
 // so the assertion is scoped to the pages a user reads.
 func TestToolDocs_TheDocsDoNotNameAToolTheServerDoesNotServe(t *testing.T) {
 	c := qt.New(t)
 
-	for _, page := range []string{mcpToolReferencePage, commandReferencePage} {
+	for _, page := range []string{mcpToolReferencePage, commandReferencePage, agentErrorsPage} {
 		t.Run(page, func(t *testing.T) {
 			c := qt.New(t)
 			body, err := os.ReadFile(page)

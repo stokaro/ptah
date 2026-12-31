@@ -141,6 +141,7 @@ function validate(rows) {
       );
     }
     if (row.note.length > 200) problems.push(`${row.feature}: note is ${row.note.length} chars`);
+    if (row.note && !/[.)`]$/.test(row.note)) problems.push(`${row.feature}: note has no end: it may be cut off`);
     if (BANNED.test(row.note) || BANNED.test(row.feature)) problems.push(`${row.feature}: banned word`);
     for (const key of ['ptah', 'atlas_oss', 'atlas_pro']) {
       if (!(row[key] in SYMBOL)) problems.push(`${row.feature}: bad status ${row[key]}`);

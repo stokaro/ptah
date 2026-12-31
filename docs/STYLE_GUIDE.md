@@ -788,10 +788,10 @@ a reader recognizes on sight and cannot reconstruct from a paragraph.
   parent breadcrumb links to that explicit landing; a nested group without its
   own landing remains plain text. `check-navigation.mjs` enforces the structural
   rule and renders every top-level parent breadcrumb.
-- `reference/exit-codes` is the canonical page for exit codes, and
-  `check-exit-codes.mjs` holds it in lockstep with the codes the binaries
-  return. Document an exit code there and link to it, rather than restating the
-  number.
+- `reference/exit-codes` is the canonical page for exit codes.
+  `check-exit-codes.mjs` compares its table rows with the ones in
+  `docs/exit_codes.md`, and does not run a binary. Document an exit code there and
+  link to it, rather than restating the number.
 - Product terms belong in `src/glossary.ts`. The glossary page renders those
   definitions; a page that uses a term links there rather than writing a second
   local definition that can drift.

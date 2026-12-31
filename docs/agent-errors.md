@@ -36,7 +36,7 @@ A **model** reads the tool result's text content, which leads with the code:
 
 ```text
 capability_denied: "write:migrations" denied by session policy. The operator
-decides this when starting the server; describe_workspace reports what this
+decides this when starting the server; describe_session reports what this
 session may do.
 ```
 
@@ -51,7 +51,7 @@ A **client program** reads the result's `_meta`, under the key
       "actor": "operator",
       "retryable": false,
       "message": "\"write:migrations\" denied by session policy",
-      "hint": "The operator decides this when starting the server; describe_workspace reports what this session may do."
+      "hint": "The operator decides this when starting the server; describe_session reports what this session may do."
     }
   },
   "isError": true
@@ -129,7 +129,7 @@ An unclassified connection failure needs inspection before another attempt.
   way it treats `internal`: report it, do not retry, and read `actor` — which is
   one of a set that does not grow — to decide whether to stop.
 - Adding a code changes the agent contract version reported by
-  [`internal/agentapi`](../internal/agentapi) and by `describe_workspace`.
+  [`internal/agentapi`](../internal/agentapi) and by `describe_session`.
 - `message` and `hint` are prose. They are written for people and models, they
   change without notice, and no client should match on them.
 
