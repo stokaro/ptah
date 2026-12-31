@@ -50,74 +50,16 @@ import (
 	"ptah.run/internal/typechange"
 )
 
-// TableColumns performs detailed column-level comparison within a specific table.
+// TableColumns compares the columns of one table under no dialect's rules. It is
+// [TableColumnsWithDialect] with an empty dialect.
 //
-// This function is responsible for the complex task of comparing column structures
-// between a generated table definition and an existing database table. It handles
-// embedded field processing, column mapping, and detailed property comparison.
+// The fields of an embedded struct are expanded first, by
+// [generatedschema.FieldsForTable], and compared as columns of the table.
 //
-// # Embedded Field Processing
-//
-// The function's most complex aspect is handling embedded fields:
-//  1. **Field Expansion**: Uses transform.ProcessEmbeddedFields() to expand embedded structs
-//  2. **Field Combination**: Merges original fields with embedded-generated fields
-//  3. **Struct Filtering**: Only processes fields belonging to the target struct
-//
-// This ensures that embedded fields (like timestamps, audit info) are properly
-// compared against their corresponding database columns.
-//
-// # Comparison Algorithm
-//
-// The function performs comparison in three phases:
-//  1. **Column Discovery**: Creates lookup maps for efficient column comparison
-//  2. **Addition/Removal Detection**: Identifies new and removed columns
-//  3. **Modification Analysis**: Compares properties of existing columns
-//
-// # Example Scenarios
-//
-// **Embedded field handling**:
-//
-//	```go
-//	type User struct {
-//	    ID   int    `db:"id"`
-//	    Name string `db:"name"`
-//	    Timestamps // Embedded struct with CreatedAt, UpdatedAt
-//	}
-//	```
-//	The function expands Timestamps fields and compares them against database columns.
-//
-// **Column addition detection**:
-//   - Generated schema has "email" column
-//   - Database table doesn't have "email" column
-//   - Result: "email" added to TableDiff.ColumnsAdded
-//
-// **Column modification detection**:
-//   - Both have "name" column
-//   - Generated: VARCHAR(255), Database: VARCHAR(100)
-//   - Result: ColumnDiff added to TableDiff.ColumnsModified
-//
-// # Parameters
-//
-//   - genTable: Generated table definition from Go struct annotations
-//   - dbTable: Current database table structure from introspection
-//   - generated: Complete parse result containing all fields and embedded field definitions
-//
-// # Return Value
-//
-// Returns a TableDiff containing:
-//   - ColumnsAdded: New columns that need to be added
-//   - ColumnsRemoved: Existing columns that should be removed
-//   - ColumnsModified: Columns with property differences
-//
-// # Performance Considerations
-//
-// - Time Complexity: O(n + m + k) where n=generated columns, m=database columns, k=embedded fields
-// - Space Complexity: O(n + m) for lookup maps
-// - Embedded field processing adds overhead but is necessary for accurate comparison
-//
-// # Output Consistency
-//
-// Column lists are sorted alphabetically for deterministic output and reliable testing.
+// Added columns keep the order of the declaration, so a table that gains them
+// holds them as one created from scratch does. Removed columns keep the order
+// the table holds them in, so a rollback puts them back where they were.
+// Modified columns are sorted by name.
 func TableColumns(genTable schemamodel.Table, dbTable catalog.Table, desired *schemamodel.Database) difftypes.TableDiff {
 	return TableColumnsWithDialect(genTable, dbTable, desired, "")
 }
@@ -289,12 +231,6 @@ func tableColumnsWithSemantics(
 	return tableDiff, matched
 }
 
-// commentChange reports a comment transition, or nil when there is none.
-//
-// It takes both sides because absence is a state a planner has to act on: a
-// comment the database holds and the declaration does not is a removal, and the
-// desired side alone cannot say so. This is the shape [rowDeletionPolicyChange] uses, for
-// the same reason.
 // notNullConstraintNameChange applies the repository's omitted-attribute rule
 // to the NOT NULL constraint name: an explicit desired name is compared, an
 // omitted one leaves the actual name unmanaged.
@@ -351,6 +287,11 @@ func generatedNotNullName(dialect, table, column string) string {
 	return pgname.NotNull(table, column)
 }
 
+// commentChange reports a comment transition, or nil when there is none.
+//
+// It takes both sides because absence is a state a planner has to act on: a
+// comment the database holds and the declaration does not is a removal, and the
+// desired side alone cannot say so.
 func commentChange(desired, current string) *difftypes.CommentChange {
 	if desired == current {
 		return nil
@@ -2800,7 +2741,6 @@ func removedColumn(reported catalog.Column, rules schemacomparison.Columns, defa
 	return field
 }
 
-// sortColumns orders by the key the name list was sorted on.
 // heldColumnOrder is columns in the order the table holds them, by position
 // and then by name.
 func heldColumnOrder(columns []catalog.Column) []catalog.Column {
