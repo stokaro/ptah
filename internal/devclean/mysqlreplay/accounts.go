@@ -1,6 +1,7 @@
 package mysqlreplay
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlstored"
+	"ptah.run/internal/servercode"
 )
 
 // sessionQuery reads, in one round trip, what [guard.ValidateSession] needs
@@ -24,12 +26,28 @@ import (
 const sessionQuery = "SELECT @@character_set_client, CURRENT_USER(), " +
 	"(SELECT COALESCE(JSON_ARRAYAGG(ROLE_NAME), JSON_ARRAY()) FROM information_schema.APPLICABLE_ROLES)"
 
+// charsetQuery reads the client character set alone, from a server that
+// cannot answer [sessionQuery]; see [cannotListRoles].
+const charsetQuery = "SELECT @@character_set_client"
+
+// cannotListRoles reports the answer of a server that is too old for
+// [sessionQuery]. MySQL has information_schema.APPLICABLE_ROLES from 8.0.19 on
+// and answers ERROR 1109 before it, measured on 5.7.44 and 8.0.15. MariaDB has
+// JSON_ARRAYAGG from 10.5 on and answers ERROR 1305 before it, measured on
+// 10.1.48.
+func cannotListRoles(err error) bool {
+	_, number := servercode.Read(err)
+	return number == 1109 || number == 1305
+}
+
 // sessionAccount is the account the replay session runs as and the roles it
-// holds. Its zero value is the account of a guard that read no session: it
-// knows the spellings that name the session's account whoever runs it, such
-// as CURRENT_USER, and cannot tell any account spelled out from the
-// session's, so it refuses a statement that names one. Every guard a run
-// replays with reads its session first (devclean.NewDevReplayGuardFor).
+// holds. Its zero value is the account of a guard that read no session, and
+// of one whose server cannot list the roles of the account
+// ([cannotListRoles]): it knows the spellings that name the session's account
+// whoever runs it, such as CURRENT_USER, and cannot tell any account spelled
+// out from the session's, so it refuses a statement that names one. Every
+// guard a run replays with reads its session first
+// (devclean.NewDevReplayGuardFor).
 type sessionAccount struct {
 	// read reports that the account was read from a session.
 	read bool
@@ -44,6 +62,27 @@ type sessionAccount struct {
 	// no host, and a MySQL role's host is left out, so a role matches an
 	// account of its name on any host.
 	roles []string
+}
+
+// readSession reads the client character set of session and the account it
+// runs as.
+func readSession(ctx context.Context, session replay.Session) (charset string, account sessionAccount, err error) {
+	var current, roles string
+	err = session.QueryRowContext(ctx, sessionQuery).Scan(&charset, &current, &roles)
+	if cannotListRoles(err) {
+		err = session.QueryRowContext(ctx, charsetQuery).Scan(&charset)
+		if err == nil {
+			return charset, sessionAccount{}, nil
+		}
+	}
+	if err != nil {
+		return "", sessionAccount{}, fmt.Errorf("read the dev session's client character set and account: %w", err)
+	}
+	account, err = readSessionAccount(current, roles)
+	if err != nil {
+		return "", sessionAccount{}, fmt.Errorf("read the dev session's account: %w", err)
+	}
+	return charset, account, nil
 }
 
 // readSessionAccount reads the account CURRENT_USER() answered, user@host,

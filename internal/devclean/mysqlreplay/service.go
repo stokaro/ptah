@@ -97,13 +97,9 @@ func readings(dialect, stmt string) []mysqlstored.Server {
 // trust gives up is that the guard reads the statements it still refuses
 // under trust as the server reads them.
 func (g guard) ValidateSession(ctx context.Context, session replay.Session, scope replay.Scope) (replay.Guard, error) {
-	var charset, current, roles string
-	if err := session.QueryRowContext(ctx, sessionQuery).Scan(&charset, &current, &roles); err != nil {
-		return nil, fmt.Errorf("read the dev session's client character set and account: %w", err)
-	}
-	account, err := readSessionAccount(current, roles)
+	charset, account, err := readSession(ctx, session)
 	if err != nil {
-		return nil, fmt.Errorf("read the dev session's account: %w", err)
+		return nil, err
 	}
 	if !scope.TrustedSQL && !mysqlstored.UTF8CharacterSet(charset) {
 		return nil, &replay.SessionRefusal{Reason: fmt.Sprintf(

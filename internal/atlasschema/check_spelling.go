@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -29,9 +30,9 @@ import (
 // The caller holds the dev database's lock, as `migrate diff` does across its
 // whole run. The dev database is reset before the tables are created and
 // after the expressions are read, as every materialization on it is. Where
-// the dev server's descriptor prints a CHECK as declared, or diff writes no
-// CHECK desired declares, nothing is created and the zero Spellings is
-// returned.
+// the dev server's descriptor prints a CHECK as declared, where diff writes no
+// CHECK desired declares, or where the dev server keeps no CHECK
+// ([keepsChecks]), nothing is created and the zero Spellings is returned.
 //
 // diag receives what the creation reports, such as a role the dev server
 // already has; nil discards it.
@@ -45,7 +46,7 @@ func DevCheckSpellings(
 ) (atlascheckform.Spellings, error) {
 	dialect := devConn.Info().Dialect
 	probes := atlascheckform.Plan(dialect, desired, diff)
-	if len(probes) == 0 {
+	if len(probes) == 0 || !keepsChecks(devConn) {
 		return atlascheckform.Spellings{}, nil
 	}
 	if err := schemaext.RequireRuntime(ctx, service); err != nil {
@@ -81,6 +82,15 @@ func DevCheckSpellings(
 		return atlascheckform.Spellings{}, fmt.Errorf("read CHECK expressions on dev database: %w", err)
 	}
 	return spellings, nil
+}
+
+// keepsChecks reports whether the server of conn enforces a CHECK, and so has a
+// form of its own to report. MySQL before 8.0.16 and MariaDB before 10.2 parse
+// a CHECK and discard it: the probe's ALTER TABLE succeeds there and the
+// catalog holds no clause to read. The plan then keeps the declared text, and
+// the planner of such a target decides what is written.
+func keepsChecks(conn *dbschema.DatabaseConnection) bool {
+	return conn.Info().Capabilities.Has(capability.CheckConstraintsEnforced)
 }
 
 // diffCheckSpellings answers the form the dev database of a schema diff
@@ -122,7 +132,7 @@ func diffCheckSpellings(
 		return atlascheckform.Spellings{}, fmt.Errorf("connect to %s: %w", opts.devURLSource(), err)
 	}
 	defer dbschema.CloseAndWarn(devConn)
-	if len(atlascheckform.Plan(devConn.Info().Dialect, desired, diff)) == 0 {
+	if len(atlascheckform.Plan(devConn.Info().Dialect, desired, diff)) == 0 || !keepsChecks(devConn) {
 		return atlascheckform.Spellings{}, nil
 	}
 	if err := devlock.EnsureDistinct(ctx, devConn, protected...); err != nil {
