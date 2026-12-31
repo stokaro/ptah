@@ -76,8 +76,10 @@ Atlas CLI; as a dev database it is a
 
 A password holding a character a URL reserves, such as `@ : / ? # %`, is
 percent-encoded in a URL. The Go-driver form takes it as written, because that
-driver reads a password up to the last `@` before the last `/`. A URL written with
-such a character raw is refused, and the error says so.
+driver reads a password up to the last `@` before the last `/`. A URL with a raw
+`/`, `?`, `#` or `%` in the password is refused on every engine, and one with a raw
+`@` is refused on PostgreSQL. The error says so. A raw `:` in the password is read as
+part of it.
 
 Ptah also masks the password in `user/password@host`, with or without
 `oracle://`. For an Oracle connection, use `oracle://user:password@host/service`.
