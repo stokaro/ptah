@@ -191,7 +191,9 @@ The digest is preserved across the gap, so what arrives is the artifact that was
 reviewed rather than one equal to it. The directory doubles as a release bundle,
 a registry backup, and a deterministic fixture for a test that must not depend
 on a server being up. A layout with no tag in the reference uses `latest`, and a
-destination directory that does not exist is created.
+destination directory that does not exist is created. A command that reads a
+layout never creates one: a directory that is missing, or that holds no image
+layout, is an error that names it. Check that the transfer medium is mounted.
 
 ## Repairing referrer discovery
 

@@ -9,7 +9,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/registry"
 )
 
 // An OCI image layout is a directory, so it serves no HTTP referrers API. It
@@ -27,11 +27,18 @@ import (
 // layoutRepository adapts an image layout to the repository interface an
 // attachment needs.
 //
-// *oci.Store already satisfies two thirds of it, [oras.ReadOnlyTarget] and
+// A layout store already satisfies two thirds of it, [oras.ReadOnlyTarget] and
 // [registry.TagLister]. It has no Referrers method, so the third is derived
 // here from the predecessor graph it does keep.
 type layoutRepository struct {
-	*oci.Store
+	layoutStore
+}
+
+// layoutStore is what a layout answers however it was opened, for reading or
+// for writing.
+type layoutStore interface {
+	oras.ReadOnlyGraphTarget
+	registry.TagLister
 }
 
 // Referrers lists the manifests in the layout that name desc as their subject.
@@ -106,7 +113,7 @@ func (r layoutRepository) describe(
 	default:
 		return layoutCandidate{}, nil
 	}
-	body, err := content.FetchAll(ctx, r.Store, candidate)
+	body, err := content.FetchAll(ctx, r.layoutStore, candidate)
 	if err != nil {
 		return layoutCandidate{}, fmt.Errorf("read layout manifest %s: %w", candidate.Digest, err)
 	}
@@ -161,30 +168,47 @@ type attachmentEndpoint struct {
 	probe      indexProbe
 }
 
+// attachmentAccess says what a caller does with an [attachmentEndpoint].
+type attachmentAccess int
+
+const (
+	// attachmentRead lists or fetches what is attached, and writes nothing.
+	attachmentRead attachmentAccess = iota
+	// attachmentWrite attaches.
+	attachmentWrite
+)
+
 // attachmentEndpoint opens the side an attachment writes to, and the side a
 // referrer listing reads from -- they are one target, and resolving them
 // apart is what let a layout be written to and not read back
 // (stokaro/ptah#2852).
-func (c *Client) attachmentEndpoint(raw string) (attachmentEndpoint, error) {
+//
+// A layout has to exist for either access, because the subject of an
+// attachment is in it already.
+func (c *Client) attachmentEndpoint(ctx context.Context, raw string, access attachmentAccess) (attachmentEndpoint, error) {
 	if IsLayoutRef(raw) {
-		target, tag, err := OpenLayout(raw)
+		layout, tag, err := OpenLayoutForRead(ctx, raw)
 		if err != nil {
 			return attachmentEndpoint{}, err
 		}
-		store, ok := target.(*oci.Store)
-		if !ok {
-			return attachmentEndpoint{}, fmt.Errorf(
-				"the OCI image layout %s did not open as a layout store", strings.TrimSpace(raw))
-		}
-		repository := layoutRepository{Store: store}
-		return attachmentEndpoint{
-			target:     store,
-			repository: repository,
+		endpoint := attachmentEndpoint{
+			target:     layout,
+			repository: layoutRepository{layoutStore: layout},
 			reference:  layoutReference(raw, tag),
 			selector:   tag,
 			display:    strings.TrimSpace(raw),
 			probe:      layoutIndexProbe(),
-		}, nil
+		}
+		if access == attachmentWrite {
+			// An attachment reads what it has just written, so both halves
+			// have to be the one store that can be written to.
+			store, _, err := OpenLayout(raw)
+			if err != nil {
+				return attachmentEndpoint{}, err
+			}
+			endpoint.target, endpoint.repository = store, layoutRepository{layoutStore: store}
+		}
+		return endpoint, nil
 	}
 	ref, err := ParseRef(raw)
 	if err != nil {

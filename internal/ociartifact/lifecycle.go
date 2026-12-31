@@ -155,7 +155,7 @@ func (c *Client) DiscoverReferrers(
 	// An attachment that can be written into a layout and not listed back out
 	// of one is half a capability, so discovery resolves a layout the same way
 	// the attachment does (stokaro/ptah#2839).
-	endpoint, err := c.attachmentEndpoint(subjectRef)
+	endpoint, err := c.attachmentEndpoint(ctx, subjectRef, attachmentRead)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, err
 	}

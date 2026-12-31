@@ -112,6 +112,96 @@ func TestCopyArtifact_LayoutDestinationIsCreated(t *testing.T) {
 	c.Assert(tag, qt.Equals, "latest")
 }
 
+// layoutReads are the operations that only read a layout, and the attachment,
+// whose subject has to be there already.
+func layoutReads(c *qt.C) map[string]func(reference string) error {
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{})
+	c.Assert(err, qt.IsNil)
+	ctx := c.Context()
+	destination := ociartifact.LayoutScheme + filepath.Join(c.TempDir(), "destination") + ":v1"
+	return map[string]func(string) error{
+		"copy": func(reference string) error {
+			_, err := client.CopyArtifact(ctx, reference, destination, ociartifact.ArtifactCopyOptions{})
+			return err
+		},
+		"recursive copy": func(reference string) error {
+			_, err := client.CopyArtifact(ctx, reference, destination, ociartifact.ArtifactCopyOptions{Recursive: true})
+			return err
+		},
+		"pull": func(reference string) error {
+			_, err := client.Pull(ctx, reference, ociartifact.PullOptions{})
+			return err
+		},
+		"referrers": func(reference string) error {
+			_, err := client.Referrers(ctx, reference, "")
+			return err
+		},
+		"discover referrers": func(reference string) error {
+			_, _, err := client.DiscoverReferrers(ctx, reference, "")
+			return err
+		},
+		"attach": func(reference string) error {
+			_, err := client.Attach(ctx, reference, fstest.MapFS{"evidence.json": {Data: []byte("{}")}},
+				ociartifact.AttachmentOptions{ArtifactType: evidenceArtifactType})
+			return err
+		},
+	}
+}
+
+// A mistyped path and a transfer medium that is not mounted look like this. An
+// empty layout left behind reads as one that lost its content.
+func TestLayoutRead_FailurePath_LeavesAMissingDirectoryMissing(t *testing.T) {
+	for name, read := range layoutReads(qt.New(t)) {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			parent := c.TempDir()
+			missing := filepath.Join(parent, "typo", "deep")
+
+			err := read(ociartifact.LayoutScheme + missing + ":v1")
+
+			c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+			c.Assert(err.Error(), qt.Contains, missing)
+			entries, err := os.ReadDir(parent)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 0)
+		})
+	}
+}
+
+// A directory that holds something else is named as it is and stays as it is.
+func TestLayoutRead_FailurePath_LeavesAnotherDirectoryAlone(t *testing.T) {
+	for name, read := range layoutReads(qt.New(t)) {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("notes"), 0o600), qt.IsNil)
+
+			err := read(ociartifact.LayoutScheme + dir + ":v1")
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*open the OCI image layout .*: invalid OCI Image Layout: .*`)
+			c.Assert(err.Error(), qt.Contains, dir)
+			entries, err := os.ReadDir(dir)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 1)
+		})
+	}
+}
+
+// OpenLayoutForRead returns the type an endpoint has in both directions, so the
+// refusal of a write is part of its contract.
+func TestOpenLayoutForRead_FailurePath_RefusesWrites(t *testing.T) {
+	c := qt.New(t)
+	layout, tag, err := ociartifact.OpenLayoutForRead(c.Context(), pushLayoutSubject(c, c.Context()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(tag, qt.Equals, "v1")
+	subject, err := layout.Resolve(c.Context(), tag)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(layout.Tag(c.Context(), subject, "other"), qt.ErrorMatches, `the OCI image layout is open for reading only`)
+	c.Assert(layout.Push(c.Context(), subject, strings.NewReader("")), qt.ErrorMatches,
+		`the OCI image layout is open for reading only`)
+}
+
 func TestOpenLayout_RefusesDigestBeforeCreatingAnything(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

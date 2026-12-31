@@ -80,7 +80,7 @@ func (c *Client) Attach(
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	endpoint, err := c.attachmentEndpoint(subjectRef)
+	endpoint, err := c.attachmentEndpoint(ctx, subjectRef, attachmentWrite)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -111,7 +111,7 @@ func (c *Client) AttachResolved(
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	endpoint, err := c.attachmentEndpoint(subjectRef)
+	endpoint, err := c.attachmentEndpoint(ctx, subjectRef, attachmentWrite)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -316,7 +316,7 @@ func (c *Client) Referrers(
 	// attachment was were the call that made it, while the air-gapped consumer
 	// the layout exists for carried the directory across and could list
 	// nothing (stokaro/ptah#2852).
-	endpoint, err := c.attachmentEndpoint(subjectRef)
+	endpoint, err := c.attachmentEndpoint(ctx, subjectRef, attachmentRead)
 	if err != nil {
 		return nil, err
 	}

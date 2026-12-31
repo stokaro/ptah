@@ -1,12 +1,15 @@
 package ociartifact
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"oras.land/oras-go/v2"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content/oci"
 )
 
@@ -59,12 +62,14 @@ func LayoutPath(raw string) (path, tag string, err error) {
 	return rest, tag, nil
 }
 
-// OpenLayout opens or creates the image layout a reference names.
+// OpenLayout opens the image layout a reference names for writing, and creates
+// it when it is missing.
 //
 // Creating it is deliberate: the export half of an air-gap workflow is the
 // first thing anyone runs, and refusing to create the directory would make the
-// operator do by hand what the command is about to do anyway.
-func OpenLayout(raw string) (oras.Target, string, error) {
+// operator do by hand what the command is about to do anyway. A reader has no
+// such reason and uses [OpenLayoutForRead].
+func OpenLayout(raw string) (*oci.Store, string, error) {
 	path, tag, err := LayoutPath(raw)
 	if err != nil {
 		return nil, "", err
@@ -74,4 +79,43 @@ func OpenLayout(raw string) (oras.Target, string, error) {
 		return nil, "", fmt.Errorf("open the OCI image layout %s: %w", path, err)
 	}
 	return store, tag, nil
+}
+
+// errLayoutReadOnly reports a write to a layout opened for reading.
+var errLayoutReadOnly = errors.New("the OCI image layout is open for reading only")
+
+// ReadOnlyLayout is an image layout opened for reading. It satisfies
+// oras.Target, the type an endpoint has in both directions, and refuses the
+// writes of that interface.
+type ReadOnlyLayout struct{ *oci.ReadOnlyStore }
+
+// Push refuses the write.
+func (ReadOnlyLayout) Push(context.Context, ocispec.Descriptor, io.Reader) error {
+	return errLayoutReadOnly
+}
+
+// Tag refuses the write.
+func (ReadOnlyLayout) Tag(context.Context, ocispec.Descriptor, string) error {
+	return errLayoutReadOnly
+}
+
+// OpenLayoutForRead opens the existing image layout a reference names, and
+// writes nothing.
+//
+// A directory that is missing, or that is not an image layout, is an error that
+// names it. Created there, an empty layout would answer "not found" for the
+// tag, which hides a mistyped path or a transfer medium that is not mounted.
+func OpenLayoutForRead(ctx context.Context, raw string) (ReadOnlyLayout, string, error) {
+	path, tag, err := LayoutPath(raw)
+	if err != nil {
+		return ReadOnlyLayout{}, "", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return ReadOnlyLayout{}, "", fmt.Errorf("open the OCI image layout: %w", err)
+	}
+	store, err := oci.NewFromFS(ctx, os.DirFS(path))
+	if err != nil {
+		return ReadOnlyLayout{}, "", fmt.Errorf("open the OCI image layout %s: %w", path, err)
+	}
+	return ReadOnlyLayout{ReadOnlyStore: store}, tag, nil
 }

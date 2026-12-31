@@ -89,7 +89,7 @@ func TestClientBackups_RefusalRepeatsNoSecret(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			primary := ociartifact.LayoutScheme + c.TempDir() + "/store:prod"
+			primary := pushLayoutSubject(c, c.Context())
 			client, err := ociartifact.NewClient(ociartifact.ClientOptions{Backups: []string{test.backup}})
 			c.Assert(err, qt.IsNil)
 
