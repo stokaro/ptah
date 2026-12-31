@@ -376,6 +376,8 @@ holds, and it follows the file's statements in order from there:
   reported;
 - `DROP EXTENSION` takes what it names out of the held set, and with `CASCADE`,
   which may drop more than it names, the held set is emptied;
+- `DROP SCHEMA ... CASCADE` and `DROP OWNED` empty it as well, since an extension
+  goes with its schema or its owner;
 - a `DO` block empties the held set too, since it may have dropped anything.
 
 Lint does not read a `DO` block or a routine body, so an extension installed

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/lintkit"
 	"ptah.run/internal/pgextensioninstall"
 )
 
@@ -232,9 +233,10 @@ type reportedInstall struct {
 // A statement the reviewed-schema filter leaves out is not reported, as it is
 // left out of every rule, but it still changes what the database holds. After a
 // DO block only a part of which was read the walk holds nothing, as it does
-// after a DROP EXTENSION ... CASCADE or a DROP EXTENSION it cannot read: each
-// may have dropped an extension, and a later statement is then judged as
-// installing what it names rather than as installing nothing.
+// after a DROP EXTENSION ... CASCADE, a DROP EXTENSION it cannot read, and a
+// statement [takesExtensions] names: each may have dropped an extension, and a
+// later statement is then judged as installing what it names rather than as
+// installing nothing.
 func fileInstalls(file *File) []statementInstalls {
 	if file.extensions == nil || !file.IsUp || file.compatibility == CompatibilityProfileAtlas {
 		return nil
@@ -248,7 +250,8 @@ func fileInstalls(file *File) []statementInstalls {
 		statement, ok, err := pgextensioninstall.Read(file.Statements[index].SQL)
 		switch {
 		case !ok:
-			if stmt := &file.Statements[index]; stmt.carrier != nil && !changesNothingUnseen(stmt) {
+			stmt := &file.Statements[index]
+			if stmt.carrier != nil && !changesNothingUnseen(stmt) || takesExtensions(stmt) {
 				clear(held)
 			}
 			continue
@@ -311,6 +314,15 @@ func dropped(held map[string]string, statement pgextensioninstall.Statement, err
 	for _, name := range statement.Dropped {
 		delete(held, name)
 	}
+}
+
+// takesExtensions reports a statement that drops an extension without naming it:
+// DROP SCHEMA ... CASCADE takes the extensions the schema holds, and DROP OWNED
+// the ones its role owns, with CASCADE or without. Which schema or owner an
+// extension has is not known here.
+func takesExtensions(stmt *Statement) bool {
+	return lintkit.HasWordPrefix(stmt.Words, "DROP", "OWNED") ||
+		lintkit.HasWordPrefix(stmt.Words, "DROP", "SCHEMA") && stmt.Words[len(stmt.Words)-1] == "CASCADE"
 }
 
 // firstWordIs reports whether a statement's first word is word.

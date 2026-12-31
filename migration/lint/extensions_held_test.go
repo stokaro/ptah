@@ -44,8 +44,8 @@ func heldAnswers(held map[int64]map[string]string) *lint.ExtensionAssessments {
 // judged against what the dev database held when its version started and what
 // the statements before it in the file changed: CASCADE reports only what it
 // adds, CREATE EXTENSION IF NOT EXISTS of a held extension and an update to
-// the held version report nothing, and a drop or a DO block returns the walk
-// to installing what a later statement names.
+// the held version report nothing, and a drop, of the extension or of what holds
+// it, or a DO block returns the walk to installing what a later statement names.
 func TestExtensionRules_JudgeWhatTheDatabaseHolds(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -87,6 +87,21 @@ func TestExtensionRules_JudgeWhatTheDatabaseHolds(t *testing.T) {
 		},
 		{
 			name: "a drop lint cannot read clears the walk", migration: "DROP EXTENSION cube CASCADE RESTRICT;\nCREATE EXTENSION IF NOT EXISTS pgcrypto;\n",
+			held: map[int64]map[string]string{1: {"pgcrypto": "1.3"}},
+			want: []string{"2:security/vulnerable-extension"},
+		},
+		{
+			name: "a cascading schema drop clears the walk", migration: "DROP SCHEMA ext CASCADE;\nCREATE SCHEMA ext;\nCREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA ext;\n",
+			held: map[int64]map[string]string{1: {"pgcrypto": "1.3"}},
+			want: []string{"3:security/vulnerable-extension"},
+		},
+		{
+			name: "a schema drop that takes nothing keeps the walk", migration: "DROP SCHEMA IF EXISTS app;\nCREATE EXTENSION IF NOT EXISTS pgcrypto;\n",
+			held: map[int64]map[string]string{1: {"pgcrypto": "1.3"}},
+			want: make([]string, 0),
+		},
+		{
+			name: "a drop of what a role owns clears the walk", migration: "DROP OWNED BY app;\nCREATE EXTENSION IF NOT EXISTS pgcrypto;\n",
 			held: map[int64]map[string]string{1: {"pgcrypto": "1.3"}},
 			want: []string{"2:security/vulnerable-extension"},
 		},
