@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
 
@@ -89,16 +90,22 @@ func (r *generatedRelations) add(relation generatedRelation) {
 // have.
 const ambiguousName = -1
 
-// generatedViewTable is the schema and the name a declared view writes in one
-// string. With a fold, a name keeps the spelling its statement wrote, quotes
-// included, which a selector is judged against; see [storedSpelling].
+// generatedViewTable is the schema and the name a declaration writes in one
+// string, as [schemamodel.QualifyTableName] writes them. With a fold, a name
+// keeps the spelling its statement wrote, quotes included, which a selector is
+// judged against; see [storedSpelling]. There a string that the function does
+// not write, such as APP."orders", has the quotes of the statement alone, and
+// they stay too.
 func generatedViewTable(spelled string, fold identifier.Fold) schemamodel.Table {
 	spelled = strings.TrimSpace(spelled)
-	schema, name := splitQualified(spelled)
-	if ref, ok := tableref.Parse(spelled); ok && fold == "" {
-		name = ref.Name
+	ref, ok := tableref.Parse(spelled)
+	if ok && (fold == "" || schemamodel.QualifyTableName(ref.Schema, ref.Name) == spelled) {
+		return schemamodel.Table{Schema: ref.Schema, Name: ref.Name}
 	}
-	return schemamodel.Table{Schema: schema, Name: name}
+	if parts := sqlident.SplitQualified(spelled); ok && ref.Qualified {
+		return schemamodel.Table{Schema: parts[0], Name: parts[1]}
+	}
+	return schemamodel.Table{Name: spelled}
 }
 
 // declares reports whether the description declares relation, in its own schema.

@@ -86,7 +86,8 @@ type Scope struct {
 	// both. A read reports stored names as they are, on every target, so its
 	// names meet a selector as written. Empty, and on every other target, a
 	// generated name meets a selector as written too: a PostgreSQL table
-	// stored as "q", with its quotes, is excluded by the selector "q" alone.
+	// stored as "q", with its quotes, is excluded by the selector """q""", and
+	// by "q", which also excludes the table q.
 	Dialect string
 	// ForeignKeyIndexes is the target's rule for the index its server built
 	// for a foreign key, which the database side leaves out with a foreign
