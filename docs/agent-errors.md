@@ -92,7 +92,7 @@ completed.
 | `capability_denied` | operator | no | The policy refuses the capability the operation needs. |
 | `approval_unavailable` | operator | no | The operation needs a human approval this client cannot be asked for. |
 | `approval_refused` | person | no | A human was asked and refused. |
-| `unsafe_path` | caller | no | The location is absolute, leaves its configured scope, is not in plain form, or would be fetched rather than read. |
+| `unsafe_path` | caller | no | The location is absolute, leaves its configured scope, is not in plain form, has a name Windows does not allow, or would be fetched rather than read. |
 | `artifact_too_large` | caller | no | A file, patch or directory is over one of the contract's stated limits. |
 | `not_regular_file` | caller | no | The path names a directory, symlink or device rather than a file. |
 | `unknown_preview` | caller | no | The preview token is unknown, expired, spent, or for another patch. |

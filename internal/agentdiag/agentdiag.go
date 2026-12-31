@@ -102,8 +102,9 @@ const (
 	CodeApprovalRefused Code = "approval_refused"
 	// CodeUnsafePath is a location this session will not open: a path that is
 	// absolute, one that escapes its configured scope, one that is not in the
-	// plain form the contract accepts, or a source that would be fetched over
-	// a network rather than read from disk.
+	// plain form the contract accepts, a new file with a name Windows does not
+	// allow, or a source that would be fetched over a network rather than read
+	// from disk.
 	CodeUnsafePath Code = "unsafe_path"
 	// CodeArtifactTooLarge is a file, a patch or a directory over one of the
 	// contract's stated limits.
@@ -223,7 +224,7 @@ var meaning = map[Code]struct {
 	CodeCapabilityDenied:           {ActorOperator, false, "The policy refuses the capability the operation needs."},
 	CodeApprovalUnavailable:        {ActorOperator, false, "The operation needs a human approval this client cannot be asked for."},
 	CodeApprovalRefused:            {ActorPerson, false, "A human was asked and refused."},
-	CodeUnsafePath:                 {ActorCaller, false, "The location is absolute, leaves its configured scope, is not in plain form, or would be fetched rather than read."},
+	CodeUnsafePath:                 {ActorCaller, false, "The location is absolute, leaves its configured scope, is not in plain form, has a name Windows does not allow, or would be fetched rather than read."},
 	CodeArtifactTooLarge:           {ActorCaller, false, "A file, patch or directory is over one of the contract's stated limits."},
 	CodeNotRegularFile:             {ActorCaller, false, "The path names a directory, symlink or device rather than a file."},
 	CodeUnknownPreview:             {ActorCaller, false, "The preview token is unknown, expired, spent, or for another patch."},
