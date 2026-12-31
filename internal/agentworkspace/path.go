@@ -1,7 +1,9 @@
 package agentworkspace
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -177,10 +179,40 @@ func validateSegment(raw, segment string) error {
 	return nil
 }
 
-// isReservedDeviceName reports a Win32 device name, extension or not.
+// isReservedDeviceName reports a Win32 device name, extension or not. Win32
+// drops the spaces in front of an extension, so `CON .sql` names the device too.
 func isReservedDeviceName(segment string) bool {
 	stem, _, _ := strings.Cut(segment, ".")
-	return slices.Contains(reservedWindowsNames, strings.ToUpper(stem))
+	return slices.Contains(reservedWindowsNames, strings.ToUpper(strings.TrimRight(stem, " ")))
+}
+
+// windowsReservedCharacters are the characters Windows allows in no file name.
+// A backslash and the control characters are in no path this package accepts, so
+// they are not here. On NTFS a colon does not fail: it separates the name of a
+// file from the name of a stream inside it.
+const windowsReservedCharacters = `<>:"|?*`
+
+// refuseUnportableName refuses a new file whose name Windows does not allow, on
+// every platform, for the reason [reservedWindowsNames] gives.
+//
+// A file the directory already holds stays writable: the damage is done, and a
+// patch that deletes such a file or moves its content is the way out of it. The
+// directory is listed rather than asked for the name, because Windows answers
+// for `a:b` when the file `a` has a stream `b`.
+func (s *Scope) refuseUnportableName(clean string) error {
+	at := strings.IndexAny(clean, windowsReservedCharacters)
+	if at < 0 {
+		return nil
+	}
+	entries, err := fs.ReadDir(s.dir.FS(), path.Dir(clean))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool { return entry.Name() == path.Base(clean) }) {
+		return nil
+	}
+	return fmt.Errorf("path %q contains %q, which Windows does not allow in a file name: %w",
+		clean, clean[at], ErrUnsafePath)
 }
 
 // FoldKey is the name two paths share when a case-insensitive filesystem cannot

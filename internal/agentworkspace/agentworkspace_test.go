@@ -1,6 +1,7 @@
 package agentworkspace_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -230,6 +231,11 @@ func TestResolvePath_FailurePath(t *testing.T) {
 			wantErr: `path "cases/nul.yaml" names a reserved device: unsafe artifact path`,
 		},
 		{
+			name:    "reserved device name with a space before the extension",
+			path:    "CON .sql",
+			wantErr: `path "CON .sql" names a reserved device: unsafe artifact path`,
+		},
+		{
 			name:    "reserved serial port",
 			path:    "com1",
 			wantErr: `path "com1" names a reserved device: unsafe artifact path`,
@@ -247,6 +253,28 @@ func TestResolvePath_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, agentworkspace.ErrUnsafePath)
 			c.Assert(resolved, qt.Equals, "")
 		})
+	}
+}
+
+// Windows allows these characters in no file name, so a repository that holds
+// such a file cannot be checked out there. The rule is the same on every
+// platform, because the agent that writes the file does not know who reads it.
+func TestCheckWritable_FailurePath_ANameWindowsDoesNotAllow(t *testing.T) {
+	for _, char := range []string{"<", ">", ":", `"`, "|", "?", "*"} {
+		for _, name := range []string{"0002_a" + char + "b.up.sql", "ca" + char + "ses/0002_a.up.sql"} {
+			t.Run(name, func(t *testing.T) {
+				c := qt.New(t)
+				scope := migrationScope(c, openWorkspace(c, nil))
+				clean, err := scope.ResolvePath(name)
+				c.Assert(err, qt.IsNil)
+
+				err = scope.CheckWritable(clean)
+
+				c.Assert(err, qt.ErrorIs, agentworkspace.ErrUnsafePath)
+				c.Assert(err.Error(), qt.Equals, fmt.Sprintf(
+					"path %q contains %q, which Windows does not allow in a file name: unsafe artifact path", name, char[0]))
+			})
+		}
 	}
 }
 

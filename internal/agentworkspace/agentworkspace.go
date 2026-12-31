@@ -571,10 +571,10 @@ func (s *Scope) ResolvePath(relative string) (string, error) {
 // CheckWritable refuses a path no class writes through this scope. clean is a
 // path [Scope.ResolvePath] returned.
 //
-// It refuses a path below .git or .ptah, one through anything but real
-// directories, since a symbolic link can lead into those or into another
-// class, and, for every class but migrations, a file of a migration directory;
-// see [Scope.refuseMigrationFile].
+// It refuses a path below .git or .ptah, a new file with a name Windows does not
+// allow, one through anything but real directories, since a symbolic link can
+// lead into those or into another class, and, for every class but migrations, a
+// file of a migration directory; see [Scope.refuseMigrationFile].
 func (s *Scope) CheckWritable(clean string) error {
 	segments := strings.Split(clean, "/")
 	for _, segment := range segments {
@@ -582,6 +582,9 @@ func (s *Scope) CheckWritable(clean string) error {
 			return fmt.Errorf("path %q writes below %s, which no artifact class writes: %w",
 				clean, reserved, ErrUnsafePath)
 		}
+	}
+	if err := s.refuseUnportableName(clean); err != nil {
+		return err
 	}
 	for depth := 1; depth < len(segments); depth++ {
 		parent := strings.Join(segments[:depth], "/")
