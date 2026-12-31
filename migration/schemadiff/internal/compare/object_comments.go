@@ -14,9 +14,9 @@ import (
 )
 
 // ObjectComments records the comment transitions of the views, materialized
-// views, sequences, domains, composite, range and enum types, extensions,
-// functions, procedures, triggers, policies, schemas and roles both sides
-// hold.
+// views, sequences, enum types, functions, procedures, triggers, policies,
+// schemas and roles both sides hold. The owners of the other types and of
+// extensions compare the comments of theirs.
 //
 // A kind is compared only where caps says the target stores its comment and
 // reads it back. Everywhere else the reader reports no comment whatever was
@@ -26,12 +26,6 @@ import (
 // An object only one side holds is not compared: a created object takes its
 // comment from the statement that creates it, and a dropped one takes its
 // comment with it.
-//
-// An extension's comment is compared only when the declaration states one.
-// CREATE EXTENSION gives the extension the comment its control file carries,
-// so an extension declared without a comment has one the moment it exists,
-// and reading the declaration as a request to remove it would plan that
-// removal against every extension. The version follows the same rule.
 func ObjectComments(
 	desired *schemamodel.Database,
 	database *catalog.Database,
