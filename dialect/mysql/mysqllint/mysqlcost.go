@@ -91,11 +91,6 @@ import (
 //	collation restated, keyed or not               in place    in place
 //	collation changed, no key on the column        in place    in place
 //	collation changed, a key or a prefix key       copy        in place
-//	  the same on a TEXT with a prefix or a
-//	  FULLTEXT key                                 copy        copy
-//	  the same on an ENUM or SET, keyed or not     in place    copy
-//	CONVERT TO ... COLLATE, the set unchanged      each column as for its own
-//	                                               collation change
 //	utf8mb3 -> utf8mb4, VARCHAR/CHAR, no key       in place    in place
 //	  the same with a whole-column key             copy        in place
 //	  the same with a prefix key                   copy        copy
@@ -107,6 +102,30 @@ import (
 //	                                               to latin1_swedish_ci
 //	MODIFY with CHARACTER SET and no COLLATE       the set's own default, which
 //	                                               differs between engines
+//
+// In place is an answer to ALGORITHM alone, and a statement can hold writes back
+// all the same. The table below holds both answers for a change of collation, and
+// for utf8mb3 to utf8mb4 with a collation of another name: the strongest algorithm
+// the server takes, with LOCK=NONE where that is accepted too. Measured on MySQL
+// 8.4 and 26.10 and on MariaDB 10.11 and 12.3; both lines of an engine agree.
+//
+//	                                       MySQL                    MariaDB
+//	MODIFY, VARCHAR, CHAR or TEXT, no key  INPLACE, LOCK=NONE       INSTANT
+//	CONVERT TO, VARCHAR, no key            INPLACE, LOCK=NONE       INSTANT
+//	CONVERT TO, CHAR, no key               INPLACE, LOCK=SHARED     INSTANT
+//	CONVERT TO, TEXT, no key, collation    INPLACE, LOCK=SHARED     INSTANT
+//	CONVERT TO, TEXT, utf8mb3 -> utf8mb4   copy                     copy
+//	VARCHAR or CHAR, a secondary key       copy                     NOCOPY, LOCK=NONE
+//	  a FULLTEXT key                       copy                     NOCOPY, LOCK=SHARED
+//	  the clustered key, whole             copy                     copy
+//	  the clustered key, a prefix          copy                     INPLACE, LOCK=NONE
+//	TEXT, any key                          copy                     copy
+//	ENUM or SET, keyed or not              INPLACE, LOCK=NONE       copy
+//
+// The clustered key is the primary key, and in a table without one the UNIQUE key
+// over NOT NULL columns. utf8mb3 to utf8mb4 under the collation of the same name,
+// utf8mb3_bin to utf8mb4_bin, leaves a whole key as it is: MariaDB answers INSTANT
+// for every key but a prefix one, for which it copies.
 //
 // The type comparison reads the column's current spelling, character set and
 // collation, and the keys on it, from the schema state the version starts
@@ -126,32 +145,67 @@ var mysqlTextBases = map[string]bool{
 	"tinytext": true, "text": true, "mediumtext": true, "longtext": true,
 }
 
-// keyCoverage is what the keys on a column look like to InnoDB's online
-// DDL: none, whole-column parts only, or at least one prefix part.
-type keyCoverage int
+// keyCoverage is what the keys on a column look like to InnoDB's online DDL. The
+// zero value is a column no key covers.
+type keyCoverage struct {
+	// covered reports a key part over the column, and prefix one over its leading
+	// characters only.
+	covered, prefix bool
+	// clustered reports the column whole in the key InnoDB stores the rows by, and
+	// clusteredPrefix its leading characters there.
+	clustered, clusteredPrefix bool
+	// fullText reports a FULLTEXT key.
+	fullText bool
+	// unsure reports a column of one of several UNIQUE keys InnoDB can store the
+	// rows by. Which one it took is not in the baseline.
+	unsure bool
+}
 
-const (
-	keyNone keyCoverage = iota
-	keyWhole
-	keyPrefix
-)
-
-// keyCoverageOf classifies the keys on one column. columnName is the
-// linter's normalized form.
-func keyCoverageOf(indexes []lintext.BaselineIndex, columnName string) keyCoverage {
-	coverage := keyNone
-	for _, idx := range indexes {
+// keyCoverageOf classifies the keys on one column of a table, both by the
+// linter's normalized name.
+func keyCoverageOf(state lintkit.State, table, column string) keyCoverage {
+	var coverage keyCoverage
+	for _, idx := range state.ColumnIndexes(table, column) {
 		for _, part := range idx.Parts {
-			if lintkit.NormalizeIdent(part.Column) != columnName {
+			if lintkit.NormalizeIdent(part.Column) != column {
 				continue
 			}
-			if part.Prefix > 0 {
-				return keyPrefix
+			coverage.covered = true
+			coverage.prefix = coverage.prefix || part.Prefix > 0
+			coverage.fullText = coverage.fullText || idx.FullText
+		}
+	}
+	clustering := clusteringKeys(state, table)
+	for _, idx := range clustering {
+		for _, part := range idx.Parts {
+			switch {
+			case lintkit.NormalizeIdent(part.Column) != column:
+			case len(clustering) > 1:
+				coverage.unsure = true
+			case part.Prefix > 0:
+				coverage.clusteredPrefix = true
+			default:
+				coverage.clustered = true
 			}
-			coverage = keyWhole
 		}
 	}
 	return coverage
+}
+
+// clusteringKeys are the keys InnoDB can store the rows of a table by: the
+// primary key, or without one each UNIQUE key over whole columns that are all NOT
+// NULL.
+func clusteringKeys(state lintkit.State, table string) []lintext.BaselineIndex {
+	indexes := state.TableIndexes(table)
+	if at := slices.IndexFunc(indexes, func(idx lintext.BaselineIndex) bool { return idx.Primary }); at >= 0 {
+		return indexes[at : at+1]
+	}
+	return slices.DeleteFunc(slices.Clone(indexes), func(idx lintext.BaselineIndex) bool {
+		return !idx.Unique || idx.Incomplete || len(idx.Parts) == 0 || slices.ContainsFunc(idx.Parts, func(part lintext.BaselineIndexPart) bool {
+			column, known := state.Column(table, lintkit.NormalizeIdent(part.Column))
+			return part.Prefix > 0 || !known || !column.NotNull
+		})
+	})
 }
 
 // lengthPrefixClass is 1 or 2, the bytes the row format spends on a
@@ -175,8 +229,11 @@ const (
 	typeUnchanged typeOutcome = iota
 	// typeMemberList: ENUM to ENUM or SET to SET, which members.go judges.
 	typeMemberList
-	// typeInPlace: applied without a copy, as far as this file can tell.
+	// typeInPlace: applied without a copy, with writes allowed.
 	typeInPlace
+	// typeInPlaceLocked: applied without a copy, and LOCK=NONE is refused, so
+	// writes wait for the statement.
+	typeInPlaceLocked
 	// typeUnknown: the outcome depends on a fact the baseline does not carry.
 	typeUnknown
 	// typeCopy: ALGORITHM=INSTANT and INPLACE are refused, the table is copied.
@@ -192,69 +249,170 @@ type typeTransition struct {
 	// engine names the one engine that copies the table for a change of
 	// collation, and is empty where both do.
 	engine string
+	// algorithm is what a change applied in place runs with.
+	algorithm onlineAlgorithm
 }
 
-// compareMySQLTypes decides the outcome for one column. dialect is the
-// engine the run targets and keys what covers the column, for the
-// conversions the two engines and the two key shapes treat differently.
-func compareMySQLTypes(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
+// onlineAlgorithm is the strongest ALGORITHM an engine takes with LOCK=NONE for a
+// change in place. The greater one does more work.
+type onlineAlgorithm int
+
+const (
+	// onlineUsual is INPLACE on MySQL and INSTANT on MariaDB.
+	onlineUsual onlineAlgorithm = iota
+	// onlineNoCopy is NOCOPY, MariaDB's name for a change that rebuilds an index and
+	// not the table.
+	onlineNoCopy
+	// onlineRebuild is INPLACE, which rebuilds the table.
+	onlineRebuild
+)
+
+func (a onlineAlgorithm) String() string {
+	switch a {
+	case onlineNoCopy:
+		return "NOCOPY with LOCK=NONE"
+	case onlineRebuild:
+		return "INPLACE with LOCK=NONE"
+	default:
+		return "INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB"
+	}
+}
+
+// columnChange is a change of one column's type, character set or collation.
+type columnChange struct {
+	old, updated mytype.Type
+	// dialect is the engine the run targets, and keys what covers the column, for
+	// the changes the two engines and the key shapes treat differently.
+	dialect string
+	keys    keyCoverage
+	// convert reports that a CONVERT TO makes the change rather than a MODIFY or
+	// CHANGE of the column. MySQL rebuilds the table for a CHAR or a TEXT of a
+	// CONVERT TO and holds writes back meanwhile.
+	convert bool
+}
+
+// decisive is the verdict that decides over a change with several parts: a copy
+// before what the baseline cannot tell, and that before a change in place. Parts
+// applied in place are named together.
+func decisive(verdicts ...typeTransition) typeTransition {
+	decided := verdicts[0]
+	for _, verdict := range verdicts[1:] {
+		switch {
+		case verdict.outcome > decided.outcome:
+			decided = verdict
+		case verdict.outcome == typeInPlace && decided.outcome == typeInPlace:
+			decided.why += " and " + verdict.why
+			decided.algorithm = max(decided.algorithm, verdict.algorithm)
+		}
+	}
+	return decided
+}
+
+// compareTypes decides the outcome of a MODIFY or CHANGE for one column.
+func (c columnChange) compareTypes() typeTransition {
+	old, updated := c.old, c.updated
 	if old.Base != updated.Base {
 		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
 	}
 	if old.Members.Kind != 0 && old.Charset == updated.Charset {
 		return typeTransition{outcome: typeMemberList}
 	}
-	if charset := compareCharsets(old, updated, dialect, keys); charset.outcome == typeCopy || charset.outcome == typeUnknown {
-		return charset
-	}
+	text := c.compareText()
 	if old.Unsigned != updated.Unsigned {
-		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
+		return decisive(text, typeTransition{outcome: typeCopy, why: fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())})
 	}
-	if !old.SameStorage(updated) {
+	if old.SameStorage(updated) {
+		return text
+	}
+	if text.outcome == typeUnknown && old.Charset == updated.Charset && !c.keys.covered {
+		// Whichever collation the column takes, no key has to follow it.
 		return compareLengths(old, updated)
 	}
-	if old.Charset != updated.Charset {
-		return typeTransition{outcome: typeInPlace, why: fmt.Sprintf("converts %s from %s to %s in place", old.Spell(), old.Charset, updated.Charset)}
+	return decisive(text, compareLengths(old, updated))
+}
+
+// compareText judges the character set and the collation of a change: by the set
+// where it changes, and by the collation where it does not.
+func (c columnChange) compareText() typeTransition {
+	if c.old.Charset != c.updated.Charset {
+		return c.compareCharsets()
 	}
-	return compareCollations(old, updated, dialect, keys)
+	return c.compareCollations()
 }
 
 // compareCollations judges a change of collation within one character set.
-// Restating the collation changes nothing on either engine. MySQL applies a
-// changed one in place on a column no key covers and on an ENUM or SET, and
-// rebuilds the key and copies the table for any other column. MariaDB copies the
-// table for an ENUM or SET and for a TEXT a key covers.
-func compareCollations(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
+// Restating the collation changes nothing on either engine.
+func (c columnChange) compareCollations() typeTransition {
 	switch {
-	case old.Collate == "" || old.Collate == updated.Collate || old.Collate == updated.Charset+"_"+updated.Collate:
+	case c.old.Collate == "" || c.old.Collate == c.updated.Collate || c.old.Collate == c.updated.Charset+"_"+c.updated.Collate:
 		// MariaDB takes uca1400_ai_ci for the collation the catalog names with
 		// the character set in front.
 		return typeTransition{outcome: typeUnchanged}
-	case updated.Collate == "":
+	case c.updated.Collate == "":
 		// The clause named a character set and no collation, so the column
 		// takes that set's default, which the two engines spell differently.
 		return typeTransition{outcome: typeUnknown}
 	}
-	change := fmt.Sprintf("changes the collation of %s from %s to %s", old.Spell(), old.Collate, updated.Collate)
+	change := fmt.Sprintf("changes the collation of %s from %s to %s", c.old.Spell(), c.old.Collate, c.updated.Collate)
 	switch {
-	case old.Members.Kind != 0 && dialect == "mariadb":
-		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("%s, for which MariaDB copies the table on an %s", change, strings.ToUpper(old.Base)), engine: "MariaDB"}
-	case old.Members.Kind != 0 && dialect == "mysql":
-		return typeTransition{outcome: typeInPlace, why: change + ", which MySQL applies in place"}
-	case old.Members.Kind != 0:
-		return typeTransition{outcome: typeUnknown}
-	case mysqlTextBases[old.Base] && keys != keyNone:
+	case c.old.Members.Kind != 0:
+		return c.compareMembersText(change)
+	case mysqlTextBases[c.old.Base] && c.keys.covered:
 		return typeTransition{outcome: typeCopy, why: change + " on a TEXT column a key covers, which both servers copy for"}
-	case keys == keyNone:
-		return typeTransition{outcome: typeInPlace, why: change + " on a column no key covers, which both servers apply in place"}
-	case dialect == "mariadb":
-		return typeTransition{outcome: typeInPlace, why: change + ", which MariaDB applies in place"}
-	case dialect == "mysql":
-		return typeTransition{outcome: typeCopy, why: change + " on a column a key covers; MySQL rebuilds the key for it and refuses " +
-			"INSTANT and INPLACE, where the same change on a column no key covers is applied in place", engine: "MySQL"}
+	default:
+		return c.compareReordered(change)
+	}
+}
+
+// compareMembersText judges a change of the collation of an ENUM or SET: MySQL
+// applies it in place, keyed or not, and MariaDB copies the table.
+func (c columnChange) compareMembersText(change string) typeTransition {
+	switch c.dialect {
+	case "mariadb":
+		return typeTransition{outcome: typeCopy, engine: "MariaDB",
+			why: fmt.Sprintf("%s, for which MariaDB copies the table on an %s", change, strings.ToUpper(c.old.Base))}
+	case "mysql":
+		return typeTransition{outcome: typeInPlace, why: change + ", which MySQL applies in place"}
 	default:
 		return typeTransition{outcome: typeUnknown}
 	}
+}
+
+// compareReordered judges a change that gives the values of a VARCHAR, a CHAR or
+// an unkeyed TEXT another order, so each key over the column has to be built
+// again.
+func (c columnChange) compareReordered(change string) typeTransition {
+	switch {
+	case !c.keys.covered:
+		return c.compareUnkeyed(typeTransition{outcome: typeInPlace, why: change + " on a column no key covers, which both servers apply in place"})
+	case c.keys.clustered:
+		return typeTransition{outcome: typeCopy, why: change + " on a column of the key the rows are stored by, which both servers copy for"}
+	case c.dialect == "mysql":
+		return typeTransition{outcome: typeCopy, engine: "MySQL", why: change + " on a column a key covers; MySQL rebuilds the key for it and refuses " +
+			"INSTANT and INPLACE, where the same change on a column no key covers is applied in place"}
+	case c.dialect != "mariadb", c.keys.unsure:
+		return typeTransition{outcome: typeUnknown}
+	case c.keys.fullText:
+		return typeTransition{outcome: typeInPlaceLocked, why: change + " on a column a FULLTEXT key covers, for which MariaDB builds the key again and refuses LOCK=NONE"}
+	case c.keys.clusteredPrefix:
+		return typeTransition{outcome: typeInPlace, algorithm: onlineRebuild, why: change + ", for which MariaDB rebuilds the table"}
+	default:
+		return typeTransition{outcome: typeInPlace, algorithm: onlineNoCopy, why: change + ", which MariaDB applies in place"}
+	}
+}
+
+// compareUnkeyed is inPlace, the verdict on a column no key covers, corrected for
+// a CONVERT TO of a CHAR or a TEXT: MySQL takes INPLACE for it and refuses
+// LOCK=NONE, where it accepts both for a MODIFY of the same column.
+func (c columnChange) compareUnkeyed(inPlace typeTransition) typeTransition {
+	if !c.convert || c.dialect == "mariadb" || c.old.Base != "char" && !mysqlTextBases[c.old.Base] {
+		return inPlace
+	}
+	if c.dialect != "mysql" {
+		return typeTransition{outcome: typeUnknown}
+	}
+	inPlace.outcome = typeInPlaceLocked
+	return inPlace
 }
 
 // compareLengths judges a change of parameters within one base type.
@@ -286,11 +444,12 @@ func compareLengths(old, updated mytype.Type) typeTransition {
 
 // compareCharsets judges the character-set half of a change on a character
 // column. The only pair either engine converts in place is utf8mb3 to
-// utf8mb4, and only for a shape whose bytes do not move: a TEXT, a VARCHAR
-// whose longest encoding crosses 255 bytes, and on MariaDB an ENUM or SET
-// are copied like any other conversion, and so is a VARCHAR or CHAR a key
-// covers, on MySQL for any key and on MariaDB for a prefix key.
-func compareCharsets(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
+// utf8mb4, and only for a shape whose bytes do not move: a TEXT of a CONVERT TO,
+// which becomes a longer type, a VARCHAR whose longest encoding crosses 255
+// bytes, and on MariaDB an ENUM or SET are copied like any other conversion. A key
+// over the column decides for the rest.
+func (c columnChange) compareCharsets() typeTransition {
+	old, updated := c.old, c.updated
 	if !mytype.CharacterBases[old.Base] || old.Charset == "" || updated.Charset == "" || old.Charset == updated.Charset {
 		return typeTransition{outcome: typeUnchanged}
 	}
@@ -299,46 +458,72 @@ func compareCharsets(old, updated mytype.Type, dialect string, keys keyCoverage)
 			"changes the character set of %s from %s to %s, which re-encodes every stored value",
 			old.Spell(), old.Charset, updated.Charset)}
 	}
-	compatible := "converts %s from utf8mb3 to utf8mb4, a conversion both servers apply in place for a short VARCHAR or a CHAR"
+	compatible := fmt.Sprintf("converts %s from utf8mb3 to utf8mb4, a conversion both servers apply in place for a short VARCHAR or a CHAR", old.Spell())
 	switch {
-	case mysqlTextBases[old.Base]:
-		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+" but not for a TEXT column", old.Spell())}
+	case mysqlTextBases[old.Base] && c.convert:
+		return typeTransition{outcome: typeCopy, why: compatible + " but not for a TEXT column"}
+	case mysqlTextBases[old.Base] && c.keys.covered:
+		return typeTransition{outcome: typeCopy, why: compatible + " but not for a TEXT column a key covers"}
 	case old.Base == "varchar" && len(old.Params) == 1 && len(updated.Params) == 1 &&
 		lengthPrefixClass(old.VarcharBytes()) != lengthPrefixClass(updated.VarcharBytes()):
 		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(
-			compatible+" but not for one whose longest encoding crosses 255 bytes (%d to %d here)",
-			old.Spell(), old.VarcharBytes(), updated.VarcharBytes())}
-	case old.Members.Kind != 0 && dialect == "mariadb":
-		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+", while MariaDB copies the table for an %s", old.Spell(), strings.ToUpper(old.Base))}
-	case old.Members.Kind != 0 && dialect != "mysql":
-		// Unknown engine: MySQL converts a list in place, MariaDB copies.
-		return typeTransition{outcome: typeUnknown}
+			"%s but not for one whose longest encoding crosses 255 bytes (%d to %d here)",
+			compatible, old.VarcharBytes(), updated.VarcharBytes())}
 	case old.Members.Kind != 0:
-		// MySQL converts a list in place, keyed or not.
-		return typeTransition{outcome: typeInPlace, why: fmt.Sprintf(compatible, old.Spell())}
+		return c.compareMembersCharset(compatible)
+	case !c.keys.covered:
+		return c.compareUnkeyed(typeTransition{outcome: typeInPlace, why: compatible})
 	default:
-		return compareKeyedConversion(old, dialect, keys, compatible)
+		return c.compareKeyedConversion(compatible)
 	}
 }
 
-// compareKeyedConversion judges the utf8mb3 to utf8mb4 conversion of a
-// short VARCHAR or CHAR by the keys on it: in place with none, copied on
-// MySQL with any and on both engines with a prefix key.
-func compareKeyedConversion(old mytype.Type, dialect string, keys keyCoverage, compatible string) typeTransition {
-	inPlace := typeTransition{outcome: typeInPlace, why: fmt.Sprintf(compatible, old.Spell())}
-	switch {
-	case keys == keyNone:
-		return inPlace
-	case keys == keyPrefix:
-		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+" but not for one a prefix key covers, which both servers copy for", old.Spell())}
-	case dialect == "mysql":
-		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+" but not, on MySQL, for one a key covers", old.Spell())}
-	case dialect == "mariadb":
-		return inPlace
+// compareMembersCharset judges the utf8mb3 to utf8mb4 conversion of an ENUM or
+// SET: MySQL converts a list in place, keyed or not, and MariaDB copies the
+// table.
+func (c columnChange) compareMembersCharset(compatible string) typeTransition {
+	switch c.dialect {
+	case "mariadb":
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("%s, while MariaDB copies the table for an %s", compatible, strings.ToUpper(c.old.Base))}
+	case "mysql":
+		return typeTransition{outcome: typeInPlace, why: compatible}
 	default:
-		// Unknown engine: MySQL copies for the keyed column, MariaDB does not.
 		return typeTransition{outcome: typeUnknown}
 	}
+}
+
+// compareKeyedConversion judges the utf8mb3 to utf8mb4 conversion of a short
+// VARCHAR or CHAR under a key. MySQL copies for any key. On MariaDB it is a change
+// of collation where the new collation has another name. Under the same name the
+// values keep their order, and only a prefix key has to be built again, for which
+// MariaDB copies the table.
+func (c columnChange) compareKeyedConversion(compatible string) typeTransition {
+	named := c.old.Collate != "" && c.updated.Collate != ""
+	sameName := named && collationName(c.old) == collationName(c.updated)
+	switch {
+	case c.dialect == "mysql":
+		return typeTransition{outcome: typeCopy, why: compatible + " but not, on MySQL, for one a key covers"}
+	case named && !sameName:
+		return c.compareReordered(fmt.Sprintf("converts %s from %s to %s", c.old.Spell(), c.old.Collate, c.updated.Collate))
+	case c.keys.prefix:
+		return typeTransition{outcome: typeCopy, why: compatible + " but not for one a prefix key covers, which both servers copy for"}
+	case c.dialect != "mariadb":
+		// Unknown engine: MySQL copies for the keyed column, MariaDB does not.
+		return typeTransition{outcome: typeUnknown}
+	case sameName:
+		return typeTransition{outcome: typeInPlace, why: compatible}
+	case c.keys.clustered, c.keys.unsure, c.keys.fullText:
+		// The clause names no collation, and the release line decides whether the
+		// default is the one of the same name.
+		return typeTransition{outcome: typeUnknown}
+	default:
+		return typeTransition{outcome: typeInPlace, algorithm: onlineNoCopy, why: compatible}
+	}
+}
+
+// collationName is the name of a collation without the character set in front.
+func collationName(t mytype.Type) string {
+	return strings.TrimPrefix(t.Collate, t.Charset+"_")
 }
 
 // copyConsequence is the copy every finding in this file describes, said once:
@@ -395,13 +580,9 @@ func resolveColumnChanges(file *lintkit.File) []resolvedColumnChange {
 		}
 		old.Collate = mytype.NormalizeCollation(column.Collation)
 		updated.Collate = resolvedCollation(updated, column, tableCharset)
-		keys := keyCoverageOf(file.Baseline.ColumnIndexes(site.Table.Normalized, lintkit.NormalizeIdent(site.OldName)), lintkit.NormalizeIdent(site.OldName))
-		resolved = append(resolved, resolvedColumnChange{
-			site:       site,
-			old:        old,
-			updated:    updated,
-			transition: compareMySQLTypes(old, updated, file.Target.Name, keys),
-		})
+		change := columnChange{old: old, updated: updated, dialect: file.Target.Name,
+			keys: keyCoverageOf(file.Baseline, site.Table.Normalized, lintkit.NormalizeIdent(site.OldName))}
+		resolved = append(resolved, resolvedColumnChange{site: site, old: old, updated: updated, transition: change.compareTypes()})
 	}
 	return resolved
 }
@@ -569,24 +750,13 @@ func resolveCharsetConversions(file *lintkit.File) []resolvedCharsetConversion {
 			old.Collate = mytype.NormalizeCollation(column.Collation)
 			updated := old
 			updated.Charset, updated.Collate = site.target, site.collation
-			keys := keyCoverageOf(file.Baseline.ColumnIndexes(site.table.Normalized, lintkit.NormalizeIdent(column.Name)), lintkit.NormalizeIdent(column.Name))
-			conversion.columns = append(conversion.columns, convertedColumn{
-				name:       column.Name,
-				transition: compareConversion(old, updated, file.Target.Name, keys),
-			})
+			change := columnChange{old: old, updated: updated, dialect: file.Target.Name, convert: true,
+				keys: keyCoverageOf(file.Baseline, site.table.Normalized, lintkit.NormalizeIdent(column.Name))}
+			conversion.columns = append(conversion.columns, convertedColumn{name: column.Name, transition: change.compareText()})
 		}
 		resolved = append(resolved, conversion)
 	}
 	return resolved
-}
-
-// compareConversion decides the outcome of a CONVERT TO for one column: by its
-// character set where that changes, and by its collation where it does not.
-func compareConversion(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
-	if old.Charset != updated.Charset {
-		return compareCharsets(old, updated, dialect, keys)
-	}
-	return compareCollations(old, updated, dialect, keys)
 }
 
 type resolvedCharsetConversion struct {
@@ -608,7 +778,7 @@ func (c resolvedCharsetConversion) copied() []convertedColumn {
 func (c resolvedCharsetConversion) inPlace() int {
 	n := 0
 	for _, column := range c.columns {
-		if column.transition.outcome == typeInPlace {
+		if column.transition.outcome == typeInPlace || column.transition.outcome == typeInPlaceLocked {
 			n++
 		}
 	}

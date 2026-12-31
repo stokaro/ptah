@@ -287,6 +287,7 @@ func baselineIndexesOf(schema *catalog.Database, version int64) []lintext.Baseli
 			Parts:      baselineIndexParts(index),
 			Unique:     index.IsUnique || index.IsPrimary,
 			Primary:    index.IsPrimary,
+			FullText:   strings.EqualFold(index.Method, "FULLTEXT"),
 			Partial:    strings.TrimSpace(index.Condition) != "",
 			Incomplete: index.KeyPartsIncomplete,
 		})

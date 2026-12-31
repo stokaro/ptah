@@ -365,6 +365,9 @@ type BaselineIndex struct {
 	// key, which is unique as well.
 	Unique  bool `json:"unique,omitempty"`
 	Primary bool `json:"primary,omitempty"`
+	// FullText reports a MySQL or MariaDB FULLTEXT index. A change that builds
+	// one again blocks writes where the same change under another key does not.
+	FullText bool `json:"full_text,omitempty"`
 	// Partial reports an index with a WHERE clause, which covers some rows
 	// and so proves nothing about the others.
 	Partial bool `json:"partial,omitempty"`

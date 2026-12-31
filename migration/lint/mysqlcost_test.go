@@ -199,13 +199,6 @@ func TestColumnTypeCopyRule_ReportsTheChangesInnoDBCopiesFor(t *testing.T) {
 		},
 		{
 			dialect: "mysql",
-			name:    "utf8mb3 to utf8mb4 on a TEXT column",
-			alter:   "ALTER TABLE orders MODIFY body TEXT CHARACTER SET utf8mb4;",
-			column:  costColumn("body", "text", "utf8mb3", "utf8mb3"),
-			why:     "converts text from utf8mb3 to utf8mb4, a conversion both servers apply in place for a short VARCHAR or a CHAR but not for a TEXT column",
-		},
-		{
-			dialect: "mysql",
 			name:    "utf8mb3 to utf8mb4 on a VARCHAR whose longest encoding crosses 255 bytes",
 			alter:   "ALTER TABLE orders MODIFY note VARCHAR(64) CHARACTER SET utf8mb4;",
 			column:  costColumn("note", "varchar(64)", "utf8mb3", "utf8mb3"),
