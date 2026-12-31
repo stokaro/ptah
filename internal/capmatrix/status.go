@@ -32,6 +32,22 @@ type Provenance struct {
 	RunURL string
 }
 
+// Validate refuses a provenance with an empty field, and names each one.
+func (p Provenance) Validate() error {
+	var missing []string
+	for _, field := range []struct{ name, value string }{
+		{"the time of the run", p.Measured}, {"the commit", p.Commit}, {"the run id", p.RunID}, {"the run URL", p.RunURL},
+	} {
+		if strings.TrimSpace(field.value) == "" {
+			missing = append(missing, field.name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("a status page has to say which run it reports; missing: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // WriteStatus renders one tier's aggregate as the tracked status file.
 //
 // It is the same measurement WriteAggregate puts in a job summary, in a form
