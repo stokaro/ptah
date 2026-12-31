@@ -531,9 +531,10 @@ func refuseMySQLColumnCheckReference(field schemamodel.Field, columns []string, 
 // the object to drop first. PostgreSQL also drops the foreign key the column
 // itself carries, and another server keeps the column for it; see
 // [descriptor.Statements.ForeignKeyBlocksDropColumn]. A sequence the column
-// owns goes with it, measured
-// on PostgreSQL 16.16, 17.11 and 18.6; kept, it is planned back with an owner
-// the table no longer has.
+// owns goes with it, measured on PostgreSQL 16.16, 17.11 and 18.6; kept, it is
+// planned back with an owner the table no longer has. So does the index the
+// server built for a foreign key that is gone; see
+// [alterTarget.dropFromKeyIndexes].
 func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) error {
 	if operation.Cascade {
 		return fmt.Errorf(
@@ -557,7 +558,7 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s: the column is in the primary key",
 			target.written, operation.ColumnName)
 	}
-	reference := columnReference(target, field.Name, nil)
+	reference := columnReference(target, field.Name)
 	if reference == "" && field.Foreign != "" && factsOf(target.sourcePlatform).statements.ForeignKeyBlocksDropColumn {
 		reference = "foreign key constraint " + cmp.Or(field.ForeignKeyName, "(unnamed)")
 	}
@@ -566,6 +567,7 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 			target.written, operation.ColumnName, reference)
 	}
 	name := field.Name
+	target.dropFromKeyIndexes(name)
 	target.updateColumnGrants(name, "")
 	delete(target.document.serialSequences, serialColumn{table: target.structName, column: name})
 	for _, database := range target.databases {
@@ -621,9 +623,7 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 	if expressionMentions(target, field.Check, field.Name) {
 		reference = fmt.Sprintf("check constraint on column %s", field.Name)
 	} else {
-		reference = columnReference(target, field.Name, func(index schemamodel.Index) bool {
-			return target.keys.isDeclaredKeyIndex(target.qualified, index.Name)
-		})
+		reference = columnReference(target, field.Name)
 	}
 	if reference != "" {
 		return fmt.Errorf(
@@ -685,9 +685,11 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 // through, a statement SQLite refuses, and the render keeps a CHECK over a
 // column the document no longer declares.
 //
-// Expressions are searched for identifier tokens. An index follows accepts is
-// passed over, and a nil follows accepts none.
-func columnReference(target alterTarget, column string, follows func(schemamodel.Index) bool) string {
+// Expressions are searched for identifier tokens. An index the server built for
+// a foreign key has no text in the file, and it follows its column through a
+// rename and a drop, so it keeps neither; see [alterTarget.renameInKeyIndexes]
+// and [alterTarget.dropFromKeyIndexes].
+func columnReference(target alterTarget, column string) string {
 	if reference := tableFacetColumnReference(target, column); reference != "" {
 		return reference
 	}
@@ -704,7 +706,7 @@ func columnReference(target alterTarget, column string, follows func(schemamodel
 			}
 		}
 		for _, index := range database.Indexes {
-			if target.ownsIndex(index) && (follows == nil || !follows(index)) && indexMentions(target, index, column) {
+			if target.ownsIndex(index) && !target.keys.isDeclaredKeyIndex(target.qualified, index.Name) && indexMentions(target, index, column) {
 				return fmt.Sprintf("index %s", index.Name)
 			}
 		}

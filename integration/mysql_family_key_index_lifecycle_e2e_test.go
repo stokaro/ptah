@@ -216,6 +216,23 @@ ALTER TABLE c RENAME COLUMN a TO d;`,
 		wantIdx: "fk(d,b)",
 	},
 	{
+		name:    "the index a dropped key left goes with its column",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int, CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(id));
+ALTER TABLE c DROP FOREIGN KEY fk;
+ALTER TABLE c DROP COLUMN a;`,
+	},
+	{
+		name:    "the index a dropped key left loses a column",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));
+CREATE TABLE c (id int PRIMARY KEY, a int, b int, CONSTRAINT fk FOREIGN KEY (a, b) REFERENCES p(x, y));
+ALTER TABLE c DROP FOREIGN KEY fk;
+ALTER TABLE c DROP COLUMN a;`,
+		wantIdx: "fk(b)",
+	},
+	{
 		name:    "a clause's index outlives its key on MySQL",
 		engines: []dbtarget.Engine{dbtarget.MySQLAdmin},
 		schema: `CREATE TABLE p (id int PRIMARY KEY);

@@ -216,6 +216,29 @@ func (t alterTarget) declareKeyIndex(built keyIndex) {
 	})
 }
 
+// dropFromKeyIndexes takes a dropped column out of the indexes the server built
+// for foreign keys that an earlier statement dropped, and out of the model's
+// declarations of them. Measured on MariaDB 10.11.20 and 12.3.3 and MySQL
+// 26.10.0, DROP COLUMN a leaves nothing of the index `fk (a)`, and makes `fk (a,
+// b)` the index `fk (b)`.
+func (t alterTarget) dropFromKeyIndexes(column string) {
+	for i := range t.keys.entries {
+		entry := &t.keys.entries[i]
+		if entry.table != t.qualified || !slices.Contains(entry.columns, column) {
+			continue
+		}
+		entry.columns = slices.DeleteFunc(slices.Clone(entry.columns), func(name string) bool { return name == column })
+		if len(entry.columns) == 0 {
+			t.removeModelIndex(entry.name)
+			continue
+		}
+		t.updateKeyIndex(*entry)
+	}
+	t.keys.entries = slices.DeleteFunc(t.keys.entries, func(entry keyIndex) bool {
+		return entry.table == t.qualified && len(entry.columns) == 0
+	})
+}
+
 // updateKeyIndex gives the model's declaration of built the columns built has.
 func (t alterTarget) updateKeyIndex(built keyIndex) {
 	for _, database := range t.databases {

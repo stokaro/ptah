@@ -260,6 +260,45 @@ func TestRead_KeyIndexOfADroppedKeyGivesWay_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRead_KeyIndexLosesADroppedColumn_HappyPath drops a column of the index
+// that a dropped foreign key left. The server takes the column out of the index,
+// and an index with no column left is gone. Every row was read back from MariaDB
+// 12.3.3 and MySQL 26.10.0.
+func TestRead_KeyIndexLosesADroppedColumn_HappyPath(t *testing.T) {
+	const (
+		one     = "CREATE TABLE c (id int PRIMARY KEY, A int, b int, CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(id));\n"
+		two     = "CREATE TABLE c (id int PRIMARY KEY, a int, b int, CONSTRAINT fk FOREIGN KEY (a, b) REFERENCES p(x, y));\n"
+		dropKey = "ALTER TABLE c DROP FOREIGN KEY fk;\n"
+	)
+	tests := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{name: "the only column", sql: one + dropKey + "ALTER TABLE c DROP COLUMN a;"},
+		{name: "the only column with the key", sql: one + "ALTER TABLE c DROP FOREIGN KEY fk, DROP COLUMN a;"},
+		{name: "the first column", sql: two + dropKey + "ALTER TABLE c DROP COLUMN a;", want: []string{"fk(b)"}},
+		{name: "the last column", sql: two + dropKey + "ALTER TABLE c DROP COLUMN b;", want: []string{"fk(a)"}},
+		{name: "every column", sql: two + dropKey + "ALTER TABLE c DROP COLUMN b;\nALTER TABLE c DROP COLUMN a;"},
+		{
+			name: "an index then takes its place", sql: two + dropKey + "ALTER TABLE c DROP COLUMN a;\nCREATE INDEX ix ON c (b);",
+			want: []string{"ix(b)"},
+		},
+	}
+	for _, dialect := range mysqlFamily {
+		for _, test := range tests {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+
+				database, _, err := sqlschema.Read([]byte(keyIndexParents+test.sql), dialect)
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(keysOf(database, "c"), qt.DeepEquals, test.want)
+			})
+		}
+	}
+}
+
 // columnWithForeignKey is the name of the last column that carries a foreign
 // key of its own, or "".
 func columnWithForeignKey(database schemamodel.Database) string {
