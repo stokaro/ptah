@@ -51,7 +51,11 @@ const maxSQLImportDepth = 32
 // file at each level double the reads there, so 32 levels are more reads than
 // can finish. The files read for the first time are not counted: a schema may
 // be split into any number of them.
-const maxSQLImportRepeats = 1000
+//
+// An ordinary schema repeats reads too: 60 modules that each import a base of
+// 20 files read 1,239 of them again. The limit stands well above such a shape,
+// and a chain that doubles at each level reaches it in a few seconds.
+const maxSQLImportRepeats = 20000
 
 // sqlImportPaths returns the paths a SQL document imports, in the order the
 // document writes them.
