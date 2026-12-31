@@ -809,6 +809,87 @@ func TestPlan_GeneratesNumbersAtTheColumnScale(t *testing.T) {
 	}
 }
 
+// normalManifest generates 20 rows of events whose column score draws from the
+// normal distribution given.
+func normalManifest(parameters string) string {
+	return "tables:\n  - {table: events, generate: {rows: 20, columns: [{column: id, sequence: {}}, {column: kind, text: {length: 3}}, " +
+		"{column: score, normal: {" + parameters + "}}]}}\n"
+}
+
+// scoreColumn is the shapes of the shop schema with column as events.score.
+func scoreColumn(column dataset.Column) map[string]dataset.Table {
+	column.Name = "score"
+	return reshaped(func(shapes map[string]dataset.Table) { shapes["events"].Columns[3] = column })
+}
+
+var (
+	bigintColumn  = dataset.Column{Type: "bigint", Kind: dataset.KindInteger}
+	numericColumn = dataset.Column{Type: "numeric", Kind: dataset.KindNumeric}
+	realColumn    = dataset.Column{Type: "real", Kind: dataset.KindNumeric, Float32: true}
+	scaledColumn  = dataset.Column{Type: "numeric(1000,2)", Kind: dataset.KindNumeric, Bounded: true, Scale: 2}
+)
+
+// TestPlan_NormalNearTheRangeOfItsColumn_HappyPath draws around values close to
+// the ends of the range a column's kind holds, with a spread too small to leave
+// the value a float64 rounds to.
+func TestPlan_NormalNearTheRangeOfItsColumn_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, parameters string
+		column           dataset.Column
+		want             string
+	}{
+		{"the smallest integer", "mean: -9223372036854775808, stddev: 1", bigintColumn, "-9223372036854775808"},
+		{"the largest float64 below 2^63", "mean: 9223372036854774784, stddev: 1", bigintColumn, "9223372036854774784"},
+		{"a numeric past the integers", "mean: 1e30, stddev: 1", numericColumn, "1e+30"},
+		{"the largest real", "mean: 3.4028234663852886e+38, stddev: 1", realColumn, "3.4028235e+38"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			engine, _ := load(c, normalManifest(test.parameters), nil, scoreColumn(test.column))
+
+			c.Assert(slices.Compact(engine.column("public.events", "score")), qt.DeepEquals, []string{test.want})
+		})
+	}
+}
+
+// TestPlan_NormalPastTheRangeOfItsColumn_FailurePath draws values the column's
+// kind does not hold. The plan refuses the first of them, so no row is written.
+func TestPlan_NormalPastTheRangeOfItsColumn_FailurePath(t *testing.T) {
+	const (
+		integer = `table public.events: column score: generated row \d+: normal drew a value outside the range of a 64-bit integer`
+		float   = `table public.events: column score: generated row \d+: normal drew a value outside the range of a floating-point number`
+	)
+	tests := []struct {
+		name, parameters string
+		column           dataset.Column
+		wantErr          string
+	}{
+		{"2^63", "mean: 9223372036854775808, stddev: 1", bigintColumn, integer},
+		{"far above", "mean: 1e30, stddev: 1", bigintColumn, integer},
+		{"below the smallest integer", "mean: -9223372036854777856, stddev: 1", bigintColumn, integer},
+		{"a spread past the range", "mean: 0, stddev: 1e30", bigintColumn, integer},
+		{"a spread past a float64", "mean: 1e308, stddev: 1e308", numericColumn, float},
+		{"the same at a scale", "mean: 1e308, stddev: 1e308", scaledColumn, float},
+		{"past a real", "mean: 1e39, stddev: 1", realColumn, float},
+		{"below a real", "mean: -1e39, stddev: 1", realColumn, float},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opened, err := dataset.Open(writeDataset(c, map[string]string{"manifest.yaml": normalManifest(test.parameters)}))
+			c.Assert(err, qt.IsNil)
+
+			planned, err := opened.Plan(context.Background(), nil, newFakeEngine(), scoreColumn(test.column))
+
+			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(planned, qt.IsNil)
+		})
+	}
+}
+
 // TestPlan_KeepsEveryRowAtAFractionOfOne samples a fraction of 1, which keeps
 // every row.
 func TestPlan_KeepsEveryRowAtAFractionOfOne(t *testing.T) {

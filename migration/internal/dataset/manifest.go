@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,9 +80,33 @@ type columnSpec struct {
 }
 
 type sequenceSpec struct {
-	Start  *int64 `yaml:"start"`
-	Step   *int64 `yaml:"step"`
-	Prefix string `yaml:"prefix"`
+	Start  *wholeNumber `yaml:"start"`
+	Step   *wholeNumber `yaml:"step"`
+	Prefix string       `yaml:"prefix"`
+}
+
+// wholeNumber is an integer read as the manifest writes it. The YAML decoder
+// cuts the fraction off 1.5 and reads a number below the range of an int64 as
+// the smallest one in it, and either starts another sequence than the one
+// written.
+type wholeNumber int64
+
+// UnmarshalYAML refuses a number an int64 does not hold as written. A number
+// written as a float, such as 1e3, is read where a float64 holds every integer.
+func (n *wholeNumber) UnmarshalYAML(node *yaml.Node) error {
+	var value int64
+	if err := node.Decode(&value); err != nil {
+		return err
+	}
+	var float float64
+	if err := node.Decode(&float); err != nil {
+		return err
+	}
+	if node.ShortTag() != "!!int" && (float != math.Trunc(float) || !(math.Abs(float) <= maxExact)) {
+		return fmt.Errorf("line %d: %s is not a whole number of 64 bits", node.Line, node.Value)
+	}
+	*n = wholeNumber(value)
+	return nil
 }
 
 type uniformSpec struct {
@@ -551,7 +576,7 @@ func (g *generateSpec) validate() error {
 			return refusef("column %s is generated twice", column.Column)
 		}
 		seen[column.Column] = true
-		if err := column.validate(); err != nil {
+		if err := column.validate(g.Rows); err != nil {
 			return fmt.Errorf("column %s: %w", column.Column, err)
 		}
 	}
@@ -576,7 +601,7 @@ func (c *columnSpec) generator() (name string, count int) {
 	return name, count
 }
 
-func (c *columnSpec) validate() error {
+func (c *columnSpec) validate(rows int) error {
 	if _, count := c.generator(); count != 1 {
 		return refusef("a generated column sets exactly one of sequence, uniform, normal, choice, text, uuid and reference")
 	}
@@ -584,18 +609,54 @@ func (c *columnSpec) validate() error {
 		return refusef("null_rate must be between 0 and 1")
 	}
 	switch {
-	case c.Sequence != nil && c.Sequence.Step != nil && *c.Sequence.Step == 0:
-		return refusef("sequence.step must not be 0")
+	case c.Sequence != nil:
+		return c.Sequence.validate(rows)
 	case c.Uniform != nil && (c.Uniform.Min == "" || c.Uniform.Max == ""):
 		return refusef("uniform needs min and max")
-	case c.Normal != nil && !(c.Normal.Stddev > 0) || c.Normal != nil && math.IsInf(c.Normal.Mean, 0):
-		return refusef("normal needs a finite mean and a stddev above 0")
+	case c.Normal != nil:
+		return c.Normal.validate()
 	case c.Text != nil && (c.Text.Length < 1 || c.Text.Length > 1000):
 		return refusef("text.length must be between 1 and 1000")
 	case c.Choice != nil:
 		return c.Choice.validate()
 	case c.Reference != nil:
 		return c.Reference.validate()
+	}
+	return nil
+}
+
+// bounds returns the first value of the sequence and the distance between two.
+func (s *sequenceSpec) bounds() (start, step int64) {
+	start, step = 1, 1
+	if s.Start != nil {
+		start = int64(*s.Start)
+	}
+	if s.Step != nil {
+		step = int64(*s.Step)
+	}
+	return start, step
+}
+
+// validate refuses a sequence of rows values one of which an int64 does not
+// hold. The values lie between the first and the last, so the last one decides.
+func (s *sequenceSpec) validate(rows int) error {
+	start, step := s.bounds()
+	if step == 0 {
+		return refusef("sequence.step must not be 0")
+	}
+	last := new(big.Int).Mul(big.NewInt(int64(rows)-1), big.NewInt(step))
+	if !last.Add(last, big.NewInt(start)).IsInt64() {
+		return refusef("a sequence of %d rows from %d by %d ends at %s, outside the range of a 64-bit integer", rows, start, step, last)
+	}
+	return nil
+}
+
+func (n *normalSpec) validate() error {
+	if !(n.Stddev > 0) || math.IsNaN(n.Mean) || math.IsInf(n.Mean, 0) {
+		return refusef("normal needs a finite mean and a stddev above 0")
+	}
+	if math.IsInf(n.Stddev, 0) {
+		return refusef("normal.stddev must be finite")
 	}
 	return nil
 }

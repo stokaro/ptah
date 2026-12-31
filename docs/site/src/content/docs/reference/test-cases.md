@@ -410,9 +410,9 @@ on a nullable column. A column left out takes its default.
 
 | Generator | Writes | Column types |
 | --- | --- | --- |
-| `sequence` | `start`, then every `step`; `prefix` makes text | Integer, text |
+| `sequence` | `start`, then every `step`, all within 64 bits; `prefix` makes text | Integer, text |
 | `uniform` | A value between `min` and `max`, both within ±2^53, and for an integer, date or timestamp fewer than 2^53 values apart | Integer, numeric, date, timestamp |
-| `normal` | A value around `mean` with deviation `stddev` | Integer, numeric |
+| `normal` | A value around `mean` with deviation `stddev`; one outside 64 bits is refused for an integer column | Integer, numeric |
 | `choice` | One of `values`, by `weights` when set | Integer, numeric, text, boolean, date, timestamp, UUID |
 | `text` | Random letters, `length` characters | Text |
 | `uuid` | A random version 4 UUID | UUID |
