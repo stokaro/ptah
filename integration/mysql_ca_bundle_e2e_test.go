@@ -188,6 +188,68 @@ func closeConnection(conn *dbschema.DatabaseConnection) {
 	}
 }
 
+func TestMySQLClientCertificateE2E(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	for _, statement := range []string{
+		"ALTER USER '" + tlsMySQLUser + "'@'%' REQUIRE X509",
+		"CREATE DATABASE ptah_scratch",
+		"GRANT ALL PRIVILEGES ON ptah_scratch.* TO '" + tlsMySQLUser + "'@'%'",
+	} {
+		_, err := server.admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil)
+	}
+	client, err := server.authority.IssueClient("Ptah client")
+	c.Assert(err, qt.IsNil)
+	dir := c.TempDir()
+	cert, key := filepath.Join(dir, "client.pem"), filepath.Join(dir, "client key.pem")
+	c.Assert(os.WriteFile(cert, client.CertificatePEM, 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(key, client.KeyPEM, 0o600), qt.IsNil)
+	params := url.Values{"ssl-ca": {server.bundle}, "ssl-cert": {cert}, "ssl-key": {key}}
+	address := server.url(server.host, params.Encode())
+
+	t.Run("a CA alone no longer admits the account", func(t *testing.T) {
+		c := qt.New(t)
+		conn, err := connectTLS(c, server.url(server.host, caQuery(server.bundle)))
+		var refused *mysqldriver.MySQLError
+		c.Assert(err, qt.ErrorAs, &refused)
+		c.Assert(refused.Number, qt.Equals, uint16(1045))
+		c.Assert(conn, qt.IsNil)
+	})
+	t.Run("each session of the pool presents the certificate", func(t *testing.T) {
+		c := qt.New(t)
+		conn, err := connectTLS(c, address)
+		c.Assert(err, qt.IsNil)
+		first, err := conn.Conn(c.Context())
+		c.Assert(err, qt.IsNil)
+		defer func() { _ = first.Close() }()
+		c.Assert(encryption(c, conn), qt.Matches, `TLSv1\.[23]`)
+	})
+	t.Run("a scratch database on the same server", func(t *testing.T) {
+		c := qt.New(t)
+		scratch, err := atlasurl.WithDatabaseName(address, "ptah_scratch")
+		c.Assert(err, qt.IsNil)
+		conn, err := connectTLS(c, scratch)
+		c.Assert(err, qt.IsNil)
+		session, err := conn.Conn(c.Context())
+		c.Assert(err, qt.IsNil)
+		defer func() { _ = session.Close() }()
+		var selected string
+		c.Assert(session.QueryRowContext(c.Context(), "SELECT DATABASE()").Scan(&selected), qt.IsNil)
+		c.Assert(selected, qt.Equals, "ptah_scratch")
+	})
+	t.Run("both commands read the protected table", func(t *testing.T) {
+		c := qt.New(t)
+		options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute}
+		native := clirun.Run(c, clirun.Ptah, options, "db", "read", "--db-url", address)
+		c.Assert(native.ExitCode, qt.Equals, 0, qt.Commentf("%s", native.Stderr))
+		c.Assert(native.Stdout, qt.Contains, "tls_probe")
+		compat := clirun.Run(c, clirun.Compat, options, "schema", "inspect", "-u", address)
+		c.Assert(compat.ExitCode, qt.Equals, 0, qt.Commentf("%s", compat.Stderr))
+		c.Assert(compat.Stdout, qt.Contains, `table "tls_probe"`)
+	})
+}
+
 // TestMySQLCABundleE2E_HappyPath reaches the server through the right root on
 // every surface that shares the connection: the library, native inspection
 // and migrations, and the compatibility binary.

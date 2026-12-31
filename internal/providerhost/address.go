@@ -20,5 +20,8 @@ func checkProviderAddress(address string) error {
 	if atlasurl.NamesMySQLCABundle(address) {
 		return errProviderCABundle
 	}
+	if atlasurl.NamesMySQLClientCertificate(address) {
+		return errors.New("the provider cannot apply ssl-cert and ssl-key. Use the built-in MySQL connector for client certificates")
+	}
 	return nil
 }

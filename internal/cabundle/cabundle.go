@@ -68,35 +68,35 @@ func Load(path string) (*x509.CertPool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve CA bundle path: %w", err)
 	}
-	data, err := readBundle(absolute)
+	data, err := readPEM(absolute, "CA bundle")
 	if err != nil {
 		return nil, err
 	}
 	return parseBundle(absolute, data)
 }
 
-// readBundle reads at most MaxSize bytes of a regular file.
-func readBundle(path string) ([]byte, error) {
+// readPEM reads at most MaxSize bytes of a regular file.
+func readPEM(path, kind string) ([]byte, error) {
 	// #nosec G304 -- the path is the operator's own CA bundle; reading it is the purpose.
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("read CA bundle: %w", err)
+		return nil, fmt.Errorf("read %s: %w", kind, err)
 	}
 	defer func() { _ = file.Close() }()
 
 	info, err := file.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("read CA bundle: %w", err)
+		return nil, fmt.Errorf("read %s: %w", kind, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("CA bundle %s %w", path, ErrNotRegularFile)
+		return nil, fmt.Errorf("%s %s %w", kind, path, ErrNotRegularFile)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, MaxSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("read CA bundle: %w", err)
+		return nil, fmt.Errorf("read %s: %w", kind, err)
 	}
 	if len(data) > MaxSize {
-		return nil, fmt.Errorf("CA bundle %s %w", path, ErrTooLarge)
+		return nil, fmt.Errorf("%s %s %w", kind, path, ErrTooLarge)
 	}
 	return data, nil
 }

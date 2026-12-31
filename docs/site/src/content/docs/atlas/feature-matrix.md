@@ -107,11 +107,11 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 236 capabilities below:
+Across the 237 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 217 |
+| Ptah supports it fully | 218 |
 | Ptah supports it with a stated limitation | 8 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
@@ -119,7 +119,7 @@ Across the 236 capabilities below:
 | Ptah implements it openly where Atlas gates it behind Pro or Cloud | 74 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
-| An Atlas column is ❔ — not established by this page's evidence | 22 |
+| An Atlas column is ❔ — not established by this page's evidence | 23 |
 
 Every 🟡 and every ❌ in the Ptah column names its specific limitation and the
 issue that owns it, reproduced against a binary built from this repository;
@@ -362,6 +362,7 @@ seven of them as open capabilities regardless.
 | Capability profile of a live target (`ptah db capabilities`) | ✅ | ❔ | ❌ | Reports the dialect, resolved preset and how it was reached, the support level and every capability key for a connected server, as text or stable JSON. No source here names an Atlas equivalent. |
 | ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
 | ClickHouse table re-creation (`allow_recreate`) | ✅ | ❌ | ❔ | A change ClickHouse has no ALTER TABLE for is refused unless asked: `--allow-table-rebuild`, or `diff "clickhouse" { allow_recreate }` in `atlas.hcl`. Rows are kept; not atomic. |
+| Client certificates for MySQL and MariaDB (`ssl-cert`, `ssl-key`) | ✅ | ❌ | ❔ | The pair supplies a client identity for accounts that require X509. Ptah verifies the server against the system authorities or the bundle in `ssl-ca`. Strict mode refuses the pair. |
 | CockroachDB (cockroachdb, crdb) | ✅ | ❌ | ✅ | `CONCURRENTLY`, XML, advisory locks and DEFERRABLE are engine limits; 25.4 also refuses generic DROP CONSTRAINT, and 26.2 accepts it. Row-level TTL is fully managed. |
 | Declared support level per database release line | ✅ | ❔ | ❔ | Every declared release line carries a support level, counted in the generated table the evidence names. End-of-life lowers the level, not the behavior; an undeclared line resolves to best-effort. |
 | Domains, composite types, and range types | ✅ | ❌ | ✅ | Domains and composites compare and change in place, each kind gated per target. Range types rebuild because PostgreSQL offers no ALTER TYPE ... AS RANGE. |

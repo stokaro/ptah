@@ -144,7 +144,10 @@ Fallback behavior depends on how the tool was selected:
   starts. The default of threshold routing does not count here: a plain
   `ALTER TABLE` runs on Ptah's own connection, which follows the URL, only when
   the configuration or the directive says `plain`. gh-ost gets the TLS settings
-  of the URL;
+  of the URL for server verification. Ptah refuses both external tools when
+  the URL requires a client certificate with `ssl-cert` and `ssl-key`.
+  If the selected tool is installed, this refusal also applies with
+  `fallback: plain`. Use the built-in connection directly for that change.
 - the dialect is not MySQL/MariaDB → directives are ignored with a warning;
 - the tool itself exits non-zero → the migration **fails** (no silent
   fallback once the tool has started: it may have left a shadow table

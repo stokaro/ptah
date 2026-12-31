@@ -1459,9 +1459,9 @@ Ptah refuses a URL that contradicts `ssl-ca`, before it connects:
 - an empty `ssl-ca`, or `ssl-ca` given twice, in any spelling.
 
 Every URL parameter whose name starts with `ssl-` or `ssl_`, in any case,
-belongs to Ptah, whether or not the URL names `ssl-ca`. Ptah reads `ssl-ca` and
-refuses each of the others, such as `ssl-mode`, `ssl-cert` and `ssl-key`,
-before it connects. The driver would send such a parameter to the server as a
+belongs to Ptah. Ptah reads `ssl-ca`, `ssl-cert` and `ssl-key`. It refuses
+other names in that group, such as `ssl-mode`, before it connects.
+The driver would send such a parameter to the server as a
 session variable, which the server refuses with an error that carries the
 value. So the URL cannot set a session variable whose name starts with `ssl_`.
 
@@ -1488,13 +1488,29 @@ URL's `ssl-ca`.
 
 ### A CA certificate is not a client certificate
 
-`ssl-ca` decides which servers Ptah trusts. It sends nothing to the server, and
-the account still logs in with its password. An account created with
-`REQUIRE SSL` needs TLS alone, and `ssl-ca` meets it. An account created with
-`REQUIRE X509`, `REQUIRE ISSUER` or `REQUIRE SUBJECT` needs a client
-certificate, which is mutual TLS. Ptah does not support mutual TLS: `ssl-cert`
-and `ssl-key` are refused rather than ignored. The bundle holds CA certificates
-only, and a private key in it is refused.
+An account with `REQUIRE SSL` needs an encrypted connection. Accounts with
+`REQUIRE X509`, `REQUIRE ISSUER` or `REQUIRE SUBJECT` also need a client
+certificate. For mutual TLS, give both paths in the database URL.
+
+- `ssl-cert` names a PEM file with the client certificate first, followed by
+  any intermediate certificates. Each certificate must parse.
+- `ssl-key` names the matching unencrypted private key in PEM format. Keep it
+  readable only by the account running the command. In a container, mount it
+  as a read-only secret.
+
+Each file must be a regular file of at most 4 MiB. Keep a single private
+key in the key file.
+For example, append `&ssl-cert=/tls/client.pem&ssl-key=/tls/client-key.pem`
+to a URL that already names `ssl-ca`. The client still uses the account's
+password. Each connection in the pool and each scratch database on that
+server uses the pair. A missing file, a damaged pair or a key that does
+not match the certificate stops the connection before the first dial.
+
+Ptah's built-in connector checks the server's host name and certificate chain.
+Without `ssl-ca`, Ptah trusts the system authorities. With `ssl-ca`, it trusts
+only that bundle. The same rules for TCP, path spelling, repeated parameters
+and conflicting TLS options apply to the pair. Both `ptah` and the default
+`ptah-compat` accept it. Strict Community Edition mode refuses it.
 
 A MySQL server started without certificates generates its own, and the
 generated server certificate names no host. Host name verification cannot pass
@@ -1511,6 +1527,8 @@ the URL demands, or refuses to start it:
 | The URL sets | `mysqldump` of MySQL | `mysqldump` of MariaDB | gh-ost | pt-online-schema-change |
 | --- | --- | --- | --- | --- |
 | `ssl-ca` | `--ssl-mode=VERIFY_IDENTITY --ssl-ca` | `--ssl --ssl-verify-server-cert --ssl-ca` | `--ssl --ssl-ca` | refused |
+| Client pair with `ssl-ca` | CA options plus `--ssl-cert` and `--ssl-key` | CA options plus `--ssl-cert` and `--ssl-key` | refused | refused |
+| Client pair with system roots | refused | refused | refused | refused |
 | `tls=true` alone | refused | refused | `--ssl` | refused |
 | `tls=skip-verify` | `--ssl-mode=REQUIRED` | refused | `--ssl --ssl-allow-insecure` | refused |
 | no `tls`, `tls=false`, `tls=preferred` | no option | no option | no option | no option |
@@ -1525,15 +1543,22 @@ run is refused, also when a row threshold chose the tool. Use gh-ost, or write
 `fallback: plain` under `online_ddl` or the directive `online_ddl_fallback=plain`:
 a plain `ALTER TABLE` then runs on Ptah's own connection.
 
+For a client certificate, choose the built-in connection directly. If Ptah
+selects an installed online-DDL tool, it refuses the client identity before
+launching the tool, even with `fallback: plain`.
+
 The MariaDB program of 11.8 does not compare the certificate's host name when the
 URL names a loopback address, such as `127.0.0.1`. The certificate still has to be
 signed by an authority of the bundle.
 
+The dump program reads the certificate and key at the paths in the URL.
+Use the hook only with a program you trust to read those files.
+
 A provider manifest can claim a MySQL-family engine, such as `mysql`, and a
 command can name it with `--provider-engine`. The provider is then handed the URL as
-text, and Ptah's connector does not take part. A URL with `ssl-ca` is refused
-before the provider receives it, because nothing says the provider verifies
-the server against the bundle.
+text, and Ptah's connector does not take part. Ptah refuses a URL with
+`ssl-ca`, `ssl-cert` or `ssl-key` before the provider receives it. The provider
+contract cannot require these checks or the client identity.
 
 ## What the connecting account needs
 

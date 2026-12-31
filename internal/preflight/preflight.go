@@ -544,9 +544,9 @@ func (r Runner) mysqlDumpClientArgs(ctx context.Context, opts Options, server at
 	case demand == atlasurl.MySQLTLSOptional:
 		return args, nil
 	case demand == atlasurl.MySQLTLSVerified && mariaDB:
-		return []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", server.CAFile()}, nil
+		args = append(args, "--ssl", "--ssl-verify-server-cert", "--ssl-ca", server.CAFile())
 	case demand == atlasurl.MySQLTLSVerified:
-		return append(args, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", server.CAFile()), nil
+		args = append(args, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", server.CAFile())
 	case mariaDB:
 		return nil, errors.New("the database URL refuses an unencrypted connection with tls=skip-verify, and the mysqldump on PATH " +
 			"is MariaDB's, which has no option for that and continues in plaintext when the server offers no TLS; " +
@@ -554,6 +554,10 @@ func (r Runner) mysqlDumpClientArgs(ctx context.Context, opts Options, server at
 	default:
 		return append(args, "--ssl-mode=REQUIRED"), nil
 	}
+	if cert, key := server.ClientCertificate(); cert != "" {
+		args = append(args, "--ssl-cert", cert, "--ssl-key", key)
+	}
+	return args, nil
 }
 
 // mysqlDumpCommand points mysqldump at the server and the database the

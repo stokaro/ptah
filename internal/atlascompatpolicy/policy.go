@@ -538,6 +538,9 @@ func (p Policy) ValidateURL(rawURL string) error {
 	if atlasurl.NamesMySQLCABundle(strings.TrimSpace(rawURL)) {
 		return errors.New("Atlas Community Edition strict compatibility does not support the ssl-ca URL parameter")
 	}
+	if atlasurl.NamesMySQLClientCertificate(strings.TrimSpace(rawURL)) {
+		return errors.New("Atlas Community Edition strict compatibility does not support ssl-cert and ssl-key")
+	}
 	parsed, err := atlasurl.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return nil

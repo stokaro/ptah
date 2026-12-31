@@ -69,9 +69,8 @@ type MySQLURL struct {
 	// [MySQLURL.WithDatabase] can change one part and leave the rest as
 	// written.
 	parsed *url.URL
-	// caFile is the ssl-ca parameter, which the DSN does not carry; see
-	// [MySQLURL.CAFile].
-	caFile string
+	// The driver DSN must never carry these file names as session variables.
+	caFile, certFile, keyFile string
 }
 
 // ParseMySQLURL reads a MySQL-family database URL in any of its forms.
@@ -88,12 +87,12 @@ func ParseMySQLURL(rawURL string) (MySQLURL, error) {
 	if err != nil {
 		return MySQLURL{}, fmt.Errorf("invalid %s URL: %w", parsed.scheme, dsnRefusal(parsed.dsn))
 	}
-	if err := parsed.checkCA(owned); err != nil {
+	if err := parsed.checkTLSFiles(owned); err != nil {
 		return MySQLURL{}, fmt.Errorf("invalid %s URL: %w", parsed.scheme, err)
 	}
-	if len(owned.caFiles) > 0 {
-		parsed.caFile = owned.caFiles[0]
-	}
+	parsed.caFile = owned.files.Get(mysqlCAParam)
+	parsed.certFile = owned.files.Get(mysqlCertParam)
+	parsed.keyFile = owned.files.Get(mysqlKeyParam)
 	return parsed, nil
 }
 
@@ -343,6 +342,10 @@ func (u MySQLURL) URL() *url.URL {
 	if u.caFile != "" {
 		query.Set(mysqlCAParam, u.caFile)
 	}
+	if u.certFile != "" {
+		query.Set(mysqlCertParam, u.certFile)
+		query.Set(mysqlKeyParam, u.keyFile)
+	}
 	rendered.RawQuery = query.Encode()
 	return rendered
 }
@@ -385,14 +388,20 @@ func (u MySQLURL) WithDatabase(name string) string {
 	case mysqlURLFormDriver:
 		config := u.config.Clone()
 		config.DBName = name
-		if u.caFile != "" {
+		if u.caFile != "" || u.certFile != "" {
 			// The driver writes the "?" after the database, which a "?" in
-			// the password cannot move. The map is a new one, so ssl-ca never
-			// lands in this URL's own Params, which reach the server as
+			// the password cannot move. This new map keeps file names out of
+			// this URL's own Params, which reach the server as
 			// session variables.
-			params := make(map[string]string, len(config.Params)+1)
+			params := make(map[string]string, len(config.Params)+3)
 			maps.Copy(params, config.Params)
-			params[mysqlCAParam] = u.caFile
+			if u.caFile != "" {
+				params[mysqlCAParam] = u.caFile
+			}
+			if u.certFile != "" {
+				params[mysqlCertParam] = u.certFile
+				params[mysqlKeyParam] = u.keyFile
+			}
 			config.Params = params
 		}
 		return u.scheme + "://" + config.FormatDSN()
