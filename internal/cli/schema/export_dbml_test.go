@@ -178,3 +178,55 @@ warning: DBML cannot express functions (1); the export leaves them out
 		})
 	}
 }
+
+// TestSchemaExportDBMLNamesTheTableOptionsOfAFile expects the label a database
+// export gives the same options when the dialect says whose they are, and a
+// neutral one when nothing does.
+func TestSchemaExportDBMLNamesTheTableOptionsOfAFile(t *testing.T) {
+	const (
+		mysqlSQL = `CREATE TABLE p (id int primary key) ENGINE=MyISAM DEFAULT CHARSET=latin1;
+CREATE TABLE plain (id int primary key);
+`
+		sqliteSQL = `CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT;
+CREATE TABLE b (id INTEGER PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE plain (id INTEGER PRIMARY KEY);
+`
+		mysqlHCL = `schema "shop" {
+}
+table "p" {
+  schema  = schema.shop
+  engine  = "MyISAM"
+  charset = "latin1"
+  column "id" {
+    type = int
+  }
+}
+`
+	)
+	tests := []struct {
+		name string
+		file string
+		body string
+		args []string
+		want string
+	}{
+		{name: "MySQL, SQL", file: "s.sql", body: mysqlSQL, args: []string{"--dialect", "mysql"}, want: "MySQL table options (1)"},
+		{name: "MySQL, HCL", file: "s.hcl", body: mysqlHCL, args: []string{"--dialect", "mysql"}, want: "MySQL table options (1)"},
+		{name: "SQLite", file: "s.sql", body: sqliteSQL, args: []string{"--dialect", "sqlite"}, want: "SQLite table options (2)"},
+		{name: "a filtered table", file: "s.sql", body: sqliteSQL, args: []string{"--dialect", "sqlite", "--exclude-tables", "a"}, want: "SQLite table options (1)"},
+		{name: "no dialect", file: "s.sql", body: mysqlSQL, want: "table options (1)"},
+		{name: "another dialect", file: "s.hcl", body: mysqlHCL, args: []string{"--dialect", "postgres"}, want: "table options (1)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), test.file)
+			c.Assert(os.WriteFile(path, []byte(test.body), 0o600), qt.IsNil)
+
+			_, stderr, err := runSchemaExport(append([]string{"--to", "dbml", "--schema-file", path}, test.args...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			c.Assert(stderr, qt.Equals, "warning: DBML cannot express "+test.want+"; the export leaves them out\n")
+		})
+	}
+}

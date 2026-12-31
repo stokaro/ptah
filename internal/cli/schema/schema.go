@@ -606,6 +606,10 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
+		db, err = ownedTableOptions(cmd.Context(), db, opts.dialect, runtime)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 		rendered, err := dbmlrender.Render(cmd.Context(), db, dbmlrender.Options{
 			IncludeTables: opts.includeTables,
 			ExcludeTables: opts.excludeTables,
