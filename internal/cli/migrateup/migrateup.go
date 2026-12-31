@@ -861,7 +861,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 
 	if !opts.jsonOutput {
 		emitMigrateUpSummary(emit, opts, mig, outcome)
-		emitMigrateUpDeferredChecks(emit, checksDeferred)
+		emit.Printf("%s", migraterun.DeferredChecksNotice(mig.VersionLabels(checksDeferred)))
 	}
 	return nil
 }
@@ -1319,29 +1319,6 @@ func requireLockTimeoutForOnlineMode(
 			"for an instant still queues behind any conflicting lock, and every later reader and writer "+
 			"of that table queues behind it. Set --%s, or migration.lock_timeout in the project config",
 		lockTimeoutFlag,
-	)
-}
-
-// emitMigrateUpDeferredChecks names the checks a dry run validated but did not
-// evaluate, in either phase. A preview that quietly answers fewer questions
-// than it was asked is worse than one that says so.
-func emitMigrateUpDeferredChecks(emit cliobs.Emitter, versions []int64) {
-	if len(versions) == 0 {
-		return
-	}
-	labels := make([]string, 0, len(versions))
-	for _, version := range versions {
-		labels = append(labels, strconv.FormatInt(version, 10))
-	}
-	noun := "migrations"
-	if len(versions) == 1 {
-		noun = "migration"
-	}
-	emit.Printf(
-		"Deferred checks for %d %s (%s): a dry run does not create the state they assert on, so they are evaluated on apply.\n",
-		len(versions),
-		noun,
-		strings.Join(labels, ", "),
 	)
 }
 

@@ -755,24 +755,11 @@ func noteAtlasMigrateApplyLockUnsupported(
 // document, and Atlas emits no field for this, so putting the note there would
 // invent one and corrupt a caller's parse.
 func emitAtlasMigrateApplyDeferredChecks(cmd *cobra.Command, versions []int64, keys []string) {
-	if len(versions) == 0 {
-		return
-	}
 	labels := make([]string, 0, len(versions))
 	for index := range versions {
 		labels = append(labels, atlasApplyVersionKeyAt(versions, keys, index))
 	}
-	noun := "migrations"
-	if len(versions) == 1 {
-		noun = "migration"
-	}
-	fmt.Fprintf(
-		cmd.ErrOrStderr(),
-		"Deferred checks for %d %s (%s): a dry run does not create the state they assert on, so they are evaluated on apply.\n",
-		len(versions),
-		noun,
-		strings.Join(labels, ", "),
-	)
+	fmt.Fprint(cmd.ErrOrStderr(), migraterun.DeferredChecksNotice(labels))
 }
 
 func newAtlasMigrateApplyVersionTokens(
