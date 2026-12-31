@@ -79,26 +79,27 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 		fmt.Fprintf(&out, "- [%s](#%s)\n", name, slug)
 	}
 	indexes := schemaexport.IndexesByTable(db)
+	columns := make(map[string][]schemamodel.Field, len(tables))
+	for _, field := range schemaexport.DocumentColumns(db) {
+		columns[field.StructName] = append(columns[field.StructName], field)
+	}
 	for _, table := range tables {
-		writeTable(&out, db, table)
+		writeTable(&out, db, table, columns[table.StructName])
 		writeIndexes(&out, indexes[table.QualifiedName()])
 	}
 	writeEnums(&out, db)
 	return Result{Data: []byte(out.String()), Diagnostics: diagnostics}, nil
 }
 
-func writeTable(out *strings.Builder, db *schemamodel.Database, table schemamodel.Table) {
+func writeTable(out *strings.Builder, db *schemamodel.Database, table schemamodel.Table, columns []schemamodel.Field) {
 	fmt.Fprintf(out, "\n## %s\n", table.QualifiedName())
 	if table.Comment != "" {
 		fmt.Fprintf(out, "\n%s\n", table.Comment)
 	}
 	out.WriteString("\n| Column | Type | Null | Default | Key | Comment |\n")
 	out.WriteString("| --- | --- | --- | --- | --- | --- |\n")
-	primaryKey := schemaexport.PrimaryKeySet(table, schemaexport.FieldsFor(db, table))
-	for _, field := range db.Fields {
-		if field.StructName != table.StructName {
-			continue
-		}
+	primaryKey := schemaexport.DocumentPrimaryKey(db.Tables, table, columns)
+	for _, field := range columns {
 		fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s |\n",
 			cell(field.Name), cell(field.Type), nullability(field, primaryKey),
 			cell(defaultOf(field)), cell(keyOf(field, primaryKey)), cell(field.Comment))

@@ -40,8 +40,8 @@ erDiagram
     TEXT created_at
   }
   task_tags {
-    INTEGER task_id FK
-    INTEGER tag_id FK
+    INTEGER task_id PK,FK
+    INTEGER tag_id PK,FK
     INTEGER tagged_by FK
   }
   tasks ||--o{ comments : "fk_comments_task_id"

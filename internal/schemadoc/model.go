@@ -88,8 +88,8 @@ func build(db *schemamodel.Database, opts Options) document {
 		byStruct[table.StructName] = table
 	}
 
-	fields := schemamodel.ProcessEmbeddedFields(db.EmbeddedFields, db.Fields)
-	primaryKeys := primaryKeysOf(byStruct, fields)
+	fields := schemaexport.DocumentColumns(db)
+	primaryKeys := primaryKeysOf(db.Tables, byStruct, fields)
 	columns := make(map[string][]columnDoc, len(selected))
 	var relations []relation
 	for _, field := range fields {
@@ -136,7 +136,7 @@ func build(db *schemamodel.Database, opts Options) document {
 // primaryKeysOf resolves each selected table's effective primary key over the
 // same field set the columns are drawn from, so a table-level PRIMARY KEY marks
 // its columns as a column flag would.
-func primaryKeysOf(byStruct map[string]schemamodel.Table, fields []schemamodel.Field) map[string]map[string]bool {
+func primaryKeysOf(tables []schemamodel.Table, byStruct map[string]schemamodel.Table, fields []schemamodel.Field) map[string]map[string]bool {
 	byTable := make(map[string][]schemamodel.Field, len(byStruct))
 	for _, field := range fields {
 		if table, known := byStruct[field.StructName]; known {
@@ -145,7 +145,7 @@ func primaryKeysOf(byStruct map[string]schemamodel.Table, fields []schemamodel.F
 	}
 	keys := make(map[string]map[string]bool, len(byStruct))
 	for _, table := range byStruct {
-		keys[table.QualifiedName()] = schemaexport.PrimaryKeySet(table, byTable[table.QualifiedName()])
+		keys[table.QualifiedName()] = schemaexport.DocumentPrimaryKey(tables, table, byTable[table.QualifiedName()])
 	}
 	return keys
 }

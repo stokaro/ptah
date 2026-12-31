@@ -397,6 +397,55 @@ func TestCommandMergesAGoRootWithASchemaFile(t *testing.T) {
 	c.Assert(stdout.String(), qt.Contains, "  authors {\n")
 }
 
+// TestCommandShowsTheColumnsOfAPartition reads a partition with the columns and
+// the key of its parent, also when the diagram leaves the parent out, and draws a
+// partition of a table that nothing declares.
+func TestCommandShowsTheColumnsOfAPartition(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "mermaid",
+			args: []string{"--format", "mermaid"},
+			want: []string{"  p1 {\n    int id PK\n    date at PK\n    text note\n  }\n", "  lone {\n  }\n"},
+		},
+		{
+			name: "the parent left out",
+			args: []string{"--format", "mermaid", "--exclude-tables", "p"},
+			want: []string{"  p1 {\n    int id PK\n    date at PK\n    text note\n  }\n", "  lone {\n  }\n"},
+		},
+		{
+			name: "dot",
+			args: []string{"--format", "dot", "--exclude-tables", "p"},
+			want: []string{">id : int PK<", ">at : date PK<", ">note : text<", `  "lone" [label=<`},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "schema.sql")
+			writeSchemaFile(c, path, `CREATE TABLE p (id int, at date, note text, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE lone PARTITION OF elsewhere FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+`)
+			cmd := viz.NewCommand()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--schema-file", path, "--dialect", "postgres", "--include-columns"}, test.args...))
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr.String()))
+			for _, want := range test.want {
+				c.Assert(stdout.String(), qt.Contains, want)
+			}
+		})
+	}
+}
+
 // writeSchemaFile writes one desired-schema source for a test to point at.
 func writeSchemaFile(c *qt.C, path, body string) {
 	c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)

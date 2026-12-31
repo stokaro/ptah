@@ -123,6 +123,9 @@ The diagram is the one difference in content: the `markdown` target emits no
 diagram. For a diagram you can commit on its own, in Mermaid, Graphviz DOT or
 SVG, use [`ptah viz`](../visualize/).
 
+Both targets list a PostgreSQL partition with the columns and the primary key of
+its parent table, also when the filter leaves the parent out.
+
 ## Write a Markdown reference
 
 Leave `--out` off and the document goes to stdout, which is where you want it

@@ -185,15 +185,34 @@ describe the same diagram from the same source.
 
 ## Shape the diagram
 
-- `--include-columns` adds each table's columns with primary-key and
-  foreign-key markers. Without it, the diagram shows only tables and
-  relationships.
+- `--include-columns` adds each table's columns with `PK` and `FK` markers,
+  whether the key is declared on the column or on the table. A PostgreSQL
+  partition shows the columns and the primary key of its parent. Without the
+  flag, the diagram shows only tables and relationships.
 - `--exclude-tables` takes comma-separated table names to omit, which keeps
   join tables or audit tables from drowning the interesting edges:
 
 ```bash
 ptah viz --root-dir ./models --exclude-tables task_comments,task_tags
 ```
+
+## Names Mermaid cannot write
+
+An `erDiagram` identifier holds ASCII letters, digits and underscores, and it
+cannot be a word of the grammar such as `class` or `end`. Ptah replaces every
+other character with an underscore and adds a number when two identifiers become
+equal. The real name stays in the diagram: a table has it as the alias of its
+entity, and a column has it as the comment of its attribute.
+
+```text
+erDiagram
+  auth_users["auth.users"] {
+    int id PK
+    text full_name "full name"
+  }
+```
+
+DOT and SVG show every name as it is.
 
 ## Mark where the security findings are
 
@@ -265,9 +284,8 @@ without saying so:
   // routine escalate: info PRV02
 ```
 
-**Mermaid carries the annotations as comments.** `erDiagram` has neither
-per-entity styling nor a display name, so a mark cannot be drawn on the node
-there. The `%%` lines beside each entity carry every finding, and `--format dot`
+**Mermaid carries the annotations as comments.** An `erDiagram` entity has no
+row for a finding, so a mark cannot be drawn on the node there. The `%%` lines beside each entity carry every finding, and `--format dot`
 or `--format svg` is what draws them.
 
 ## The committed example
