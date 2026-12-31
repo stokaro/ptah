@@ -209,6 +209,64 @@ func parseDialectScope(kv map[string]string, ctx annotationErrorContext) ([]stri
 	}
 }
 
+// invalidAttributeValue refuses the value written for the attribute key of the
+// directive ctx describes. problem names the value, and detail, unless it is
+// empty, says after the position what is wrong with it.
+func invalidAttributeValue(ctx annotationErrorContext, key, problem, detail string) *ptaherr.ParseError {
+	message := fmt.Sprintf("%s on %s at %s", problem, ctx.directive, ctx.location)
+	if detail != "" {
+		message += ": " + detail
+	}
+	return &ptaherr.ParseError{
+		File:      ctx.file,
+		Line:      ctx.line,
+		Directive: strings.TrimPrefix(ctx.directive, "//"),
+		Attribute: key,
+		Err:       ptaherr.ErrInvalidAttributeValue,
+		Message:   message,
+	}
+}
+
+// integerAttribute reads the attribute key as an integer, and returns nil where
+// the directive leaves it out or empty.
+func integerAttribute(kv map[string]string, key string, ctx annotationErrorContext) (*int64, error) {
+	written := strings.TrimSpace(kv[key])
+	if written == "" {
+		return nil, nil //nolint:nilnil // nil pointer + nil error means "attribute absent"
+	}
+	value, err := strconv.ParseInt(written, 10, 64)
+	if err != nil {
+		return nil, invalidAttributeValue(ctx, key, fmt.Sprintf("invalid integer value %q for %q", kv[key], key), "")
+	}
+	return &value, nil
+}
+
+// identityOption reads an identity option as the integer the server takes, in
+// the text form the model keeps.
+func identityOption(kv map[string]string, key string, ctx annotationErrorContext) (string, error) {
+	value, err := integerAttribute(kv, key, ctx)
+	if err != nil || value == nil {
+		return "", err
+	}
+	return strconv.FormatInt(*value, 10), nil
+}
+
+// columnList reads the comma-separated columns raw that the attribute key
+// writes, and refuses an empty item: it names no column, and rendered it is an
+// empty identifier. list is what the refusal calls the value.
+func columnList(raw, key, list string, ctx annotationErrorContext) ([]string, error) {
+	columns := strings.Split(raw, ",")
+	for i, column := range columns {
+		columns[i] = strings.TrimSpace(column)
+		if columns[i] != "" {
+			continue
+		}
+		return nil, invalidAttributeValue(ctx, key, fmt.Sprintf("invalid %s for %q", list, key),
+			fmt.Sprintf("column %d is empty; expected non-empty comma-separated column names", i+1))
+	}
+	return columns, nil
+}
+
 func requireAttributes(kv map[string]string, ctx annotationErrorContext) error {
 	if missing := ctx.catalog.MissingRequiredAttributes(ctx.directive, kv); len(missing) > 0 {
 		return missingAttribute(ctx, missing[0])
@@ -271,6 +329,16 @@ func (s *schemaParseState) parseFieldComment(
 	}
 	s.recordSourceAnnotation(comment, "ptah:schema:field", structName, kv["name"], sourceHasColumnCheck(kv))
 
+	ctx := s.annotationContext(comment, "//ptah:schema:field", location)
+	identityStart, err := identityOption(kv, "identity_start", ctx)
+	if err != nil {
+		return err
+	}
+	identityIncrement, err := identityOption(kv, "identity_increment", ctx)
+	if err != nil {
+		return err
+	}
+
 	for _, name := range field.Names {
 		enumRaw := kv["enum"]
 		// enum= reads its list as values= on //ptah:schema:enum does, so one
@@ -303,7 +371,7 @@ func (s *schemaParseState) parseFieldComment(
 				Message:   fmt.Sprintf("invalid identity_generation %q on //ptah:schema:field at %s", kv["identity_generation"], location),
 			}
 		}
-		if identityGeneration == "" && hasIdentitySettings(kv) {
+		if identityGeneration == "" && (identityStart != "" || identityIncrement != "" || kv["identity_options"] != "") {
 			identityGeneration = "BY_DEFAULT"
 		}
 		_, defaultSet := kv["default"]
@@ -321,8 +389,8 @@ func (s *schemaParseState) parseFieldComment(
 			Primary:             kv["primary"] == "true",
 			AutoInc:             kv["auto_increment"] == "true" || identityGeneration != "",
 			IdentityGeneration:  identityGeneration,
-			IdentityStart:       kv["identity_start"],
-			IdentityIncrement:   kv["identity_increment"],
+			IdentityStart:       identityStart,
+			IdentityIncrement:   identityIncrement,
 			IdentityOptions:     kv["identity_options"],
 			Unique:              kv["unique"] == "true",
 			UniqueExpr:          kv["unique_expr"],
@@ -365,10 +433,6 @@ func generatedColumnKind(kv map[string]string) string {
 	default:
 		return ""
 	}
-}
-
-func hasIdentitySettings(kv map[string]string) bool {
-	return kv["identity_start"] != "" || kv["identity_increment"] != "" || kv["identity_options"] != ""
 }
 
 func (s *schemaParseState) parseEmbeddedComment(comment *ast.Comment, field *ast.Field, structName string) error {
@@ -459,33 +523,16 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	// "columns=" is a legacy synonym for "fields=" (several integration
 	// fixtures still spell it that way); prefer the modern name and fall
 	// back to the legacy form so neither is silently dropped.
-	fieldsRaw := kv["fields"]
-	if fieldsRaw == "" {
-		fieldsRaw = kv["columns"]
+	fieldsKey := "fields"
+	if kv[fieldsKey] == "" && kv["columns"] != "" {
+		fieldsKey = "columns"
 	}
 
+	ctx := s.annotationContext(comment, "//ptah:schema:index", structName)
 	var includeColumns []string
 	if includeRaw, present := kv["include"]; present {
-		parts := strings.Split(includeRaw, ",")
-		includeColumns = make([]string, len(parts))
-		for i, part := range parts {
-			includeColumns[i] = strings.TrimSpace(part)
-			if includeColumns[i] != "" {
-				continue
-			}
-			ctx := s.annotationContext(comment, "//ptah:schema:index", structName)
-			return &ptaherr.ParseError{
-				File:      ctx.file,
-				Line:      ctx.line,
-				Directive: "ptah:schema:index",
-				Attribute: "include",
-				Err:       ptaherr.ErrInvalidAttributeValue,
-				Message: fmt.Sprintf(
-					"invalid include list for \"include\" on //ptah:schema:index at %s: column %d is empty; expected non-empty comma-separated column names",
-					structName,
-					i+1,
-				),
-			}
+		if includeColumns, err = columnList(includeRaw, "include", "include list", ctx); err != nil {
+			return err
 		}
 	}
 
@@ -498,7 +545,6 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	// The attributes owners add to the directive, such as YDB's partitioning
 	// and full-text options and the MySQL block-size hint, are read by their
 	// owners into settings and options of the index.
-	ctx := s.annotationContext(comment, "//ptah:schema:index", structName)
 	// An index of a type an owner reads in place of the frontend is the
 	// owner's: no common index is built, and the owner reads the whole
 	// declaration.
@@ -507,9 +553,12 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	} else if owned {
 		return s.declareOwnedIndex(comment, kv, structName, ctx)
 	}
-	fields, parts, err := indexkey.Annotation(fieldsRaw)
+	if err := requireAttributes(kv, ctx); err != nil {
+		return err
+	}
+	fields, parts, err := indexkey.Annotation(kv[fieldsKey])
 	if err != nil {
-		return &ptaherr.ParseError{File: ctx.file, Line: ctx.line, Directive: "ptah:schema:index", Attribute: "fields", Err: ptaherr.ErrInvalidAttributeValue, Message: err.Error()}
+		return invalidAttributeValue(ctx, fieldsKey, fmt.Sprintf("invalid %q value %q", fieldsKey, kv[fieldsKey]), err.Error())
 	}
 	facets, err := s.annotations.DecodeAttributes("ptah:schema:index", kv)
 	if err != nil {
@@ -582,25 +631,29 @@ func (s *schemaParseState) parseConstraintComment(comment *ast.Comment, structNa
 	if err != nil {
 		return err
 	}
-	if err := validateAttributes(
-		kv,
-		s.annotationContext(comment, "//ptah:schema:constraint", structName),
-	); err != nil {
+	ctx := s.annotationContext(comment, "//ptah:schema:constraint", structName)
+	if err := validateAttributes(kv, ctx); err != nil {
 		return err
+	}
+	var columns []string
+	if kv["columns"] != "" {
+		if columns, err = columnList(kv["columns"], "columns", "column list", ctx); err != nil {
+			return err
+		}
 	}
 	// The attributes owners add to the directive, such as the MySQL
 	// block-size hint of a primary key, are read by their owners into
 	// settings of the constraint.
 	facets, err := s.annotations.DecodeAttributes("ptah:schema:constraint", kv)
 	if err != nil {
-		return ownerAttributeError(s.annotationContext(comment, "//ptah:schema:constraint", structName), err)
+		return ownerAttributeError(ctx, err)
 	}
-	constraint := parseConstraintComment(kv, structName)
+	constraint := parseConstraintComment(kv, structName, columns)
 	if constraint.Table == "" {
 		s.recordSourceAnnotation(comment, "ptah:schema:constraint", structName, constraint.Name, false)
 	}
 	if !constraintkind.Valid(constraint.Type) {
-		return ownerAttributeError(s.annotationContext(comment, "//ptah:schema:constraint", structName),
+		return ownerAttributeError(ctx,
 			fmt.Errorf("%w: constraint %q has unsupported common kind %q", ptaherr.ErrUnsupportedFeature, constraint.Name, constraint.Type))
 	}
 	constraint.Facets = facets
@@ -610,21 +663,13 @@ func (s *schemaParseState) parseConstraintComment(comment *ast.Comment, structNa
 	constraint.WithoutOverlaps = kv["without_overlaps"] == "true"
 	constraint.Period = kv["period"] == "true"
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {
-		return ownerAttributeError(s.annotationContext(comment, "//ptah:schema:constraint", structName), err)
+		return ownerAttributeError(ctx, err)
 	}
 	s.schemaConstraints = append(s.schemaConstraints, constraint)
 	return nil
 }
 
-func parseConstraintComment(kv map[string]string, structName string) schemamodel.Constraint {
-	// Parse columns for UNIQUE/PRIMARY KEY constraints
-	var columns []string
-	if kv["columns"] != "" {
-		columns = strings.Split(kv["columns"], ",")
-		for i := range columns {
-			columns[i] = strings.TrimSpace(columns[i])
-		}
-	}
+func parseConstraintComment(kv map[string]string, structName string, columns []string) schemamodel.Constraint {
 	foreignColumns := splitCommaList(kv["foreign_columns"])
 	if len(foreignColumns) == 0 && kv["foreign_column"] != "" {
 		foreignColumns = []string{kv["foreign_column"]}
@@ -794,13 +839,13 @@ func (s *schemaParseState) parseNotDescribedComment(comment *ast.Comment) error 
 	if reason, present := kv["reason"]; present {
 		limit.Reason = coverage.Reason(reason)
 		if !limit.Reason.Valid() {
-			return fmt.Errorf("%w: invalid not-described reason %q", ptaherr.ErrInvalidAttributeValue, reason)
+			return invalidAttributeValue(ctx, "reason", fmt.Sprintf("invalid not-described reason %q", reason), "")
 		}
 	}
 	if provenance, present := kv["provenance"]; present {
 		limit.Provenance = coverage.Provenance(provenance)
 		if !limit.Provenance.Valid() {
-			return fmt.Errorf("%w: invalid not-described provenance %q", ptaherr.ErrInvalidAttributeValue, provenance)
+			return invalidAttributeValue(ctx, "provenance", fmt.Sprintf("invalid not-described provenance %q", provenance), "")
 		}
 	}
 	if _, owned := s.annotations.LimitOwner(kv["kind"]); owned {
@@ -809,14 +854,7 @@ func (s *schemaParseState) parseNotDescribedComment(comment *ast.Comment) error 
 	}
 	kind, err := s.annotations.CoverageVocabulary().ParseKind(kv["kind"])
 	if err != nil {
-		return &ptaherr.ParseError{
-			File:      ctx.file,
-			Line:      ctx.line,
-			Directive: "ptah:schema:notdescribed",
-			Attribute: "kind",
-			Err:       ptaherr.ErrInvalidAttributeValue,
-			Message:   fmt.Sprintf("%s on %s at %s", err, ctx.directive, ctx.location),
-		}
+		return invalidAttributeValue(ctx, "kind", err.Error(), "")
 	}
 
 	limit.Kind = kind
@@ -1707,14 +1745,6 @@ func (s *schemaParseState) parseFileScopedRLSEnableComment(comment *ast.Comment)
 	return nil
 }
 
-// parseProcedureComment parses a //ptah:schema:procedure annotation.
-//
-// A procedure is the same catalog object as a function with one property
-// removed, so it reuses the function parser and sets the kind rather than
-// carrying a second model. `returns` is refused rather than ignored: a
-// procedure that named one would be a declaration the server cannot take, and
-// dropping the attribute silently is the failure this issue is about
-// (stokaro/ptah#1722).
 // qualifiedObjectName folds a declared schema into an object's name.
 //
 // Function, view and materialized-view declarations have nowhere else to put
@@ -1755,60 +1785,53 @@ func statedSQLMode(kv map[string]string) *string {
 	return &mode
 }
 
+// parseProcedureComment parses a //ptah:schema:procedure annotation.
+//
+// A procedure is the same catalog object as a function with one property
+// removed, so it reuses the function parser and sets the kind rather than
+// carrying a second model. The procedure directive takes no `returns`, so one
+// written there is refused as an attribute the directive does not have.
 func (s *schemaParseState) parseProcedureComment(comment *ast.Comment, structName string) error {
-	// The attributes are validated against the procedure's own directive, so
-	// `returns=` is refused by name rather than accepted and then rejected
-	// below -- the registry is where an operator reads what a directive takes.
-	kv, err := s.attributes(comment)
+	routine, err := s.parseRoutine(comment, "//ptah:schema:procedure", structName)
 	if err != nil {
 		return err
 	}
-	if err := validateAttributes(kv, s.annotationContext(comment, "//ptah:schema:procedure", structName)); err != nil {
-		return err
-	}
-
-	before := len(s.functions)
-	if err := s.parseFunctionComment(comment, structName); err != nil {
-		return err
-	}
-	if len(s.functions) == before {
-		return nil
-	}
-	routine := &s.functions[len(s.functions)-1]
-	if routine.Returns != "" {
-		ctx := s.annotationContext(comment, "//ptah:schema:procedure", structName)
-		return &ptaherr.ParseError{
-			File:      ctx.file,
-			Line:      ctx.line,
-			Directive: strings.TrimPrefix(ctx.directive, "//"),
-			Attribute: "returns",
-			Err:       ptaherr.ErrInvalidAttributeValue,
-			Message: fmt.Sprintf(
-				"procedure %q declares returns=%q at %s; a procedure returns nothing and is invoked with CALL",
-				routine.Name, routine.Returns, ctx.location),
-		}
-	}
 	routine.Kind = schemamodel.FunctionKindProcedure
+	s.functions = append(s.functions, routine)
 	return nil
 }
 
 func (s *schemaParseState) parseFunctionComment(comment *ast.Comment, structName string) error {
-	kv, err := s.attributes(comment)
+	routine, err := s.parseRoutine(comment, "//ptah:schema:function", structName)
 	if err != nil {
 		return err
 	}
-	ctx := s.annotationContext(comment, "//ptah:schema:function", structName)
+	s.functions = append(s.functions, routine)
+	return nil
+}
+
+// parseRoutine reads the attributes of directive, which declares a function or
+// a procedure. A refusal names directive, the one the author wrote.
+func (s *schemaParseState) parseRoutine(comment *ast.Comment, directive, structName string) (schemamodel.Function, error) {
+	kv, err := s.attributes(comment)
+	if err != nil {
+		return schemamodel.Function{}, err
+	}
+	ctx := s.annotationContext(comment, directive, structName)
 	if err := validateAttributes(kv, ctx); err != nil {
-		return err
+		return schemamodel.Function{}, err
+	}
+	if err := requireAttributes(kv, ctx); err != nil {
+		return schemamodel.Function{}, err
 	}
 	scope, err := parseDialectScope(kv, ctx)
 	if err != nil {
-		return err
+		return schemamodel.Function{}, err
 	}
 
-	facets, err := s.annotations.DecodeAttributes("ptah:schema:function", kv)
+	facets, err := s.annotations.DecodeAttributes(strings.TrimPrefix(directive, "//"), kv)
 	if err != nil {
-		return err
+		return schemamodel.Function{}, ownerAttributeError(ctx, err)
 	}
 	fn := schemamodel.Function{
 		StructName: structName,
@@ -1830,8 +1853,7 @@ func (s *schemaParseState) parseFunctionComment(comment *ast.Comment, structName
 	// comparator) sees the same values regardless of how the annotation was
 	// typed. See Function.Canonicalize for the per-field rules.
 	fn.Canonicalize()
-	s.functions = append(s.functions, fn)
-	return nil
+	return fn, nil
 }
 
 func (s *schemaParseState) parseSequenceComment(comment *ast.Comment, structName string) error {
@@ -1882,16 +1904,9 @@ func (s *schemaParseState) parseSequenceComment(comment *ast.Comment, structName
 		{"maxvalue", &seq.MaxValue},
 		{"cache", &seq.Cache},
 	} {
-		value, err := parseOptionalInt64(kv[opt.key])
+		value, err := integerAttribute(kv, opt.key, ctx)
 		if err != nil {
-			return &ptaherr.ParseError{
-				File:      ctx.file,
-				Line:      ctx.line,
-				Directive: strings.TrimPrefix(ctx.directive, "//"),
-				Attribute: opt.key,
-				Err:       ptaherr.ErrInvalidAttributeValue,
-				Message:   fmt.Sprintf("invalid integer value %q for %q on %s at %s", kv[opt.key], opt.key, ctx.directive, ctx.location),
-			}
+			return err
 		}
 		*opt.target = value
 	}
@@ -1909,21 +1924,6 @@ func (s *schemaParseState) parseSequenceComment(comment *ast.Comment, structName
 	}
 	s.sequences = append(s.sequences, seq)
 	return nil
-}
-
-// parseOptionalInt64 parses a decimal integer attribute value. An empty string
-// yields a nil pointer (attribute absent), so callers can distinguish "not set"
-// from an explicit zero.
-func parseOptionalInt64(value string) (*int64, error) {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return nil, nil //nolint:nilnil // nil pointer + nil error means "attribute absent"
-	}
-	n, err := strconv.ParseInt(trimmed, 10, 64)
-	if err != nil {
-		return nil, err
-	}
-	return &n, nil
 }
 
 // domainDirective and compositeDirective are the frontend's user type
@@ -2301,6 +2301,9 @@ func (s *schemaParseState) parseRoleComment(comment *ast.Comment, structName str
 	}
 	ctx := s.annotationContext(comment, "//ptah:schema:role", structName)
 	if err := validateAttributes(kv, ctx); err != nil {
+		return err
+	}
+	if err := requireAttributes(kv, ctx); err != nil {
 		return err
 	}
 	scope, err := parseDialectScope(kv, ctx)

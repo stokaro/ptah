@@ -178,7 +178,7 @@ func TestParseSource_AnOwnerFacetOfAColumnOrIndex_FailurePath(t *testing.T) {
 			`this comment has 2 ptah:schema:index directives, and an index directive describes exactly one on //ptah:schema:gauge-index at Item`},
 		{"an index that has no name",
 			"package models\n\n//ptah:schema:table name=\"items\"\ntype Item struct {\n\t//ptah:schema:index fields=\"id\"\n\t//ptah:schema:gauge-index level=a\n\t_ int\n}\n",
-			`the ptah:schema:index directive it describes needs a name attribute on //ptah:schema:gauge-index at Item`},
+			`missing required annotation attribute "name" on //ptah:schema:index at Item`},
 		{"a facet of a column the file does not declare",
 			"package models\n\n//ptah:schema:table name=\"items\"\ntype Item struct {\n\t//ptah:schema:field name=\"id\" type=\"INTEGER\" level=a ghost=yes\n\tID int\n}\n",
 			`column "ghost" of struct Item is not declared in this file, and a gauge is declared beside it on //ptah:schema:field at Item`},
