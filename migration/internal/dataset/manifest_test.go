@@ -49,6 +49,26 @@ func TestOpen_HappyPath(t *testing.T) {
 	c.Assert(opened.TableNames(), qt.DeepEquals, []string{"customers", "events"})
 }
 
+// TestOpen_AcceptsTheMostFieldsALineMayHold reads a file with 4096 columns, the
+// first of which holds many more commas in quotes.
+func TestOpen_AcceptsTheMostFieldsALineMayHold(t *testing.T) {
+	c := qt.New(t)
+	var header strings.Builder
+	header.WriteString("c0")
+	for i := range 4095 {
+		fmt.Fprintf(&header, ",c%d", i+1)
+	}
+	record := `"` + strings.Repeat(",", 10_000) + `"` + strings.Repeat(",", 4095)
+
+	opened, err := dataset.Open(writeDataset(c, map[string]string{
+		"manifest.yaml": "tables:\n  - {table: t, csv: t.csv}\n",
+		"t.csv":         header.String() + "\n" + record + "\n" + record + "\n",
+	}))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(opened.TableNames(), qt.DeepEquals, []string{"t"})
+}
+
 // TestOpen_AcceptsASaltOfItsOwn reads salts a user can choose: 16 random
 // decimal digits, which the byte rules refuse once in more than a billion
 // draws, among them one that happens to hold only five different digits, and
@@ -141,6 +161,16 @@ func TestOpen_FailurePath(t *testing.T) {
 			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
 			files:    map[string]string{"t.csv": "note\na\n\nb\n"},
 			wantErr:  `.*csv t.csv: line 3: .*empty line.*`,
+		}, {
+			name:     "a header of more fields than a line may hold",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "a" + strings.Repeat(",a", 4096) + "\n"},
+			wantErr:  `.*: table t: csv t.csv: line 1: more than 4096 fields`,
+		}, {
+			name:     "a record of more fields than a line may hold",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "a\n\"1\n\"" + strings.Repeat(",", 1<<20) + "\n"},
+			wantErr:  `.*: table t: csv t.csv: line 3: more than 4096 fields`,
 		}, {
 			name:     "a file over its row limit",
 			manifest: "limits: {max_rows: 1}\ntables:\n  - {table: t, csv: t.csv}\n",

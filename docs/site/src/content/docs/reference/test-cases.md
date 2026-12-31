@@ -330,9 +330,10 @@ column numbered by an `integer` sequence, is refused before the first row is
 written. The refusal names the sequence and its type.
 
 **Bounded input.** A manifest is refused above 1 MiB. A file is refused above
-64 MiB or 1,000,000 rows, and a manifest whose tables read or generate more
-than 2,000,000 rows together is refused. Every file is checksummed as it is
-read; a `sha256` pin that does not match is refused.
+64 MiB, 1,000,000 rows or 4,096 fields in a line, and a manifest whose tables
+read or generate more than 2,000,000 rows together is refused. So is one whose
+tables read more than 128 MiB of uncompressed files together. Every file is
+checksummed as it is read; a `sha256` pin that does not match is refused.
 
 Before the first case the run reads every manifest and file a `dataset` step
 names, checks them, keeps their digests and lets the rows go. Each step reads
