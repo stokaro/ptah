@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,6 @@ const (
 const (
 	showStaticFlag  = "static"
 	showDynamicFlag = "dynamic"
-	showAllFlag     = "all"
 )
 
 type rootOptions struct {
@@ -40,7 +40,6 @@ type rootOptions struct {
 type listOptions struct {
 	showStatic  bool
 	showDynamic bool
-	showAll     bool
 }
 
 type databaseTarget struct {
@@ -101,7 +100,6 @@ func registerListFlags(cmd *cobra.Command, opts *listOptions) {
 	flags := cmd.Flags()
 	flags.BoolVar(&opts.showStatic, showStaticFlag, false, "Show only static scenarios")
 	flags.BoolVar(&opts.showDynamic, showDynamicFlag, false, "Show only dynamic scenarios")
-	flags.BoolVar(&opts.showAll, showAllFlag, true, "Show all scenarios (default)")
 }
 
 func main() {
@@ -109,6 +107,25 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// prepareOutputDir creates the report directory when a requested format writes a
+// file. The default directory is a path of the container image, and an ordinary
+// user cannot create it on a workstation.
+func prepareOutputDir(reportFormats []string, outputDir string) error {
+	if !writesReportFile(reportFormats) {
+		return nil
+	}
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
+	}
+	return nil
+}
+
+func writesReportFile(reportFormats []string) bool {
+	return slices.ContainsFunc(reportFormats, func(format string) bool {
+		return integrationharness.ReportFormat(format) != integrationharness.FormatStdout
+	})
 }
 
 //nolint:gocognit,gocyclo // Keep setup and teardown in the runner that owns the suite exit code.
@@ -124,13 +141,12 @@ func runIntegrationTests(_ *cobra.Command, _ []string, opts *rootOptions) error 
 		case integrationharness.FormatStdout, integrationharness.FormatTXT, integrationharness.FormatJSON, integrationharness.FormatHTML:
 			// Valid formats
 		default:
-			return fmt.Errorf("invalid report format: %s (must be txt, json, or html)", reportFormat)
+			return fmt.Errorf("invalid report format: %s (must be stdout, txt, json, or html)", reportFormat)
 		}
 	}
 
-	// Create output directory if it doesn't exist
-	if err := os.MkdirAll(opts.outputDir, 0755); err != nil {
-		return fmt.Errorf("failed to create output directory: %w", err)
+	if err := prepareOutputDir(reportFormats, opts.outputDir); err != nil {
+		return err
 	}
 
 	// Load test fixtures
@@ -237,7 +253,9 @@ func runIntegrationTests(_ *cobra.Command, _ []string, opts *rootOptions) error 
 		fmt.Printf("   Success Rate: %.1f%%\n", successRate)
 	}
 
-	fmt.Printf("\n📄 Report saved to: %s\n", opts.outputDir)
+	if writesReportFile(reportFormats) {
+		fmt.Printf("\n📄 Report saved to: %s\n", opts.outputDir)
+	}
 
 	// Exit with error code if any tests failed
 	if report.FailedTests > 0 {

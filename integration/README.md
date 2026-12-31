@@ -320,17 +320,17 @@ docker compose --profile test run --rm ptah-tester --report=json --databases=pos
 ### Main Test Command
 
 - `--report` - Report format: `stdout`, `txt`, `json`, or `html`, or several separated by commas (default: `stdout`, which prints the report and writes no file)
+- `--output` - Directory for report files (default: `/app/reports`, a path of the container image). Set it when you run the binary on a workstation with a format that writes a file
 - `--databases` - Comma-separated list of databases to test (default: `postgres,mysql,mariadb,cockroachdb,yugabytedb`; SQL Server is opt-in via `sqlserver` or `mssql`)
 - `--scenarios` - Comma-separated list of specific scenarios to run (default: all)
 - `--verbose` - Enable verbose output
 
 ### List Command
 
-The `list` subcommand helps you discover available test scenarios:
+The `list` subcommand shows every scenario. Two flags narrow it:
 
 - `--static` - Show only static scenarios (traditional migration tests)
 - `--dynamic` - Show only dynamic scenarios (versioned entity evolution tests)
-- `--all` - Show all scenarios (default)
 
 The runner prints the scenario and database before each run. Each scenario
 has a five-minute deadline by default, including database setup and cleanup.

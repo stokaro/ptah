@@ -92,8 +92,11 @@ containers:
   - { name: index,    args: ["inference", "index"] }
 ```
 
-`restartPolicy: OnFailure` re-runs every container from the first, and that is
-safe: `prepare` finds its own run and leaves it alone, `backfill` resumes from
+With `restartPolicy: OnFailure`, Kubernetes restarts the container that failed, in
+the same pod, and does not repeat the init containers that succeeded. A source
+change made after the first `catchup` is therefore not picked up when `index` is
+retried. All steps run again only in a new pod, for example after an eviction, and
+that is safe: `prepare` finds its own run and leaves it alone, `backfill` resumes from
 its last committed checkpoint, `catchup` from its watermark. Nothing restarts
 from row one, and a provider timeout six hours into a corpus costs the batch it
 was in the middle of.

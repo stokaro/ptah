@@ -11,17 +11,29 @@ import (
 	"ptah.run/core/query"
 )
 
-// UPSERT INTO is YDB's statement. Every other dialect names the key an upsert
-// watches, which the builder does not know for a table, so it refuses rather
-// than guess one.
+// UPSERT INTO is YDB's statement. The refusal recommends OnConflictDoUpdate only
+// where the dialect has it, in the form the dialect takes.
 func TestRenderInsert_FailurePath_UpsertOutsideYDB(t *testing.T) {
-	for _, dialect := range []string{platform.Postgres, platform.MySQL, platform.SQLite, platform.SQLServer} {
-		t.Run(dialect, func(t *testing.T) {
+	const (
+		namesKey = ", and here an upsert names the key it watches; use OnConflictDoUpdate"
+		everyKey = ", and here an upsert fires for every unique key; use OnConflictDoUpdate without naming a key"
+	)
+	for _, tt := range []struct{ dialect, advice string }{
+		{platform.Postgres, namesKey},
+		{platform.CockroachDB, namesKey},
+		{platform.SQLite, namesKey},
+		{platform.MySQL, everyKey},
+		{platform.MariaDB, everyKey},
+		{platform.SQLServer, ", and this builder emits no upsert for sqlserver"},
+		{platform.Oracle, ", and this builder emits no upsert for oracle"},
+		{platform.ClickHouse, ", and this builder emits no upsert for clickhouse"},
+	} {
+		t.Run(tt.dialect, func(t *testing.T) {
 			c := qt.New(t)
 			got, args, err := query.RenderInsert(
-				query.UpsertInto("users").Columns("id", "name").Values(int64(1), "a").Build(), dialect)
-			c.Assert(err, qt.ErrorMatches, "renderer: "+dialect+" has no UPSERT statement: UPSERT INTO is YDB's, "+
-				"and here an upsert names the key it watches; use OnConflictDoUpdate")
+				query.UpsertInto("users").Columns("id", "name").Values(int64(1), "a").Build(), tt.dialect)
+			c.Assert(err, qt.ErrorMatches,
+				"renderer: "+tt.dialect+" has no UPSERT statement: UPSERT INTO is YDB's"+tt.advice)
 			c.Assert(got, qt.Equals, "")
 			c.Assert(args, qt.IsNil)
 		})

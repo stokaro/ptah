@@ -278,9 +278,7 @@ func (r *selectRenderer) checkUpsert(stmt *InsertStatement) error {
 		return nil
 	}
 	if r.query.Upsert != descriptor.UpsertInto {
-		return fmt.Errorf(
-			"renderer: %s has no UPSERT statement: UPSERT INTO is YDB's, and here an upsert names "+
-				"the key it watches; use OnConflictDoUpdate", r.dialect)
+		return r.refuseUpsert()
 	}
 	if stmt.OnConflict != nil {
 		return errors.New(
@@ -288,6 +286,20 @@ func (r *selectRenderer) checkUpsert(stmt *InsertStatement) error {
 				"with the same primary key")
 	}
 	return nil
+}
+
+// refuseUpsert names the clause to use instead where the dialect has one.
+func (r *selectRenderer) refuseUpsert() error {
+	const refusal = "renderer: %s has no UPSERT statement: UPSERT INTO is YDB's"
+	switch r.query.Upsert {
+	case descriptor.UpsertOnConflict:
+		return fmt.Errorf(refusal+", and here an upsert names the key it watches; use OnConflictDoUpdate", r.dialect)
+	case descriptor.UpsertOnDuplicateKey:
+		return fmt.Errorf(refusal+", and here an upsert fires for every unique key; "+
+			"use OnConflictDoUpdate without naming a key", r.dialect)
+	default:
+		return fmt.Errorf(refusal+", and this builder emits no upsert for %s", r.dialect, r.dialect)
+	}
 }
 
 // renderOnConflict writes the upsert clause in the dialect's own spelling, or

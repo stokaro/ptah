@@ -56,10 +56,10 @@ Set up a test database connection using environment variables:
 
 ```bash
 # PostgreSQL
-export POSTGRES_TEST_URL="postgres://user:password@localhost:5432/test_db"
+export POSTGRES_URL="postgres://user:password@localhost:5432/test_db"
 
-# MySQL  
-export MYSQL_TEST_URL="mysql://user:password@localhost:3306/test_db"
+# MySQL
+export MYSQL_URL="mysql://user:password@localhost:3306/test_db"
 ```
 
 ### Run Specific Test
