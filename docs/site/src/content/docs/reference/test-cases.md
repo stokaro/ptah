@@ -23,9 +23,8 @@ ptah migrations test [flags]
 ptah schema test [flags]
 ```
 
-Both load `*.yaml`, `*.yml` and Atlas-format `*.test.hcl` files from `--dir`,
-execute cases in file order, render a report, and return a non-zero status when
-any case fails.
+Both run the cases of the `*.yaml`, `*.yml` and Atlas-format `*.test.hcl` files in
+`--dir`, and return a non-zero status when one fails.
 
 ## Command flags
 
@@ -75,9 +74,9 @@ Each file contains `cases`. A case takes these keys:
 | --- | --- |
 | `name` | Required, and unique across the files of a run |
 | `steps` | Required list of steps, run in order until one fails |
-| `cleanup` | List of steps that run after the case, in reverse order, whatever its result |
-| `skip` | `true` reports the case as skipped and runs none of its steps |
-| `parallel` | `true` lets the case run beside other parallel cases, each case of the run in a database of its own |
+| `cleanup` | Steps that run after the case, in reverse order, whatever its result |
+| `skip` | `true` reports the case as skipped |
+| `parallel` | `true` lets the case run beside other parallel cases, each in its own database |
 
 Each step may have a `name` and sets exactly one action:
 
@@ -89,8 +88,8 @@ Each step may have a `name` and sets exactly one action:
 | `exec` | SQL string | Both |
 | `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
-| `log` | Message for the report. It reaches no database and cannot fail | Both |
-| `external` | Mapping with `program`, a list of arguments; optional `working_dir`, and one of `output` or `match`. Refused without `--allow-config-exec` | Both |
+| `log` | Message for the report | Both |
+| `external` | Mapping with `program`, a list; optional `working_dir`, `output` or `match`. Needs `--allow-config-exec` | Both |
 
 A cleanup step takes the same actions. It uses `--migrations-dir`,
 `--root-dir` and `--seed-dir` as a step of the case does. A step that needs one
@@ -98,30 +97,27 @@ of them is refused before the first case runs when the directory is missing.
 
 An assertion sets exactly one condition:
 
-| Condition | Passes when |
+| Condition | Passes when the query |
 | --- | --- |
-| `row_count` | The query returns this non-negative number of rows |
-| `scalar` | The first column of the first row equals this text |
-| `match` | This unanchored regular expression matches the first value, or the whole result when `result_layout` is set |
-| `true` | The query returns one value that is true. `message` is added to the failure |
-| `result_set` | The whole result equals this text, in the layout `result_layout` names: `csv`, the default, or `table` |
-| `error_contains` | The query fails with an error that contains this text |
-| `error_matches` | The query fails with an error this unanchored regular expression matches |
-| `expect_any_error` | The query fails |
+| `row_count` | returns this number of rows |
+| `scalar` | returns this text in the first column of the first row |
+| `match` | returns a first value this regular expression matches; with `result_layout`, a whole result |
+| `true` | returns one true value; `message` explains a failure |
+| `result_set` | returns this whole result, as `result_layout` `csv` (default) or `table` |
+| `error_contains` | fails with this text in the error |
+| `error_matches` | fails with an error this regular expression matches |
+| `expect_any_error` | fails |
 
-Unknown fields, unnamed cases, empty step lists, and steps with zero or multiple
-actions are errors.
+Unknown fields and steps with zero or multiple actions are errors.
 
 A step may also set `profile: true`, which marks the change `--profile`
-measures. Without `--profile` the marker changes nothing. A `log` step and a
-cleanup step cannot carry it. Every seed step must either set `dir`
+measures. A `log` step and a cleanup step cannot carry it. Every seed step must either set `dir`
 or receive a run-level `--seed-dir`.
 
 ## HCL model
 
-A `*.test.hcl` file holds `test` blocks, each with a kind and a name. `ptah
-migrations test` runs `test "migrate"` cases and `ptah schema test` runs `test
-"schema"` cases:
+A `*.test.hcl` file holds `test` blocks. `ptah migrations test` runs the kind
+`migrate` and `ptah schema test` runs `schema`:
 
 ```hcl
 test "schema" "users_insert_select" {
@@ -135,20 +131,17 @@ test "schema" "users_insert_select" {
 }
 ```
 
-| Step block | Attributes | Behavior |
-| --- | --- | --- |
-| `exec` | `sql`; optional `output` or `match`, and `format` | Runs the statements and compares the result of the last one |
-| `catch` | `sql`; optional `error`, a regular expression | Expects the statement to fail |
-| `assert` | `sql`; optional `error_message` | Expects one true value |
-| `log` | `message` | Writes the message to the report |
-| `cleanup` | `sql` | Runs after the case, in reverse order |
-| `external` | `program`; optional `working_dir`, `output` or `match` | Runs a program. Refused without `--allow-config-exec` |
-| `migrate` | `to` | Migrates to that version, in `test "migrate"` cases |
+| Step block | Attributes |
+| --- | --- |
+| `exec` | `sql`, `output` or `match`, `format` |
+| `catch` | `sql` that must fail, `error` |
+| `assert` | `sql` that returns true, `error_message` |
+| `log` | `message` |
+| `cleanup` | `sql` |
+| `external` | `program`, `working_dir`, `output` or `match` |
+| `migrate` | `to` |
 
-A `test` block also takes `for_each`, `skip` and `parallel`. `for_each` runs the
-case once per element, with `each.key` and `each.value`. A `variable` block takes
-its value from `--var` or from its `default`, and `file("payload.sql")` reads a
-file from the directory of the test.
+A `test` block also takes `for_each`, `skip` and `parallel`.
 
 ## Isolation
 

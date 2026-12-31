@@ -40,9 +40,7 @@ credential comes from the environment, from `ptah oci login` or from the Docker
 credential store. There is no Ptah account.
 
 The native commands take `oci://` references. `ptah-compat` also resolves
-`atlas://` references against the registry you configure; see
-[the mapping](#map-atlas-concepts-to-oci). Ptah does not implement the
-Atlas Cloud API.
+[`atlas://` references](#map-atlas-concepts-to-oci).
 
 ## Choose a reference
 

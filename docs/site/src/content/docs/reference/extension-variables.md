@@ -518,78 +518,64 @@ strict mode refuses the enabled value and its command tree has no such verb.
 
 ## `PTAH_POSTGRES_INDEX_STORAGE_PARAMS`
 
-By default, HCL output carries only `pages_per_range`, the one index storage
-parameter the community CLI has an attribute for, and names the others it leaves
-out. Set it to `1` and the document holds all of them in `storage_params`, which the
-community CLI refuses. An HCL file with `storage_params` needs the same setting to be
-read. Native `ptah` reads the variable too.
+By default, HCL output carries `pages_per_range` alone, the one index storage
+parameter the community CLI has an attribute for, and names the ones it leaves out.
+Set it to `1` and the document holds all of them in `storage_params`, which the
+community CLI refuses. Native `ptah` reads the variable too.
 
 ## `PTAH_ATLAS_APPLY_WITHOUT_DEV_URL`
 
 By default, `ptah-compat schema apply` requires `--dev-url` for a schema file or a
-directory, as the community CLI does. Set it to `1` and Ptah plans the change from
-the file and the target alone. See
-[schema commands](../../atlas/schema-commands/).
+directory, as the community CLI does. Set it to `1` and Ptah plans without one.
 
 ## `PTAH_ATLAS_IGNORE_ENV_SCHEMAS`
 
-By default, the `schemas` attribute of an `atlas.hcl` env limits what is read, as
-the community CLI limits it. Set it to `1` and the whole database is described, and
-the attribute is reported as having no effect. A value the attribute cannot hold is
-refused either way. See [project config](../../atlas/project-config/).
+By default, the `schemas` attribute of an `atlas.hcl` env limits what is read. Set it
+to `1` to describe [the whole database](../../atlas/project-config/).
 
 ## `PTAH_ATLAS_REGISTRY_PLAIN_HTTP`
 
-By default, an `atlas://` reference is read from its registry over HTTPS. Set it to
-`1` to reach a local registry in a test over plain HTTP. See
-[project config](../../atlas/project-config/).
+By default, an `atlas://` reference is read over HTTPS. Set it to `1` to reach a
+local registry in a test over plain HTTP.
 
 ## `PTAH_ATLAS_TEST_PROFILE`
 
-By default, `ptah-compat migrate test` and `schema test` run marked steps without
-measuring them. Set it to `1` to profile them. Native `ptah` takes `--profile` and
-the limits instead; see [Profile a migration](../../testing/profile-migrations/).
+By default, `ptah-compat migrate test` and `schema test` do not measure marked steps.
+Set it to `1` to [profile them](../../testing/profile-migrations/).
 
 ## `PTAH_SERVER_DETAILS`
 
-By default, a failed `ptah-compat migrate apply` prints the error the community CLI
-prints. Set it to `1` to add the server's `DETAIL`, `HINT`, position and object names
-after it. They can quote stored values. Native `ptah` binds the variable to
-`--server-details`.
+By default, a failed `ptah-compat migrate apply` prints the error alone. Set it to `1`
+to add the server's `DETAIL`, `HINT` and position, which can quote stored values.
+Native `ptah` binds it to `--server-details`.
 
 ## `PTAH_SKIP_BROWSER_OPEN`
 
-By default, `ptah-compat schema inspect --web` and native `ptah schema export
---open` open the file they wrote, except where CI is set or no browser is found. Set
-it to `1` to write the file and open nothing.
+By default, `ptah-compat schema inspect --web` and `ptah schema export --open` open the
+file they wrote. Set it to `1` to open nothing.
 
 ## `PTAH_SKIP_CHECKS`
 
-By default, `ptah-compat migrate apply` runs the pre-migration checks of a file
-before its statements. Set it to `1` to apply the file without them. Native `ptah`
-binds the variable to `--skip-checks`.
+By default, `ptah-compat migrate apply` runs a file's pre-migration checks. Set it to
+`1` to skip them. Native `ptah` binds it to `--skip-checks`.
 
 ## `PTAH_ALLOW_FOREIGN_METADATA_TABLE`
 
-By default, a run refuses a revision table that another role owns, because that role
-can change the recorded history. Set it to `1` where the ownership cannot be
-transferred. Native `ptah` reads the variable too; see
-[maintain history](../../versioned/maintain-history/).
+By default, a run refuses a revision table another role owns. Set it to `1` where the
+ownership [cannot be transferred](../../versioned/maintain-history/). Native `ptah`
+reads it too.
 
 ## `PTAH_ALLOW_UNVERIFIED_MIGRATION_DIR`
 
-By default, a command that executes migrations refuses a directory whose integrity
-file does not match its files. Set it to `1` to run the directory during a recovery.
-The run warns that the check was skipped. Native `ptah` reads the variable too; see
-[integrity and safety](../../versioned/integrity-and-safety/).
+By default, a directory that does not match its integrity file is refused. Set it to
+`1` to run it [during a recovery](../../versioned/integrity-and-safety/), with a
+warning. Native `ptah` reads it too.
 
 ## `PTAH_ALLOW_UNVERIFIED_MIGRATION_LOCK`
 
-By default, a run on a PostgreSQL connection that goes through a transaction pooler
-is refused, because the pooler does not keep the session that holds the migration
-lock. Set it to `1` where no other run can race this one. The lock is still taken;
-only the proof that it excludes another run is skipped. Native `ptah` reads the
-variable too; see [Transaction poolers](../../databases/postgresql/#transaction-poolers).
+By default, a run through [a transaction pooler](../../databases/postgresql/#transaction-poolers)
+is refused, because the pooler does not keep the session that holds the lock. Set it
+to `1` where no other run can race this one. Native `ptah` reads it too.
 
 ## `PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING`
 

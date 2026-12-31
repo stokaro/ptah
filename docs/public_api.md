@@ -3608,7 +3608,9 @@ one alias. The target is not part of the identity, so a changed target is one
 change. `TargetParts` reads a target of one to four parts from the right and
 `DeclaredTarget` writes it back, an empty middle part included. `SameTarget`
 compares two targets without their quoting, under the connection's identifier
-rules, with an absent schema read as the default schema. `DeclaredObject` binds a declaration to `Targets`, SQL
+rules, with an absent schema read as the default schema.
+
+`DeclaredObject` binds a declaration to `Targets`, SQL
 Server and Oracle. The package holds every stage's service: `CompareService`,
 `PlanService`, `ReverseService`, `ConvertService`, `ReportService` and the
 render `Handlers` for both targets. On SQL Server a planned change joins the
