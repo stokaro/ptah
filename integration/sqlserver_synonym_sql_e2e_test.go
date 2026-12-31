@@ -135,3 +135,24 @@ func TestSQLServerSchemaApplyReadsEachSynonymTargetPartE2E(t *testing.T) {
 	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 	c.Assert(again.Stdout, qt.Contains, "Safety: no executable migration statements")
 }
+
+// TestSQLServerSchemaApplyKeepsTheSpacesOfASynonymTarget_HappyPathE2E applies a
+// synonym whose target begins with a space, beside a table that has the rest of
+// the name. SQL Server creates a synonym for a table it does not hold, so a
+// target that lost the space would not be refused: the synonym would read the
+// other table.
+func TestSQLServerSchemaApplyKeepsTheSpacesOfASynonymTarget_HappyPathE2E(t *testing.T) {
+	c := qt.New(t)
+	target := sqlServerBatchScratchDatabase(c)
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	schema := "CREATE TABLE dbo.t (id INT);\nCREATE TABLE dbo.[ t] (id INT);\nCREATE SYNONYM dbo.s FOR [dbo].[ t];\n"
+	c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
+
+	apply := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+	again := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+	c.Assert(apply.ExitCode, qt.Equals, 0, historyComment(apply))
+	c.Assert(sqlServerSynonymTargets(c, target), qt.DeepEquals, []string{"s=[dbo].[ t]"})
+	c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+}

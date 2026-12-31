@@ -43,6 +43,10 @@ func TestTargetParts_HappyPath(t *testing.T) {
 			declared: "dbo.[order.lines]"},
 		{name: "a doubled closing bracket", target: `[dbo].[a]]b]`, want: [4]string{"", "", "dbo", "a]b"}, declared: "dbo.[a]]b]"},
 		{name: "double quotes", target: `"dbo"."orders"`, want: [4]string{"", "", "dbo", "orders"}, declared: "dbo.orders"},
+		{name: "a space in front of a name", target: "[app].[ orders]", want: [4]string{"", "", "app", " orders"}, declared: "app.[ orders]"},
+		{name: "a space behind a name", target: "[app].[orders ]", want: [4]string{"", "", "app", "orders "}, declared: "app.[orders ]"},
+		{name: "a space in front of a schema", target: "[ app].[orders]", want: [4]string{"", "", " app", "orders"}, declared: "[ app].orders"},
+		{name: "a space inside a name", target: "[app].[my orders]", want: [4]string{"", "", "app", "my orders"}, declared: "app.my orders"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -75,6 +79,8 @@ func TestTargetPartsFor_Oracle(t *testing.T) {
 		{name: "quoted in upper case", target: `"APP"."ORDERS"`, want: [4]string{"", "", "APP", "ORDERS"}, declared: "APP.ORDERS"},
 		{name: "a dot inside a quoted part", target: `"a.b"`, want: [4]string{"", "", "", "a.b"}, declared: `"a.b"`},
 		{name: "a keyword", target: `"size"`, want: [4]string{"", "", "", "size"}, declared: "size"},
+		{name: "a space in front of a name", target: `APP." ORDERS"`, want: [4]string{"", "", "APP", " ORDERS"}, declared: `APP." ORDERS"`},
+		{name: "a space behind a name", target: `APP."ORDERS "`, want: [4]string{"", "", "APP", "ORDERS "}, declared: `APP."ORDERS "`},
 		{name: "brackets, which Oracle does not write", target: "[app].[a.b]", want: [4]string{"", "", "app", "a.b"}, declared: `app."a.b"`},
 	}
 	for _, test := range tests {
@@ -124,6 +130,9 @@ func TestSameTarget(t *testing.T) {
 		{name: "an Oracle object in lower case beside its namesake", semantics: oracle, a: `"orders"`, b: "APP.ORDERS", want: false},
 		{name: "an Oracle object in lower case", semantics: oracle, a: `"orders"`, b: `APP."orders"`, want: true},
 		{name: "an Oracle object quoted in upper case", semantics: oracle, a: `"ORDERS"`, b: "orders", want: true},
+		{name: "the read's spelling of a name with a leading space", semantics: identifier.ForDialect(platform.SQLServer), a: "[app].[ orders]", b: "app.[ orders]", want: true},
+		{name: "a leading space on one side", semantics: identifier.ForDialect(platform.SQLServer), a: "app.[ orders]", b: "app.orders", want: false},
+		{name: "a trailing space on one side on Oracle", semantics: oracle, a: `"ORDERS "`, b: "ORDERS", want: false},
 		{name: "another schema left out", semantics: oracle, a: "orders", b: "SALES.ORDERS", want: false},
 		{name: "another object", semantics: identifier.ForDialect(platform.SQLServer), a: "dbo.orders", b: "[dbo].[invoices]", want: false},
 		{name: "another database", semantics: identifier.ForDialect(platform.SQLServer), a: "other.dbo.orders", b: "[dbo].[orders]", want: false},

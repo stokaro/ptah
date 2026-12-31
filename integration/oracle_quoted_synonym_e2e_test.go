@@ -58,3 +58,35 @@ func writeSchemaFileNamed(c *qt.C, name, content string) string {
 	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
 	return path
 }
+
+// TestSchemaApplyOracleSynonymTargetsWithSpaces_HappyPathE2E applies a synonym
+// for a table whose name begins or ends with a space, beside the table that has
+// the rest of the name. Oracle holds two tables, so a target that lost its
+// space names the other one.
+func TestSchemaApplyOracleSynonymTargetsWithSpaces_HappyPathE2E(t *testing.T) {
+	tests := []struct{ name, table string }{
+		{name: "in front", table: " ORDERS"},
+		{name: "behind", table: "ORDERS "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE SYNONYM")
+			declared := writeDeclaredSchema(c, `CREATE TABLE orders (id NUMBER(9) PRIMARY KEY);
+CREATE TABLE "`+test.table+`" (id NUMBER(9) PRIMARY KEY);
+CREATE SYNONYM s1 FOR "`+test.table+`";
+CREATE SYNONYM s2 FOR `+account.name+`."`+test.table+`";
+CREATE SYNONYM s3 FOR orders;
+`)
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", account.url, "--schema-file", declared, "--auto-approve")
+			again := runPtahIn(c, "schema", "apply", "--db-url", account.url, "--schema-file", declared, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(oracleTexts(c, account.owner, "SELECT synonym_name || '[' || table_name || ']' FROM user_synonyms ORDER BY 1"),
+				qt.DeepEquals, []string{"S1[" + test.table + "]", "S2[" + test.table + "]", "S3[ORDERS]"})
+			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+		})
+	}
+}
