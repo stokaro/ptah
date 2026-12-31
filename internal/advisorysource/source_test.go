@@ -234,6 +234,9 @@ func TestParseLocation_HappyPath(t *testing.T) {
 		{name: "the repository", value: advisorysource.Repository, want: "https://raw.githubusercontent.com/stokaro/ptah/master/internal/vulnerability/"},
 		{name: "https directory", value: "https://mirror.example.org/advisories/", want: "https://mirror.example.org/advisories/"},
 		{name: "https without a trailing slash", value: "https://mirror.example.org/advisories", want: "https://mirror.example.org/advisories/"},
+		{name: "an escaped slash", value: "https://mirror.example.org/projects/group%2Fproject/1.0/", want: "https://mirror.example.org/projects/group%2Fproject/1.0/"},
+		{name: "an escaped slash without a trailing slash", value: "https://mirror.example.org/projects/group%2Fproject/1.0", want: "https://mirror.example.org/projects/group%2Fproject/1.0/"},
+		{name: "an escaped slash at the end", value: "https://mirror.example.org/group%2F", want: "https://mirror.example.org/group%2F/"},
 		{name: "http on a loopback address", value: "http://127.0.0.1:8080/a", want: "http://127.0.0.1:8080/a/"},
 		{name: "http on the IPv6 loopback address", value: "http://[::1]/", want: "http://[::1]/"},
 		{name: "http on localhost", value: "http://localhost:9000", want: "http://localhost:9000/"},
@@ -253,6 +256,34 @@ func TestParseLocation_HappyPath(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		c.Assert(location, qt.IsNil)
 	})
+}
+
+// TestSnapshot_RequestsTheEscapedPath reads what a mirror is asked for. A
+// mirror that addresses a project by an escaped path, as GitLab's API does,
+// has nothing at the path with a real slash in its place.
+func TestSnapshot_RequestsTheEscapedPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		suffix string
+	}{
+		{name: "with a trailing slash", suffix: "/"},
+		{name: "without a trailing slash", suffix: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			s := newServer(c, nil)
+			location, err := advisorysource.ParseLocation(s.URL + "/projects/group%2Fproject/1.0" + tt.suffix)
+			c.Assert(err, qt.IsNil)
+
+			newSource(location, "", &clock{now: start}).Snapshot(c.Context(), "postgres")
+
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			c.Assert(s.requests, qt.HasLen, 1)
+			c.Assert(s.requests[0].URL.EscapedPath(), qt.Equals, "/projects/group%2Fproject/1.0/postgresql.json")
+		})
+	}
 }
 
 // TestParseLocation_FailurePath refuses each value that names no usable
