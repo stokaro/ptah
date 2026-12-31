@@ -325,7 +325,17 @@ cannot, each refused before any SQL runs and each naming what to do instead.
 A table already holding `new_<name>` is **not** refused. That name is
 an ordinary identifier and a schema is allowed to use it, so the rebuild's
 scratch table steps aside to `new_<name>_1` and upward until it finds
-a name nothing declares and nothing is dropping.
+a free one. Tables, views and indexes reserve names, even when they are excluded
+or scheduled for removal.
+
+Ptah frees an index or trigger name before moving it to another table.
+Replacing a view with a table or the reverse drops the old object first. A
+view's output alias does not count as a column read. Rollback restores `STRICT`
+and `WITHOUT ROWID`.
+
+The planner refuses PostgreSQL-only objects, such as extensions, materialized
+views and row-level security. Model any other refused change as a
+[hand-written migration](../../versioned/generate/).
 
 Triggers on a rebuilt table are recreated, not refused; only the nested-body
 case above is turned away.
@@ -542,36 +552,6 @@ have no effect.
   argument list, so `fts5(title, body)` and `fts5( title , body )` are two
   declarations here. Planning a recreate is tracked in
   [#1028](https://github.com/stokaro/ptah/issues/1028).
-
-## Rebuild-required changes
-
-Ptah frees an index or trigger name before moving it to another table.
-Replacing a view with a table or vice versa drops the old object first.
-Rollback restores `STRICT` and `WITHOUT ROWID`.
-
-Ptah tries `new_<table>` and then numbered names. Tables, views and indexes
-reserve names even when excluded or scheduled for removal. A view's output
-alias does not count as a column read.
-
-Ptah reports a rebuild-required error for these changes:
-
-- Adding a column, without any other change to the same table, in a shape
-  SQLite cannot apply in place — a primary key, unique, or `AUTOINCREMENT`
-  column, a `NOT NULL` column without a non-NULL literal default, an expression
-  or parenthesized default, or a `STORED` generated column.
-- Adding a `NOT NULL` column without a default as part of a rebuild: the copy
-  step leaves the column out of the `INSERT`, so the first row would violate it.
-- Rebuilding a table whose retained triggers use syntax Ptah cannot round-trip,
-  or one for which all candidate copy names are taken.
-- A constraint change the diff cannot attribute to a table, so there is no
-  table to rebuild.
-
-Model such changes as a manual migration that performs the rebuild — see
-[Generate migrations](../../versioned/generate/) for hand-written pairs.
-
-PostgreSQL-only objects — extensions, materialized views, row-level security,
-roles, grants, and `EXCLUDE` constraints — are rejected by the SQLite planner
-rather than silently skipped.
 
 ## Next steps
 

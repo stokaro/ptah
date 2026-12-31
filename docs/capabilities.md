@@ -1601,8 +1601,8 @@ file, exactly as any other command reaching the same URL would.
   CHECK-drop spelling disabled because SQLite cannot add, drop, or modify
   table constraints in place; those operations require a table rebuild plan.
   The SQLite planner emits native `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`,
-  conservative simple column-drop rebuilds, indexes, views, triggers, drops,
-  and explicit rebuild-required errors for unsupported structural changes.
+  table rebuilds for the changes `ALTER TABLE` cannot express, indexes, views,
+  triggers and drops, and refuses the few changes no rebuild can make safely.
 - **Trigger replacement (#158).** Planners mark modified triggers as replacement
   intent. Renderers emit `CREATE OR REPLACE TRIGGER` only when
   `create_or_replace_trigger` is present. PostgreSQL 14+ and MariaDB use

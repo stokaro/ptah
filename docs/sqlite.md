@@ -81,12 +81,21 @@ index:
 - `pragma_index_list(...)` plus `pragma_index_xinfo(...)` for indexes, unique
   constraints, partial indexes, and expression indexes.
 - `pragma_foreign_key_list(...)` for foreign keys.
-- `sqlite_schema.sql` for generated-column expressions, named `CHECK`
-  constraints, named foreign keys, view bodies, trigger headers, and trigger
-  bodies.
+- `sqlite_schema.sql` for what the pragmas leave out: generated-column
+  expressions, `CHECK` constraints, the names and columns of `PRIMARY KEY`,
+  `UNIQUE` and foreign key constraints, foreign key deferral, column
+  collations, `AUTOINCREMENT`, table options such as `STRICT`, index keys and
+  predicates, view bodies, and triggers.
 
-System objects whose names start with `sqlite_` and Ptah's `schema_migrations`
-table are ignored.
+Some names never appear in a read:
+
+- objects whose names start with `sqlite_` or `libsql_`;
+- tables and views with a name Ptah keeps for its own records:
+  `schema_migrations`, `schema_migrations_log`, `schema_migrations_repeatable`,
+  `ptah_migration_tags`, `ptah_schema_apply_log` and `schema_seeds`.
+
+Do not use these names for application tables or views. Ptah leaves such an
+object out of every read and comparison.
 
 ## Virtual Tables
 
@@ -504,31 +513,13 @@ restore the comparison it promises.
 
 ## ALTER TABLE Limits
 
-SQLite cannot add, drop, or modify table constraints in place, and many column
-shape changes require rebuilding the table. Ptah emits a rebuild plan for simple
-column drops, including the down migration generated for SQLite add-column
-changes. Ptah still reports explicit errors instead of emitting unsafe or
-partial SQL for unsupported rebuild shapes:
+SQLite cannot add, drop, or modify a table constraint in place, and
+`ALTER TABLE ... ADD COLUMN` takes fewer column shapes than `CREATE TABLE`.
+Ptah plans such a change as a table rebuild, as [Generated SQL](#generated-sql)
+describes. Down migrations are generated the same way.
 
-- combining dropped columns with other table changes in the same diff;
-- dropping columns when the internal rebuild table name would collide with an
-  existing table;
-- dropping columns from tables whose retained triggers use SQLite syntax Ptah
-  cannot round-trip yet, such as `UPDATE OF` trigger columns;
-- modifying column type, nullability, default, primary key, unique, or generated
-  column shape;
-- adding or removing table constraints on existing tables;
-- changing enum-backed `CHECK` constraints;
-- PostgreSQL-only objects such as extensions, materialized views, row-level
-  security, roles, grants, and `EXCLUDE` constraints.
-
-Broader table rebuild planning remains intentionally conservative. SQLite
-migrations should still model complex rebuild-only changes manually.
-
-`ALTER TABLE ... ADD COLUMN` has narrower SQLite rules than `CREATE TABLE`.
-Ptah only emits native add-column migrations for shapes SQLite can apply in
-place. Adding a primary key, unique column, `AUTOINCREMENT` column, `NOT NULL`
-column without a non-NULL literal default, foreign-key column with a non-NULL
-default, expression default, parenthesized default, `CURRENT_TIME`,
-`CURRENT_DATE`, `CURRENT_TIMESTAMP`, or a `STORED` generated column is reported
-as rebuild-required.
+A few changes have no safe rebuild, such as a `NOT NULL` column added without a
+default. Ptah refuses each one before any SQL runs and names what to do instead.
+[What a rebuild still refuses](site/src/content/docs/databases/sqlite.md#what-a-rebuild-still-refuses)
+lists them. The planner also refuses PostgreSQL-only objects such as extensions,
+materialized views, row-level security and `EXCLUDE` constraints.
