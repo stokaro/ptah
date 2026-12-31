@@ -1226,7 +1226,7 @@ each session selected.
 
 | Flag | Behavior |
 | --- | --- |
-| `--dry-run` | Atlas-hidden; prints the generated SQL instead of writing files. |
+| `--dry-run` | Atlas-hidden; prints the generated SQL instead of writing files. It creates no directory and needs no write access. |
 | `--format` | Renders generated SQL over `.Changes` with the `sql` helper, as Atlas does. The default is Atlas's `{{ sql . }}`, each statement on one line; `{{ sql . "  " }}` puts the columns of a new table two spaces in. `.MarshalSQL` and the shared helpers need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
 | `--schema`/`-s` | Narrows the current and desired schemas used for comparison and output. |
 | `--edit` | Opens the generated migrations in `$VISUAL`/`$EDITOR` before `atlas.sum` is finalized. |

@@ -98,11 +98,12 @@ func (b writerDirBinding) creates() bool {
 	return b == createWriterDir
 }
 
-// openMigrationWriterDir binds the migration directory and its parent without
+// OpenMigrationWriterDir binds the migration directory and its parent without
 // creating either. A migration directory that does not exist yields a handle
 // whose Exists reports false rather than an error, because recovery has to run
-// on a directory an interrupted run never finished creating.
-func openMigrationWriterDir(
+// on a directory an interrupted run never finished creating. A missing parent
+// is an error that matches [fs.ErrNotExist].
+func OpenMigrationWriterDir(
 	root *pathguard.OpenedDirectory,
 	dir string,
 ) (*WriterDir, error) {
