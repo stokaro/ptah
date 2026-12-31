@@ -5,7 +5,7 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
-	"sync/atomic"
+	"fmt"
 	"testing"
 	"time"
 
@@ -14,15 +14,10 @@ import (
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dbschema/postgres"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/sqlrunner"
 )
 
-// yugabyteChurnRuns is how many realm cleanups run, and yugabyteChurnStep
-// how much later in each run than in the one before the catalog changes, so
-// the change lands at a different point of each cleanup.
-const (
-	yugabyteChurnRuns = 10
-	yugabyteChurnStep = 100 * time.Millisecond
-)
+const yugabyteChurnRuns = 10
 
 // yugabyteChurnRunObjects are what each run creates for the cleanup to drop,
 // one statement each, so that none shares a transaction with another. The
@@ -39,42 +34,30 @@ var yugabyteChurnRunObjects = []string{
 	`CREATE TABLE public.items (id bigint PRIMARY KEY)`,
 }
 
-// yugabyteCatalogChange grants a privilege on churn.t and revokes it, on a
-// connection of its own, after delay, and wait returns 1 if either statement
-// succeeded before the cleanup ended. Each is a breaking
-// catalog change of this database alone, measured on YugabyteDB 2026.1.2: a
-// transaction that began before it fails its next catalog read with SQLSTATE
-// 40001 (MISMATCHED_SCHEMA), while the catalog version of every other
-// database stays where it is. So the change does to a cleanup what a role
-// created anywhere on the same server does, and disturbs no other test
-// running there. It is one change in a run, as a role another test creates
-// is: under changes that never stop, no attempt of a cleanup finishes.
-func yugabyteCatalogChange(c *qt.C, ctx context.Context, db *sql.DB, delay time.Duration) func() int64 {
-	c.Helper()
-	conn, err := db.Conn(ctx)
-	c.Assert(err, qt.IsNil)
-	var changed atomic.Bool
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		time.Sleep(delay)
+// yugabyteChurnSession changes the catalog on another connection between
+// reads in a real cleanup. Move the change one query later on each run.
+// Fixed delays can put most changes after a fast cleanup has returned.
+type yugabyteChurnSession struct {
+	sqlrunner.Runner
+	catalog   *sql.DB
+	remaining int
+	changes   int
+}
+
+func (s *yugabyteChurnSession) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	s.remaining--
+	if s.remaining == 0 {
+		// The writer holds its own session. This grant and its revocation
+		// change only the test database, so other databases keep their
+		// catalog versions. A single disturbance lets a retry make progress.
 		for _, statement := range []string{`GRANT SELECT ON churn.t TO PUBLIC`, `REVOKE SELECT ON churn.t FROM PUBLIC`} {
-			_, execErr := conn.ExecContext(ctx, statement)
-			if execErr == nil {
-				changed.Store(true)
+			if _, err := s.catalog.ExecContext(ctx, statement); err != nil {
+				return nil, fmt.Errorf("change YugabyteDB catalog during cleanup: %w", err)
 			}
 		}
-	}()
-	return func() int64 {
-		// Sample before joining. A later successful change missed the cleanup.
-		disturbed := changed.Load()
-		<-done
-		c.Check(conn.Close(), qt.IsNil)
-		if disturbed {
-			return 1
-		}
-		return 0
+		s.changes = 1
 	}
+	return s.Runner.QueryContext(ctx, query, args...)
 }
 
 // A realm cleanup on YugabyteDB finishes while another session changes the
@@ -97,20 +80,26 @@ func TestWriterDropDatabaseRealmKeeping_LiveFinishesUnderYugabyteCatalogChurn(t 
 		_, err := live.db.ExecContext(ctx, statement)
 		c.Assert(err, qt.IsNil)
 	}
-	writer := postgres.NewPostgreSQLWriter(live.db, "public")
-	var changes int64
+	conn, err := live.db.Conn(ctx)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(conn.Close(), qt.IsNil) }()
+	var changes int
 	for run := range yugabyteChurnRuns {
 		for _, statement := range yugabyteChurnRunObjects {
 			_, err := live.db.ExecContext(ctx, statement)
 			c.Assert(err, qt.IsNil, qt.Commentf("run %d: %s", run, statement))
 		}
-		wait := yugabyteCatalogChange(c, ctx, live.db, time.Duration(run)*yugabyteChurnStep)
+		session := &yugabyteChurnSession{
+			Runner: sqlrunner.NewConn(ctx, conn), catalog: live.db, remaining: run + 1,
+		}
+		writer := postgres.NewPostgreSQLWriterForRunner(session, "public")
 		err := writer.DropDatabaseRealmKeeping(ctx, dbreset.Kept{Schemas: []string{"churn"}})
-		changes += wait()
+		changes += session.changes
 		c.Assert(err, qt.IsNil, qt.Commentf("run %d", run))
 		c.Assert(churnSchemas(c, ctx, live.db), qt.DeepEquals, []string{"churn", "public"}, qt.Commentf("run %d", run))
 	}
 
+	t.Logf("%d of %d cleanups overlapped a catalog change", changes, yugabyteChurnRuns)
 	c.Assert(changes > yugabyteChurnRuns/2, qt.IsTrue, qt.Commentf("cleanups with an overlapping catalog change: %d", changes))
 }
 
