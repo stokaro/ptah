@@ -2,6 +2,7 @@ package atlasfilter_test
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -249,6 +250,19 @@ func bothSidesSelectors() []string {
 	return selectors
 }
 
+// bothSidesStored returns the stored name of what bothSidesDeclared writes behind
+// schema or without one.
+func bothSidesStored(schema string) func(written string) string {
+	names := map[string]string{schemamodel.QualifyTableName(schema, "host"): "host"}
+	for _, letter := range []string{"t", "v", "m", "f", "r", "e", "s"} {
+		for _, suffix := range bothSidesNames {
+			name := letter + suffix
+			names[name], names["public."+name], names[schemamodel.QualifyTableName(schema, name)] = name, name, name
+		}
+	}
+	return func(written string) string { return names[written] }
+}
+
 // A selector has to leave an object out of the read and out of the declaration,
 // or out of neither. Where it leaves out the read's object alone, the plan
 // creates what the database holds, and where it leaves out the declared one
@@ -256,16 +270,6 @@ func bothSidesSelectors() []string {
 func TestExclude_LeavesAnObjectOutOfBothSides(t *testing.T) {
 	inSchema := func(schema string) func(string) schemamodel.Enum {
 		return func(name string) schemamodel.Enum { return schemamodel.Enum{Schema: schema, Name: name} }
-	}
-	stored := func(schema string) func(string) string {
-		names := map[string]string{schemamodel.QualifyTableName(schema, "host"): "host"}
-		for _, letter := range []string{"t", "v", "m", "f", "r", "e", "s"} {
-			for _, suffix := range bothSidesNames {
-				name := letter + suffix
-				names[name], names["public."+name], names[schemamodel.QualifyTableName(schema, name)] = name, name, name
-			}
-		}
-		return func(written string) string { return names[written] }
 	}
 	declarations := []struct {
 		name, schema string
@@ -292,7 +296,7 @@ func TestExclude_LeavesAnObjectOutOfBothSides(t *testing.T) {
 					c := qt.New(t)
 					live := bothSidesLive(readSchema)
 					declared := bothSidesDeclared(declaration.schema, declaration.enum)
-					storedName := stored(declaration.schema)
+					storedName := bothSidesStored(declaration.schema)
 					every := liveObjects(live)
 					c.Assert(declaredObjects(declared, storedName), qt.DeepEquals, every)
 					leftOut := 0
@@ -307,6 +311,49 @@ func TestExclude_LeavesAnObjectOutOfBothSides(t *testing.T) {
 						c.Assert(declaredErr, qt.IsNil, qt.Commentf("%s", selector))
 						kept := liveObjects(keptLive)
 						c.Check(declaredObjects(keptDeclared, storedName), qt.DeepEquals, kept, qt.Commentf("%s", selector))
+						leftOut += len(every) - len(kept)
+					}
+					c.Assert(leftOut > 1000, qt.IsTrue, qt.Commentf("%d", leftOut))
+				})
+			}
+		}
+	}
+}
+
+// An inclusion has to keep an object of the read and of the declaration, or
+// neither. Where it keeps the read's object alone, the plan drops it. The table
+// host is selected beside each selector, so no selection is empty.
+func TestInclude_KeepsAnObjectOnBothSides(t *testing.T) {
+	selectors := []string{"*", "*.*", "public.*", "a", "?a", "??a", "*[type=view|materialized_view|function]", "public.*[type=view]"}
+	for _, letter := range []string{"t", "v", "m", "f", "r", "s"} {
+		dotted, plain := letter+".a", letter+"a"
+		selectors = append(selectors, letter+"*", letter+".*", letter+"?a", dotted, `"`+dotted+`"`, plain, letter, "*."+letter+"*",
+			`*."`+dotted+`"`, "public."+letter+"*", `public."`+dotted+`"`, "public."+plain, letter+"*[type=table|view|function|sequence]")
+	}
+	for _, realm := range []bool{false, true} {
+		for _, readSchema := range []string{"", "public"} {
+			for _, schema := range []string{"", "public"} {
+				t.Run(fmt.Sprintf("every schema %t/read with schema %s/declared with schema %s", realm, readSchema, schema), func(t *testing.T) {
+					t.Parallel()
+					c := qt.New(t)
+					live := bothSidesLive(readSchema)
+					declared := bothSidesDeclared(schema, func(name string) schemamodel.Enum { return schemamodel.Enum{Name: name} })
+					live.Enums, declared.Enums = nil, nil
+					live.Constraints, declared.Constraints = nil, nil
+					every := liveObjects(live)
+					c.Assert(declaredObjects(declared, bothSidesStored(schema)), qt.DeepEquals, every)
+					leftOut := 0
+					for _, selector := range selectors {
+						scope := atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"host", selector}, DefaultSchema: "public",
+							RealmRelativePatterns: realm, Dialect: "postgres", LiveKeys: atlasfilter.KeysOf(live)}
+
+						keptLive, liveErr := atlasfilter.ScopeDatabase(live, scope)
+						keptDeclared, declaredErr := atlasfilter.ScopeGenerated(declared, scope)
+
+						c.Assert(liveErr, qt.IsNil, qt.Commentf("%s", selector))
+						c.Assert(declaredErr, qt.IsNil, qt.Commentf("%s", selector))
+						kept := liveObjects(keptLive)
+						c.Check(declaredObjects(keptDeclared, bothSidesStored(schema)), qt.DeepEquals, kept, qt.Commentf("%s", selector))
 						leftOut += len(every) - len(kept)
 					}
 					c.Assert(leftOut > 1000, qt.IsTrue, qt.Commentf("%d", leftOut))

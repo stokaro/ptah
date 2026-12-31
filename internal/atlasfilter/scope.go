@@ -1040,10 +1040,14 @@ func (s *scopeSelection) extensionMatches(schema, name string) bool {
 
 // selectedQualifiedName applies the schema universe and include selectors to
 // an object whose only schema qualification is an optional "schema." prefix
-// on its name (generated views, materialized views, functions, and enums).
+// on its name (generated views, materialized views and functions). It reads the
+// name as [exclusionState.qualifiedNameCandidatesFor] does: with the quotes of
+// "v.w" taken for a part of the name, --include v.w would keep the live view
+// alone, and the plan would drop it.
 func (s *scopeSelection) selectedQualifiedName(resourceTypes []string, name string) bool {
-	schema, bare := splitQualified(name)
-	return s.schemaAllowed(schema) && s.selectedNames(resourceTypes, s.nameCandidates(schema, bare)...)
+	schema, _ := splitQualified(name)
+	written := s.names.relation(name)
+	return s.schemaAllowed(schema) && s.selectedNames(resourceTypes, s.nameCandidates(written.Schema, written.Name)...)
 }
 
 func typeList(resourceType string) []string {
