@@ -3553,6 +3553,8 @@ arguments as plain text. On `migrate lint`, use `lower`, `join`, `maxWidth`,
 
 - Top level: `.Env.Driver`, `.Env.URL`, `.Env.Dir`, `.Available`, `.Applied`,
   `.Pending`, `.Current`, `.Next`, and `.Status`.
+- `.Env.Dir` is the directory URL. When the URL has no `format`, it carries the
+  layout of `--dir-format` or of `migration.format`.
 - Each available and pending migration file entry: `.Name`, `.Version`, and
   `.Description`. In an Atlas-format directory, files are listed by name, byte
   for byte, which is the order they run in: `10_b.sql` comes before `1_a.sql`,
