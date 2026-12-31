@@ -3,11 +3,14 @@ package aiprovider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"ptah.run/internal/modelendpoint"
 )
 
 // OpenAICompatible is the adapter for every endpoint that speaks OpenAI's
@@ -112,20 +115,12 @@ type toolCallWire struct {
 	} `json:"function"`
 }
 
-// A gateway can report a failed upstream request inside an HTTP 200 response.
-type gatewayError struct {
-	Message string `json:"message"`
-}
-
-func (e *gatewayError) description() string {
-	return firstNonEmpty(e.Message, "the endpoint reported an error without a message")
-}
-
-// chatResponse is the wire shape read back.
+// chatResponse is the wire shape read back. A gateway can report a failed
+// upstream request in Error, inside an HTTP 200 response.
 type chatResponse struct {
-	Error   *gatewayError `json:"error"`
-	ID      string        `json:"id"`
-	Model   string        `json:"model"`
+	Error   *modelendpoint.Reported `json:"error"`
+	ID      string                  `json:"id"`
+	Model   string                  `json:"model"`
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Message      struct {
@@ -158,11 +153,16 @@ func (p *OpenAICompatible) Chat(ctx context.Context, req Request) (*Response, er
 	}
 
 	var answer chatResponse
-	if err := p.cfg.call(ctx, http.MethodPost, "chat/completions", wire, p.authorize, &answer); err != nil {
+	err := p.cfg.call(ctx, http.MethodPost, "chat/completions", wire, p.authorize,
+		func(body *json.Decoder) error {
+			answer = chatResponse{}
+			if err := body.Decode(&answer); err != nil {
+				return err
+			}
+			return p.cfg.reported(answer.Error)
+		})
+	if err != nil {
 		return nil, err
-	}
-	if answer.Error != nil {
-		return nil, p.cfg.wrap(KindProvider, 0, answer.Error.description(), nil)
 	}
 	if len(answer.Choices) == 0 {
 		return nil, p.cfg.wrap(KindMalformedResponse, 0,
@@ -326,7 +326,14 @@ func (p *OpenAICompatible) Probe(ctx context.Context) (Probe, error) {
 	probe := Probe{Provider: p.cfg.Profile, Model: p.cfg.Model}
 
 	var listed modelList
-	listErr := p.cfg.call(ctx, http.MethodGet, "models", nil, p.authorize, &listed)
+	listErr := p.cfg.call(ctx, http.MethodGet, "models", nil, p.authorize,
+		func(body *json.Decoder) error {
+			listed = modelList{}
+			return body.Decode(&listed)
+		})
+	if errors.Is(listErr, context.Canceled) {
+		return probe, listErr
+	}
 	switch KindOf(listErr) {
 	case KindAuth:
 		probe.Reachable = true
@@ -357,6 +364,9 @@ func (p *OpenAICompatible) Probe(ctx context.Context) (Probe, error) {
 
 	answer, err := p.Chat(ctx, probeRequest())
 	probe.Latency = time.Since(started)
+	if errors.Is(err, context.Canceled) {
+		return probe, err
+	}
 	if err != nil {
 		probe.Notes = append(probe.Notes, "the tool-calling check failed: "+err.Error())
 		probe.Authenticated = KindOf(err) != KindAuth
@@ -409,9 +419,9 @@ func probeRequest() Request {
 // every field is optional: an endpoint may send a chunk carrying only a role,
 // only usage, or only a finish reason.
 type chunkResponse struct {
-	Error   *gatewayError `json:"error"`
-	ID      string        `json:"id"`
-	Model   string        `json:"model"`
+	Error   *modelendpoint.Reported `json:"error"`
+	ID      string                  `json:"id"`
+	Model   string                  `json:"model"`
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Delta        struct {
@@ -457,9 +467,10 @@ func (p *OpenAICompatible) chatStream(
 	// than the unstreamed one it replaces.
 	wire.StreamOpts = &streamOpts{IncludeUsage: true}
 
-	assembled := newOpenAIStreamState()
+	var assembled *openAIStreamState
 	err := p.cfg.streamCall(ctx, http.MethodPost, "chat/completions", wire, p.authorize,
 		func(body io.Reader) (bool, error) {
+			assembled = newOpenAIStreamState(p.cfg.reported)
 			readErr := readSSE(body, func(event sseEvent) error {
 				return assembled.consume(event, onText)
 			})
@@ -467,9 +478,6 @@ func (p *OpenAICompatible) chatStream(
 		})
 	if err != nil {
 		return nil, err
-	}
-	if assembled.failure != "" {
-		return nil, p.cfg.wrap(KindProvider, 0, assembled.failure, nil)
 	}
 	if !assembled.done && assembled.finish.reason == "" {
 		return nil, p.cfg.wrap(KindMalformedResponse, 0, "the stream ended without a finish reason or [DONE]", nil)
@@ -483,6 +491,9 @@ func (p *OpenAICompatible) chatStream(
 
 // openAIStreamState accumulates a streamed answer.
 type openAIStreamState struct {
+	// reported classifies an error the endpoint sends inside the stream.
+	reported     func(*modelendpoint.Reported) error
+	kept         keptBytes
 	id           string
 	model        string
 	finish       chatFinish
@@ -491,15 +502,18 @@ type openAIStreamState struct {
 	byID         map[string]*toolCallDeltaWire
 	order        []*toolCallDeltaWire
 	latest       *toolCallDeltaWire
-	failure      string
 	done         bool
 	usage        Usage
 	delivered    bool
 	sawAnyChoice bool
 }
 
-func newOpenAIStreamState() *openAIStreamState {
-	return &openAIStreamState{calls: make(map[int]*toolCallDeltaWire), byID: make(map[string]*toolCallDeltaWire)}
+func newOpenAIStreamState(reported func(*modelendpoint.Reported) error) *openAIStreamState {
+	return &openAIStreamState{
+		reported: reported,
+		calls:    make(map[int]*toolCallDeltaWire),
+		byID:     make(map[string]*toolCallDeltaWire),
+	}
 }
 
 // consume folds one event into the answer being assembled.
@@ -512,9 +526,8 @@ func (s *openAIStreamState) consume(event sseEvent, onText func(string)) error {
 	if err := json.Unmarshal([]byte(event.Data), &chunk); err != nil {
 		return fmt.Errorf("read a streamed chunk: %w", err)
 	}
-	if chunk.Error != nil {
-		s.failure = chunk.Error.description()
-		return nil
+	if err := s.reported(chunk.Error); err != nil {
+		return err
 	}
 	if chunk.ID != "" {
 		s.id = chunk.ID
@@ -533,11 +546,17 @@ func (s *openAIStreamState) consume(event sseEvent, onText func(string)) error {
 		s.sawAnyChoice = true
 		s.finish.observe(choice.FinishReason, choice.Delta.Refusal)
 		if text := choice.Delta.Content + choice.Delta.Refusal; text != "" {
+			if err := s.kept.add(len(text)); err != nil {
+				return err
+			}
 			s.content.WriteString(text)
 			s.delivered = true
 			onText(text)
 		}
 		for _, call := range choice.Delta.ToolCalls {
+			if err := s.kept.addCall(call.ID, call.Function.Name, call.Function.Arguments); err != nil {
+				return err
+			}
 			s.foldToolCall(call)
 		}
 	}

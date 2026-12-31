@@ -104,8 +104,9 @@ It returns 1 when a check fails.
 A check the probe could not make is reported as unmeasured rather than as a
 pass. That distinction is the whole value of the verb: a credential that does
 not resolve — an unset variable, a missing file, one the filesystem lets other
-users read — is refused before a single byte leaves the process, so the probe
-says the credential could not be used and that reachability was **not measured**:
+users read, a value with a line break inside it — is refused before a single
+byte leaves the process, so the probe says the credential could not be used and
+that reachability was **not measured**:
 
 ```text
 bge-small-en at api.example.com, declared hosted
@@ -140,6 +141,20 @@ whatever the endpoint wrote is one the engine cannot act on correctly.
 A check that could not run is named rather than reported as passing. An
 unreachable endpoint reports the reachability check and says everything after it
 was not measured.
+
+### What a refusal says
+
+When the endpoint refuses a request, the error shows the message from its JSON
+answer, whatever the layout of that JSON. An answer that is not JSON is shown on
+one line, cut to 200 bytes. The credential is replaced by `[redacted]` in both.
+
+An endpoint decides how long its answer is, so Ptah stops reading at a limit.
+The limit follows from the number of inputs and the declared dimension and is
+several times the size of a correct answer. A longer answer fails the request:
+
+```text
+embedding response failed validation: api.example.com: the answer is larger than 8 MiB, the most this client reads
+```
 
 ## There is no fallback
 
