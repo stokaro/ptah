@@ -271,54 +271,12 @@ func seedSchemaScopedArticles(c *qt.C, ctx context.Context, db *sql.DB, schema s
 	}
 }
 
-// writeSchemaScopedSpec writes a specification reading and writing in one named
-// schema, so two of them differ in nothing but that.
-//
-// Written here rather than through the shared template because the schema is
-// the varying part and that template fixes it at `public`; threading a tenth
-// parameter through it would touch every caller to serve one test.
 func writeSchemaScopedSpec(c *qt.C, endpoint, schema string) string {
 	c.Helper()
-	document := fmt.Sprintf(`
-version: 1
-name: schema scoped articles
-source:
-  schema: %s
-  table: articles
-  key_fields: [id]
-  input_fields: [title, body]
-  version_strategy: updated_at
-  version_field: updated_at
-  mutable: true
-preprocessing:
-  separator: "\n"
-  null_policy: empty
-  empty_policy: skip
-  unicode_normalization: none
-  truncate: refuse
-model:
-  provider: openai-compatible
-  endpoint_class: local
-  endpoint: %s/v1
-  identifier: test-embed
-  revision: "1"
-  reported_dimension: 4
-  normalization: none
-target:
-  schema: %s
-  table: articles
-  column: embedding
-  representation: vector
-  metric: cosine
-consistency:
-  mode: outbox
-policy:
-  require_exact_approval: true
-  require_consistency_mode: true
-`, schema, endpoint, schema)
-	path := filepath.Join(c.TempDir(), schema+"-spec.yaml")
-	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
-	return path
+	spec := defaultCLISpec(endpoint)
+	spec.name = "schema scoped articles"
+	spec.sourceSchema, spec.targetSchema = schema, schema
+	return writeCLISpecFrom(c, spec)
 }
 
 // generationOfRun reads the generation a run was prepared for.

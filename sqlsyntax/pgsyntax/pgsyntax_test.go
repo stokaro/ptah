@@ -221,3 +221,16 @@ func TestNext_FailurePath(t *testing.T) {
 	c.Assert(err, qt.DeepEquals, error(&pgsyntax.SyntaxError{Offset: 0, Reason: "a block comment does not close"}))
 	c.Assert(token, qt.Equals, pgsyntax.Token{})
 }
+
+func TestScan_NumericSeparators(t *testing.T) {
+	for _, text := range []string{"1e1_0", "2E-1_0", "0x_FF", "0o_17", "0b_1"} {
+		t.Run(text, func(t *testing.T) {
+			c := qt.New(t)
+			tokens, err := pgsyntax.Scan(text, pgsyntax.Options{})
+			c.Assert(err, qt.IsNil)
+			c.Assert(tokens, qt.HasLen, 1)
+			c.Assert(tokens[0].Kind, qt.Equals, pgsyntax.Number)
+			c.Assert(tokens[0].Text(text), qt.Equals, text)
+		})
+	}
+}

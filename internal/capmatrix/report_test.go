@@ -254,3 +254,18 @@ func TestCellResult_Verdict(t *testing.T) {
 	c.Assert(missingSuite.Reasons(), qt.DeepEquals,
 		[]string{"the integration suite produced no recorded outcome"})
 }
+
+func TestWriteAggregate_DeclaredSuiteAbsence(t *testing.T) {
+	c := qt.New(t)
+	first, second := passingAtTier("postgres-17", 3), passingAtTier("mariadb-11-4", 3)
+	c.Assert(first.Reasons(), qt.DeepEquals, []string{"the integration suite produced no recorded outcome"})
+	first.SuiteSkip = "no target"
+	second.SuiteSkip = "client unavailable"
+	second.Probe.OK = false
+	second.Probe.Error = "probe refused"
+	var out strings.Builder
+	capmatrix.WriteAggregate(&out, capmatrix.Aggregate{Tier: 3, Matrix: twoCellMatrix(), Results: []capmatrix.CellResult{second, first}})
+	c.Assert(out.String(), qt.Contains, "- `postgres-17` — no target\n- `mariadb-11-4` — client unavailable")
+	c.Assert(second.Reasons(), qt.DeepEquals, []string{"probe refused"})
+	c.Assert(out.String(), qt.Not(qt.Contains), "no recorded outcome")
+}

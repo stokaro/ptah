@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestSchemaApplyKeyIntoTheOwnAccountE2E(t *testing.T) {
 			c.Cleanup(func() { dbschema.CloseAndWarn(admin) })
 			account, accountURL := oracleScratchAccount(c, ctx, admin, "own_key")
 			runAsAccount(c, ctx, admin, []string{"CREATE TABLE " + account + ".T1 (ID NUMBER(10) PRIMARY KEY)"})
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			undeclared := writeDeclaredSchema(c, ownAccountKey(spelling.spell(account)))
 			declared := writeDeclaredSchema(c, "CREATE TABLE T1 (ID NUMBER(10) PRIMARY KEY);\n"+ownAccountKey(spelling.spell(account)))
 

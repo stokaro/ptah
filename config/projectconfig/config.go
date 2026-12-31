@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/rowpolicy"
 )
 
@@ -1322,13 +1323,7 @@ func (m SchemaModeConfig) UndecidedSchemaObjects() []SchemaModeSetting {
 // schema.mode settings `tables`, `views`, `triggers`, `funcs` and `types` name
 // them. The kinds of `objects` are not among them.
 func SchemaObjectTypes() []string {
-	var types []string
-	for _, setting := range schemaModeSettings {
-		if setting.inSchema {
-			types = append(types, setting.Types...)
-		}
-	}
-	return types
+	return projectpolicy.SchemaObjectTypes()
 }
 
 // schemaModeSetting is a setting with the value a block gives it. holdsSchemas
@@ -1349,27 +1344,27 @@ var schemaModeSettings = []schemaModeSetting{
 		holdsSchemas:      true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "tables", Types: []string{"table"}},
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.TablesSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Tables },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "views", Types: []string{"view", "materialized_view", "continuous_aggregate"}},
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.ViewsSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Views },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "triggers", Types: []string{"trigger"}},
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.TriggersSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Triggers },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "funcs", Types: []string{"function"}},
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.FuncsSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Funcs },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "types", Types: []string{"enum", "domain", "composite_type", "range", "type"}},
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.TypesSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Types },
 		inSchema:          true,
 	},

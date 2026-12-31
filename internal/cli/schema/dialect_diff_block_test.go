@@ -8,7 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 // dialectDiffProject is a SQLite database holding t and old, a desired schema of
@@ -136,7 +136,7 @@ func TestSchemaDialectDiffBlockForAnotherDialect_FailurePath(t *testing.T) {
 
 			_, _, err := project.run(verb)
 
-			c.Assert(err, qt.ErrorIs, atlasschema.ErrDiffPolicyForAnotherDialect)
+			c.Assert(err, qt.ErrorIs, schemacompare.ErrDiffPolicyForAnotherDialect)
 		})
 	}
 }

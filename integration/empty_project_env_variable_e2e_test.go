@@ -46,7 +46,7 @@ func writeProjectEnvHistory(c *qt.C, dir string, files map[string]string) {
 // dir, with env added to an environment holding no PTAH_* variable.
 func nativeProjectEnvRun(c *qt.C, dir string, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), env...)},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrations", "up", "--db-url", "sqlite://app.db", "--migrations-dir", "migrations"}, args...)...)
 }
 
@@ -135,10 +135,10 @@ func newCompatProjectEnvTarget(c *qt.C) compatProjectEnvTarget {
 			"    revisions_schema = \"" + compatProjectEnvHistorySchema + "\"\n  }\n}\n",
 		"migrations/20240101000001_a.sql": "CREATE TABLE a (id integer);\n",
 	})
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
-	applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "apply", "--env", "dev")
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	target := compatProjectEnvTarget{url: url, dir: dir}
@@ -170,7 +170,7 @@ func (t compatProjectEnvTarget) tables(c *qt.C) []string {
 // added to an environment holding no PTAH_* variable.
 func (t compatProjectEnvTarget) run(c *qt.C, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: t.dir, Env: append(environmentWithoutPtahVariables(), env...)},
+	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: t.dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrate", "apply", "--url", t.url, "--dir", "file://migrations", "--allow-dirty"}, args...)...)
 }
 

@@ -57,7 +57,8 @@ func TestInferenceEmbedsASourceRowAsASetOfChunksE2E(t *testing.T) {
 
 	spec := writeCLISpecChunking(c, endpoint.URL, chunkedTargetTable, chunkBound, chunkOverlap)
 	runInference(c, ctx, "prepare", "--spec", spec, "--db-url", dbName, "--run-id", "chunked")
-	runInference(c, ctx, "backfill", "--spec", spec, "--db-url", dbName, "--run-id", "chunked")
+	backfill := runInference(c, ctx, "backfill", "--spec", spec, "--db-url", dbName, "--run-id", "chunked", "--batch-inputs", "1")
+	c.Assert(backfill, qt.Contains, "3 scanned, 3 embedded, 0 skipped")
 
 	// More stored rows than source rows is the whole claim. Three source rows
 	// with long bodies, and a bound they exceed several times over.

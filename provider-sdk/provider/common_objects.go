@@ -95,17 +95,17 @@ func (k commonKinds) require(kind protocol.CommonObjectSupport_Kind) error {
 
 // viewKinds maps the reference kind that names a view to its common kind.
 var viewKinds = map[string]protocol.CommonObjectSupport_Kind{
-	"view":              protocol.CommonObjectSupport_VIEW,
-	"materialized_view": protocol.CommonObjectSupport_MATERIALIZED_VIEW,
+	ViewKind:             protocol.CommonObjectSupport_VIEW,
+	MaterializedViewKind: protocol.CommonObjectSupport_MATERIALIZED_VIEW,
 }
 
 // declaredViewKind is the reference kind of a declared view, which its
 // materialized flag selects.
 func declaredViewKind(view *protocol.SQLView) string {
 	if view.GetMaterialized() {
-		return "materialized_view"
+		return MaterializedViewKind
 	}
-	return "view"
+	return ViewKind
 }
 
 // roleReferenceKind is the reference kind that names a declared role or group.
@@ -393,7 +393,7 @@ func validateObservedGrants(complete commonKinds, grants []*protocol.ObservedGra
 }
 
 func validateObservedComments(engine string, complete commonKinds, comments []*protocol.ObjectComment) error {
-	seen := make([]*protocol.Reference, 0, len(comments))
+	seen := make(map[string]bool, len(comments))
 	for _, comment := range comments {
 		if !complete[protocol.CommonObjectSupport_COMMENT] {
 			return commonObjectError("a comment the read did not cover")
@@ -404,10 +404,11 @@ func validateObservedComments(engine string, complete commonKinds, comments []*p
 		if comment.GetText() == "" {
 			return commonObjectError("an observed comment needs its text")
 		}
-		if slices.ContainsFunc(seen, func(other *protocol.Reference) bool { return compareReferences(other, comment.GetObject()) == 0 }) {
+		key := subjectKey("", comment.GetObject())
+		if seen[key] {
 			return commonObjectError("a repeated comment")
 		}
-		seen = append(seen, comment.GetObject())
+		seen[key] = true
 	}
 	return nil
 }

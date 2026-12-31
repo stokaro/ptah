@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/yamlext"
+	"ptah.run/internal/providerdescription"
 	"ptah.run/internal/providersource"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -43,8 +44,8 @@ func (h *Host) yamlExtension() []yamlext.Extension {
 	// An index entry of a type an engine claims is read by the provider whole
 	// (provider.IndexKindsFeature); the SDK keeps the claims only where both
 	// sides listed the feature.
-	extension.ReadsIndex = readsIndex(h.description.GetEngines())
-	extension.Kinds = withIndexKindModels(extension.Kinds, h.description.GetEngines())
+	extension.ReadsIndex = providerdescription.ReadsIndex(h.description.GetEngines())
+	extension.Kinds = providerdescription.WithIndexKindModels(extension.Kinds, h.description.GetEngines())
 	if len(extension.Kinds) == 0 {
 		return nil
 	}

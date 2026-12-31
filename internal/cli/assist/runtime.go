@@ -109,7 +109,7 @@ func connectTools(
 // parseable, and the answer is read from the same reader the interactive loop
 // uses -- one reader, because two would each buffer and the second would eat
 // the first's line.
-func terminalApprover(cmd *cobra.Command, input prompter) approvalHandler {
+func terminalApprover(cmd *cobra.Command, input approvalPrompt) approvalHandler {
 	return func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		out := cmd.ErrOrStderr()
 		fmt.Fprintf(out, "\n%s\n\n", terminalText(request.Params.Message))

@@ -82,7 +82,7 @@ type stored struct{ name, sql string }
 // storedTables lists the tables, or the indexes of one table, SQLite keeps,
 // leaving out its own and the indexes it made for a key.
 func storedTables(ctx context.Context, db backend.Querier, kind, table string) ([]stored, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name, sql FROM sqlite_schema WHERE type = ? AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL AND (? = '' OR tbl_name = ?) ORDER BY name",
+	rows, err := db.QueryContext(ctx, "SELECT name, sql FROM sqlite_schema WHERE type = ? AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND sql IS NOT NULL AND (? = '' OR tbl_name = ?) ORDER BY name",
 		kind, table, table)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func inspectTable(ctx context.Context, access backend.Access, table stored, uniq
 		return nil, err
 	}
 	result.Columns = columns
-	result.Constraints, err = tableConstraints(table, unique)
+	result.Constraints, err = tableConstraints(table, columns, unique)
 	if err != nil {
 		return nil, err
 	}

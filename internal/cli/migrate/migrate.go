@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaremoval"
@@ -174,6 +175,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	secretrotation.Register(cmd)
 }
 
+//nolint:gocognit,gocyclo // Subcommand options share precedence and error reporting at dispatch.
 func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
 	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
@@ -356,6 +358,7 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 	return replay, databases.release, nil
 }
 
+//nolint:gocognit,gocyclo // Online preview branches share a connection and must leave the database unchanged.
 func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.DatabaseConnection, runtime *engine.Runtime, projectCfg projectconfig.Config, loadOpts schemaload.Options, request migrationstate.Request) error {
 	out := cmd.OutOrStdout()
 	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
@@ -380,7 +383,7 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 	cmd.SetContext(atlasschema.ProjectDiffPolicy(projectCfg).PlanningContext(cmd.Context(), cmd.ErrOrStderr()))
 	desired := loadResult.Database
 	if opts.replay {
-		desired, err = atlasschema.PlaceUnqualifiedNames(conn.Info(), desired)
+		desired, err = schemacompare.PlaceUnqualifiedNames(conn.Info(), desired)
 		if err != nil {
 			return err
 		}
@@ -457,7 +460,7 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 		}
 	}
 	if reportFormat == "html" || reportFormat == "json" {
-		atlasschema.ReportOmitted(cmd.ErrOrStderr(), skipped)
+		schemacompare.ReportOmitted(cmd.ErrOrStderr(), skipped)
 		if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 			return fmt.Errorf("error rendering safety report: %w", err)
 		}
@@ -565,7 +568,7 @@ func newPlanSelection(
 	if err != nil {
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", excludeFlag, err)
 	}
-	inclusion, err := atlasschema.NewInclusion(runtime, include)
+	inclusion, err := schemacompare.NewInclusion(runtime, include)
 	if err != nil {
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", includeFlag, err)
 	}
@@ -669,12 +672,11 @@ func previewMigrationDiff(
 	if err := projectPolicy.ReviewOtherDialects(cmd.ErrOrStderr(), diff, info.Dialect, info.Capabilities); err != nil {
 		return nil, nil, err
 	}
-	diff, skipped := atlasschema.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
+	diff, skipped := schemacompare.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
 	if err := schemaremoval.RefuseBlocked(diff); err != nil {
 		return nil, nil, err
 	}
-	undecidedMode := projectCfg.Schema.Mode.UndecidedSchemaObjects()
-	if err := schemamode.RefuseDrops(runtime, undecidedMode, diff, result); err != nil {
+	if err := schemamode.RefuseDrops(runtime, projectPolicy.UndecidedSchemaObjects, diff, result); err != nil {
 		return nil, nil, err
 	}
 	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecided, "the database", "the desired schema")

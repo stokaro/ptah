@@ -213,3 +213,38 @@ func resolvedSQLServerSemantics(
 		"SQL_Latin1_General_CP1_CI_AS",
 	).WithResolvedNames(names)
 }
+
+func TestValidateTarget_EmbeddedColumnCollision_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "User", Schema: "dbo", Name: "users"},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "User", Name: "email", Type: "NVARCHAR(320)"},
+			{StructName: "Contact", Name: "Email", Type: "NVARCHAR(320)"},
+		},
+		EmbeddedFields: []schemamodel.EmbeddedField{
+			{StructName: "User", Mode: "inline", EmbeddedTypeName: "Contact"},
+		},
+	}
+	semantics := resolvedSQLServerSemantics(
+		identifier.ResolvedName{Name: "Email", Key: "Email"},
+		identifier.ResolvedName{Name: "dbo", Key: "dbo"},
+		identifier.ResolvedName{Name: "email", Key: "Email"},
+		identifier.ResolvedName{Name: "users", Key: "users"},
+	)
+
+	err := identifiervalidation.ValidateTarget(
+		database,
+		platform.SQLServer,
+		semantics,
+	)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(
+		err,
+		qt.ErrorMatches,
+		`.*target columns dbo\.users\.email and dbo\.users\.Email may have the same catalog identity.*`,
+	)
+}

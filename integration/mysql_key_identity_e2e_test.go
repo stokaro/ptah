@@ -21,7 +21,7 @@ func TestMySQLUniqueKeyPlanRatingE2E(t *testing.T) {
 	file := filepath.Join(dir, "schema.sql")
 	c.Assert(os.WriteFile(file, []byte("CREATE TABLE u (id int PRIMARY KEY, email varchar(100) NOT NULL, KEY k2 (email,id));"), 0o600), qt.IsNil)
 	path := filepath.Join(dir, "plan.json")
-	opts := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables(), Stdin: "NO\n"}
+	opts := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ()), Stdin: "NO\n"}
 	planned := clirun.Run(c, clirun.Ptah, opts, "schema", "plan", "--db-url", target, "--schema-file", file, "--output", path)
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("%s", planned.Stderr))
 	raw, err := os.ReadFile(path)
@@ -40,7 +40,7 @@ func TestMySQLUniqueKeyPlanRatingE2E(t *testing.T) {
 
 func recordMySQLTag(c *qt.C, target, name, version string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, "migrations", "tag", name, "--db-url", target, "--version", version)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}, "migrations", "tag", name, "--db-url", target, "--version", version)
 }
 
 func TestMySQLMigrationTagSpellingE2E(t *testing.T) {

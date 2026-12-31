@@ -27,7 +27,7 @@ func strictRunnerDirectory(c *qt.C) (root, database string) {
 	dir := filepath.Join(root, "m")
 	c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "1_init.sql"), []byte("CREATE TABLE t1 (id int);\n"), 0o600), qt.IsNil)
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://m")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 	return root, filepath.Join(root, "app.db")
@@ -49,7 +49,7 @@ func TestAtlasStrictCompatRefusesTheRunnerVariable_FailurePathE2E(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			root, database := strictRunnerDirectory(c)
-			env := append(environmentWithoutPtahVariables(), "PTAH_ATLAS_STRICT_COMPAT=1", "PTAH_RUNNER="+test.runner)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_ATLAS_STRICT_COMPAT=1", "PTAH_RUNNER="+test.runner)
 
 			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env}, test.args...)
 
@@ -69,7 +69,7 @@ func TestAtlasStrictCompatRefusesTheRunnerVariable_FailurePathE2E(t *testing.T) 
 func TestAtlasCompatMigrateDownReadsTheRunnerVariable_FailurePathE2E(t *testing.T) {
 	c := qt.New(t)
 	root, database := strictRunnerDirectory(c)
-	env := append(environmentWithoutPtahVariables(), "PTAH_RUNNER=flyway")
+	env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_RUNNER=flyway")
 
 	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env},
 		"migrate", "down", "--dir", "file://m", "--url", "sqlite://app.db")

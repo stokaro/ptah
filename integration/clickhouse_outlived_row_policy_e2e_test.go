@@ -229,7 +229,7 @@ func outlivedExportScratch(c *qt.C, serverURL string) (string, *dbschema.Databas
 // outlivedRun runs ptah with args in dir.
 func outlivedRun(c *qt.C, dir string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 }
 
 // TestClickHouseOutlivedRowPolicy_ExportsLeaveOutWhatNoSourceDeclares writes

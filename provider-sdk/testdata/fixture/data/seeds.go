@@ -26,7 +26,7 @@ func (p *Provider) ListSeedTables(ctx context.Context, request *protocol.ListSee
 	}
 	result := &protocol.SeedTables{}
 	err := p.WithSession(ctx, request.GetSessionId(), "", func(access backend.Access) error {
-		rows, err := access.Querier.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> ? ORDER BY name", LedgerTable)
+		rows, err := access.Querier.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name <> ? ORDER BY name", LedgerTable)
 		if err != nil {
 			return err
 		}

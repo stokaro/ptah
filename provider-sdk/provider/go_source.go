@@ -67,12 +67,7 @@ func validateGoSourceFragments(description *protocol.Description, engine string,
 	if document.GetFormat() != protocol.SourceDocument_GO_ANNOTATIONS {
 		return nil
 	}
-	var claims []*protocol.GoSourceDirective
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			claims = declared.GetGoSourceDirectives()
-		}
-	}
+	claims := engineByID(description, engine).GetGoSourceDirectives()
 	for _, fragment := range document.GetFragments() {
 		if fragment.GetIndexKind() != nil {
 			// See validateIndexKindFragments.

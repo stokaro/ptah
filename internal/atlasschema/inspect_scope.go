@@ -10,6 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/dbschema"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 )
 
@@ -94,7 +95,7 @@ func withConnectedSchemaRow(
 	if schema == nil {
 		return schema
 	}
-	if len(schemascope.UniqueNames(requested)) > 0 && described(info.Dialect).Schemas.Selection != descriptor.SchemaSelectionSingle {
+	if len(schemascope.UniqueNames(requested)) > 0 && schemacompare.Descriptor(info.Dialect).Schemas.Selection != descriptor.SchemaSelectionSingle {
 		return schema
 	}
 	name := connectedSchemaName(info)
@@ -138,7 +139,7 @@ func inspectSchemaAttributes(
 		return nil
 	}
 	info := conn.Info()
-	query := described(info.Dialect).SchemaAttributesQuery
+	query := schemacompare.Descriptor(info.Dialect).SchemaAttributesQuery
 	if query == "" {
 		return nil
 	}

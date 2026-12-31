@@ -749,3 +749,13 @@ func TestValidateEmbeddingSearchResult_FailurePath(t *testing.T) {
 	request, _ := searchExchange()
 	c.Assert(provider.ValidateEmbeddingSearchResult(request, nil), qt.ErrorIs, provider.ErrProtocol)
 }
+
+func TestEmbeddingVerificationPageMakesProgress_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	req, page := verificationExchange()
+	req.PageToken = page.NextPageToken
+	c.Assert(provider.ValidateEmbeddingVerificationPage(req, page), qt.ErrorIs, provider.ErrProtocol)
+	req.PageToken = ""
+	page.Rows = nil
+	c.Assert(provider.ValidateEmbeddingVerificationPage(req, page), qt.ErrorIs, provider.ErrProtocol)
+}

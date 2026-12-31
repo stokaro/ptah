@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/migratesum"
 	"ptah.run/migration/migrationfile"
 )
@@ -41,7 +42,7 @@ CREATE MATERIALIZED VIEW mv1 AS SELECT id FROM t;
 	}
 	write("schema.sql", desired)
 	t.Chdir(dir)
-	target := newPostgresReplayRealmDatabase(c)
+	target := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	db, err := sql.Open("pgx", target)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
@@ -86,7 +87,7 @@ func TestDiffStatementClausesE2E(t *testing.T) {
     materialized { with_no_data = true }
   }
 }
-`, newPostgresReplayRealmDatabase(c)))
+`, dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)))
 		result := runReplayCommand(c, atlas.NewCompatCommand("atlas"), "migrate", "diff", "--env", "local", "--dry-run", "second")
 
 		applyStatementGuardSQL(c, f.db, result)

@@ -1,5 +1,9 @@
 package ast
 
+import (
+	"slices"
+)
+
 // TypeDefinition represents a type definition a CREATE TYPE statement carries.
 //
 // The common model defines enums. Domains, composite types and range types
@@ -35,7 +39,7 @@ type EnumTypeDef struct {
 //	enumDef := NewEnumTypeDef("active", "inactive", "pending")
 func NewEnumTypeDef(values ...string) *EnumTypeDef {
 	return &EnumTypeDef{
-		Values: values,
+		Values: slices.Clone(values),
 	}
 }
 

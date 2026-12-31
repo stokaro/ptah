@@ -53,14 +53,10 @@ func validateComparisonNames(values []string) error {
 }
 
 func findModelComparison(description *protocol.Description, engine, id string) *protocol.ModelComparison {
-	for _, target := range description.GetEngines() {
-		if target.GetId() != engine {
-			continue
-		}
-		for _, comparison := range target.GetComparisons() {
-			if comparison.GetId() == id {
-				return comparison
-			}
+	target := engineByID(description, engine)
+	for _, comparison := range target.GetComparisons() {
+		if comparison.GetId() == id {
+			return comparison
 		}
 	}
 	return nil

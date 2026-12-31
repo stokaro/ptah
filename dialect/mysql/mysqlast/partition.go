@@ -120,8 +120,12 @@ func (v *AlterPartitioning) Validate() error {
 }
 
 // SQL writes the operation as the ALTER TABLE clause that follows the table's
-// name.
+// name. Call [AlterPartitioning.Validate] first for the reason an invalid
+// operation returns an empty clause.
 func (v *AlterPartitioning) SQL() string {
+	if v.Validate() != nil {
+		return ""
+	}
 	names := make([]string, 0, len(v.Names))
 	for _, name := range v.Names {
 		names = append(names, mysqlpartition.QuoteName(name))
@@ -135,8 +139,10 @@ func (v *AlterPartitioning) SQL() string {
 		return "REORGANIZE PARTITION " + strings.Join(names, ", ") + " INTO (" + mysqlpartition.Definitions(*v.Partitioning, v.Partitions) + ")"
 	case Repartition:
 		return "PARTITION BY " + mysqlpartition.Clause(*v.Partitioning)
-	default:
+	case RemovePartitioning:
 		return "REMOVE PARTITIONING"
+	default:
+		return ""
 	}
 }
 

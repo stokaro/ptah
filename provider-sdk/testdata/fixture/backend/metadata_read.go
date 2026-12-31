@@ -199,9 +199,6 @@ func (p *Provider) ReadMetadataPage(ctx context.Context, request *protocol.ReadM
 		return nil, err
 	}
 	record.offset, record.page, record.complete = end, record.page+1, page.Complete
-	if s.fault == "lost-metadata-page" {
-		return nil, fmt.Errorf("fixture lost metadata page reply")
-	}
 	return page, nil
 }
 

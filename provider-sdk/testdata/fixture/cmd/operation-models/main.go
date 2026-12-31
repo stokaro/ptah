@@ -53,6 +53,7 @@ type owner struct {
 	inputCalls atomic.Int64
 }
 
+//nolint:gocognit,gocyclo // Each test mode pairs a capability declaration with the handler that exercises it.
 func main() {
 	if path := os.Getenv("PTAH_FIXTURE_PID_FILE"); path != "" {
 		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { // #nosec G703 -- the host selects this fixture PID file in its private test directory

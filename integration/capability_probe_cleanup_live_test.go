@@ -70,8 +70,8 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			for _, attempt := range report.Cleanup {
 				statements = append(statements, attempt.Statement)
 			}
-			c.Assert(slices.Contains(statements, "DROP OWNED BY ptah_capprobe_role"), qt.Equals, test.dropsOwned, qt.Commentf("%q", statements))
-			c.Assert(statements, qt.Contains, "DROP ROLE IF EXISTS ptah_capprobe_role")
+			c.Assert(slices.Contains(statements, "DROP OWNED BY "+report.Namespace+"_role"), qt.Equals, test.dropsOwned, qt.Commentf("%q", statements))
+			c.Assert(statements, qt.Contains, "DROP ROLE IF EXISTS "+report.Namespace+"_role")
 			var left int64
 			c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
 			c.Assert(left, qt.Equals, int64(0))
@@ -104,4 +104,31 @@ func TestPostgreSQLPublicationProbeIsRepeatable(t *testing.T) {
 	first := probe()
 	c.Assert(first, qt.HasLen, 2)
 	c.Assert(probe(), qt.DeepEquals, first)
+}
+
+func TestPostgreSQLProbeIgnoresUnrelatedCatalogObjects(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), "DROP DATABASE IF EXISTS %s WITH (FORCE)", renameInPath)
+	db := connectDevDialect(c, target)
+	for _, stmt := range []string{
+		"CREATE TABLE p (id int PRIMARY KEY)",
+		"CREATE TABLE child (a int, CONSTRAINT emf2_fk FOREIGN KEY (a) REFERENCES p(id) MATCH FULL)",
+		"CREATE EXTENSION fuzzystrmatch",
+		"COMMENT ON EXTENSION fuzzystrmatch IS 'untouched'",
+	} {
+		_, err := db.ExecContext(c.Context(), stmt)
+		c.Assert(err, qt.IsNil)
+	}
+	report, err := capabilityprobe.Run(c.Context(), target)
+	c.Assert(err, qt.IsNil)
+	rows := make(map[capability.Capability]capabilityprobe.Row)
+	for _, row := range report.Rows {
+		rows[row.Capability] = row
+	}
+	c.Assert(rows[capability.ForeignKeyMatchFull].ServerDoes, qt.IsTrue)
+	c.Assert(rows[capability.ExtensionComments].Outcome, qt.Equals, capabilityprobe.Undecidable)
+	c.Assert(rows[capability.ExtensionComments].Reason, qt.Contains, "fuzzystrmatch already exists")
+	var comment string
+	c.Assert(db.QueryRowContext(c.Context(), "SELECT obj_description(oid, 'pg_extension') FROM pg_extension WHERE extname='fuzzystrmatch'").Scan(&comment), qt.IsNil)
+	c.Assert(comment, qt.Equals, "untouched")
 }

@@ -21,17 +21,8 @@ import (
 	"ptah.run/migration/schemadiff"
 )
 
-// TestFieldLevelCheckConstraint_RoundTrip_Integration is the e2e backfill for
-// PR #123 (issue #112). PR #123 introduced field-level `check=` / `check_name=`
-// annotations with drift detection in the diff layer, but landed without a
-// real-database round-trip — the schemadiff "trust the name, don't compare the
-// expression" decision was unit-tested but never exercised against the live
-// PostgreSQL clause normalization that motivated it (parens, type casts, the
-// `IN (...)` → `= ANY (ARRAY[...])` rewrite).
-//
-// This test installs a table with a field-level CHECK via the renderer, reads
-// the live schema back, and runs the diff against the same Go definition to
-// confirm idempotency holds against Postgres' own normalized clause text.
+// TestFieldLevelCheckConstraint_RoundTrip_Integration checks that equivalent
+// CHECK expressions survive PostgreSQL normalization without producing a diff.
 func TestFieldLevelCheckConstraint_RoundTrip_Integration(t *testing.T) {
 	dsn := skipIfNoPostgreSQL(t)
 	c := qt.New(t)
@@ -94,11 +85,7 @@ func TestFieldLevelCheckConstraint_RoundTrip_Integration(t *testing.T) {
 	c.Assert(checks["ptah_test_files_kind_valid"], qt.IsTrue,
 		qt.Commentf("explicit check_name= must be honored"))
 
-	// Idempotency: re-diffing the live schema against the same target must
-	// produce no changes. This is where the "trust the name" decision pays
-	// off — Postgres rewrites the stored CHECK clause (parens, type casts,
-	// `IN (...)` → `= ANY (ARRAY[...])`) and a naive text compare would
-	// regen a migration on every run.
+	// PostgreSQL rewrites IN as ANY and adds casts to the stored expression.
 	diff, err := schemadiff.CompareWithDialect(t.Context(), target, filteredSchema, "postgres", must.Must(builtin.New()))
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse,

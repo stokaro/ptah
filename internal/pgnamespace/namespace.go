@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgname"
@@ -189,5 +190,5 @@ func storedConstraintPart(part objectidentity.Part) string {
 	if part.Quoted {
 		return pgname.UnquoteIdentifier(part.Source)
 	}
-	return pgname.FoldUnquoted(part.Source)
+	return identifier.FoldLower.Apply(part.Source)
 }

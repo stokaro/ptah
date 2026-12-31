@@ -12,7 +12,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,6 +24,7 @@ import (
 	"time"
 
 	"ptah.run/internal/asciihost"
+	"ptah.run/internal/cabundle"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/httpguard"
 	"ptah.run/internal/sourcearchive"
@@ -242,13 +242,9 @@ func remove(file *os.File) {
 func newClient(o Options) (*http.Client, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if o.CAFile != "" {
-		pem, err := os.ReadFile(o.CAFile) // #nosec G304 -- the person names the file
+		roots, err := cabundle.Load(o.CAFile)
 		if err != nil {
 			return nil, fmt.Errorf("read the CA file: %w", err)
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("the CA file %s holds no certificate", o.CAFile)
 		}
 		tlsConfig.RootCAs = roots
 	}

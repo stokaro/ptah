@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
 
-	"ptah.run/core/goschema"
+	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/migration/migrator"
 )
 
@@ -338,18 +336,7 @@ func testCheckCurrentVersion(ctx context.Context, conn *dbschema.DatabaseConnect
 // testGenerateDesiredSchema tests extracting schema from entity definitions
 func testGenerateDesiredSchema(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS) error {
 	// Get the entities directory
-	entitiesDir := "fixtures/entities/000-initial"
-	if _, err := os.Stat(entitiesDir); err != nil {
-		// Fallback to local development path
-		entitiesDir = "integration/internal/fixtures/entities/000-initial"
-	}
-
-	// Parse entities
-	annotations, err := builtin.Annotations()
-	if err != nil {
-		return err
-	}
-	result, err := goschema.ParseDir(annotations, entitiesDir)
+	result, err := initialSchema(fixtures)
 	if err != nil {
 		return fmt.Errorf("failed to parse entities: %w", err)
 	}
@@ -474,4 +461,16 @@ func testDryRunSupport(ctx context.Context, conn *dbschema.DatabaseConnection, f
 	}
 
 	return nil
+}
+
+func initialSchema(fixtures fs.FS) (*schemamodel.Database, error) {
+	vem, err := NewVersionedEntityManager(fixtures)
+	if err != nil {
+		return nil, err
+	}
+	defer vem.Cleanup()
+	if err := vem.LoadEntityVersion("000-initial"); err != nil {
+		return nil, err
+	}
+	return vem.GenerateSchemaFromEntities()
 }

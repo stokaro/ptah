@@ -27,8 +27,6 @@ func TestTableDiff_HasChangesReadsEveryField(t *testing.T) {
 		"ProjectionsRemoved": true,
 		"ColumnsRemoved":     true,
 		"ColumnsModified":    true,
-		"ConstraintsAdded":   true,
-		"ConstraintsRemoved": true,
 		"CommentChange":      true,
 		"CollationChange":    true,
 		"FeatureChanges":     true,

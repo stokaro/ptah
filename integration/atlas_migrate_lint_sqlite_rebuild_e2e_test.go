@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -73,7 +74,7 @@ func TestCompatMigrateLintReadsASQLiteRebuildAsTheCommunityBinaryDoesE2E(t *test
 			dir := changeCountProject(c, map[string]string{"1_t.sql": "CREATE TABLE t (id integer, c integer);\n", "2_change.sql": row.change})
 			args := changeCountArgs("sqlite://dev?mode=memory", "1")
 
-			full := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+			full := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 			strict := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: strictEnvironment()}, args...)
 
 			c.Assert(full.ExitCode, qt.Equals, row.exit, qt.Commentf("stdout:\n%s\nstderr:\n%s", full.Stdout, full.Stderr))

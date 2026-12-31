@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/dataext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/providerpage"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -30,14 +31,8 @@ func (t *target) dataServices() dataext.Services {
 	return dataext.Services{Rows: rowTyper{target: t}, Writes: rowWriter{target: t}}
 }
 
-// offersData reports whether the provider and the engine both declare a data
-// feature.
-func (t *target) offersData(feature string) bool {
-	return slices.Contains(t.host.description.GetFeatures(), feature) && slices.Contains(t.engine.GetFeatures(), feature)
-}
-
 func (t *target) requireData(feature, operation string) error {
-	if t.offersData(feature) {
+	if t.negotiated(feature) {
 		return nil
 	}
 	return fmt.Errorf("%w: the %s provider does not offer %s, so it cannot %s", ptaherr.ErrUnsupportedFeature, t.engine.GetId(), feature, operation)
@@ -267,16 +262,26 @@ func (s *session) ReadTableRows(ctx context.Context, schema, table string, colum
 	}
 	request := &protocol.ReadRowsRequest{SessionId: s.remote.GetId(), Table: tableReference(schema, table),
 		Columns: slices.Clone(columns), KeyColumns: slices.Clone(keys), MaxRows: provider.MaxRowsPerPage}
+	return readTablePages(ctx, request, s.target.host.client.ReadRows)
+}
+
+func readTablePages(ctx context.Context, request *protocol.ReadRowsRequest, next func(context.Context, *protocol.ReadRowsRequest) (*protocol.RowPage, error)) ([]map[string]any, error) {
 	var rows []map[string]any
+	var progress providerpage.Progress
 	for {
-		page, err := s.target.host.client.ReadRows(ctx, request)
+		page, err := next(ctx, request)
 		if err != nil {
 			return nil, err
 		}
 		if !page.GetExists() {
-			return nil, fmt.Errorf("the provider reports that table %q does not exist", table)
+			return nil, fmt.Errorf("the provider reports that table %q does not exist", request.GetTable().GetName())
 		}
-		read, err := hostRows(page.GetRows(), columns)
+		if !page.GetComplete() {
+			if err := progress.Advance("row", len(page.GetRows()), page.GetNextPageToken()); err != nil {
+				return nil, err
+			}
+		}
+		read, err := hostRows(page.GetRows(), request.GetColumns())
 		if err != nil {
 			return nil, err
 		}

@@ -149,6 +149,7 @@ func (opts *atlasMigrateLintOptions) takeProjectInputs(cmd *cobra.Command, proje
 	}
 }
 
+//nolint:gocognit,gocyclo // Each lint input mode selects its own directory, baseline and failure report.
 func runAtlasMigrateLint(
 	cmd *cobra.Command,
 	policy atlascompatpolicy.Policy,
@@ -244,9 +245,7 @@ func runAtlasMigrateLint(
 		// so an omitted --dir passes.
 		//
 		// Only this branch is gated: it is the one carrying a command-line
-		// value. A directory named by atlas.hcl takes the branch above, where
-		// the community binary's own spelling rules are a separate question
-		// #1186 leaves open.
+		// value. The project loader strips the scheme before this check.
 		if err := atlasargs.RequireDirScheme(opts.dir); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
@@ -289,6 +288,7 @@ func runAtlasMigrateLint(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	//nolint:nestif // The integrity failure report depends on the selected output mode.
 	if integrity.Failed() {
 		if formatOutput {
 			driver, err := providerurl.Dialect(cmd.Context(), opts.devURL)

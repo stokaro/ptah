@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrator"
@@ -206,12 +207,12 @@ func RehearsePlanStatements(
 	// compared with the names placed there. Otherwise the rehearsal has its dev
 	// database, so it asks it rather than asking its URL again.
 	devInfo := devConn.Info()
-	naming := namingFor(conn.Info(), &devInfo)
-	if recorded, ok := recordedNaming(conn.Info(), opts.PlacedSchema); ok {
+	naming := schemacompare.NamingFor(conn.Info(), &devInfo)
+	if recorded, ok := schemacompare.RecordedNaming(conn.Info(), opts.PlacedSchema); ok {
 		naming = recorded
 	}
 	computation, err := compareRehearsedState(ctx, devConn, conn.Info(), ApplyOptions{
-		empty:   compareEmpty,
+		empty:   schemacompare.CompareEmpty,
 		Schemas: opts.Schemas, Policy: opts.Policy,
 		Runtime:  opts.Runtime,
 		Desired:  desired,
@@ -241,7 +242,7 @@ func RehearsePlanStatements(
 // The rehearsal built the target's state on a dev session that resolves names
 // as the target does; see [resolveNamesAsTarget]. The desired schema's own names
 // are placed in a schema, so they read the same in any session; see
-// [namingFor]. What still depends on the session is SQL text the server prints
+// [schemacompare.NamingFor]. What still depends on the session is SQL text the server prints
 // back, such as a view's body, which names a relation without its schema only
 // when the session's search path reaches it. Read through a session of the
 // dev database's own, a view the rehearsal built over a table of the target's
@@ -280,7 +281,7 @@ func compareRehearsedState(
 // ([PlanFile.PlacedSchema]). A plan that records no schema, such as an Atlas
 // .plan.hcl document, places it where devURL, the dev database the apply
 // names, resolves it, or where the target does when devURL is empty; see
-// [namingFor].
+// [schemacompare.NamingFor].
 func VerifyAppliedPlanState(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -299,16 +300,16 @@ func VerifyAppliedPlanState(
 	if desired == nil {
 		return errors.New("plan end-state verification requires the desired schema state")
 	}
-	naming, recorded := recordedNaming(conn.Info(), plan.PlacedSchema)
+	naming, recorded := schemacompare.RecordedNaming(conn.Info(), plan.PlacedSchema)
 	if !recorded {
 		var err error
-		if naming, err = resolveDesiredNaming(ctx, conn.Info(), "--dev-url", devURL); err != nil {
+		if naming, err = schemacompare.ResolveDesiredNaming(ctx, conn.Info(), "--dev-url", devURL); err != nil {
 			return fmt.Errorf(
 				"the plan was applied successfully, but the end-state verification could not be completed: %w", err)
 		}
 	}
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
-		empty:   compareEmpty,
+		empty:   schemacompare.CompareEmpty,
 		Schemas: plan.Schemas, Policy: policy,
 		Runtime: runtime,
 		Desired: desired,
@@ -358,10 +359,10 @@ func ReviewPlanRoundings(
 	if conn == nil || desired == nil {
 		return PlanFile{}, errors.New("reading the type changes of a plan requires a database connection and the desired schema state")
 	}
-	naming, recorded := recordedNaming(conn.Info(), plan.PlacedSchema)
+	naming, recorded := schemacompare.RecordedNaming(conn.Info(), plan.PlacedSchema)
 	if !recorded {
 		var err error
-		if naming, err = resolveDesiredNaming(ctx, conn.Info(), "--dev-url", devURL); err != nil {
+		if naming, err = schemacompare.ResolveDesiredNaming(ctx, conn.Info(), "--dev-url", devURL); err != nil {
 			return PlanFile{}, fmt.Errorf("read the type changes of the plan: %w", err)
 		}
 	}

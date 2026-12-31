@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"ptah.run/internal/fsretry"
 )
 
 // ReplaceWindow bounds how long ReplaceFile waits out a destination another
@@ -28,20 +30,13 @@ func ReplaceFile(oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(ReplaceWindow)
-	delay := time.Millisecond
-	for {
-		err = windows.MoveFileEx(
+	return fsretry.Replace(func() error {
+		return windows.MoveFileEx(
 			oldPathPtr,
 			newPathPtr,
 			windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH,
 		)
-		if err == nil || !heldByAnotherHandle(err) || !time.Now().Before(deadline) {
-			return err
-		}
-		time.Sleep(delay)
-		delay = min(2*delay, 100*time.Millisecond)
-	}
+	}, heldByAnotherHandle, ReplaceWindow)
 }
 
 func heldByAnotherHandle(err error) bool {

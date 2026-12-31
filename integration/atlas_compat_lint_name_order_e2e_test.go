@@ -3,11 +3,15 @@
 package integration_test
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/atlasreference"
+	"ptah.run/internal/clirun"
 )
 
 // lintNameOrderFiles hold numbered files whose name order differs from their
@@ -40,7 +44,7 @@ func analyzingLines(report string) []string {
 func TestCompatAtlasLintReportsFilesInNameOrderE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	writeVersionOrderFiles(c, dir, run, lintNameOrderFiles)
 
 	all := run(lintNameOrderArgs("6", "--format", lintNameOrderTemplate)...)
@@ -60,11 +64,11 @@ func TestCompatAtlasLintReportsFilesInNameOrderE2E(t *testing.T) {
 // order and the header of both selections to the pinned community binary
 // .
 func TestCompatAtlasLintNameOrderMatchesTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	communityDir, compatDir := c.TempDir(), c.TempDir()
-	community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-	compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+	community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+	compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 	writeVersionOrderFiles(c, communityDir, community, lintNameOrderFiles)
 	writeVersionOrderFiles(c, compatDir, compat, lintNameOrderFiles)
 

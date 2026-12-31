@@ -225,6 +225,10 @@ certificate authority, set `PTAH_OCI_CA_FILE` before you log in.
 | `PTAH_OCI_CLIENT_CERT` | The certificate presented for mutual TLS |
 | `PTAH_OCI_CLIENT_KEY` | Its private key |
 
+Supply a regular PEM file of at most 4 MiB with at least one certificate.
+Ptah refuses the entire file if any block is damaged or contains anything
+other than a certificate. The error identifies the file and block number.
+
 The authority is added to the system roots rather than replacing them: naming
 an internal authority means "trust this as well", and replacing the pool would
 break every other registry the same run talks to, as a failure that names no

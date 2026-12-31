@@ -8,11 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 const malformedSchemaHCLProcessDiagnostic = ":1,15-16: Unclosed configuration block; " +
@@ -279,22 +280,12 @@ func runCLIProcess(
 ) (stdoutText, stderrText string, err error) {
 	cmd := exec.CommandContext(ctx, binaryPath, args...)
 	cmd.Dir = dir
-	cmd.Env = environmentWithoutPtahVariables()
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	return stdout.String(), stderr.String(), err
-}
-
-func environmentWithoutPtahVariables() []string {
-	environment := make([]string, 0, len(os.Environ()))
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "PTAH_") {
-			environment = append(environment, entry)
-		}
-	}
-	return environment
 }
 
 func canonicalSchemaApplyProcessPath(c *qt.C, path string) string {

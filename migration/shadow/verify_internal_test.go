@@ -76,12 +76,10 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 		TablesAdded:   difftypes.TableChanges{{Name: "missing_table"}},
 		TablesRemoved: difftypes.TableRemovals{{Name: "extra_table"}},
 		TablesModified: []difftypes.TableDiff{{
-			TableName:          "changed_table",
-			ColumnsAdded:       difftypes.ColumnChanges{{Name: "missing_column"}},
-			ColumnsRemoved:     difftypes.ColumnChanges{{Name: "extra_column"}},
-			ColumnsModified:    []difftypes.ColumnDiff{{ColumnName: "changed_column", Changes: changes}},
-			ConstraintsAdded:   []string{"missing_table_constraint"},
-			ConstraintsRemoved: []string{"extra_table_constraint"},
+			TableName:       "changed_table",
+			ColumnsAdded:    difftypes.ColumnChanges{{Name: "missing_column"}},
+			ColumnsRemoved:  difftypes.ColumnChanges{{Name: "extra_column"}},
+			ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "changed_column", Changes: changes}},
 		}},
 		EnumsAdded:   difftypes.EnumChanges{{Name: "missing_enum"}},
 		EnumsRemoved: difftypes.EnumChanges{{Name: "extra_enum"}},
@@ -144,10 +142,8 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 		"missing_table",
 		"extra_table",
 		"missing_column",
-		"missing_constraint",
 		"column_mismatch",
 		"extra_column",
-		"extra_constraint",
 		"missing_enum",
 		"extra_enum",
 		"missing_enum_value",
@@ -193,7 +189,7 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 	c.Assert(mismatches[len(mismatches)-2].Table, qt.Equals, "accounts")
 	c.Assert(mismatches[len(mismatches)-1].Object, qt.Equals, "accounts.extra_global_constraint")
 	c.Assert(mismatches[len(mismatches)-1].Table, qt.Equals, "accounts")
-	c.Assert(mismatches[39], qt.DeepEquals, Mismatch{
+	c.Assert(mismatches[37], qt.DeepEquals, Mismatch{
 		Kind: "missing_role_membership", Object: "app in readers", Message: "missing membership app in readers",
 	})
 }

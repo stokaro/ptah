@@ -54,7 +54,7 @@ func TestPostgresCheckpointOfOneHistoryTwiceWritesOneFileE2E(t *testing.T) {
 		fmt.Sprintf(createRole, member)+"GRANT "+member+" TO "+granted+";\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.down.sql"), []byte("DROP TABLE t1;\n"), 0o600), qt.IsNil)
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute,
-		Env: append(environmentWithoutPtahVariables(), "PTAH_POSTGRES_INSPECT_ALL_ROLES=1")}
+		Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_POSTGRES_INSPECT_ALL_ROLES=1")}
 	arguments := []string{"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow, "--trust-replay-sql", "--dry-run"}
 
 	first := clirun.Run(c, clirun.Ptah, options, arguments...)

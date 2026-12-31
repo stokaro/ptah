@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 // This is stokaro/ptah#895's own reproduction, kept as a regression test.
@@ -87,7 +88,7 @@ type preparedSwapRun struct {
 	// which is the baseline the publication must not add to.
 	decoyAfterSwap []string
 	prepared       int
-	result         atlasmigrate.DiffResult
+	result         migrationwrite.DiffResult
 	err            error
 }
 

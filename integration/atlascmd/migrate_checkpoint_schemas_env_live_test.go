@@ -25,7 +25,7 @@ func TestMigrateCheckpointSchemasEnvironmentLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	devURL := createDisposableDatabase(c, dbURL, "ptah_checkpoint_env_dev_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_checkpoint_env_dev_"+suffix)
 	appSchema := "ptah_checkpoint_app_" + suffix
 	auditSchema := "ptah_checkpoint_audit_" + suffix
 	dir := c.TempDir()

@@ -420,3 +420,37 @@ func TestLoaders_ReadAFileInsideTheRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRows_SameRefusalsAsResolvingTheDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, reason string
+	}{
+		{"merge key", "- &a {code: CZ}\n- <<: *a\n  code: NO\n", "column name that is not a plain string"},
+		{"alias", "- code: &a CZ\n- code: *a\n", "is a YAML alias"},
+		{"binary", "- code: !!binary Q1o=\n", "unsupported YAML tag"},
+		{"nested", "- code: {region: CZ}\n", "is not a scalar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			writeRowFile(c, root, "countries.yaml", tc.source)
+			md := schemamodel.ManagedData{Table: "countries", Keys: []string{"code"}, File: "countries.yaml"}
+			rows, err := manageddata.LoadRows(root, md)
+			c.Assert(err, qt.ErrorMatches, ".*"+tc.reason+".*")
+			c.Assert(rows, qt.IsNil)
+			resolveErr := resolveRowFile(root, md)
+			c.Assert(resolveErr, qt.IsNotNil)
+			c.Assert(resolveErr.Error(), qt.Equals, err.Error())
+		})
+	}
+}
+
+func resolveRowFile(root string, md schemamodel.ManagedData) error {
+	rows, err := manageddata.LoadRowValues(root, md)
+	if err != nil {
+		return err
+	}
+	md.Rows = rows
+	_, err = manageddata.ResolveRows(md)
+	return err
+}

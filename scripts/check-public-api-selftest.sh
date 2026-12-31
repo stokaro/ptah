@@ -55,6 +55,7 @@ new_module() {
 	rm -rf "$work_dir/repo"
 	mkdir -p "$work_dir/repo/scripts"
 	git -C "$work_dir/repo" init --quiet
+	cp "$repo_root/scripts/list-build-tags.sh" "$work_dir/repo/scripts/"
 	cp "$check" "$work_dir/repo/scripts/check-public-api.sh"
 	printf 'module example.com/thing\n\ngo 1.26\n' >"$work_dir/repo/go.mod"
 }
@@ -122,6 +123,16 @@ assert_accepted() {
 write_module core/ast
 ledger 'example.com/thing/other'
 assert_rejected 'a package outside the ledger' 'unclassified public package: example.com/thing/core/ast'
+
+# Tag discovery must run in the target checkout. The extra fixture tag
+# ensures a static list of the current tags cannot satisfy this check.
+for tag in observability api_test_opt_in; do
+	write_module core/ast telemetry
+	printf '//go:build %s\n\npackage telemetry\n' "$tag" >"$work_dir/repo/telemetry/doc.go"
+	git -C "$work_dir/repo" add telemetry/doc.go
+	ledger 'example.com/thing/core/ast'
+	assert_rejected "a package behind $tag" 'unclassified public package: example.com/thing/telemetry'
+done
 
 # The control. Without it every row here is satisfied by a gate that reports
 # every package, and the repository could not add one.

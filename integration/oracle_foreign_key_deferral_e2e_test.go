@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ import (
 func TestSchemaApplyOracleDeferredKeyAroundAColumnChangeE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	const schema = "CREATE TABLE p (id NUMBER(10) PRIMARY KEY);\n" +
 		"CREATE TABLE c (id NUMBER(10) PRIMARY KEY,\n" +
 		"  pid NUMBER(10) CONSTRAINT c_fk REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED,\n" +

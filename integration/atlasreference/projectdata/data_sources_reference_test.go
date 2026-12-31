@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -28,8 +27,6 @@ import (
 )
 
 const (
-	referenceEnv        = atlasreference.EnvVar
-	referenceVersion    = atlasreference.Version
 	referenceHelperFlag = "--project-data-reference-helper"
 	referenceCapture    = ".ptah-project-data-reference-capture"
 )
@@ -84,7 +81,7 @@ func runReferenceHelper(arguments []string) int {
 }
 
 func TestProjectDataSourcesMatchPinnedAtlasOutputAndExit(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	buildCheck := qt.New(t)
 	compat := clirun.Build(buildCheck, clirun.Compat)
 
@@ -194,7 +191,7 @@ func TestProjectDataSourcesMatchPinnedAtlasOutputAndExit(t *testing.T) {
 }
 
 func TestTemplateDirectoryIntegrityAndWritebackMatchPinnedAtlas(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
@@ -238,7 +235,7 @@ func TestTemplateDirectoryIntegrityAndWritebackMatchPinnedAtlas(t *testing.T) {
 }
 
 func TestTemplateDirectoryDiffWritebackMatchesPinnedAtlas(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	atlasFixture := templateDirectoryDiffCommandFixture(c, t.TempDir())
@@ -412,7 +409,7 @@ func normalizeGeneratedTemplateContents(files []string) []string {
 }
 
 func TestExternalFailureKeepsPinnedExitAndProgramStderr(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	directory := t.TempDir()
@@ -437,7 +434,7 @@ env "local" {
 }
 
 func TestUnreferencedUnsupportedNamesKeepPinnedRefusal(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	tests := []string{"composite_schema", "definitely_unknown"}
@@ -719,7 +716,7 @@ func removeCapture(c *qt.C, fixture sourceFixture) {
 
 func runInspect(c *qt.C, binary, configPath string) commandResult {
 	c.Helper()
-	warmUpReference(c, binary)
+
 	// #nosec G204 -- binary is an explicit pinned test input.
 	command := exec.Command(binary,
 		"schema", "inspect",
@@ -727,7 +724,7 @@ func runInspect(c *qt.C, binary, configPath string) commandResult {
 		"--env", "local",
 	)
 	command.Dir = filepath.Dir(configPath)
-	command.Env = environmentWithoutPtahVariables(os.Environ())
+	command.Env = clirun.WithoutPtahVariables(os.Environ())
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
@@ -741,7 +738,7 @@ func runInspect(c *qt.C, binary, configPath string) commandResult {
 
 func runProjectCommand(c *qt.C, binary, configPath string, arguments ...string) commandResult {
 	c.Helper()
-	warmUpReference(c, binary)
+
 	arguments = append(arguments,
 		"--config", "file://"+filepath.ToSlash(configPath),
 		"--env", "local",
@@ -749,7 +746,7 @@ func runProjectCommand(c *qt.C, binary, configPath string, arguments ...string) 
 	// #nosec G204 -- binary is an explicit pinned test input.
 	command := exec.Command(binary, arguments...)
 	command.Dir = filepath.Dir(configPath)
-	command.Env = environmentWithoutPtahVariables(os.Environ())
+	command.Env = clirun.WithoutPtahVariables(os.Environ())
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
@@ -759,62 +756,4 @@ func runProjectCommand(c *qt.C, binary, configPath string, arguments ...string) 
 	}
 	c.Assert(err, qt.IsNil, qt.Commentf("%s %s: %s", binary, strings.Join(arguments, " "), stderr.String()))
 	return commandResult{stdout: stdout.String(), stderr: stderr.String()}
-}
-
-func environmentWithoutPtahVariables(environment []string) []string {
-	filtered := make([]string, 0, len(environment))
-	for _, entry := range environment {
-		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "PTAH_") {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}
-
-var warmedReferences sync.Map
-
-func warmUpReference(c *qt.C, binary string) {
-	c.Helper()
-	if _, loaded := warmedReferences.LoadOrStore(binary, struct{}{}); loaded {
-		return
-	}
-	directory := c.TempDir()
-	configPath := writeConfig(c, directory, fmt.Sprintf(`
-env "local" {
-  url = %s
-}
-`, strconv.Quote(inspectedDatabaseURL(directory))))
-	// #nosec G204 -- binary is an explicit pinned test input.
-	command := exec.Command(binary,
-		"schema", "inspect",
-		"--config", "file://"+filepath.ToSlash(configPath),
-		"--env", "local",
-	)
-	command.Dir = directory
-	command.Env = environmentWithoutPtahVariables(os.Environ())
-	// The run exists only to consume Atlas's first-use edition notice. The real
-	// differential command reports any subsequent startup failure.
-	_ = command.Run()
-}
-
-func requireAtlasReference(t *testing.T) string {
-	t.Helper()
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run project-data conformance",
-			referenceEnv, referenceVersion)
-	}
-	// #nosec G204 G702 -- the operator supplies the pinned reference path.
-	output, err := exec.Command(reference, "version").Output()
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(output), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the source contract",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
 }

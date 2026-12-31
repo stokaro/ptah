@@ -67,9 +67,9 @@
 //	NewSchema -> Table    -> Column     -> ForeignKey       -> End -> End -> End
 //	             (table)     (column)      (foreign key)
 //
-// A column or a table-level constraint is attached to its parent as soon as it
-// is opened, so End is navigation rather than a commit: forgetting it costs the
-// rest of the chain, not the column.
+// Opening a table, index, column or constraint attaches it to its parent
+// immediately. End returns the parent. Calling it again leaves the schema
+// unchanged. Statements appear in the order they were opened.
 //
 // # Coverage
 //

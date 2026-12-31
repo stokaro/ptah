@@ -3,10 +3,7 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -213,11 +210,8 @@ func TestProviderPlatformGroupWithoutTheClaim_KeepsIt(t *testing.T) {
 func TestProviderClaimOfAnotherEnginesPlatformGroup_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	executable := testutils.BuildFixtureProvider(c, "platform-foreign-group")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
 
-	host, err := providerhost.Start(c.Context(), providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"})
+	host, err := providerhost.Start(c.Context(), trustedExecutable(c, executable, "example.org/fixture"))
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*claims the platform group "mysql", which names no engine of the provider.*`)
 	c.Assert(host, qt.IsNil)

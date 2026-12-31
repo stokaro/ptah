@@ -5,6 +5,7 @@ package providerhost
 // end-to-end path reaches only the cases the fixture's SQLite types produce.
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/query"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 )
 
 // A value of each common case goes to the provider and comes back as the
@@ -134,4 +136,20 @@ func TestQuerySpellingReadsEveryField(t *testing.T) {
 		Lexical:             descriptor.Lexical{IdentifierBackslashEscapes: true},
 		DefaultCapabilities: map[capability.Capability]bool{capability.ReturningClause: false},
 	})
+}
+
+func TestReadTablePagesRefusesTokenCycle(t *testing.T) {
+	c := qt.New(t)
+	request := &protocol.ReadRowsRequest{Table: tableReference("", "items"), Columns: []string{"id"}}
+	var tokens []string
+	next := func(_ context.Context, request *protocol.ReadRowsRequest) (*protocol.RowPage, error) {
+		tokens = append(tokens, request.GetPageToken())
+		token := []string{"A", "B", "A", ""}[len(tokens)-1]
+		return &protocol.RowPage{Exists: true, NextPageToken: token, Complete: token == "", Rows: []*protocol.Row{{}}}, nil
+	}
+	rows, err := readTablePages(c.Context(), request, next)
+	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(err.Error(), qt.Contains, "row page")
+	c.Assert(rows, qt.IsNil)
+	c.Assert(tokens, qt.DeepEquals, []string{"", "A", "B"})
 }

@@ -7,21 +7,10 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/providerdescription"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
-
-func goHeaderKinds(description *protocol.Description) []string {
-	var kinds []string
-	for _, engine := range description.GetEngines() {
-		if !slices.Contains(engine.GetFeatures(), provider.SourceLimitsFeature) {
-			continue
-		}
-		kinds = append(kinds, engine.GetGoHeaderKinds()...)
-	}
-	slices.Sort(kinds)
-	return slices.Compact(kinds)
-}
 
 // goCoverage keeps the cached empty-source claim only for documents without
 // headers. A header is interpreted by its owner for this document, so a prior
@@ -30,7 +19,7 @@ func (h *Host) goCoverage(limits []coverage.Object) (schemaext.Coverage, error) 
 	if len(limits) == 0 {
 		return h.goBaseCoverage()
 	}
-	claimed := goHeaderKinds(h.description)
+	claimed := providerdescription.GoHeaderKinds(h.description)
 	normalized := make([]coverage.Object, len(limits))
 	for i, limit := range limits {
 		// The Go annotation parser accepts a coverage kind in any letter case.

@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
@@ -88,12 +89,12 @@ func noopDropProject(c *qt.C, change string) string {
 // there, is no change: no diagnostic, and no schema change in the summary. The
 // controls keep the report of a drop that destroys data.
 func TestCompatMigrateLintDropOfWhatNeverHeldDataE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range noopDropChanges {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := noopDropProject(c, test.change)
-			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrate", "hash", "--dir", "file://migrations")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 			args := []string{"migrate", "lint", "--dir", "file://migrations", "--dev-url", "sqlite://dev?mode=memory", "--latest", "1"}
@@ -118,7 +119,7 @@ func TestMigrationsLintDropOfWhatNeverHeldDataE2E(t *testing.T) {
 			c := qt.New(t)
 			dir := noopDropProject(c, test.change)
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", "sqlite://dev?mode=memory", "--latest", "1")
 
 			c.Assert(got.ExitCode, qt.Equals, test.nativeExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

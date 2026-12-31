@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -54,7 +55,7 @@ func TestRemoveRepeatableRecord_HappyPath(t *testing.T) {
 		c.Assert(repeatableStatus(c, dbPath, deleted).Repeatables, qt.HasLen, 0)
 		_, mig := openRepeatableMigrator(c, dbPath, deleted)
 		c.Assert(mig.MigrateTo(c.Context(), 0), qt.IsNil)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsFalse)
 	})
 
 	t.Run("the row of a dirty record no file carries is removed, and up runs again", func(t *testing.T) {
@@ -155,7 +156,7 @@ func TestRemoveRepeatableRecord_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorIs, migrator.ErrRepeatableNotRecorded)
 		c.Assert(removed, qt.IsNil)
-		c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "schema_migrations_repeatable"), qt.IsFalse)
 	})
 
 	t.Run("an empty identity", func(t *testing.T) {
@@ -177,7 +178,7 @@ func TestRemoveRepeatableRecord_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `invalid repeatable migration identity "user.names": .*`)
 		c.Assert(err, qt.Not(qt.ErrorIs), migrator.ErrRepeatableNotRecorded)
 		c.Assert(removed, qt.IsNil)
-		c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "schema_migrations_repeatable"), qt.IsFalse)
 	})
 
 	t.Run("the Atlas-compatible revision format reads the record beside atlas_schema_revisions", func(t *testing.T) {

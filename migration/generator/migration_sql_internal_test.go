@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/planner"
 )
 
@@ -57,5 +57,5 @@ func downMigrationSQL(ctx context.Context, runtime Runtime, diff *difftypes.Sche
 	if err != nil {
 		return "", err
 	}
-	return renderGeneratedDownMigrationSQL(ctx, runtime, plan, atlasmigrate.Qualifier{}, "")
+	return renderGeneratedDownMigrationSQL(ctx, runtime, plan, migrationwrite.Qualifier{}, "")
 }

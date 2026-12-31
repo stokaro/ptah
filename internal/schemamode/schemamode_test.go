@@ -12,21 +12,23 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/schemamode"
 )
 
 // rolesAlone is what a block that sets objects = false and roles = true, and
 // nothing else, leaves undecided.
-func rolesAlone() []projectconfig.SchemaModeSetting {
+func rolesAlone() []projectpolicy.SchemaModeSetting {
 	set := func(value bool) projectconfig.ConfigBool { return projectconfig.ConfigBool{Value: value, Set: true} }
-	return projectconfig.SchemaModeConfig{Roles: set(true), Objects: set(false)}.UndecidedSchemaObjects()
+	return atlasschema.UndecidedSchemaObjects(projectconfig.SchemaModeConfig{Roles: set(true), Objects: set(false)})
 }
 
 // tablesDecided is rolesAlone of a block that also says something about tables.
-func tablesDecided() []projectconfig.SchemaModeSetting {
+func tablesDecided() []projectpolicy.SchemaModeSetting {
 	set := func(value bool) projectconfig.ConfigBool { return projectconfig.ConfigBool{Value: value, Set: true} }
-	return projectconfig.SchemaModeConfig{Roles: set(true), Objects: set(false), Tables: set(true)}.UndecidedSchemaObjects()
+	return atlasschema.UndecidedSchemaObjects(projectconfig.SchemaModeConfig{Roles: set(true), Objects: set(false), Tables: set(true)})
 }
 
 // droppedDomain is the removal of the domain public.zip.
@@ -73,7 +75,7 @@ func TestRefuseDrops_FailurePath(t *testing.T) {
 		"To leave them alone, set schemas = false in the block. To drop them, set "
 	tests := []struct {
 		name      string
-		undecided []projectconfig.SchemaModeSetting
+		undecided []projectpolicy.SchemaModeSetting
 		diff      *difftypes.SchemaDiff
 		want      string
 	}{
@@ -116,7 +118,7 @@ func TestRefuseDrops_HappyPath(t *testing.T) {
 	declaring := func(declared schemamodel.Database) *schemamodel.Database { return &declared }
 	tests := []struct {
 		name      string
-		undecided []projectconfig.SchemaModeSetting
+		undecided []projectpolicy.SchemaModeSetting
 		diff      *difftypes.SchemaDiff
 		desired   *schemamodel.Database
 	}{
@@ -172,7 +174,7 @@ func TestRefuseCleanup_FailurePath(t *testing.T) {
 		"To leave them alone, set schemas = false in the block. To drop them, set "
 	tests := []struct {
 		name      string
-		undecided []projectconfig.SchemaModeSetting
+		undecided []projectpolicy.SchemaModeSetting
 		want      string
 	}{
 		{name: "no setting for what a schema holds", undecided: rolesAlone(),
@@ -197,7 +199,7 @@ func TestRefuseCleanup_FailurePath(t *testing.T) {
 func TestRefuseCleanup_HappyPath(t *testing.T) {
 	tests := []struct {
 		name      string
-		undecided []projectconfig.SchemaModeSetting
+		undecided []projectpolicy.SchemaModeSetting
 		objects   []schemamode.CleanupObject
 	}{
 		{name: "nothing undecided", objects: cleaned()},

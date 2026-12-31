@@ -141,6 +141,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 		"read each connection's default schema with --shadow-db, and without it what ptah schema compare reads")
 }
 
+//nolint:gocognit,gocyclo // Keep confirmation and baseline writes beside the version checks.
 func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error {
 	// First, because it attaches the replay answers to the context every later
 	// step reads.

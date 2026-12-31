@@ -84,7 +84,7 @@ func TestSchemaRenderSpellsACollatedKeyAsItsDialectReadsIt_HappyPathE2E(t *testi
 			root := c.TempDir()
 			c.Assert(os.WriteFile(filepath.Join(root, "schema.sql"), []byte(test.document), 0o600), qt.IsNil)
 
-			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"schema", "render", "--dialect", test.dialect, "--schema-file", "schema.sql")
 
 			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))

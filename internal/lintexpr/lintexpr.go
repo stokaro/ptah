@@ -217,7 +217,7 @@ func evalContext(scope Scope) *hcl.EvalContext {
 		wordList = cty.ListVal(words)
 	}
 	return &hcl.EvalContext{
-		Functions: ruleFunctions(),
+		Functions: sharedRuleFunctions,
 		Variables: map[string]cty.Value{
 			"statement": cty.ObjectVal(map[string]cty.Value{
 				"sql":       cty.StringVal(scope.SQL),

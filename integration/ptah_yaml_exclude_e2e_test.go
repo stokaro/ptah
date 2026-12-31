@@ -80,7 +80,7 @@ func writeYAMLExcludeFixture(c *qt.C, project string) yamlExcludeFixture {
 // variable but env.
 func (f yamlExcludeFixture) run(c *qt.C, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: f.dir, Env: append(environmentWithoutPtahVariables(), env...)}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: f.dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}, args...)
 }
 
 // yamlExcludePrecedenceRow is one project file and one command line. The
@@ -819,7 +819,7 @@ func TestAtlasCompatMigrateDownPlanKeepsAnExcludedTable_HappyPathE2E(t *testing.
 			c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"), []byte(project), 0o600), qt.IsNil)
 			ptahProject := cmp.Or(row.ptah, "env:\n  plain:\n    migration:\n      connect_timeout: 10s\n  owned:\n    migration:\n      connect_timeout: 10s\n")
 			c.Assert(os.WriteFile(filepath.Join(dir, "ptah.yaml"), []byte(ptahProject), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 			hash := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://migrations")
 			c.Assert(hash.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hash.Stderr))
 			apply := clirun.Run(c, clirun.Compat, options, "migrate", "apply", "--env", row.env, "--dir", "file://migrations")
@@ -907,7 +907,7 @@ func servedPage(c *qt.C, fixture yamlExcludeFixture, args ...string) string {
 	// #nosec G204 -- the test runs the ptah binary clirun built from this checkout
 	cmd := exec.CommandContext(c.Context(), clirun.Build(c, clirun.Ptah), args...)
 	cmd.Dir = fixture.dir
-	cmd.Env = environmentWithoutPtahVariables()
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	stdout, err := cmd.StdoutPipe()
 	c.Assert(err, qt.IsNil)
 	var stderr strings.Builder
@@ -978,7 +978,7 @@ func TestPtahYAMLExcludeOnPostgreSQL_HappyPathE2E(t *testing.T) {
 			dir := c.TempDir()
 			c.Assert(os.WriteFile(filepath.Join(dir, "ptah.yaml"), []byte(row.project), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(yamlExcludePostgresDesiredSQL), 0o600), qt.IsNil)
-			env := environmentWithoutPtahVariables()
+			env := clirun.WithoutPtahVariables(os.Environ())
 			applyTarget := yamlExcludePostgresTarget(c)
 			generateTarget := yamlExcludePostgresTarget(c)
 			migrationsDir := filepath.Join(dir, "migrations")

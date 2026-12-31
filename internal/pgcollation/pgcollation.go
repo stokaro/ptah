@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"ptah.run/core/platform/identifier"
 )
 
 // ErrInvalidName is the error every malformed collation name wraps.
@@ -125,7 +127,7 @@ func readPart(part string) (string, error) {
 		if strings.ContainsAny(part, "\". \t\r\n[]`'") {
 			return "", fmt.Errorf("%w: %q is not one identifier", ErrInvalidName, part)
 		}
-		return foldASCII(part), nil
+		return identifier.FoldLower.Apply(part), nil
 	}
 	if len(part) < 2 || !strings.HasSuffix(part, `"`) {
 		return "", fmt.Errorf("%w: %s is not one quoted identifier", ErrInvalidName, part)
@@ -166,19 +168,4 @@ func splitWritten(written string) ([]string, error) {
 		return nil, fmt.Errorf("%w: %s has no closing quote", ErrInvalidName, written)
 	}
 	return append(parts, current.String()), nil
-}
-
-// foldASCII folds A to Z to lower case and leaves every other byte alone, as
-// PostgreSQL folds an unquoted identifier in a multibyte encoding.
-func foldASCII(name string) string {
-	var folded strings.Builder
-	folded.Grow(len(name))
-	for i := range len(name) {
-		char := name[i]
-		if 'A' <= char && char <= 'Z' {
-			char += 'a' - 'A'
-		}
-		folded.WriteByte(char)
-	}
-	return folded.String()
 }

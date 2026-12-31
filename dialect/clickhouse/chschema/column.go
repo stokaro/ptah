@@ -194,25 +194,14 @@ func ColumnCodecs() []schemaext.Codec {
 	}
 }
 
+var columnCoverageSource = schemaext.OwnedCoverageSource(Owner, ColumnCodecs)
+
 // ColumnCoverage records knowledge of column storage clauses for one
 // representation: the whole kind, and any subject that departs from it. A
 // source that states every column's clauses claims complete knowledge, so a
 // column it declares without a clause declares the clause absent.
 func ColumnCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range ColumnCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == ColumnKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: column coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return columnCoverageSource(ColumnKind, representation, knowledge, subjects)
 }
 
 func decodeColumnShape(data json.RawMessage) error {

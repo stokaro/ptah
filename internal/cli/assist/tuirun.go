@@ -5,10 +5,13 @@ package assist
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/aiprovider"
@@ -191,7 +194,7 @@ func runTUI(
 	// anyone came to read, so it is drawn in the muted color the footers use.
 	// Undifferentiated, the block was six lines of full-strength text and the
 	// screen read as noise.
-	out := cmd.OutOrStdout()
+	out := openingWriter(cmd.OutOrStdout())
 	heading := strings.SplitN(banner.Heading("Interactive Assistant"), "\n\n", 2)
 	fmt.Fprint(out, logoStyle.Render(heading[0]), "\n\n")
 	if len(heading) > 1 {
@@ -241,4 +244,14 @@ func toolLines(ctx context.Context, tools toolSession) []string {
 	var out strings.Builder
 	writeToolCatalog(ctx, &out, tools)
 	return splitLines(out.String())
+}
+
+// openingWriter applies the same terminal restrictions before Bubble Tea
+// takes over. An explicitly empty NO_COLOR also requests plain output.
+func openingWriter(out io.Writer) io.Writer {
+	w := colorprofile.NewWriter(out, nil)
+	if _, plain := os.LookupEnv("NO_COLOR"); plain || os.Getenv("TERM") == "dumb" {
+		w.Profile = colorprofile.NoTTY
+	}
+	return w
 }

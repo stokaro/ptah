@@ -2,7 +2,6 @@ package awsparamstore_test
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +13,8 @@ import (
 	qt "github.com/frankban/quicktest"
 	"gocloud.dev/gcerrors"
 	"gocloud.dev/runtimevar"
+
+	"ptah.run/internal/testutils"
 )
 
 // outcome is what one driver produced for a scenario.
@@ -358,13 +359,9 @@ func openConfigScenario(c *qt.C, row configScenario, fake *fakeSSM, refusedEndpo
 	}
 }
 
-// closedEndpoint is the address of a port nothing listens on.
 func closedEndpoint(c *qt.C) string {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return "http://" + address
+	c.Helper()
+	return "http://" + testutils.RefusedAddress(c)
 }
 
 // TestRetries_HappyPath gives both drivers failures the standard retryer

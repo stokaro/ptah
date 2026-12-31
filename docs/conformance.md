@@ -697,12 +697,6 @@ into an arbitrary-file read on the machine running the migration. That
 mechanism is untouched, and the worked example in `AGENTS.md` still describes
 it exactly.
 
-Left open rather than changed here: `ResolveCLIPath` has twenty call sites
-across native verbs as well as the compatibility surface, so relaxing it changes
-what every one of them accepts and needs its own change with its own controls.
-Tracked as [`stokaro/ptah#1241`](https://github.com/stokaro/ptah/issues/1241)
-item 11.
-
 ### `migrate import --dir-format liquibase` preserves conventional changesets
 
 Measured 2026-08-10 with Atlas CE v1.3.0 and Ptah, using conventional
@@ -2742,13 +2736,11 @@ From this repository:
 make conformance
 ```
 
-The repository's Atlas-reference workflow independently rebuilds Atlas CE from an
-immutable source archive, verifies that the release tag resolves to the locked
-commit, checks the committed SHA-256 digest and the exact
-`atlas community version` line for the locked tag, then runs the migration-directory
-query, migrate-apply interoperability, and Flyway revision-identity controls,
-and regenerates the committed corpus. The integration suite runs the
-differential migration-sum tests.
+The Atlas reference workflow checks the committed checksum corpus against
+the pinned Atlas CE binary. Its nightly build verifies the release tag,
+archive checksum, and version line without using a cached binary.
+The integration suite runs the migration-directory query, migrate-apply,
+project data source, Flyway revision, and migration checksum tests.
 Reproduce that reference locally:
 
 ```bash

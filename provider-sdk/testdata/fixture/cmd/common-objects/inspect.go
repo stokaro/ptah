@@ -19,6 +19,8 @@ import (
 // completely.
 // A comment whose object the read does not hold is left out, since the base
 // executor drops a table without telling the file.
+//
+//nolint:gocognit // Views, roles and grants must describe the same fixture snapshot.
 func (p *commonObjects) Inspect(ctx context.Context, request *protocol.InspectRequest) (*protocol.Schema, error) {
 	snapshot, err := p.Provider.Inspect(ctx, request)
 	if err != nil || !slices.Contains(provider.HostFeatures(ctx), provider.CommonObjectsFeature) {

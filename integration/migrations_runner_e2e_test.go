@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // `ptah migrations up --runner golang-migrate`, or `migration.runner` in
@@ -270,7 +271,7 @@ func runConfigured(c *qt.C, binary string, r rollback, args ...string) (string, 
 	c.Assert(os.WriteFile(filepath.Join(workdir, "ptah.yaml"), []byte(r.config), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
 	cmd := exec.CommandContext(c.Context(), binary, append(args, r.flags...)...)                   // #nosec G204 -- the binary is built by the test and the arguments are its own
 	cmd.Dir = workdir
-	cmd.Env = append(environmentWithoutPtahVariables(), r.env...)
+	cmd.Env = append(clirun.WithoutPtahVariables(os.Environ()), r.env...)
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }

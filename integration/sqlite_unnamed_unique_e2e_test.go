@@ -78,7 +78,7 @@ func TestSchemaApplyOfAnInspectedUnnamedUnique_HappyPathE2E(t *testing.T) {
 				c := qt.New(t)
 				root := c.TempDir()
 				_, url := sqliteCollationDatabase(c, root, shape.sql)
-				inspected := clirun.Run(c, inspection.target, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+				inspected := clirun.Run(c, inspection.target, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 					append(inspection.args, url)...)
 				c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
 				file := filepath.Join(root, inspection.file)

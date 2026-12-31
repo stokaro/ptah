@@ -19,8 +19,8 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -47,7 +47,7 @@ func roundingDiff(c *qt.C) *difftypes.SchemaDiff {
 	return diff
 }
 
-func planRoundingSpecs(c *qt.C, policy DiffPolicy, qualifier atlasmigrate.Qualifier) generatedMigrationSpec {
+func planRoundingSpecs(c *qt.C, policy DiffPolicy, qualifier migrationwrite.Qualifier) generatedMigrationSpec {
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		roundingDiff(c), roundingDeclaration(), roundingRead(),
 		postgresInfo(capability.Postgres16()), 100, "lower_scale", policy, qualifier,
@@ -68,7 +68,7 @@ const roundingCheckLine = `-- +ptah check kind=rounded-values name="prices.amoun
 func TestPlanGeneratedMigrationSpecs_RoundingChecksTheUpFile(t *testing.T) {
 	c := qt.New(t)
 
-	spec := planRoundingSpecs(c, DiffPolicy{}, atlasmigrate.Qualifier{})
+	spec := planRoundingSpecs(c, DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(spec.UpSQL, qt.Contains, "-- column \"amount\" of table \"prices\" goes from numeric(8,3) to numeric(8,1), "+
 		"which keeps fewer digits after the point; the check refuses the migration while a row holds a value the server "+
@@ -83,7 +83,7 @@ func TestPlanGeneratedMigrationSpecs_RoundingChecksTheUpFile(t *testing.T) {
 func TestPlanGeneratedMigrationSpecs_AllowedRoundingWritesANote(t *testing.T) {
 	c := qt.New(t)
 
-	spec := planRoundingSpecs(c, DiffPolicy{AllowValueRounding: true}, atlasmigrate.Qualifier{})
+	spec := planRoundingSpecs(c, DiffPolicy{AllowValueRounding: true}, migrationwrite.Qualifier{})
 
 	c.Assert(spec.UpSQL, qt.Contains, "-- column \"amount\" of table \"prices\" goes from numeric(8,3) to numeric(8,1), "+
 		"which keeps fewer digits after the point; the rounding was allowed when this file was generated, so no check "+
@@ -97,7 +97,7 @@ func TestPlanGeneratedMigrationSpecs_AllowedRoundingWritesANote(t *testing.T) {
 // converts the column.
 func TestPlanGeneratedMigrationSpecs_QualifiedRoundingCheckReadsTheQualifiedTable(t *testing.T) {
 	c := qt.New(t)
-	qualifier, err := atlasmigrate.ParseQualifier("tenant")
+	qualifier, err := migrationwrite.ParseQualifier("tenant")
 	c.Assert(err, qt.IsNil)
 
 	spec := planRoundingSpecs(c, DiffPolicy{}, qualifier)
@@ -117,7 +117,7 @@ func TestPlanGeneratedMigrationSpecs_NoRoundingWritesNoCheck(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
-		diff, desired, roundingRead(), postgresInfo(capability.Postgres16()), 100, "widen", DiffPolicy{}, atlasmigrate.Qualifier{},
+		diff, desired, roundingRead(), postgresInfo(capability.Postgres16()), 100, "widen", DiffPolicy{}, migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -137,7 +137,7 @@ func planSplitRoundingSpecs(c *qt.C, policy DiffPolicy) []generatedMigrationSpec
 	desired.Enums = []schemamodel.Enum{{Name: "status", Values: []string{"active", "archived"}}}
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		diff, desired, roundingRead(), postgresInfo(capability.Postgres16()), 100, "lower_scale", policy,
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 	c.Assert(err, qt.IsNil)
 	c.Assert(specs, qt.HasLen, 2)
@@ -191,7 +191,7 @@ func TestPlanGeneratedMigrationSpecs_RoundingChecksTheDownFile(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			qualifier, err := atlasmigrate.ParseQualifier(test.qualifier)
+			qualifier, err := migrationwrite.ParseQualifier(test.qualifier)
 			c.Assert(err, qt.IsNil)
 			spec := planWideningSpecs(c, DiffPolicy{}, qualifier)
 
@@ -208,7 +208,7 @@ func TestPlanGeneratedMigrationSpecs_RoundingChecksTheDownFile(t *testing.T) {
 
 func TestPlanGeneratedMigrationSpecs_AllowedRollbackRoundingWritesANote(t *testing.T) {
 	c := qt.New(t)
-	spec := planWideningSpecs(c, DiffPolicy{AllowValueRounding: true}, atlasmigrate.Qualifier{})
+	spec := planWideningSpecs(c, DiffPolicy{AllowValueRounding: true}, migrationwrite.Qualifier{})
 
 	c.Assert(spec.UpSQL, qt.Not(qt.Contains), "fewer digits after the point")
 	c.Assert(spec.DownSQL, qt.Not(qt.Contains), "+ptah check")
@@ -226,7 +226,7 @@ func TestPlanGeneratedMigrationSpecs_UnreadRollbackChecksForNoValue(t *testing.T
 
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale",
-		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, atlasmigrate.Qualifier{},
+		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -247,7 +247,7 @@ func TestPlanGeneratedMigrationSpecs_AllowedUnreadRollbackWritesANote(t *testing
 
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale",
-		DiffPolicy{AllowValueRounding: true}, atlasmigrate.Qualifier{},
+		DiffPolicy{AllowValueRounding: true}, migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -275,7 +275,7 @@ func unreadWideningDiff(c *qt.C) (*schemamodel.Database, *catalog.Database, *dif
 	return desired, current, diff
 }
 
-func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier atlasmigrate.Qualifier) generatedMigrationSpec {
+func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier migrationwrite.Qualifier) generatedMigrationSpec {
 	c.Helper()
 	desired := roundingDeclaration()
 	desired.Fields[0].Type = "numeric(8,3)"
@@ -307,7 +307,7 @@ func TestPlanGeneratedMigrationSpecs_SplitWideningChecksOnlyTheTransactionalDown
 	c.Assert(err, qt.IsNil)
 
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
-		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale", DiffPolicy{}, atlasmigrate.Qualifier{},
+		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale", DiffPolicy{}, migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -343,7 +343,7 @@ func TestPlanGeneratedMigrationSpecs_TextBackToANumberChecksForNoValue(t *testin
 
 	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "to_text",
-		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, atlasmigrate.Qualifier{},
+		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)

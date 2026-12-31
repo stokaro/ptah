@@ -134,13 +134,13 @@ func mariaDB() descriptor.Dialect {
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed:        true,
-			DynamicSQL:      "prepare-from",
+			DynamicSQL:      descriptor.DynamicSQLPrepareFrom,
 			InjectionAdvice: "prepare a literal statement with ? placeholders and pass the values through EXECUTE ... USING; an identifier that must vary has no placeholder and needs a whitelist",
 			NotNullConsequence: "a row holding NULL fails the rebuild under the strict SQL mode MariaDB defaults to (Data truncated for column), " +
 				"and is silently rewritten to the type's implicit default (0, '', or the zero date) when strict mode is off; " +
 				"a DEFAULT in the same clause applies to new rows only. The rebuild itself runs in place with writes allowed (ALGORITHM=INPLACE, LOCK=NONE)",
 			OnlineMeasured:       true,
-			TypeRestatements:     "mytype",
+			TypeRestatements:     descriptor.TypeRestatementsMySQL,
 			ExtendedImplicitFill: true,
 			AtlasAnalyzer:        "MY",
 			// Measured on MariaDB 11.8: ALTER ONLINE TABLE, ALTER IGNORE
@@ -206,7 +206,7 @@ func mariaDB() descriptor.Dialect {
 		// How the common model is lowered for the engine.
 		GeneratedTimeouts:        descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"},
 		GeneratedColumnDefault:   "VIRTUAL",
-		InlineEnum:               descriptor.InlineEnum{Type: descriptor.InlineEnumValues, TrailingSpacesRemoved: true},
+		InlineEnum:               descriptor.InlineEnum{TrailingSpacesRemoved: true},
 		IndexesBeforeForeignKeys: true,
 		// Measured on MariaDB 11.8.9: a foreign key to a column no index covers
 		// fails at CREATE TABLE with errno 150, and one to an indexed column no
@@ -400,7 +400,7 @@ func mariaDBComparison() descriptor.Comparison {
 		PrimaryKeyName:                 "PRIMARY",
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
-		RoutineTypeAliases:             "mysqlroutine",
+		RoutineTypeAliases:             descriptor.RoutineTypeAliasesMySQL,
 		RoutineCommentCharacteristic:   true,
 		TriggerOrder:                   true,
 		ViewPredicatesAsIntegers:       true,
@@ -417,7 +417,7 @@ func mariaDBComparison() descriptor.Comparison {
 		AutoIncrementFlag:             true,
 		// MariaDB 12.3 stores the default (7 % 4 * 2) as (7 MOD 4 * 2)
 		// and a column a as `a`.
-		OperatorPrecedence: "mysql-operators",
+		OperatorPrecedence: descriptor.OperatorPrecedenceMySQL,
 		// A whole server compares its databases too.
 		ServerDatabases: true,
 		// MariaDB 12.3 stores DEFAULT NEXTVAL(s) in app as

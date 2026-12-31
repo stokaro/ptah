@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -171,18 +168,11 @@ func validateModelReport(description *protocol.Description, engine *protocol.Eng
 // metricName accepts lowercase ASCII letters, digits and underscores that
 // start with a letter, the suffix an OpenMetrics family name takes.
 func metricName(name string) bool {
-	for i, r := range name {
-		if (r >= 'a' && r <= 'z') || (i > 0 && (r == '_' || (r >= '0' && r <= '9'))) {
-			continue
-		}
-		return false
-	}
-	return name != "" && len(name) <= maxMetricHelp
+	return lowerToken(name, maxMetricHelp)
 }
 
 func metricHelp(help string) bool {
-	return help != "" && len(help) <= maxMetricHelp && utf8.ValidString(help) && strings.TrimSpace(help) == help &&
-		!strings.ContainsFunc(help, func(r rune) bool { return unicode.IsControl(r) || r == ' ' || r == ' ' })
+	return len(help) <= maxMetricHelp && comparisonReason(help)
 }
 
 func sameMetrics(left, right []*protocol.ModelMetric) bool {

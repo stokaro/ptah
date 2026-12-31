@@ -485,11 +485,11 @@ func TestNextVersion(t *testing.T) {
 	c := qt.New(t)
 
 	version1 := migrationfile.NextVersion()
-	c.Assert(version1, qt.Not(qt.Equals), 0)
+	c.Assert(version1, qt.Not(qt.Equals), int64(0))
 
 	// Get another version and ensure it's different (or at least not less)
 	version2 := migrationfile.NextVersion()
-	c.Assert(version2, qt.Not(qt.Equals), 0)
+	c.Assert(version2, qt.Not(qt.Equals), int64(0))
 	// Version2 should be >= version1 (timestamps should be monotonic or equal)
 	c.Assert(version2 >= version1, qt.IsTrue)
 }

@@ -32,7 +32,7 @@ help:
 build:
 	@echo "Building Ptah binaries..."
 	go build -ldflags "$(LDFLAGS)" -o bin/ptah ./cmd/ptah
-	go build -ldflags "$(LDFLAGS)" -o bin/ptah-ls ./cmd/ptah-ls
+	go build -tags grpcnotrace -ldflags "$(LDFLAGS)" -o bin/ptah-ls ./cmd/ptah-ls
 	go build -ldflags "$(LDFLAGS)" -o bin/ptah-compat ./cmd/ptah-compat
 	go build -o bin/ptah-integration-test ./cmd/integration-test
 

@@ -41,7 +41,7 @@ func writeTransactionControlProject(c *qt.C, second string) string {
 	c.Assert(os.Mkdir(migrations, 0o700), qt.IsNil)
 	writeLintE2EFile(c, migrations, "1.sql", transactionControlBase)
 	writeLintE2EFile(c, migrations, "2.sql", second)
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 	return root
@@ -49,7 +49,7 @@ func writeTransactionControlProject(c *qt.C, second string) string {
 
 func compatLintTransactionControl(c *qt.C, root string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{
 			"migrate", "lint", "--dir", "file://migrations",
 			"--dev-url", "sqlite://" + filepath.Join(c.TempDir(), "dev.db"), "--latest", "1",
@@ -58,13 +58,13 @@ func compatLintTransactionControl(c *qt.C, root string, args ...string) clirun.R
 
 func compatApplyTransactionControl(c *qt.C, root string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "apply", "--dir", "file://migrations", "--url", "sqlite://"+filepath.Join(c.TempDir(), "t.db"))
 }
 
 func nativeLintTransactionControl(c *qt.C, root string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{
 			"migrations", "lint", "--migrations-dir", "migrations", "--dir-format", "atlas", "--dialect", "sqlite", "--latest", "1",
 		}, args...)...)
@@ -179,7 +179,7 @@ func TestMigrateLintTransactionControlE2E_NativeGolangMigrateDirectory(t *testin
 	writeLintE2EFile(c, migrations, "1_a.down.sql", "BEGIN;\nDROP TABLE users;\nCOMMIT;\n")
 	writeLintE2EFile(c, migrations, "2_b.up.sql", transactionControlWrap)
 	writeLintE2EFile(c, migrations, "2_b.down.sql", "DELETE FROM users;\n")
-	options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 	database := "sqlite://" + filepath.Join(c.TempDir(), "t.db")
 
 	lint := clirun.Run(c, clirun.Ptah, options, "migrations", "lint", "--migrations-dir", "migrations",

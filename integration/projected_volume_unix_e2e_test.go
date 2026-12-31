@@ -42,7 +42,7 @@ func TestProjectedVolumes_HappyPathReadsStablePathsE2E(t *testing.T) {
 	const seedFile = "001_contacts.all.sql"
 	const seedSQL = "INSERT INTO contacts VALUES ('Ari');\n"
 	dbURL := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "target.db"))
-	run := clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}
+	run := clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	migrations := c.TempDir()
 	generation := writeProjectedVolume(c, migrations, map[string]string{

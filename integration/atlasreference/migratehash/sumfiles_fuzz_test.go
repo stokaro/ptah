@@ -100,15 +100,6 @@ const flywayRefusalClasses = `no importable migration files found in .* for form
 	`|cannot run .* in .* for format "flyway": Flyway (runs it, and atlas.sum leaves it out behind the baseline` +
 	`|starts from it, its highest baseline, and atlas.sum covers) .*`
 
-// referenceEnv names the environment variable holding the path to the pinned
-// Atlas CE binary the differential fuzz compares against.
-const referenceEnv = atlasreference.EnvVar
-
-// referenceVersion is the only build this fuzz trusts. A different build may have
-// changed the very rules under test, so comparing against it would report
-// divergences that are really version drift.
-const referenceVersion = atlasreference.Version
-
 // TestSumFileNamesDifferentialFuzz generates random Flyway directories and
 // checks Ptah's integrity file set against the live reference.
 //
@@ -123,7 +114,7 @@ const referenceVersion = atlasreference.Version
 // scripts/check-test-style.sh (#975), and this test is the main defense for
 // rules that no unit test can derive on its own.
 func TestSumFileNamesDifferentialFuzz(t *testing.T) {
-	reference := requireReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	iterations := fuzzIterations(c, 200)
@@ -146,7 +137,7 @@ func TestSumFileNamesDifferentialFuzz(t *testing.T) {
 // shape prints its layout in that form, which makes a fuzz failure reducible
 // rather than merely reported.
 func TestSumFileNamesDifferentialFuzzExplicitLayout(t *testing.T) {
-	reference := requireReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	checkFlywayLayout(c, reference, fuzzLayout(t))
@@ -206,7 +197,7 @@ func checkPlainLayout(c *qt.C, reference string, format atlasmigrateimport.Forma
 // The importer refuses a part of these layouts: with B2 and V10 Flyway runs other
 // files than atlas.sum covers. The floor below holds that the rest is imported.
 func TestSumFileNamesDifferentialFuzzRealisticFlyway(t *testing.T) {
-	reference := requireReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	iterations := fuzzIterations(c, 200)
@@ -275,7 +266,7 @@ func randomRealisticFlywayLayout(rng *rand.Rand) []string {
 // TestSumFileNamesDifferentialFuzzOtherFormats does the same for the formats
 // whose rule is a flat suffix filter, so a future change there is caught too.
 func TestSumFileNamesDifferentialFuzzOtherFormats(t *testing.T) {
-	reference := requireReference(t)
+	reference := atlasreference.Require(t)
 
 	rng := newFuzzRNG(20260802)
 
@@ -324,27 +315,6 @@ func fuzzSeed(c *qt.C, fallback uint64) uint64 {
 func newFuzzRNG(seed uint64) *rand.Rand {
 	// Reproducibility is the requirement here, not unpredictability.
 	return rand.New(rand.NewPCG(seed, 0x9E3779B97F4A7C15)) // #nosec G404 -- deterministic shape generation, not security
-}
-
-func requireReference(t *testing.T) string {
-	t.Helper()
-
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the differential fuzz",
-			referenceEnv, referenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the rules under test",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
 }
 
 // referenceOutcome is what the pinned binary did with one generated directory.

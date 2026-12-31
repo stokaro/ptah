@@ -86,3 +86,18 @@ func (r *run) redact(text string) string {
 func joinFailures(failures []string) string {
 	return strings.Join(failures, "\n")
 }
+
+// A password matched anywhere in a field must be distinct from names
+// the provider may have to report. Short passwords match only in logins.
+func ambiguousPassword(address string) bool {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	password, ok := parsed.User.Password()
+	if !ok || len(password) < 5 {
+		return false
+	}
+	password = strings.ToLower(password)
+	return strings.Contains(strings.ToLower(parsed.Path), password) || strings.Contains(strings.ToLower(parsed.User.Username()), password)
+}

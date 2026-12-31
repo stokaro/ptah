@@ -156,7 +156,7 @@ is_readme_scope_path() {
 
 is_public_api_scope_path() {
 	case "$1" in
-	docs/public_api.md | docs/public_api_approvals.txt | scripts/check-public-api*.sh | scripts/list-public-api-packages.sh) return 0 ;;
+	docs/public_api.md | docs/site/src/content/docs/extend/public-api.md | docs/public_api_approvals.txt | scripts/check-public-api*.sh | scripts/list-public-api-packages.sh) return 0 ;;
 	*) return 1 ;;
 	esac
 }
@@ -315,6 +315,7 @@ selftest() {
 	assert_scopes 'README selects only the README contract' false true false 'M\0README.md\0'
 	assert_scopes 'README checker changes select code and README' true true false 'M\0scripts/check-readme-example-selftest.sh\0'
 	assert_scopes 'the public API ledger selects only its contract' false false true 'M\0docs/public_api.md\0'
+	assert_scopes 'the site package table selects its contract' false false true 'M\0docs/site/src/content/docs/extend/public-api.md\0'
 	assert_scopes 'public API approvals select only their contract' false false true 'M\0docs/public_api_approvals.txt\0'
 	assert_scopes 'a public API checker selects code and its contract' true false true 'M\0scripts/check-public-api-released.sh\0'
 	assert_scopes 'the public API package lister selects code and its contract' true false true 'M\0scripts/list-public-api-packages.sh\0'

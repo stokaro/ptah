@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/pgidentlist"
@@ -121,7 +122,7 @@ func isConstant(token lexer.Token) bool {
 func word(token lexer.Token) string {
 	switch {
 	case token.Type == lexer.TokenIdentifier:
-		return pgidentlist.FoldUnquoted(token.Value)
+		return identifier.FoldLower.Apply(token.Value)
 	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`) && len(token.Value) >= 2:
 		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`)
 	default:

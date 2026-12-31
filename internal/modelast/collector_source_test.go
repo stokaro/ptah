@@ -4,13 +4,14 @@ import (
 	goast "go/ast"
 	"go/parser"
 	"go/token"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/sourceguard"
 )
 
 func TestCollectDatabaseRemainsACompatibilitySeam(t *testing.T) {
@@ -20,13 +21,11 @@ func TestCollectDatabaseRemainsACompatibilitySeam(t *testing.T) {
 }
 
 func collectDatabaseCallers(c *qt.C) []string {
-	root := filepath.Clean(filepath.Join("..", ".."))
-	var callers []string
-
-	output, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go").Output()
+	root, err := sourceguard.Root()
 	c.Assert(err, qt.IsNil)
-	paths := strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00")
-	c.Assert(len(paths) > 1000, qt.IsTrue, qt.Commentf("tracked Go corpus unexpectedly small: %d", len(paths)))
+	var callers []string
+	paths, err := sourceguard.GoFiles(root)
+	c.Assert(err, qt.IsNil)
 	for _, relative := range paths {
 		path := filepath.Join(root, filepath.FromSlash(relative))
 		callers = append(callers, collectDatabaseCallersInFile(c, root, path)...)

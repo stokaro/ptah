@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -42,9 +43,9 @@ func preflightUpMigrator(
 func existingTables(c *qt.C, conn *dbschema.DatabaseConnection) map[string]bool {
 	c.Helper()
 	return map[string]bool{
-		"first":  tableExists(c, conn, "first"),
-		"second": tableExists(c, conn, "second"),
-		"third":  tableExists(c, conn, "third"),
+		"first":  migrationtest.HasTable(c, conn, "first"),
+		"second": migrationtest.HasTable(c, conn, "second"),
+		"third":  migrationtest.HasTable(c, conn, "third"),
 	}
 }
 
@@ -119,8 +120,8 @@ func TestMigrateUp_TransactionRefusalComesBeforeTheFirstFile_HappyPath(t *testin
 			err := m.WithTransactionMode(test.mode).MigrateUp(c.Context())
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(tableExists(c, conn, "first"), qt.IsTrue)
-			c.Assert(tableExists(c, conn, "third"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "first"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "third"), qt.IsTrue)
 			c.Assert(revisionStates(c, m), qt.DeepEquals, map[int64]string{1: "applied", 2: "applied", 3: "applied"})
 		})
 	}

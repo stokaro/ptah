@@ -179,7 +179,7 @@ func TestMigrationsGenerateExclude_HappyPathE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			fixture := writeGenerateExcludeFixture(c, test.targetDDL)
-			env := append(environmentWithoutPtahVariables(), test.env...)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
 
 			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: env},
 				append(test.args(fixture), test.exclude...)...)
@@ -204,7 +204,7 @@ func TestMigrationsGenerateExclude_FailurePathE2E(t *testing.T) {
 	c := qt.New(t)
 	fixture := writeGenerateExcludeFixture(c, generateExcludeTargetDDL)
 
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: environmentWithoutPtahVariables()},
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append(fixture.replayArgs(), "--exclude", "us[ers")...)
 
 	c.Assert(result.ExitCode, qt.Equals, 2)
@@ -281,7 +281,7 @@ func TestMigrationsGenerateExcludePolicies_HappyPathE2E(t *testing.T) {
 				"--migrations-dir", migrationsDir, "--name", "second",
 			}, test.exclude...)
 
-			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 			up, down := generatedMigration(c, migrationsDir)
@@ -374,7 +374,7 @@ func TestMigrationsGenerateExcludeUnderAMySQLFamilyShadow_HappyPathE2E(t *testin
 				c := qt.New(t)
 				fixture := newMySQLFamilyShadowExcludeFixture(c, server.engine, server.scheme)
 
-				result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: environmentWithoutPtahVariables()}, fixture.args...)
+				result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: clirun.WithoutPtahVariables(os.Environ())}, fixture.args...)
 
 				c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 				up, _ := generatedMigration(c, fixture.migrationsDir)
@@ -387,7 +387,7 @@ func TestMigrationsGenerateExcludeUnderAMySQLFamilyShadow_HappyPathE2E(t *testin
 				args := slices.Concat(fixture.args,
 					[]string{"--exclude", fixture.target + ".legacy_log", "--exclude", fixture.target + ".reporting_cache"})
 
-				result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: environmentWithoutPtahVariables()}, args...)
+				result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: fixture.dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 				c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 				up, down := generatedMigration(c, fixture.migrationsDir)

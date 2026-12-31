@@ -77,11 +77,11 @@ import (
 	"path/filepath"
 	"slices"
 
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -99,7 +99,7 @@ type CheckpointEditAuthorization struct {
 	snapshot    fsnapshot.Snapshot
 	editedNames []string
 	format      migrationfile.DirFormat
-	writer      *atlasmigrate.MigrationWriter
+	writer      *migrationwrite.MigrationWriter
 }
 
 // AllowUnverifiedEnvVar is the escape hatch: set it to a true value and a
@@ -276,7 +276,7 @@ func gate(
 // checkpoint files, and its current integrity file must verify that state.
 func AuthorizeCheckpointEdit(
 	ctx context.Context,
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	format migrationfile.DirFormat,
 	authorized fs.FS,
 	editedPaths ...string,
@@ -296,7 +296,7 @@ func AuthorizeCheckpointEdit(
 		return CheckpointEditAuthorization{}, err
 	}
 	var authorization CheckpointEditAuthorization
-	err = atlasmigrate.WithMigrationDirectoryLock(ctx, writer.Path(), 0, func(context.Context) error {
+	err = migrationwrite.WithMigrationDirectoryLock(ctx, writer.Path(), 0, func(context.Context) error {
 		if err := writer.Revalidate(); err != nil {
 			return fmt.Errorf("revalidate migration directory before checkpoint edit: %w", err)
 		}
@@ -355,7 +355,7 @@ func AuthorizeCheckpointEdit(
 // writer must be the same handle passed to [AuthorizeCheckpointEdit].
 func RefreshEditedCheckpointIntegrity(
 	ctx context.Context,
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	authorization CheckpointEditAuthorization,
 ) error {
 	if writer == nil {
@@ -367,7 +367,7 @@ func RefreshEditedCheckpointIntegrity(
 	if authorization.writer != writer {
 		return errors.New("checkpoint edit authorization belongs to a different migration writer")
 	}
-	return atlasmigrate.WithMigrationDirectoryLock(ctx, writer.Path(), 0, func(context.Context) error {
+	return migrationwrite.WithMigrationDirectoryLock(ctx, writer.Path(), 0, func(context.Context) error {
 		if err := writer.Revalidate(); err != nil {
 			return fmt.Errorf("revalidate migration directory after checkpoint edit: %w", err)
 		}

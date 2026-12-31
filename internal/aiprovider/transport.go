@@ -122,14 +122,7 @@ func (c Config) endpoint(path string) (string, error) {
 	return base.String(), nil
 }
 
-// call sends one JSON request and decodes the answer, retrying what is worth
-// retrying.
-//
-// The retry loop lives here rather than in each adapter so both providers agree
-// about what a 429 means, and so the one rule that matters is stated once: only
-// a failure that produced no answer is retried. A provider that answered has
-// already done the work, and repeating the request would be a second turn the
-// caller did not ask for.
+// call decodes a JSON response unless the caller only needs the status.
 func (c Config) call(
 	ctx context.Context,
 	method, path string,
@@ -137,24 +130,16 @@ func (c Config) call(
 	auth func(*http.Request),
 	out any,
 ) error {
-	var lastErr error
-	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
-		if attempt > 0 {
-			if err := c.waitToRetry(ctx, attempt, lastErr); err != nil {
-				return err
+	return c.request(ctx, method, path, body, auth, responseReader{
+		accept:  "application/json",
+		failure: "the endpoint answered with something this client could not read: ",
+		consume: func(r io.Reader) (bool, error) {
+			if out == nil {
+				return false, nil
 			}
-		}
-		err := c.attempt(ctx, method, path, body, auth, out)
-		if err == nil {
-			return nil
-		}
-		lastErr = err
-		providerErr, is := errors.AsType[*Error](err)
-		if !is || !providerErr.Retryable() {
-			return err
-		}
-	}
-	return lastErr
+			return false, json.NewDecoder(r).Decode(out)
+		},
+	})
 }
 
 const maxRetryDelay = time.Minute
@@ -189,69 +174,8 @@ func backoff(attempt int, lastErr error) time.Duration {
 	return base + time.Duration(rand.Int64N(int64(base/2)))
 }
 
-// attempt performs one round trip.
-func (c Config) attempt(
-	ctx context.Context,
-	method, path string,
-	body any,
-	auth func(*http.Request),
-	out any,
-) error {
-	endpoint, err := c.endpoint(path)
-	if err != nil {
-		return c.wrap(KindProvider, 0, err.Error(), err)
-	}
-
-	var payload io.Reader
-	if body != nil {
-		encoded, marshalErr := json.Marshal(body)
-		if marshalErr != nil {
-			return c.wrap(KindProvider, 0, "encode request: "+marshalErr.Error(), marshalErr)
-		}
-		payload = bytes.NewReader(encoded)
-	}
-
-	request, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
-	if err != nil {
-		return c.wrap(KindProvider, 0, err.Error(), err)
-	}
-	request.Header.Set("Accept", "application/json")
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	for name, value := range c.Headers {
-		request.Header.Set(name, value)
-	}
-	if auth != nil {
-		auth(request)
-	}
-
-	response, err := c.HTTPClient.Do(request)
-	if err != nil {
-		return c.transportError(err)
-	}
-	defer response.Body.Close() //nolint:errcheck // the body is drained or abandoned; a close error adds nothing
-
-	if response.StatusCode >= http.StatusBadRequest {
-		return c.statusError(response)
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.NewDecoder(response.Body).Decode(out); err != nil {
-		return c.wrap(KindMalformedResponse, response.StatusCode,
-			"the endpoint answered with something this client could not read: "+err.Error(), err)
-	}
-	return nil
-}
-
-// streamCall is [Config.call] for a response consumed as it arrives.
-//
-// It retries the way call does, with one difference that is the whole reason it
-// is a separate function: a retry is only safe until the first fragment reaches
-// the caller. Once text has been shown, replaying the request would show it
-// twice, and a duplicated half-answer is worse than the failure it came from.
-// consume reports whether it delivered anything, and that decides.
+// streamCall accepts event streams. The consumer reports whether a fragment
+// reached the caller before a failure.
 func (c Config) streamCall(
 	ctx context.Context,
 	method, path string,
@@ -259,6 +183,21 @@ func (c Config) streamCall(
 	auth func(*http.Request),
 	consume func(io.Reader) (delivered bool, err error),
 ) error {
+	return c.request(ctx, method, path, body, auth, responseReader{
+		accept:  "text/event-stream",
+		failure: "the endpoint's stream could not be read: ",
+		consume: consume,
+	})
+}
+
+type responseReader struct {
+	accept  string
+	failure string
+	consume func(io.Reader) (delivered bool, err error)
+}
+
+// request must not replay text the caller has already received.
+func (c Config) request(ctx context.Context, method, path string, body any, auth func(*http.Request), response responseReader) error {
 	var lastErr error
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
@@ -266,7 +205,7 @@ func (c Config) streamCall(
 				return err
 			}
 		}
-		delivered, err := c.streamAttempt(ctx, method, path, body, auth, consume)
+		delivered, err := c.attempt(ctx, method, path, body, auth, response)
 		if err == nil {
 			return nil
 		}
@@ -284,14 +223,12 @@ func (c Config) streamCall(
 	return lastErr
 }
 
-// streamAttempt makes one streamed request, reporting whether the consumer got
-// anything before it failed.
-func (c Config) streamAttempt(
+func (c Config) attempt(
 	ctx context.Context,
 	method, path string,
 	body any,
 	auth func(*http.Request),
-	consume func(io.Reader) (bool, error),
+	reader responseReader,
 ) (bool, error) {
 	endpoint, err := c.endpoint(path)
 	if err != nil {
@@ -313,7 +250,7 @@ func (c Config) streamAttempt(
 	}
 	// A streamed answer is server-sent events, and the endpoint is told so
 	// rather than left to infer it from the request body.
-	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set("Accept", reader.accept)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -336,10 +273,10 @@ func (c Config) streamAttempt(
 		return false, c.statusError(response)
 	}
 
-	delivered, err := consume(response.Body)
+	delivered, err := reader.consume(response.Body)
 	if err != nil {
 		return delivered, c.wrap(KindMalformedResponse, response.StatusCode,
-			"the endpoint's stream could not be read: "+err.Error(), err)
+			reader.failure+err.Error(), err)
 	}
 	return delivered, nil
 }

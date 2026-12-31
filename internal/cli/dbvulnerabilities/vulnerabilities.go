@@ -324,6 +324,7 @@ func write(w io.Writer, format string, targets []targetReport) error {
 	return nil
 }
 
+//nolint:gocyclo // Advisory fields and sections have separate display conditions.
 func writeTable(w io.Writer, target targetReport) error {
 	if _, err := fmt.Fprintf(w, "Target: %s\n", target.Target); err != nil {
 		return err

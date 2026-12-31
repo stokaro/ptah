@@ -21,6 +21,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/cli/atlas"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/testutils"
@@ -100,7 +101,7 @@ func (f compatProviderFixture) withManifest() []string {
 func (f compatProviderFixture) run(env []string, args ...string) (stdout, stderr string, code int) {
 	cmd := exec.Command(f.binaries.compat, args...) // #nosec G204 -- the test runs the ptah-compat binary it built
 	cmd.Dir = f.dir
-	cmd.Env = append(environmentWithoutPtahVariables(), env...)
+	cmd.Env = append(clirun.WithoutPtahVariables(os.Environ()), env...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	_ = cmd.Run() // the exit status is read from the process state

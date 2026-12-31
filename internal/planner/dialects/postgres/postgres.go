@@ -908,6 +908,7 @@ func (p *Planner) modifyExistingTableColumns(
 	tableDiff difftypes.TableDiff,
 	vocabulary difftypes.UserTypeVocabulary,
 	removedSequences []schemamodel.Sequence,
+	removedConstraints difftypes.ConstraintRemovals,
 	seeded sequenceSeeds,
 	createdAgain []string,
 ) (_, comments []ast.Node) {
@@ -990,7 +991,7 @@ func (p *Planner) modifyExistingTableColumns(
 					Changed:                 changed,
 					HasChanged:              true,
 					NotNullConstraintName:   p.addedNotNullName(colDiff),
-					NotNullProof:            p.notNullProof(tableDiff, colDiff),
+					NotNullProof:            p.notNullProof(tableDiff, colDiff, removedConstraints, seeded.semantics),
 				}},
 			})
 		}
@@ -1596,7 +1597,7 @@ func (p *Planner) addAndModifyTableColumns(result []ast.Node, diff *difftypes.Sc
 			result, added = p.addNewTableColumns(result, tableDiff, diff.DeclaredTables, diff.DeclaredUserTypes, semantics)
 
 			// Modify existing columns
-			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, seeds, convertedColumns(diff, tableDiff, semantics))
+			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, diff.ConstraintsRemoved, seeds, convertedColumns(diff, tableDiff, semantics))
 
 			// The column comments follow all of the table's column statements,
 			// the columns the table holds first, as the community binary writes

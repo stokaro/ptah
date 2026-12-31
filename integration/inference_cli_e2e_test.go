@@ -8,10 +8,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -884,29 +886,35 @@ func writeCLISpecFull(c *qt.C, endpoint, mode, metric, column string) string {
 // nothing checks. A caller now starts from `defaultCLISpec` and names the
 // fields it changes.
 type cliSpec struct {
-	endpoint       string
-	mode           string
-	metric         string
-	column         string
-	sourceTable    string
-	targetTable    string
-	indexMethod    string
-	representation string
-	keyFields      []string
-	inputFields    []string
-	filter         string
-	nullPolicy     string
-	emptyPolicy    string
-	layout         string
-	truncate       string
-	maxInputBytes  int
-	overlapBytes   int
-	minSourceRows  int
+	name, sourceSchema, targetSchema, revision string
+	mutable                                    bool
+	omitConsistencyMode                        bool
+	allowAcceptedFindings                      *bool
+	indexOptions                               map[string]string
+	endpoint                                   string
+	mode                                       string
+	metric                                     string
+	column                                     string
+	sourceTable                                string
+	targetTable                                string
+	indexMethod                                string
+	representation                             string
+	keyFields                                  []string
+	inputFields                                []string
+	filter                                     string
+	nullPolicy                                 string
+	emptyPolicy                                string
+	layout                                     string
+	truncate                                   string
+	maxInputBytes                              int
+	overlapBytes                               int
+	minSourceRows                              int
 }
 
 // defaultCLISpec is the specification every lifecycle fixture here uses.
 func defaultCLISpec(endpoint string) cliSpec {
 	return cliSpec{
+		name: "cli articles", sourceSchema: "public", targetSchema: "public", revision: "1", mutable: true,
 		endpoint:       endpoint,
 		mode:           "outbox",
 		metric:         "cosine",
@@ -1018,17 +1026,30 @@ func yamlList(values []string) string {
 // writeCLISpecFrom writes the specification file the verbs are given.
 func writeCLISpecFrom(c *qt.C, spec cliSpec) string {
 	c.Helper()
+	var options, policy strings.Builder
+	if len(spec.indexOptions) > 0 {
+		options.WriteString("  index_options:\n")
+		for _, key := range slices.Sorted(maps.Keys(spec.indexOptions)) {
+			fmt.Fprintf(&options, "    %s: %q\n", key, spec.indexOptions[key])
+		}
+	}
+	if !spec.omitConsistencyMode {
+		policy.WriteString("  require_consistency_mode: true\n")
+	}
+	if spec.allowAcceptedFindings != nil {
+		fmt.Fprintf(&policy, "  allow_accepted_findings: %t\n", *spec.allowAcceptedFindings)
+	}
 	document := fmt.Sprintf(`
 version: 1
-name: cli articles
+name: %s
 source:
-  schema: public
+  schema: %s
   table: %s
   key_fields: %s
   input_fields: %s
 %s  version_strategy: updated_at
   version_field: updated_at
-  mutable: true
+  mutable: %t
 preprocessing:
   separator: "\n"
   null_policy: %s
@@ -1041,26 +1062,25 @@ model:
   endpoint_class: local
   endpoint: %s/v1
   identifier: test-embed
-  revision: "1"
+  revision: %q
   reported_dimension: 4
   normalization: none
 target:
-  schema: public
+  schema: %s
   table: %s
   column: %s
   representation: %s
   metric: %s
-%s%sconsistency:
+%s%s%sconsistency:
   mode: %s
 policy:
   require_exact_approval: true
-  require_consistency_mode: true
-%s`, spec.sourceTable, yamlList(spec.keyFields), yamlList(spec.inputFields),
-		filterLine(spec.filter), spec.nullPolicy, spec.emptyPolicy,
-		spec.truncate, chunkingLines(spec), spec.endpoint,
+%s%s`, spec.name, spec.sourceSchema, spec.sourceTable, yamlList(spec.keyFields), yamlList(spec.inputFields),
+		filterLine(spec.filter), spec.mutable, spec.nullPolicy, spec.emptyPolicy,
+		spec.truncate, chunkingLines(spec), spec.endpoint, spec.revision, spec.targetSchema,
 		spec.targetTable, spec.column, spec.representation, spec.metric,
-		indexMethodLine(spec.indexMethod), layoutLine(spec.layout), spec.mode,
-		minSourceRowsLine(spec.minSourceRows))
+		indexMethodLine(spec.indexMethod), options.String(), layoutLine(spec.layout), spec.mode,
+		policy.String(), minSourceRowsLine(spec.minSourceRows))
 	path := filepath.Join(c.TempDir(), "spec.yaml")
 	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
 	return path

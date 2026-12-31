@@ -24,21 +24,13 @@ import (
 // its schema or its name.
 type Matcher func(token lexer.Token) bool
 
-// FoldUnquoted is an unquoted identifier as PostgreSQL stores it: ASCII
-// letters in lower case and every other character as written, so `Ärzte`
-// stays `Ärzte`. Folding by Unicode would read that as `ärzte`, and a
-// subquery exposing the table's name in it would slip past [Qualifiers].
-func FoldUnquoted(name string) string {
-	return identifier.ComparisonASCIIInsensitive.IdentityKey(name)
-}
-
 // StoredName matches a name as the server stores it: an unquoted identifier
 // that folds to it, or a quoted one that spells it.
 func StoredName(name string) Matcher {
 	return func(token lexer.Token) bool {
 		switch token.Type {
 		case lexer.TokenIdentifier:
-			return name != "" && FoldUnquoted(token.Value) == name
+			return name != "" && identifier.FoldLower.Apply(token.Value) == name
 		case lexer.TokenString:
 			inner, quoted := strings.CutPrefix(token.Value, `"`)
 			inner, closed := strings.CutSuffix(inner, `"`)

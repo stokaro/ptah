@@ -13,6 +13,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -75,7 +76,7 @@ func revisionDescriptionProject(c *qt.C) string {
 		body := fmt.Sprintf("CREATE TABLE t%d (id int);\n", index)
 		c.Assert(os.WriteFile(filepath.Join(migrations, name), []byte(body), 0o600), qt.IsNil)
 	}
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 	return dir
@@ -141,7 +142,7 @@ func revisionTableDescriptions(c *qt.C, path string) string {
 func compatRevisionDescriptions(c *qt.C, dir string) revisionDescriptionObservation {
 	c.Helper()
 	return observeRevisionDescriptions(c, dir, func(args ...string) string {
-		got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+		got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, got.Stdout, got.Stderr))
 		return got.Stdout
 	})
@@ -195,7 +196,7 @@ func TestCompatMigrateRevisionDescriptionE2E(t *testing.T) {
 // byte.
 func TestCompatMigrateRevisionDescriptionMatchesTheCommunityBinaryE2E(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	communityDir := revisionDescriptionProject(c)
 	compatDir := revisionDescriptionProject(c)
 

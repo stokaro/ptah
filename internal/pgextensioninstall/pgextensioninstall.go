@@ -19,6 +19,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/sqlsyntax/pgsyntax"
 )
 
@@ -310,7 +311,7 @@ func (r *reader) name(what string) (string, error) {
 	switch token.Kind {
 	case pgsyntax.Word:
 		r.at++
-		return truncated(folded(token.Text(r.text))), nil
+		return truncated(identifier.FoldLower.Apply(token.Text(r.text))), nil
 	case pgsyntax.QuotedIdentifier:
 		value, next, ok := pgsyntax.Value(r.text, r.tokens, r.at, pgsyntax.Options{})
 		if !ok {
@@ -370,17 +371,6 @@ func (r *reader) skipName() {
 		return
 	}
 	r.at++
-}
-
-// folded is a bare word as the server folds it: ASCII letters to lower case,
-// and every other byte as written.
-func folded(word string) string {
-	return strings.Map(func(c rune) rune {
-		if 'A' <= c && c <= 'Z' {
-			return c + ('a' - 'A')
-		}
-		return c
-	}, word)
 }
 
 // truncated cuts a name to the bytes the server stores, at a character

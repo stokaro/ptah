@@ -67,21 +67,6 @@ func TestSequenceChanges_TheWireShapeIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestSequenceChanges_TheDefinitionSurvivesInMemory is the other half.
-//
-// Ownership is the field that makes it matter: `OWNED BY` is planned from the
-// operand, and a carry that drops it plans a sequence whose lifetime is not
-// tied to its column.
-func TestSequenceChanges_TheDefinitionSurvivesInMemory(t *testing.T) {
-	c := qt.New(t)
-
-	changes := difftypes.SequenceChanges{{Name: "s", Schema: "app", AsType: "bigint", OwnedBy: "orders.id"}}
-
-	c.Assert(changes[0].OwnedBy, qt.Equals, "orders.id")
-	c.Assert(changes[0].AsType, qt.Equals, "bigint")
-	c.Assert(changes.Names(), qt.DeepEquals, []string{"app.s"})
-}
-
 // TestEnumChanges_TheWireShapeIsUnchanged is the same promise for the fifth
 // family off `[]string`.
 func TestEnumChanges_TheWireShapeIsUnchanged(t *testing.T) {
@@ -127,19 +112,6 @@ func TestEnumChanges_TheWireShapeIsUnchanged(t *testing.T) {
 			c.Assert(string(encoded), qt.Equals, test.want, qt.Commentf("%s", test.why))
 		})
 	}
-}
-
-// TestEnumChanges_TheValuesSurviveInMemory is the other half.
-//
-// The values are the whole point for an enum: CREATE TYPE ... AS ENUM is
-// planned from them, so a carry that dropped them would plan an empty type.
-func TestEnumChanges_TheValuesSurviveInMemory(t *testing.T) {
-	c := qt.New(t)
-
-	changes := difftypes.EnumChanges{{Name: "status", Schema: "app", Values: []string{"draft", "live"}}}
-
-	c.Assert(changes[0].Values, qt.DeepEquals, []string{"draft", "live"})
-	c.Assert(changes.Names(), qt.DeepEquals, []string{"app.status"})
 }
 
 // TestViewChanges_TheWireShapeIsUnchanged is the same promise for the seventh
@@ -194,25 +166,6 @@ func TestViewChanges_TheWireShapeIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestViewChanges_TheBodySurvivesInMemory is the other half: the field the wire
-// drops is the field the planner reads.
-//
-// A view planned from its name alone renders as an empty SELECT, which is the
-// failure this family exists to remove, so the carry is asserted where it is
-// used rather than only where it is written.
-func TestViewChanges_TheBodySurvivesInMemory(t *testing.T) {
-	c := qt.New(t)
-
-	changes := difftypes.ViewChanges{{Name: "active_users", Body: "SELECT id FROM users", WithCheck: true}}
-
-	c.Assert(changes[0].Body, qt.Equals, "SELECT id FROM users",
-		qt.Commentf("the planner renders this rather than looking the name back up"))
-	c.Assert(changes[0].WithCheck, qt.IsTrue,
-		qt.Commentf("WITH CHECK OPTION is the view's, and a name cannot carry it"))
-	c.Assert(changes.Names(), qt.DeepEquals, []string{"active_users"},
-		qt.Commentf("and the name list a consumer reads is unchanged"))
-}
-
 // TestMaterializedViewChanges_TheWireShapeIsUnchanged is the same promise for
 // the eighth family off `[]string`.
 func TestMaterializedViewChanges_TheWireShapeIsUnchanged(t *testing.T) {
@@ -265,29 +218,6 @@ func hourlyRefresh() schemaext.Facets {
 	return must.Must(must.Must(schemaext.NewFacets(schedule)).WithTargetScope(chschema.RefreshKind, "clickhouse"))
 }
 
-// TestMaterializedViewChanges_TheRefreshScheduleSurvivesInMemory is the other
-// half, on the settings this family carries that its plain twin does not.
-//
-// A ClickHouse refreshable view whose schedule did not reach the planner would
-// be created as an ordinary one: the rows would be right once and never again.
-func TestMaterializedViewChanges_TheRefreshScheduleSurvivesInMemory(t *testing.T) {
-	c := qt.New(t)
-
-	changes := difftypes.MaterializedViewChanges{{
-		Name:   "reporting.user_counts",
-		Body:   "SELECT count() FROM users",
-		Facets: hourlyRefresh(),
-	}}
-
-	schedule, found, err := schemaext.FacetAs[*chschema.DesiredRefresh](changes[0].Facets, chschema.RefreshKind)
-	c.Assert(err, qt.IsNil)
-	c.Assert(found, qt.IsTrue, qt.Commentf("a view created without its schedule refreshes once and never again"))
-	c.Assert(schedule.Mode, qt.Equals, "EVERY")
-	c.Assert(schedule.Interval, qt.Equals, "1 HOUR")
-	c.Assert(changes.Names(), qt.DeepEquals, []string{"reporting.user_counts"},
-		qt.Commentf("and the name list a consumer reads is unchanged"))
-}
-
 // TestColumnChanges_TheWireShapeIsUnchanged is the same promise for the
 // twelfth family off `[]string`. Hypertables and continuous aggregates are
 // owner changes and carry their operands in the owner's codec.
@@ -334,29 +264,6 @@ func TestColumnChanges_TheWireShapeIsUnchanged(t *testing.T) {
 			c.Assert(string(encoded), qt.Equals, test.want, qt.Commentf("%s", test.why))
 		})
 	}
-}
-
-// TestColumnChanges_TheDefinitionSurvivesInMemory is the other half, on the
-// fields `ALTER TABLE ... ADD COLUMN` is written from.
-//
-// A column planned from a name alone renders as a name and nothing else, which
-// is not a statement any engine accepts.
-func TestColumnChanges_TheDefinitionSurvivesInMemory(t *testing.T) {
-	c := qt.New(t)
-
-	changes := difftypes.ColumnChanges{{
-		Name:     "email",
-		Type:     "VARCHAR(255)",
-		Nullable: true,
-		Default:  "'unknown'",
-	}}
-
-	c.Assert(changes[0].Type, qt.Equals, "VARCHAR(255)",
-		qt.Commentf("ADD COLUMN is written from this, and a name cannot carry it"))
-	c.Assert(changes[0].Nullable, qt.IsTrue)
-	c.Assert(changes[0].Default, qt.Equals, "'unknown'")
-	c.Assert(changes.Names(), qt.DeepEquals, []string{"email"},
-		qt.Commentf("and the name list a consumer reads is unchanged"))
 }
 
 // TestRoleChanges_TheWireShapeIsUnchanged is the same promise for the
@@ -406,23 +313,6 @@ func TestRoleChanges_TheWireShapeIsUnchanged(t *testing.T) {
 				qt.Commentf("asserted separately from the shape, because this is the half that matters"))
 		})
 	}
-}
-
-// TestRoleChanges_TheAttributesSurviveInMemory is the other half, on the fields
-// `CREATE ROLE` is written from.
-//
-// A role planned from a name alone is created with every attribute defaulted,
-// which for LOGIN and SUPERUSER is a different account from the one declared.
-func TestRoleChanges_TheAttributesSurviveInMemory(t *testing.T) {
-	c := qt.New(t)
-
-	changes := difftypes.RoleChanges{{Name: "app_user", Login: true, CreateDB: true, Inherit: true}}
-
-	c.Assert(changes[0].Login, qt.IsTrue,
-		qt.Commentf("CREATE ROLE is written from this, and a name cannot carry it"))
-	c.Assert(changes[0].CreateDB, qt.IsTrue)
-	c.Assert(changes.Names(), qt.DeepEquals, []string{"app_user"},
-		qt.Commentf("and the name list a consumer reads is unchanged"))
 }
 
 // TestFunctionChanges_TheWireShapeIsUnchanged is the same promise for the

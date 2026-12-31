@@ -72,6 +72,10 @@ For the workspace dialect, `validate_schema` and `render_schema` use the same
 server version as patch verification. For another dialect or an unpinned
 workspace, `server_version` is `default`.
 
+A valid schema returns `"problems": []`. If a schema fails to load during
+patch verification, the skipped validation and rendering gates each return
+`"diagnostics": []` and explain the skip in `skip_reason`.
+
 `search_docs` accepts the query defined by the running tool schema and returns
 the matching Ptah document and heading with its answer. It returns up to
 five passages by default and caps `limit` at 50.

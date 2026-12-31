@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/postgres/pgtable"
@@ -168,12 +169,7 @@ func partitionName(value string) string {
 	if strings.HasPrefix(value, `"`) {
 		return sqlident.UnquoteDoubleQuoted(value)
 	}
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, value)
+	return identifier.FoldLower.Apply(value)
 }
 
 // partitionSQL reads the whole batch without retaining frontend state.

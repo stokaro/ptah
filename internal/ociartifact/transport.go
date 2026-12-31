@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"ptah.run/internal/cabundle"
 )
 
 const (
@@ -94,19 +96,15 @@ func (t TransportOptions) tlsConfig() (*tls.Config, error) {
 // as well". Replacing the pool would break every other registry the same run
 // talks to, and would do it as a TLS failure that names no cause.
 func systemPoolWith(path string) (*x509.CertPool, error) {
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the OCI certificate authority bundle: %w", err)
-	}
 	pool, err := x509.SystemCertPool()
 	if err != nil {
 		// A platform with no system pool is not a reason to refuse the
 		// operator's own authority; it is a reason to trust only that one.
 		pool = x509.NewCertPool()
 	}
-	if !pool.AppendCertsFromPEM(contents) {
-		return nil, fmt.Errorf(
-			"the OCI certificate authority bundle %s contains no PEM certificate", path)
+	pool, err = cabundle.LoadWithRoots(path, pool)
+	if err != nil {
+		return nil, fmt.Errorf("read the OCI certificate authority bundle: %w", err)
 	}
 	return pool, nil
 }

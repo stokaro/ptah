@@ -11,13 +11,13 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/migration/diffpolicy"
 )
 
 // skipping is a diff policy that skips kinds and nothing else.
-func skipping(kinds ...planext.ChangeKind) atlasschema.DiffPolicy {
-	return atlasschema.DiffPolicy{SkipChangeKinds: kinds}
+func skipping(kinds ...planext.ChangeKind) schemacompare.DiffPolicy {
+	return schemacompare.DiffPolicy{SkipChangeKinds: kinds}
 }
 
 // everyKindRemoved is a diff holding one removal of each kind the policy can
@@ -108,7 +108,7 @@ func TestApplyDiffPolicy_OmitsEveryKindThePolicyNames(t *testing.T) {
 			c := qt.New(t)
 			diff := everyKindRemoved()
 
-			got, omitted := atlasschema.ApplyDiffPolicy(diff, skipping(tt.kinds...), platform.Postgres)
+			got, omitted := schemacompare.ApplyDiffPolicy(diff, skipping(tt.kinds...), platform.Postgres)
 
 			c.Assert(omitted, qt.DeepEquals, tt.wantOmitted)
 			c.Assert(removals(got), qt.DeepEquals, tt.wantLeft)
@@ -152,7 +152,7 @@ func TestReportOmitted_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	var out bytes.Buffer
 
-	atlasschema.ReportOmitted(&out, []diffpolicy.SkippedChange{
+	schemacompare.ReportOmitted(&out, []diffpolicy.SkippedChange{
 		{Kind: planext.DropColumn, Object: "t.b"},
 		{Kind: planext.DropIndex, Object: "t.t_a"},
 	})
@@ -189,7 +189,7 @@ func TestApplyDiffPolicy_SkipDropTableFiltersOnlyDroppedTableRemovals(t *testing
 		},
 	}
 
-	got, omitted := atlasschema.ApplyDiffPolicy(diff, skipping(planext.DropTable), platform.Postgres)
+	got, omitted := schemacompare.ApplyDiffPolicy(diff, skipping(planext.DropTable), platform.Postgres)
 
 	c.Assert(omitted, qt.DeepEquals, []diffpolicy.SkippedChange{{Kind: planext.DropTable, Object: "old_users"}})
 	c.Assert(got.TablesRemoved.Names(), qt.IsNil)
@@ -238,11 +238,11 @@ func TestApplyDiffPolicy_SkipDropTableFiltersOnlyDroppedTableRemovals(t *testing
 func TestDiffPolicy_RequestReorder(t *testing.T) {
 	tests := []struct {
 		name   string
-		policy atlasschema.DiffPolicy
+		policy schemacompare.DiffPolicy
 		want   string
 	}{
 		{name: "a policy that takes the request", want: "PTAH_POSTGRES_ENUM_REORDER=1"},
-		{name: "a policy that refuses it", policy: atlasschema.DiffPolicy{HidesReorderRequest: true}},
+		{name: "a policy that refuses it", policy: schemacompare.DiffPolicy{HidesReorderRequest: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -261,14 +261,14 @@ func TestDiffPolicy_RequestReorder(t *testing.T) {
 func TestDiffPolicy_AllowsTableRebuild(t *testing.T) {
 	tests := []struct {
 		name    string
-		policy  atlasschema.DiffPolicy
+		policy  schemacompare.DiffPolicy
 		dialect string
 		want    bool
 	}{
-		{name: "asked for every dialect", policy: atlasschema.DiffPolicy{AllowTableRebuild: true}, dialect: platform.ClickHouse, want: true},
-		{name: "asked for the dialect by name", policy: atlasschema.DiffPolicy{TableRebuildDialects: []string{platform.ClickHouse}}, dialect: platform.ClickHouse, want: true},
-		{name: "asked for another dialect only", policy: atlasschema.DiffPolicy{TableRebuildDialects: []string{platform.ClickHouse}}, dialect: platform.Postgres},
-		{name: "asked for nothing", policy: atlasschema.DiffPolicy{}, dialect: platform.ClickHouse},
+		{name: "asked for every dialect", policy: schemacompare.DiffPolicy{AllowTableRebuild: true}, dialect: platform.ClickHouse, want: true},
+		{name: "asked for the dialect by name", policy: schemacompare.DiffPolicy{TableRebuildDialects: []string{platform.ClickHouse}}, dialect: platform.ClickHouse, want: true},
+		{name: "asked for another dialect only", policy: schemacompare.DiffPolicy{TableRebuildDialects: []string{platform.ClickHouse}}, dialect: platform.Postgres},
+		{name: "asked for nothing", policy: schemacompare.DiffPolicy{}, dialect: platform.ClickHouse},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -280,47 +280,47 @@ func TestDiffPolicy_AllowsTableRebuild(t *testing.T) {
 }
 
 func TestDiffPolicy_ForDialect_HappyPath(t *testing.T) {
-	unlabeled := atlasschema.DiffPolicy{
+	unlabeled := schemacompare.DiffPolicy{
 		SkipChangeKinds: []planext.ChangeKind{planext.DropColumn}, ConcurrentIndexCreate: true, TableRebuildDialects: []string{platform.SQLite},
 	}
-	topLevel := atlasschema.DialectDiffPolicy{TopLevel: atlasschema.DiffSettings{
-		atlasschema.SkipSetting(planext.DropTable): true, atlasschema.ConcurrentIndexDropSetting: true,
+	topLevel := schemacompare.DialectDiffPolicy{TopLevel: schemacompare.DiffSettings{
+		schemacompare.SkipSetting(planext.DropTable): true, schemacompare.ConcurrentIndexDropSetting: true,
 	}}
-	overridden := atlasschema.DialectDiffPolicy{
-		TopLevel: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): true},
-		Env: atlasschema.DiffSettings{
-			atlasschema.SkipSetting(planext.DropTable): false, atlasschema.SkipSetting(planext.DropColumn): false,
-			atlasschema.ConcurrentIndexCreateSetting: false,
+	overridden := schemacompare.DialectDiffPolicy{
+		TopLevel: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): true},
+		Env: schemacompare.DiffSettings{
+			schemacompare.SkipSetting(planext.DropTable): false, schemacompare.SkipSetting(planext.DropColumn): false,
+			schemacompare.ConcurrentIndexCreateSetting: false,
 		},
 	}
 	tests := []struct {
 		name    string
-		policy  atlasschema.DiffPolicy
+		policy  schemacompare.DiffPolicy
 		dialect string
-		want    atlasschema.DiffPolicy
+		want    schemacompare.DiffPolicy
 	}{
 		{
 			name:    "the labeled block's values over the unlabeled block's",
-			policy:  withDialects(unlabeled, map[string]atlasschema.DialectDiffPolicy{platform.SQLite: topLevel}),
+			policy:  withDialects(unlabeled, map[string]schemacompare.DialectDiffPolicy{platform.SQLite: topLevel}),
 			dialect: platform.SQLite,
-			want: withDialects(atlasschema.DiffPolicy{
+			want: withDialects(schemacompare.DiffPolicy{
 				SkipChangeKinds: []planext.ChangeKind{planext.DropTable, planext.DropColumn}, ConcurrentIndexCreate: true, ConcurrentIndexDrop: true,
 				TableRebuildDialects: []string{platform.SQLite},
-			}, map[string]atlasschema.DialectDiffPolicy{platform.SQLite: topLevel}),
+			}, map[string]schemacompare.DialectDiffPolicy{platform.SQLite: topLevel}),
 		},
 		{
 			name:    "the env's values over the top level's",
-			policy:  withDialects(unlabeled, map[string]atlasschema.DialectDiffPolicy{platform.SQLite: overridden}),
+			policy:  withDialects(unlabeled, map[string]schemacompare.DialectDiffPolicy{platform.SQLite: overridden}),
 			dialect: platform.SQLite,
-			want: withDialects(atlasschema.DiffPolicy{
+			want: withDialects(schemacompare.DiffPolicy{
 				ConcurrentIndexCreateDisabled: true, TableRebuildDialects: []string{platform.SQLite},
-			}, map[string]atlasschema.DialectDiffPolicy{platform.SQLite: overridden}),
+			}, map[string]schemacompare.DialectDiffPolicy{platform.SQLite: overridden}),
 		},
 		{
 			name:    "the unlabeled policy where no block names the dialect",
-			policy:  withDialects(unlabeled, map[string]atlasschema.DialectDiffPolicy{platform.Postgres: topLevel}),
+			policy:  withDialects(unlabeled, map[string]schemacompare.DialectDiffPolicy{platform.Postgres: topLevel}),
 			dialect: platform.SQLite,
-			want:    withDialects(unlabeled, map[string]atlasschema.DialectDiffPolicy{platform.Postgres: topLevel}),
+			want:    withDialects(unlabeled, map[string]schemacompare.DialectDiffPolicy{platform.Postgres: topLevel}),
 		},
 	}
 	for _, test := range tests {
@@ -357,28 +357,28 @@ func indexRemoved() *difftypes.SchemaDiff {
 // decides the value, the plan already follows the value, the plan holds no
 // change of the kind, or the dialect has no grammar for the value.
 func TestDiffPolicy_ReviewOtherDialects_HappyPath(t *testing.T) {
-	dropTable := atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): true}
+	dropTable := schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): true}
 	notice := `the diff "postgres" block of the project file is not applied to this plan for "sqlite": ` +
 		"Ptah applies it only to a plan for postgres, and it changes nothing in this one\n"
 	tests := []struct {
 		name       string
-		policy     atlasschema.DiffPolicy
+		policy     schemacompare.DiffPolicy
 		dialect    string
 		compared   *difftypes.SchemaDiff
 		wantNotice string
 	}{
 		{
 			name:       "a plan with no change",
-			policy:     withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{platform.Postgres: {TopLevel: dropTable}}),
+			policy:     withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{platform.Postgres: {TopLevel: dropTable}}),
 			dialect:    platform.SQLite,
 			compared:   &difftypes.SchemaDiff{},
 			wantNotice: notice,
 		},
 		{
 			name: "the env's block for the plan's dialect decides the value",
-			policy: withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{
+			policy: withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{
 				platform.Postgres: {TopLevel: dropTable},
-				platform.SQLite:   {Env: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): false}},
+				platform.SQLite:   {Env: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): false}},
 			}),
 			dialect:    platform.SQLite,
 			compared:   tableDropped(),
@@ -386,22 +386,22 @@ func TestDiffPolicy_ReviewOtherDialects_HappyPath(t *testing.T) {
 		},
 		{
 			name:       "the plan follows the value already",
-			policy:     withDialects(skipping(planext.DropTable), map[string]atlasschema.DialectDiffPolicy{platform.Postgres: {TopLevel: dropTable}}),
+			policy:     withDialects(skipping(planext.DropTable), map[string]schemacompare.DialectDiffPolicy{platform.Postgres: {TopLevel: dropTable}}),
 			dialect:    platform.SQLite,
 			compared:   tableDropped(),
 			wantNotice: notice,
 		},
 		{
 			name:       "a plan with no change of the kind",
-			policy:     withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{platform.Postgres: {TopLevel: dropTable}}),
+			policy:     withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{platform.Postgres: {TopLevel: dropTable}}),
 			dialect:    platform.SQLite,
 			compared:   &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{TableName: "t", ColumnsRemoved: difftypes.ColumnChanges{{Name: "b"}}}}},
 			wantNotice: notice,
 		},
 		{
 			name: "a concurrent_index value for a dialect with no concurrent grammar",
-			policy: withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{
-				platform.Postgres: {TopLevel: atlasschema.DiffSettings{atlasschema.ConcurrentIndexCreateSetting: true}},
+			policy: withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{
+				platform.Postgres: {TopLevel: schemacompare.DiffSettings{schemacompare.ConcurrentIndexCreateSetting: true}},
 			}),
 			dialect:    platform.SQLite,
 			compared:   indexAdded(),
@@ -409,7 +409,7 @@ func TestDiffPolicy_ReviewOtherDialects_HappyPath(t *testing.T) {
 		},
 		{
 			name:     "a block for the plan's own dialect",
-			policy:   withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{platform.SQLite: {TopLevel: dropTable}}),
+			policy:   withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{platform.SQLite: {TopLevel: dropTable}}),
 			dialect:  platform.SQLite,
 			compared: tableDropped(),
 		},
@@ -432,15 +432,15 @@ func TestDiffPolicy_ReviewOtherDialects_HappyPath(t *testing.T) {
 func TestDiffPolicy_ReviewOtherDialects_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
-		policy   atlasschema.DiffPolicy
+		policy   schemacompare.DiffPolicy
 		dialect  string
 		compared *difftypes.SchemaDiff
 		wantErr  string
 	}{
 		{
 			name: "a skip value over a change of its kind",
-			policy: withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{
-				platform.Postgres: {TopLevel: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): true}},
+			policy: withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{
+				platform.Postgres: {TopLevel: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): true}},
 			}),
 			dialect:  platform.SQLite,
 			compared: tableDropped(),
@@ -452,8 +452,8 @@ func TestDiffPolicy_ReviewOtherDialects_FailurePath(t *testing.T) {
 		},
 		{
 			name: "a skip value that keeps what the plan leaves out",
-			policy: withDialects(skipping(planext.DropTable), map[string]atlasschema.DialectDiffPolicy{
-				platform.Postgres: {TopLevel: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): false}},
+			policy: withDialects(skipping(planext.DropTable), map[string]schemacompare.DialectDiffPolicy{
+				platform.Postgres: {TopLevel: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): false}},
 			}),
 			dialect:  platform.SQLite,
 			compared: tableDropped(),
@@ -461,9 +461,9 @@ func TestDiffPolicy_ReviewOtherDialects_FailurePath(t *testing.T) {
 		},
 		{
 			name: "an env block for another dialect beside the env block for the plan's",
-			policy: withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{
-				platform.Postgres: {Env: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): true}},
-				platform.SQLite:   {Env: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): false}},
+			policy: withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{
+				platform.Postgres: {Env: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): true}},
+				platform.SQLite:   {Env: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): false}},
 			}),
 			dialect:  platform.SQLite,
 			compared: tableDropped(),
@@ -471,8 +471,8 @@ func TestDiffPolicy_ReviewOtherDialects_FailurePath(t *testing.T) {
 		},
 		{
 			name: "a concurrent_index create value over an index addition",
-			policy: withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{
-				platform.SQLite: {TopLevel: atlasschema.DiffSettings{atlasschema.ConcurrentIndexCreateSetting: true}},
+			policy: withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{
+				platform.SQLite: {TopLevel: schemacompare.DiffSettings{schemacompare.ConcurrentIndexCreateSetting: true}},
 			}),
 			dialect:  platform.Postgres,
 			compared: indexAdded(),
@@ -480,8 +480,8 @@ func TestDiffPolicy_ReviewOtherDialects_FailurePath(t *testing.T) {
 		},
 		{
 			name: "a concurrent_index drop value over an index removal",
-			policy: withDialects(atlasschema.DiffPolicy{}, map[string]atlasschema.DialectDiffPolicy{
-				platform.SQLite: {TopLevel: atlasschema.DiffSettings{atlasschema.ConcurrentIndexDropSetting: true}},
+			policy: withDialects(schemacompare.DiffPolicy{}, map[string]schemacompare.DialectDiffPolicy{
+				platform.SQLite: {TopLevel: schemacompare.DiffSettings{schemacompare.ConcurrentIndexDropSetting: true}},
 			}),
 			dialect:  platform.Postgres,
 			compared: indexRemoved(),
@@ -495,14 +495,14 @@ func TestDiffPolicy_ReviewOtherDialects_FailurePath(t *testing.T) {
 
 			err := test.policy.ReviewOtherDialects(&diagnostics, test.compared, test.dialect, capability.Capabilities{})
 
-			c.Assert(err, qt.ErrorIs, atlasschema.ErrDiffPolicyForAnotherDialect)
+			c.Assert(err, qt.ErrorIs, schemacompare.ErrDiffPolicyForAnotherDialect)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(diagnostics.String(), qt.Equals, "")
 		})
 	}
 }
 
-func withDialects(policy atlasschema.DiffPolicy, dialects map[string]atlasschema.DialectDiffPolicy) atlasschema.DiffPolicy {
+func withDialects(policy schemacompare.DiffPolicy, dialects map[string]schemacompare.DialectDiffPolicy) schemacompare.DiffPolicy {
 	policy.Dialects = dialects
 	return policy
 }
@@ -510,7 +510,7 @@ func withDialects(policy atlasschema.DiffPolicy, dialects map[string]atlasschema
 // The names a policy ignores join Ptah's own list, each once.
 func TestDiffPolicyCompareOptionsIgnoresExtensions_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	policy := atlasschema.DiffPolicy{IgnoredExtensions: []string{"pg_trgm", "plpgsql"}}
+	policy := schemacompare.DiffPolicy{IgnoredExtensions: []string{"pg_trgm", "plpgsql"}}
 
 	got := policy.CompareOptions()
 

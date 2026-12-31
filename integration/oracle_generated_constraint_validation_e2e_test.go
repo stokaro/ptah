@@ -62,7 +62,7 @@ func TestMigrationsGenerateValidatesOracleGeneratedConstraintsByDefinitionE2E(t 
 	schema := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schema, []byte("CREATE TABLE t2 (id NUMBER PRIMARY KEY);\n"+
 		"CREATE TABLE t1 (id NUMBER PRIMARY KEY, v NUMBER, x NUMBER, CHECK (v > 0), FOREIGN KEY (x) REFERENCES t2 (id));\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	for _, account := range []string{readURL, appliedURL} {
 		up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account, "--migrations-dir", dir)
 		c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))

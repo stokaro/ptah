@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -32,12 +31,6 @@ import (
 // It runs only with PTAH_ATLAS_REFERENCE set, and the Atlas CE Reference workflow
 // fails if it skips.
 
-const fileReferenceEnv = atlasreference.EnvVar
-
-// fileReferenceVersion is the only build these verdicts describe. Comparing
-// against another build would report version drift as divergence.
-const fileReferenceVersion = atlasreference.Version
-
 // fileReferenceProbeURL is planted outside the config directory. It is a URL scheme
 // so the value can be traced into the binary's own error text: the leak this
 // sandbox exists to prevent is the content landing somewhere observable, not
@@ -45,7 +38,7 @@ const fileReferenceVersion = atlasreference.Version
 const fileReferenceProbeURL = "ptahsecret1042://x"
 
 func TestReferenceReadsFilesOutsideTheAtlasHCLDirectory(t *testing.T) {
-	reference := requireFileReference(t)
+	reference := atlasreference.Require(t)
 
 	tests := []struct {
 		name string
@@ -109,7 +102,7 @@ func TestReferenceReadsFilesOutsideTheAtlasHCLDirectory(t *testing.T) {
 // position fail, so `exit 0` up there means the community binary read the file
 // -- not that it never evaluated the expression.
 func TestReferenceEvaluatesTheFileCallItIsGiven(t *testing.T) {
-	reference := requireFileReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	base := t.TempDir()
@@ -134,7 +127,7 @@ func TestReferenceEvaluatesTheFileCallItIsGiven(t *testing.T) {
 // costs a user and what removing it would buy an attacker who can commit an
 // atlas.hcl.
 func TestReferencePlacesOutsideFileContentsWhereTheCallerCanSeeThem(t *testing.T) {
-	reference := requireFileReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	base := t.TempDir()
@@ -222,8 +215,6 @@ func writeReferenceURLConfig(c *qt.C, dir, argument string) string {
 func runFileReference(c *qt.C, reference, dir string) (string, int) {
 	c.Helper()
 
-	warmUpFileReference(c, reference)
-
 	cmd := exec.Command(reference, "migrate", "status", "--env", "local")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -238,44 +229,4 @@ func asExitError(err error, target **exec.ExitError) bool {
 		*target = exitErr
 	}
 	return ok
-}
-
-// fileReferenceWarmup absorbs the once-per-environment edition notice, which
-// otherwise attaches itself to whichever measurement happens to run first.
-var fileReferenceWarmup sync.Once
-
-func warmUpFileReference(c *qt.C, reference string) {
-	c.Helper()
-
-	fileReferenceWarmup.Do(func() {
-		dir := c.TempDir()
-		//nolint:errcheck // best effort: a failed write still runs the reference, which is all the warm-up needs
-		_ = os.WriteFile(filepath.Join(dir, "atlas.hcl"),
-			[]byte("env \"local\" {\n  url = \"sqlite://file?mode=memory\"\n}\n"), 0o600)
-		cmd := exec.Command(reference, "migrate", "status", "--env", "local")
-		cmd.Dir = dir
-		//nolint:errcheck // output and status are both discarded; this run exists only to spend the notice
-		_, _ = cmd.CombinedOutput()
-	})
-}
-
-func requireFileReference(t *testing.T) string {
-	t.Helper()
-
-	reference := os.Getenv(fileReferenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the atlas.hcl file() conformance run",
-			fileReferenceEnv, fileReferenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", fileReferenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != fileReferenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the rules under test",
-			fileReferenceEnv, reference, strings.TrimSpace(got), fileReferenceVersion)
-	}
-	return reference
 }

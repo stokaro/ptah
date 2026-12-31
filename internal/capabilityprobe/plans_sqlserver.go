@@ -1,8 +1,6 @@
 package capabilityprobe
 
 import (
-	"context"
-
 	"ptah.run/core/platform/capability"
 )
 
@@ -267,7 +265,7 @@ func sqlServerPlan() plan {
 		acceptance(capability.CatalogCheckConstraintTableName, nil,
 			"SELECT table_name FROM information_schema.check_constraints WHERE 1 = 0",
 		),
-		sqlServerDDLInsideTransaction(),
+		ddlInsideTransaction("CREATE TABLE dit (n int)", "ALTER TABLE dit ADD m int"),
 	}
 
 	return plan{experiments: experiments, undecided: withoutOracleCatalog(withoutColumnPosition(map[capability.Capability]string{
@@ -313,35 +311,6 @@ func sqlServerRowLevelSecurity() experiment {
 		"CREATE FUNCTION rls_pred (@n int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS allowed WHERE @n > 0",
 		"CREATE SECURITY POLICY rls_pol ADD FILTER PREDICATE dbo.rls_pred(n) ON dbo.rls WITH (STATE = ON)",
 	)
-}
-
-// sqlServerDDLInsideTransaction decides whether the server takes a schema
-// statement inside an explicit transaction block.
-//
-// The other plans declare this key undecidable, because on those engines the
-// answer belongs to the wrapper the migrator opens rather than to a statement.
-// Here the server answers it: T-SQL has an explicit BEGIN TRANSACTION, so the
-// block the key names is something the probe can actually put a statement
-// inside of, and the ROLLBACK at the end leaves the table as the setup made it.
-//
-// It decides the narrow key only. Whether a failed migration rolls back as a
-// unit is capability.TransactionalDDL, which this plan declares undecidable
-// beside it.
-func sqlServerDDLInsideTransaction() experiment {
-	return experiment{
-		decides: []capability.Capability{capability.DDLInsideTransaction},
-		setup:   []string{"CREATE TABLE dit (n int)"},
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			attempts, started := s.tryInTransaction(ctx, "ALTER TABLE dit ADD m int")
-			if !started {
-				return verdicts{capability.DDLInsideTransaction: cannotDecide(
-					"the server refused %q (%s), so the schema statement never had a transaction block to be inside of",
-					collapse(attempts[0].Statement), collapse(attempts[0].ServerErr),
-				)}, attempts
-			}
-			return verdicts{capability.DDLInsideTransaction: decided(attempts[1].Accepted)}, attempts
-		},
-	}
 }
 
 // sqlServerDeleteColumnListExperiment asks for PostgreSQL's column list on

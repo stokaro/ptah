@@ -4,9 +4,6 @@ package migratelock_test
 
 import (
 	"bytes"
-	"context"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,7 +63,7 @@ func TestCompatMigrateApplyLockTimeoutUnderAHeldLockE2E_FailurePath(t *testing.T
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			target := scratchPostgresDatabase(c)
+			target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 			dir := writeLockProbeDirectory(c)
 			holder, err := dbschema.ConnectToDatabase(c.Context(), target)
 			c.Assert(err, qt.IsNil)
@@ -93,7 +90,7 @@ func TestCompatMigrateApplyLockTimeoutUnderAHeldLockE2E_FailurePath(t *testing.T
 // report the elapsed wait.
 func TestCompatMigrateApplyProjectLockTimeoutUnderAHeldLockE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	target := scratchPostgresDatabase(c)
+	target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 	dir := writeLockProbeDirectory(c)
 	// The project file sits above the directory, which atlas.hcl confines its
 	// paths to.
@@ -127,7 +124,7 @@ func TestCompatMigrateApplyProjectLockTimeoutUnderAHeldLockE2E_FailurePath(t *te
 // the migration runs.
 func TestCompatMigrateApplyLockTimeoutWithTheLockFreeE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	target := scratchPostgresDatabase(c)
+	target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 	dir := writeLockProbeDirectory(c)
 
 	out, err := runCompatMigrateApply(target, dir, "0")
@@ -170,25 +167,4 @@ func lockProbeTableCount(c *qt.C, target string) int {
 	c.Assert(conn.QueryRowContext(c.Context(),
 		`SELECT count(*) FROM pg_catalog.pg_tables WHERE tablename = 'lock_probe'`).Scan(&count), qt.IsNil)
 	return count
-}
-
-// scratchPostgresDatabase creates a database of its own on the PostgreSQL test
-// server, drops it when the test ends, and returns its URL. PostgreSQL scopes
-// an advisory lock to its database, so the holder connects to this one, and
-// the database is the test's own so "nothing was created" can be read back.
-func scratchPostgresDatabase(c *qt.C) string {
-	c.Helper()
-	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	name := fmt.Sprintf("ptah_compat_lock_%d", time.Now().UnixNano())
-	execOnServer(c, c.Context(), adminURL, `CREATE DATABASE "`+name+`"`)
-	c.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		execOnServer(c, ctx, adminURL, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
-	})
-	parsed, err := url.Parse(adminURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	parsed.RawPath = ""
-	return parsed.String()
 }

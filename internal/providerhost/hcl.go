@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/hclext"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/providerdescription"
 	"ptah.run/internal/providersource"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
@@ -91,7 +92,7 @@ func (h *Host) hclExtensions() []hclext.Extension {
 	// An index block of a type an engine claims is read by the provider whole
 	// (provider.IndexKindsFeature); the SDK keeps the claims only where both
 	// sides listed the feature.
-	extension.ReadsIndex, extension.Kinds = readsIndex(engines), withIndexKindModels(extension.Kinds, engines)
+	extension.ReadsIndex, extension.Kinds = providerdescription.ReadsIndex(engines), providerdescription.WithIndexKindModels(extension.Kinds, engines)
 	extension.Unrecorded = owner.unrecorded(extension.Kinds)
 	return []hclext.Extension{extension}
 }
@@ -151,7 +152,7 @@ type hclOwner struct {
 // block the frontend claimed whole, the engine that claims its type.
 func (o *hclOwner) engineOf(claim hclext.Claim) (*protocol.Engine, error) {
 	if claim.Index != nil && claim.Index.Owned != nil {
-		if engine := indexKindEngine(o.engines, claim.Index.Type); engine != nil {
+		if engine := providerdescription.IndexKindEngine(o.engines, claim.Index.Type); engine != nil {
 			return engine, nil
 		}
 		return nil, fmt.Errorf("%w: no engine of provider %s reads an index of type %q", ptaherr.ErrUnsupportedFeature, o.host.description.GetProviderId(), claim.Index.Type)

@@ -2,20 +2,19 @@ package countsubjectguard_test
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // countAsSubject matches a cardinal of two or more standing immediately in
@@ -331,7 +330,7 @@ func commentProse(group *ast.CommentGroup) string {
 	var joined strings.Builder
 	open := ""
 	for index, comment := range group.List {
-		blanked, next := outsideQuotes(comment.Text, open)
+		blanked, next := sourceguard.OutsideQuotes(comment.Text, open)
 		open = next
 		joined.WriteString(commentMarker.ReplaceAllStringFunc(blanked,
 			func(marker string) string { return strings.Repeat(" ", len(marker)) }))
@@ -342,78 +341,16 @@ func commentProse(group *ast.CommentGroup) string {
 	return joined.String()
 }
 
-// outsideQuotes blanks the backticked and quoted spans in one comment line,
-// keeping its length so a match still reports a column a reader can count to,
-// and returns the delimiter a span left open for the next line ("" when none).
-func outsideQuotes(line, open string) (blanked, stillOpen string) {
-	out := make([]byte, 0, len(line))
-	for index := 0; index < len(line); index++ {
-		char := line[index : index+1]
-		switch {
-		case open != "":
-			out = append(out, blank(line[index]))
-			if char == open {
-				open = ""
-			}
-		case char == "`" || char == `"`:
-			out = append(out, ' ')
-			open = char
-		default:
-			out = append(out, line[index])
-		}
-	}
-	return string(out), open
-}
-
-// blank is the character a blanked span contributes: a space, except for a
-// newline, which stays. A block comment's quotation can span lines, and a
-// newline replaced by a space moves every finding after it up a line.
-func blank(char byte) byte {
-	if char == '\n' {
-		return '\n'
-	}
-	return ' '
-}
-
-// goFiles lists the repository's Go files, tests included.
-//
-// git is the path source for the reason scripts/check-test-style.sh gives: a
-// filesystem walk descends into every linked worktree parked under the
-// repository, and judges code that is not in this working tree at all.
 func goFiles(c *qt.C, root string) []string {
 	c.Helper()
-	cmd := exec.Command("git", "-c", "core.quotePath=false",
-		"ls-files", "--cached", "--others", "--exclude-standard", "--", "*.go")
-	cmd.Dir = root
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-
-	var paths []string
-	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
-		if line == "" {
-			continue
-		}
-		// --cached includes index entries removed from the working tree, so a
-		// move names both the deleted source and the untracked destination
-		// until it is staged. Judge what exists here.
-		_, err := os.Stat(filepath.Join(root, line))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		c.Assert(err, qt.IsNil, qt.Commentf("stat %s", line))
-		paths = append(paths, line)
-	}
-	c.Assert(len(paths) > 100, qt.IsTrue, qt.Commentf(
-		"selected %d files; a guard that scans nothing is also green", len(paths)))
+	paths, err := sourceguard.GoFiles(root)
+	c.Assert(err, qt.IsNil)
 	return paths
 }
 
 func repositoryRoot(c *qt.C) string {
 	c.Helper()
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-	return strings.TrimSpace(out.String())
+	root, err := sourceguard.Root()
+	c.Assert(err, qt.IsNil)
+	return root
 }

@@ -23,12 +23,6 @@ import (
 // what it holds. The clean check and the reset read one set, so a database
 // judged clean is one the reset leaves as it is.
 
-// offers reports whether the provider and the target's engine both declare a
-// feature.
-func (t *target) offers(feature string) bool {
-	return slices.Contains(t.host.description.GetFeatures(), feature) && slices.Contains(t.engine.GetFeatures(), feature)
-}
-
 // ResetObjects lists every object a cleanup of the schemas the scope names,
 // or of the whole realm when it names none, would remove or stop at.
 func (s *session) ResetObjects(ctx context.Context, scope dbreset.Scope) ([]dbreset.Object, error) {
@@ -51,7 +45,7 @@ func (s *session) ResetObjects(ctx context.Context, scope dbreset.Scope) ([]dbre
 // offer the dev database cleanup, without which the session can neither list
 // nor remove what its database holds.
 func (s *session) OffersCleanup() bool {
-	return s.target.offers(provider.DevCleanupFeature)
+	return s.target.negotiated(provider.DevCleanupFeature)
 }
 
 // CleanupObjects lists every object DropAllTables removes, or stops at, in
@@ -180,7 +174,7 @@ func (s *session) requireCleanup() error {
 	if s.closed.Load() {
 		return fmt.Errorf("provider session is closed")
 	}
-	if !s.target.offers(provider.DevCleanupFeature) {
+	if !s.target.negotiated(provider.DevCleanupFeature) {
 		return unsupported("database cleanup")
 	}
 	return nil
@@ -208,7 +202,7 @@ func (s *session) cleanDev(ctx context.Context, schemas []string) error {
 // ReplayGuard returns the provider's replay guard for the session's engine,
 // or nil when the engine declares none, which leaves the replay refused.
 func (s *session) ReplayGuard(ctx context.Context) replay.Guard {
-	if !s.target.offers(provider.ReplayGuardFeature) {
+	if !s.target.negotiated(provider.ReplayGuardFeature) {
 		return nil
 	}
 	return replayGuard{target: s.target, ctx: ctx}

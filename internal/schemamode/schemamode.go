@@ -7,7 +7,7 @@
 // object of a schema stay managed, the desired state of such an env declares
 // none of them, and the comparison plans a drop for each one the database
 // holds. The command trees take the settings from
-// [projectconfig.SchemaModeConfig.UndecidedSchemaObjects]. Every command that
+// [projectpolicy.SchemaModeConfig.UndecidedSchemaObjects]. Every command that
 // reads them and compares a database calls [RefuseDrops] on its comparison:
 // the ones that plan SQL, and the ones that report drift, whose reader takes a
 // reported drop for one the env asks for. A cleanup has no desired state, and
@@ -20,12 +20,12 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/config/projectconfig"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/projectpolicy"
 )
 
 // ErrUndecidedDrops is the sentinel of a plan [RefuseDrops] refuses and of a
@@ -51,7 +51,7 @@ type drop struct {
 // [selectext.ErrUnselected].
 func RefuseDrops(
 	runtime any,
-	undecided []projectconfig.SchemaModeSetting,
+	undecided []projectpolicy.SchemaModeSetting,
 	diff *difftypes.SchemaDiff,
 	desired *schemamodel.Database,
 ) error {
@@ -83,7 +83,7 @@ type CleanupObject struct {
 
 // RefuseCleanup refuses a cleanup of objects where one of undecided names one
 // of them. An empty undecided permits every cleanup.
-func RefuseCleanup(undecided []projectconfig.SchemaModeSetting, objects []CleanupObject) error {
+func RefuseCleanup(undecided []projectpolicy.SchemaModeSetting, objects []CleanupObject) error {
 	var dropped []drop
 	for _, object := range objects {
 		for _, kind := range object.Types {
@@ -99,9 +99,9 @@ func RefuseCleanup(undecided []projectconfig.SchemaModeSetting, objects []Cleanu
 
 // undecidedOf returns the dropped objects a setting of undecided names, as a
 // refusal spells them, and the settings that state those drops.
-func undecidedOf(undecided []projectconfig.SchemaModeSetting, dropped []drop) (refused, settings []string) {
+func undecidedOf(undecided []projectpolicy.SchemaModeSetting, dropped []drop) (refused, settings []string) {
 	for _, object := range dropped {
-		index := slices.IndexFunc(undecided, func(setting projectconfig.SchemaModeSetting) bool {
+		index := slices.IndexFunc(undecided, func(setting projectpolicy.SchemaModeSetting) bool {
 			return slices.Contains(setting.Types, object.kind)
 		})
 		if index < 0 {
@@ -169,7 +169,7 @@ func declaresSchemaObject(desired *schemamodel.Database, selections selectext.Se
 		return true
 	}
 	types := selectorTypes(selections)
-	held := projectconfig.SchemaObjectTypes()
+	held := projectpolicy.SchemaObjectTypes()
 	return slices.ContainsFunc(desired.FeatureObjects.Refs(), func(ref objectidentity.ID) bool {
 		return slices.Contains(held, types[schemaext.Kind(ref.Kind)])
 	})

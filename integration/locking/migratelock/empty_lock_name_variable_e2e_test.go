@@ -11,6 +11,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dblock"
+	"ptah.run/internal/dbtarget"
 )
 
 // An empty lock name variable is refused rather than read as unset. Read as
@@ -85,7 +86,7 @@ func TestCompatMigrateApplyEmptyLockNameVariableE2E_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			target := scratchPostgresDatabase(c)
+			target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 			dir := writeLockProbeDirectory(c)
 			holder, err := dbschema.ConnectToDatabase(c.Context(), target)
 			c.Assert(err, qt.IsNil)

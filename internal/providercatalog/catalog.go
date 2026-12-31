@@ -45,7 +45,7 @@ var entries = []Entry{
 		SetupURL: "https://docs.ptah.run/edge/extend/providers/mongodb/",
 	},
 	{
-		EngineID: "spanner", DisplayName: "Spanner", Aliases: []string{"cloudspanner", "google-spanner", "google_spanner"},
+		EngineID: "spanner", DisplayName: "Spanner", Aliases: []string{"cloudspanner", "google-spanner", "google_spanner", "spannerpg"},
 		URLSchemes: []string{"spanner", "cloudspanner", "google-spanner"}, ServerBannerTokens: []string{"spanner"},
 		ProviderID: "github.com/stokaro/ptah-spanner-plugin", RepositoryURL: "https://github.com/stokaro/ptah-spanner-plugin",
 		SetupURL: "https://docs.ptah.run/edge/extend/providers/spanner/",

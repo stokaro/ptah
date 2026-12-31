@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrator"
 )
 
@@ -26,8 +27,8 @@ func markFileModeRefusals(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	opts DiffOptions,
-	contents []MigrationFileContent,
-) ([]MigrationFileContent, error) {
+	contents []migrationwrite.MigrationFileContent,
+) ([]migrationwrite.MigrationFileContent, error) {
 	if !opts.MarkFileModeRefusals || opts.dirFormat() != atlasmigrateimport.FormatAtlas {
 		return contents, nil
 	}
@@ -40,7 +41,7 @@ func markFileModeRefusals(
 			return nil, err
 		}
 		if refusal != nil {
-			contents[i] = withTxModeNoneDirective(content)
+			contents[i] = migrationwrite.WithTxModeNoneDirective(content)
 		}
 	}
 	return contents, nil

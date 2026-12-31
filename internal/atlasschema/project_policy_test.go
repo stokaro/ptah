@@ -8,6 +8,7 @@ import (
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/planext"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 // The decoded concurrent_index drop value reaches the planning policy.
@@ -15,12 +16,12 @@ func TestProjectDiffPolicy_CarriesConcurrentIndexDrop(t *testing.T) {
 	tests := []struct {
 		name string
 		drop projectconfig.ConfigBool
-		want atlasschema.DiffPolicy
+		want schemacompare.DiffPolicy
 	}{
 		{
 			name: "drop requested",
 			drop: projectconfig.ConfigBool{Value: true, Set: true},
-			want: atlasschema.DiffPolicy{ConcurrentIndexDrop: true},
+			want: schemacompare.DiffPolicy{ConcurrentIndexDrop: true},
 		},
 		{name: "drop explicitly declined", drop: projectconfig.ConfigBool{Set: true}},
 		{name: "drop unset"},
@@ -64,14 +65,14 @@ func TestProjectDiffPolicy_CarriesTheLabeledPolicy(t *testing.T) {
 
 	got := atlasschema.ProjectDiffPolicy(cfg)
 
-	c.Assert(got, qt.DeepEquals, atlasschema.DiffPolicy{
+	c.Assert(got, qt.DeepEquals, schemacompare.DiffPolicy{
 		SkipChangeKinds:      []planext.ChangeKind{planext.DropColumn},
 		TableRebuildDialects: []string{"clickhouse"},
-		Dialects: map[string]atlasschema.DialectDiffPolicy{
+		Dialects: map[string]schemacompare.DialectDiffPolicy{
 			"sqlite": {
-				TopLevel: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): true},
-				Env: atlasschema.DiffSettings{
-					atlasschema.SkipSetting(planext.DropIndex): false, atlasschema.ConcurrentIndexCreateSetting: true,
+				TopLevel: schemacompare.DiffSettings{schemacompare.SkipSetting(planext.DropTable): true},
+				Env: schemacompare.DiffSettings{
+					schemacompare.SkipSetting(planext.DropIndex): false, schemacompare.ConcurrentIndexCreateSetting: true,
 				},
 			},
 		},

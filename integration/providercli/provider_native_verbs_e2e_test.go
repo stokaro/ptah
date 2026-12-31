@@ -5,8 +5,6 @@ package providercli_test
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -20,11 +18,7 @@ import (
 
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/root"
-	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/providerdiagnostic"
-	"ptah.run/internal/providerinstall"
-	"ptah.run/internal/providerrelease"
-	"ptah.run/internal/testutils"
 )
 
 // changedSchema is the fixture schema with one table more than the database the
@@ -244,34 +238,6 @@ func TestNativeVerbServesAProjectDatabaseBesideABuiltInDevDatabase(t *testing.T)
 	f.assertStopped(c)
 }
 
-// installDuckDB puts the duckdb-release fixture in the user store as `ptah
-// providers install duckdb` leaves a release: the executable below the
-// provider's directory and the install record naming it with its digest. The
-// store is a fresh one, so nothing else is installed.
-func installDuckDB(c *qt.C) {
-	c.Helper()
-	// The build runs the go command, which reads HOME, so it comes before the
-	// user cache moves to an empty directory.
-	binary, err := os.ReadFile(testutils.BuildFixtureProvider(c, "duckdb-release"))
-	c.Assert(err, qt.IsNil)
-	isolateStore(c)
-	entry, found := providercatalog.Lookup("duckdb")
-	c.Assert(found, qt.IsTrue)
-	store, err := providerinstall.DefaultRoot()
-	c.Assert(err, qt.IsNil)
-	platform := providerrelease.Running()
-	executable := "ptah-plugin-duckdb" + testutils.ExecutableSuffix
-	dir := providerinstall.Dir(store, entry.ProviderID, "0.1.0", platform)
-	c.Assert(os.MkdirAll(dir, 0o700), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(dir, executable), binary, 0o700), qt.IsNil) // #nosec G306 G703 -- a store under the test's own temporary directory, executable by its owner
-	digest := sha256.Sum256(binary)
-	c.Assert(providerinstall.WriteRecord(store, platform, providerinstall.Record{
-		Schema: providerinstall.RecordSchema, ProviderID: entry.ProviderID, Version: "0.1.0",
-		MinContract: providerrelease.HostContract(), Engines: []string{"duckdb"}, SHA256: hex.EncodeToString(digest[:]),
-		Executable: "0.1.0/" + platform.OS + "_" + platform.Arch + "/" + executable,
-	}), qt.IsNil)
-}
-
 // TestNativeVerbsServeAnInstalledProviderFromTheUserStore installs a provider
 // for DuckDB, an official engine with no built-in implementation, and names no
 // provider flag at all. A duckdb:// URL or the duckdb dialect on a selection
@@ -281,7 +247,7 @@ func installDuckDB(c *qt.C) {
 // how every verb serves YDB once its provider serves ydb://.
 func TestNativeVerbsServeAnInstalledProviderFromTheUserStore(t *testing.T) {
 	c := qt.New(t)
-	installDuckDB(c)
+	installOfficial(c, "duckdb", "duckdb-release")
 	dir := c.TempDir()
 	address := (&url.URL{Scheme: "duckdb", Path: "/" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(dir, "app.db")), "/")}).String()
 	schema := filepath.Join(dir, "schema.yaml")
@@ -328,7 +294,7 @@ func TestNativeVerbsServeAnInstalledProviderFromTheUserStore(t *testing.T) {
 // the second.
 func TestNativeValidateBesideABuiltInDialectReachesTheProvider(t *testing.T) {
 	c := qt.New(t)
-	installDuckDB(c)
+	installOfficial(c, "duckdb", "duckdb-release")
 	schema := filepath.Join(c.TempDir(), "schema.yaml")
 	c.Assert(os.WriteFile(schema, []byte("tables:\n  items:\n    columns:\n      id:\n        type: INTEGER\n"), 0o600), qt.IsNil)
 
@@ -346,7 +312,7 @@ func TestNativeValidateBesideABuiltInDialectReachesTheProvider(t *testing.T) {
 // its context does.
 func TestNativeSchemaServeReadsAProjectDatabaseThroughAStoredProvider(t *testing.T) {
 	c := qt.New(t)
-	installDuckDB(c)
+	installOfficial(c, "duckdb", "duckdb-release")
 	dir := c.TempDir()
 	address := (&url.URL{Scheme: "duckdb", Path: "/" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(dir, "app.db")), "/")}).String()
 	schema := filepath.Join(dir, "schema.yaml")

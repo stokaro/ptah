@@ -378,8 +378,8 @@ func measure(ctx context.Context, pinned *dbschema.DatabaseConnection, report *R
 	s := &session{conn: pinned, dialect: report.Dialect, namespace: namespace}
 
 	enter, leave := namespaceSQL(report.Dialect, namespace)
-	if attempts, ok := s.runAll(ctx, enter); !ok {
-		return fmt.Errorf("create the throwaway probe namespace: %s", attempts[len(attempts)-1].ServerErr)
+	if err := s.enterNamespace(ctx, enter, leave); err != nil {
+		return err
 	}
 	defer func() {
 		report.Cleanup = append(report.Cleanup, s.dropRoles(ctx)...)

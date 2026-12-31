@@ -240,12 +240,7 @@ func validateHCLSourceFragments(description *protocol.Description, engine string
 	if document.GetFormat() != protocol.SourceDocument_HCL {
 		return nil
 	}
-	var declaration *protocol.HCLSourceDeclaration
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			declaration = declared.GetHclSource()
-		}
-	}
+	declaration := engineByID(description, engine).GetHclSource()
 	for _, limit := range document.GetLimits() {
 		if !slices.Contains(declaration.GetHeaderKinds(), limit.GetKind()) {
 			return sourceError("HCL limit kind is not a declared header kind")

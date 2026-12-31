@@ -52,14 +52,10 @@ func validateValueModels(models []*protocol.ValueModel) error {
 }
 
 func findValueModel(description *protocol.Description, target, kind string, representation protocol.ValueInput_Representation) *protocol.ValueModel {
-	for _, engine := range description.GetEngines() {
-		if engine.GetId() != target {
-			continue
-		}
-		for _, model := range engine.GetValueModels() {
-			if model.GetKind() == kind && model.GetRepresentation() == representation {
-				return model
-			}
+	engine := engineByID(description, target)
+	for _, model := range engine.GetValueModels() {
+		if model.GetKind() == kind && model.GetRepresentation() == representation {
+			return model
 		}
 	}
 	return nil

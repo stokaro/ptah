@@ -19,7 +19,7 @@ type historyStore struct {
 }
 
 func (s *session) HistoryStore() (dbschema.HistoryStore, error) {
-	if !slices.Contains(s.target.engine.GetFeatures(), provider.HistoryFeature) || !slices.Contains(s.target.host.description.GetFeatures(), provider.HistoryFeature) {
+	if !s.target.negotiated(provider.HistoryFeature) {
 		return nil, unsupported("history for the selected engine")
 	}
 	return historyStore{session: s}, nil

@@ -49,14 +49,13 @@ import (
 // covers a diff that removes a column and changes another, and this predicate
 // reports what the planner does rather than what the grammar would allow.
 //
+// The planner handles constraint changes separately from the table diff.
 // A change of the table's options, STRICT and WITHOUT ROWID, reaches it too:
 // SQLite turns neither on or off for a table that exists, and the rebuild
 // creates the table again with the declared ones.
 func NeedsTableRebuild(table difftypes.TableDiff) bool {
 	return slices.ContainsFunc(table.ColumnsModified, changesMoreThanTheComment) ||
 		len(table.ColumnsRemoved) > 0 ||
-		len(table.ConstraintsAdded) > 0 ||
-		len(table.ConstraintsRemoved) > 0 ||
 		slices.ContainsFunc(table.FeatureChanges, IsTableRebuildChange)
 }
 

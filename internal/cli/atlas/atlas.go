@@ -1812,6 +1812,7 @@ func registerAtlasFlags(cmd *cobra.Command, flags []atlasargs.Flag) {
 	}
 }
 
+//nolint:gocognit // Each flag spelling and its position determine the forwarded arguments.
 func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 	return func(
 		cmd *cobra.Command,

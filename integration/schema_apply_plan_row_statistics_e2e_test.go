@@ -77,7 +77,7 @@ func runPlanRowStatistics(c *qt.C, surface planRowStatisticsSurface, test planRo
 	schema := filepath.Join(dir, "schema.sql")
 	c.Assert(os.WriteFile(schema, []byte(planRowStatisticsDesired), 0o600), qt.IsNil)
 	plan := filepath.Join(dir, "notes.plan.json")
-	options := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	planned := clirun.Run(c, surface.target, options, surface.plan(database, schema, plan)...)
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))

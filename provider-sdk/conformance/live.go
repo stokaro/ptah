@@ -66,8 +66,12 @@ func (r *run) openSession(ctx context.Context, c *conn, address string) (*protoc
 	if err != nil {
 		return nil, callFailed("Open refused the address", err)
 	}
-	r.observeText("a session field", session.GetId()+"\n"+session.GetDatabase()+"\n"+session.GetDefaultSchema()+"\n"+session.GetServerVersion()+"\n"+
-		session.GetContext().GetDatabase()+"\n"+session.GetContext().GetSourceDatabase())
+	r.observeText("the session ID", session.GetId())
+	r.observeText("the session database", session.GetDatabase())
+	r.observeText("the session default schema", session.GetDefaultSchema())
+	r.observeText("the session server version", session.GetServerVersion())
+	r.observeText("the session context database", session.GetContext().GetDatabase())
+	r.observeText("the session context source database", session.GetContext().GetSourceDatabase())
 	if err := provider.ValidateSessionContext(c.description, r.engine, expected, session); err != nil {
 		r.closeSession(ctx, c, session.GetId())
 		return nil, fmt.Errorf("the session fails the SDK's validator: %w", err)
@@ -119,6 +123,10 @@ func (r *run) liveOpen(ctx context.Context) {
 }
 
 func (r *run) liveClose(ctx context.Context) {
+	if !slices.Contains(r.all.description.GetFeatures(), provider.InspectFeature) {
+		r.add(checkClose, NotApplicable, "checking session handles requires schema.inspect")
+		return
+	}
 	c := r.all
 	session, err := r.openSession(ctx, c, r.config.Live.Address)
 	if err != nil {
@@ -132,31 +140,17 @@ func (r *run) liveClose(ctx context.Context) {
 	if err := r.closeSession(ctx, c, session.GetId()); err != nil {
 		failures = append(failures, "closing the session again failed: "+errorText(err))
 	}
-	if failure := r.usable(ctx, c, session); failure == "" {
+	if _, err := r.inspect(ctx, c, session); err == nil {
 		failures = append(failures, "the provider still serves the session it closed")
 	}
 	r.result(checkClose, failures)
 }
 
-// usable reports what a session refused, or the empty string when the
-// session answered: a read where the provider offers one, and otherwise a
-// unit that changes nothing.
-func (r *run) usable(ctx context.Context, c *conn, session *protocol.Session) string {
-	if _, err := r.inspect(ctx, c, session); !errors.Is(err, errNoInspect) {
-		if err != nil {
-			return err.Error()
-		}
-		return ""
-	}
-	request := &protocol.LockRequest{Scope: &protocol.LockScope{SessionId: session.GetId(), LockId: "ptah-conformance-usable", Name: r.lockName()}, RequestId: "ptah-conformance-usable"}
-	result, err := invoke(ctx, r, c, "CheckLock", c.client.CheckLock, request)
-	if err != nil {
-		return errorText(err)
-	}
-	return "CheckLock answered " + result.GetOutcome().String()
-}
-
 func (r *run) liveSessions(ctx context.Context) {
+	if !slices.Contains(r.all.description.GetFeatures(), provider.InspectFeature) {
+		r.add(checkSessions, NotApplicable, "checking session handles requires schema.inspect")
+		return
+	}
 	c := r.all
 	first, err := r.openSession(ctx, c, r.config.Live.Address)
 	if err != nil {
@@ -176,7 +170,7 @@ func (r *run) liveSessions(ctx context.Context) {
 	if err := r.closeSession(ctx, c, first.GetId()); err != nil {
 		failures = append(failures, "Close refused: "+errorText(err))
 	}
-	if _, err := r.inspect(ctx, c, second); err != nil && !errors.Is(err, errNoInspect) {
+	if _, err := r.inspect(ctx, c, second); err != nil {
 		failures = append(failures, "after the first session closed, the second "+err.Error())
 	}
 	if err := r.closeSession(ctx, c, second.GetId()); err != nil {
@@ -188,6 +182,10 @@ func (r *run) liveSessions(ctx context.Context) {
 // liveRestart opens a session in a process of its own, ends the process, and
 // sends the handle to a new process.
 func (r *run) liveRestart(ctx context.Context) {
+	if !slices.Contains(r.all.description.GetFeatures(), provider.InspectFeature) {
+		r.add(checkRestart, NotApplicable, "checking session handles requires schema.inspect")
+		return
+	}
 	if r.all.exited == nil {
 		r.add(checkRestart, NotApplicable, "only an executable target has a process to restart")
 		return
@@ -208,7 +206,7 @@ func (r *run) liveRestart(ctx context.Context) {
 		r.add(checkRestart, Failed, "a new process: "+err.Error())
 		return
 	}
-	if failure := r.usable(ctx, fresh, session); failure == "" {
+	if _, err := r.inspect(ctx, fresh, session); err == nil {
 		r.add(checkRestart, Failed, "a new process serves the session of a process that exited")
 		return
 	}

@@ -210,3 +210,15 @@ func TestSourceIsTheAuthorsSpelling(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(expression.Source(), qt.Equals, "file.is_up")
 }
+
+func BenchmarkDeclaredRule(b *testing.B) {
+	expression, err := lintexpr.Compile("design/xx101", "false")
+	qt.New(b).Assert(err, qt.IsNil)
+	scope := alterAddVarchar()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := expression.Evaluate("design/xx101", scope); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package schemadiff_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -56,8 +57,11 @@ func TestCompareSchemas_PlansAddedColumnAndIndex(t *testing.T) {
 	c.Assert(modified.ColumnsAdded.Names(), qt.DeepEquals, []string{"created_at"})
 	c.Assert(modified.ColumnsRemoved, qt.HasLen, 0)
 	c.Assert(modified.ColumnsModified, qt.HasLen, 0)
-	c.Assert(modified.ConstraintsAdded, qt.HasLen, 0)
-	c.Assert(modified.ConstraintsRemoved, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
+	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
+	encoded := must.Must(json.Marshal(modified))
+	c.Assert(string(encoded), qt.Not(qt.Contains), "\"constraints_added\"")
+	c.Assert(string(encoded), qt.Not(qt.Contains), "\"constraints_removed\"")
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_users_created_at", TableName: "users"},
 	})

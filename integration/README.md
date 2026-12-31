@@ -182,10 +182,9 @@ tagged Go integration contour instead uses local services matching the
 authoritative GitHub Actions workflow and also requires the pinned Atlas CE
 oracle and Graphviz.
 
-Pull requests also run the focused migration-directory query contract,
-migrate-apply interoperability, and Flyway revision-identity controls as part
-of the Atlas CE reference workflow. They exercise both binaries as external
-processes, while the full tagged contour remains the required integration gate.
+The integration contour runs the migration-directory query, migrate-apply,
+project data source, and Flyway revision tests with the pinned Atlas CE binary.
+The Atlas CE reference workflow regenerates the committed checksum corpus.
 The Flyway package compares exact revision rows and report tokens across plain,
 dotted, zero-padded, nonnumeric, baseline, and repeatable inputs. It also proves
 that two empty repeatable identities fail before mutation. The query package
@@ -255,7 +254,7 @@ docker compose --profile test run --rm ptah-tester --scenarios=idempotency_reapp
 docker compose --profile test run --rm ptah-tester --scenarios=failure_diagnostics,partial_failure_recovery
 
 # Run dynamic scenarios for schema evolution testing
-docker compose --profile test run --rm ptah-tester --scenarios=dynamic_basic_evolution,dynamic_rollback_single
+docker compose --profile test run --rm ptah-tester --scenarios=dynamic_basic_evolution,dynamic_rollback
 
 # Run generator round-trip edge-case fixtures
 docker compose --profile test run --rm ptah-tester --scenarios=migration_generator_roundtrip_fixtures
@@ -326,6 +325,13 @@ The `list` subcommand helps you discover available test scenarios:
 - `--static` - Show only static scenarios (traditional migration tests)
 - `--dynamic` - Show only dynamic scenarios (versioned entity evolution tests)
 - `--all` - Show all scenarios (default)
+
+The runner prints the scenario and database before each run. Each scenario
+has a five-minute deadline by default, including database setup and cleanup.
+The report records timeouts and panic stack traces as failures. If a timed-out
+worker still holds the database, the runner marks the remaining scenarios on
+that database as failed and continues with the next database. A recovered
+panic lets the next scenario run on the same database.
 
 Reports are automatically saved to `/app/reports` inside the container and mapped to `./integration/reports` on the host.
 

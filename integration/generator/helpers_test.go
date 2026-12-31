@@ -31,7 +31,7 @@ func requireGeneratorDatabaseConnection(
 ) *dbschema.DatabaseConnection {
 	c := qt.New(t)
 	t.Helper()
-	conn, err := dbschema.ConnectToDatabase(t.Context(), dbtarget.URL(c, engine))
+	conn, err := dbschema.ConnectToDatabase(t.Context(), dbtarget.Scratch(c, engine))
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() {
 		c.Check(conn.Close(), qt.IsNil)

@@ -11,19 +11,15 @@ import (
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 )
 
-// writeAzureDBTokenProject writes an atlas.hcl that declares a
-// `data "azure_db_token"` block and never references it, beside a SQLite
-// database the env inspects. An unreferenced block mints nothing, so the
-// default policy loads the project offline. It takes a *testing.T because
-// atlastest.SeedSQLiteDBAt does.
-func writeAzureDBTokenProject(t *testing.T) string {
+// An unused data block exercises policy checks without requesting credentials.
+func writeUnusedTokenProject(t *testing.T, block string) string {
 	t.Helper()
 	c := qt.New(t)
 	dir := t.TempDir()
 	database := filepath.Join(dir, "app.db")
 	atlastest.SeedSQLiteDBAt(t, database, "CREATE TABLE accounts (id INTEGER PRIMARY KEY)")
 	config := filepath.Join(dir, "atlas.hcl")
-	c.Assert(os.WriteFile(config, []byte(`data "azure_db_token" "db" {}
+	c.Assert(os.WriteFile(config, []byte(block+`
 
 env "dev" {
   url = "sqlite://`+filepath.ToSlash(database)+`"
@@ -38,7 +34,7 @@ env "dev" {
 // the block whether or not anything references it.
 func TestSchemaInspectAzureDBToken_StrictPolicyRefusesTheBlock(t *testing.T) {
 	c := qt.New(t)
-	config := writeAzureDBTokenProject(t)
+	config := writeUnusedTokenProject(t, `data "azure_db_token" "db" {}`)
 
 	stdout, _, err := runCompatWithPolicy(atlascompatpolicy.StrictCE(),
 		"schema", "inspect", "--config", "file://"+config, "--env", "dev")
@@ -52,11 +48,23 @@ func TestSchemaInspectAzureDBToken_StrictPolicyRefusesTheBlock(t *testing.T) {
 // from the policy and not from the fixture.
 func TestSchemaInspectAzureDBToken_DefaultPolicyLoadsTheProject(t *testing.T) {
 	c := qt.New(t)
-	config := writeAzureDBTokenProject(t)
+	config := writeUnusedTokenProject(t, `data "azure_db_token" "db" {}`)
 
 	stdout, _, err := runCompatWithPolicy(atlascompatpolicy.Full(),
 		"schema", "inspect", "--config", "file://"+config, "--env", "dev")
 
+	c.Assert(err, qt.IsNil)
+	c.Assert(stdout, qt.Contains, "accounts")
+}
+
+func TestSchemaInspectLakebaseToken_StrictPolicyRefusesUnusedBlock(t *testing.T) {
+	c := qt.New(t)
+	config := writeUnusedTokenProject(t, `data "databricks_lakebase_token" "db" { endpoint = "projects/shop/branches/main/endpoints/primary" }`)
+	args := []string{"schema", "inspect", "--config", "file://" + config, "--env", "dev"}
+	stdout, _, err := runCompatWithPolicy(atlascompatpolicy.StrictCE(), args...)
+	c.Assert(err, qt.ErrorMatches, `.*missing data source handler for "databricks_lakebase_token".*`)
+	c.Assert(stdout, qt.Equals, "")
+	stdout, _, err = runCompatWithPolicy(atlascompatpolicy.Full(), args...)
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "accounts")
 }

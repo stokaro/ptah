@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/dbschema/azuresql"
 	"ptah.run/internal/connector"
 )
 
@@ -54,6 +55,7 @@ func TestConvertSQLServerURL(t *testing.T) {
 }
 
 func TestLoginURL(t *testing.T) {
+	azuresql.Register()
 	for _, tc := range []struct{ name, raw, method string }{
 		{"SQL login", "sqlserver://host?database=x", ""},
 		{"Entra default", "azuresql://host?database=x", "ActiveDirectoryDefault"},
@@ -81,6 +83,7 @@ func TestLoginURL(t *testing.T) {
 }
 
 func TestEntraRejectsInvalidConfigBeforeDial(t *testing.T) {
+	azuresql.Register()
 	c := qt.New(t)
 	c.Assert(platform.NormalizeDialect("azuresql"), qt.Equals, platform.SQLServer)
 	for _, tc := range []struct{ query, pattern string }{
@@ -92,4 +95,11 @@ func TestEntraRejectsInvalidConfigBeforeDial(t *testing.T) {
 		_, err := (Service{}).Open(t.Context(), connector.Request{URL: "sqlserver://127.0.0.1:1?" + tc.query})
 		c.Assert(err, qt.ErrorMatches, tc.pattern)
 	}
+}
+
+func TestEntraWithoutRegistrationRejectsTheURL(t *testing.T) {
+	c := qt.New(t)
+	db, err := openEntra("sqlserver://host?fedauth=ActiveDirectoryDefault", []string{"sqlserver", "azuresql"})
+	c.Assert(db, qt.IsNil)
+	c.Assert(err, qt.ErrorMatches, ".*azuresql.Register.*")
 }

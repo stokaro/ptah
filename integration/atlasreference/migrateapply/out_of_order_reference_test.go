@@ -20,9 +20,6 @@ import (
 )
 
 const (
-	referenceEnv     = atlasreference.EnvVar
-	referenceVersion = atlasreference.Version
-
 	earlyVersion  = "20240101000000"
 	middleVersion = "20240102000000"
 	lateVersion   = "20240103000000"
@@ -43,7 +40,7 @@ const (
 // refuses it as out of order. Ptah refuses both by default, because accepting
 // the first answer would silently discard an authored migration.
 func TestReferenceDistinguishesPrefixAndIntervalInsertions(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -139,25 +136,13 @@ func runApply(c *qt.C, binary, dbPath, dir string) commandResult {
 func runCommand(c *qt.C, binary string, args ...string) commandResult {
 	c.Helper()
 	cmd := exec.Command(binary, args...)
-	cmd.Env = commandEnvironmentWithoutPtahVariables(os.Environ())
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return commandResult{code: exitErr.ExitCode(), output: string(out)}
 	}
 	c.Assert(err, qt.IsNil, qt.Commentf("%s %s\n%s", binary, strings.Join(args, " "), out))
 	return commandResult{output: string(out)}
-}
-
-func commandEnvironmentWithoutPtahVariables(environment []string) []string {
-	filtered := make([]string, 0, len(environment))
-	for _, entry := range environment {
-		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "PTAH_") {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
 }
 
 func assertMigrationState(c *qt.C, dbPath string, wantTables, wantVersions []string) {
@@ -196,24 +181,4 @@ func assertMigrationState(c *qt.C, dbPath string, wantTables, wantVersions []str
 	c.Assert(versionRows.Err(), qt.IsNil)
 	c.Assert(versionRows.Close(), qt.IsNil)
 	c.Assert(versions, qt.DeepEquals, wantVersions)
-}
-
-func requireAtlasReference(t *testing.T) string {
-	t.Helper()
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the migrate-apply conformance test",
-			referenceEnv, referenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the rule under test",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
 }

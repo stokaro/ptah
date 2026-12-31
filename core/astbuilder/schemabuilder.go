@@ -123,12 +123,8 @@ func (sb *SchemaBuilder) Enum(name string, values ...string) *SchemaBuilder {
 	return sb
 }
 
-// Table begins a table definition and returns a SchemaTableBuilder for detailed table construction.
-//
-// This method creates a new table builder that operates within the schema context.
-// The returned SchemaTableBuilder provides methods for adding columns, constraints,
-// and other table properties. When the table definition is complete, calling End()
-// on the table builder will add the table to the schema and return to this SchemaBuilder.
+// Table adds a table to the schema and returns its builder.
+// Later calls on that builder update the attached node.
 //
 // Parameters:
 //   - name: The table name
@@ -156,20 +152,15 @@ func (sb *SchemaBuilder) Enum(name string, values ...string) *SchemaBuilder {
 //		End()
 func (sb *SchemaBuilder) Table(name string) *SchemaTableBuilder {
 	tb := NewTable(name)
-	// We'll add the table to statements when End() is called
+	sb.statements = append(sb.statements, tb.Build())
 	return &SchemaTableBuilder{
 		tableBuilder: tb,
 		schema:       sb,
 	}
 }
 
-// Index begins an index definition and returns a SchemaIndexBuilder for detailed index construction.
-//
-// This method creates a new index builder that operates within the schema context.
-// The returned SchemaIndexBuilder provides methods for configuring index properties
-// such as uniqueness, type, and comments. When the index definition is complete,
-// calling End() on the index builder will add the index to the schema and return
-// to this SchemaBuilder.
+// Index adds a index to the schema and returns its builder.
+// Later calls on that builder update the attached node.
 //
 // Parameters:
 //   - name: The index name (must be unique within the database)
@@ -201,7 +192,7 @@ func (sb *SchemaBuilder) Table(name string) *SchemaTableBuilder {
 //			End()
 func (sb *SchemaBuilder) Index(name, table string, columns ...string) *SchemaIndexBuilder {
 	ib := NewIndex(name, table, columns...)
-	// We'll add the index to statements when End() is called
+	sb.statements = append(sb.statements, ib.Build())
 	return &SchemaIndexBuilder{
 		indexBuilder: ib,
 		schema:       sb,

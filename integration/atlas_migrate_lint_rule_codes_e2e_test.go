@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -65,7 +66,7 @@ func TestCompatMigrateLintNamesRulesByAtlasCodeE2E(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := changeCountProject(c, map[string]string{"1_users.sql": "CREATE TABLE users (id int);\n", "2_change.sql": row.change})
-			run := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			run := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			text := clirun.Run(c, clirun.Compat, run, changeCountArgs("sqlite://dev?mode=memory", "1")...)
 			codes := clirun.Run(c, clirun.Compat, run, changeCountArgs("sqlite://dev?mode=memory", "1", compatRuleCodeTemplate...)...)
@@ -91,7 +92,7 @@ func TestCompatMigrateLintPrintsTheSameCodeUnderBothPoliciesE2E(t *testing.T) {
 	})
 	args := changeCountArgs("sqlite://dev?mode=memory", "2", compatRuleCodeTemplate...)
 
-	full := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+	full := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 	strict := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: strictEnvironment()}, args...)
 
 	c.Assert(full.Stdout, qt.Equals, "DS102\nfile-form/empty-migration\n", qt.Commentf("stderr:\n%s", full.Stderr))

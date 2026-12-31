@@ -18,6 +18,7 @@ disposition: keep
 sourceMode: live-database-only
 owns:
   - dialect-sqlserver
+  - gopkg-dbschema-azuresql
 ---
 
 Ptah supports SQL Server and Azure SQL as a deliberately conservative portable
@@ -51,6 +52,12 @@ token in the password field. Keep the URL in a secret. The driver also accepts
 `ActiveDirectoryManagedIdentity` (`ActiveDirectoryMSI`) and
 `ActiveDirectoryServicePrincipal` (`ActiveDirectoryApplication`). Ptah
 rejects an empty, repeated or unsupported method before connecting.
+
+Both CLIs register the Entra driver at startup. In a Go program, import
+`ptah.run/dbschema/azuresql` and call `azuresql.Register()` before you open
+an Entra connection. A program that omits this step gets a configuration
+error for an Entra URL. SQL Server password connections need no registration.
+This keeps the Azure SDK out of programs that only plan local migrations.
 
 The Ptah-only `schema` query parameter selects the default schema for
 introspection, migration metadata, and write helpers; it is removed before the

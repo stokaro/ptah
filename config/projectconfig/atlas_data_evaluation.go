@@ -13,19 +13,20 @@ import (
 )
 
 var atlasLazyDataSourceTypes = map[string]struct{}{
-	"aws_rds_token":      {},
-	"azure_db_token":     {},
-	"composite_schema":   {},
-	"external":           {},
-	"external_schema":    {},
-	"gcp_cloudsql_token": {},
-	"hcl_schema":         {},
-	"cloud_databases":    {},
-	"remote_dir":         {},
-	"remote_schema":      {},
-	"runtimevar":         {},
-	"sql":                {},
-	"template_dir":       {},
+	"aws_rds_token":             {},
+	"azure_db_token":            {},
+	"databricks_lakebase_token": {},
+	"composite_schema":          {},
+	"external":                  {},
+	"external_schema":           {},
+	"gcp_cloudsql_token":        {},
+	"hcl_schema":                {},
+	"cloud_databases":           {},
+	"remote_dir":                {},
+	"remote_schema":             {},
+	"runtimevar":                {},
+	"sql":                       {},
+	"template_dir":              {},
 }
 
 type atlasDataSourceKey struct {
@@ -164,6 +165,9 @@ func (e *atlasEvaluator) collectDataSources(blocks []*hclsyntax.Block) error {
 		}
 		if block.Labels[0] == "composite_schema" && e.parser.rejectCompositeSchema {
 			return compositeSchemaRefusal()
+		}
+		if block.Labels[0] == "databricks_lakebase_token" && e.parser.rejectDatabricksLakebaseToken {
+			return fmt.Errorf("missing data source handler for %q", block.Labels[0])
 		}
 		if block.Labels[0] == "azure_db_token" && e.parser.rejectAzureDBToken {
 			return azureDBTokenRefusal()

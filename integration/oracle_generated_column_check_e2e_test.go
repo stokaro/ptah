@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestSchemaApplyOraclePairsAServerNamedColumnCheckE2E(t *testing.T) {
 	const table = "CREATE TABLE plu_cc (id NUMBER PRIMARY KEY, v NUMBER CHECK (v > 0), a NUMBER, b NUMBER, CHECK (a < b));\n"
 	writeRoutineMigration(c, dir, "1700000000_table.up.sql", table)
 	writeRoutineMigration(c, dir, "1700000000_table.down.sql", "DROP TABLE plu_cc;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
 	c.Assert(oracleTexts(c, account.owner, "SELECT COUNT(*) FROM user_constraints "+

@@ -260,7 +260,7 @@ func TestReverseViewLikeObjects_DownRoundTrip_Integration(t *testing.T) {
 // facts, not branches of the behavior under test.
 func revIntRequireURL(t *testing.T) string {
 	t.Helper()
-	return dbtarget.URL(t, dbtarget.PostgreSQL)
+	return dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 }
 
 func revIntConnect(t *testing.T, url string) *dbschema.DatabaseConnection {

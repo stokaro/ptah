@@ -1125,7 +1125,7 @@ use [`ptah oci tag`](../../operate/oci-registry/).
 
 ## Cloud database tokens
 
-Three data sources mint a short-lived password from the cloud identity the
+These data sources mint a short-lived password from the cloud identity the
 command runs as, so the URL in `atlas.hcl` holds no static password. Each one
 is minted only when a selected value references it, and the token joins the
 values every diagnostic is scrubbed of, in its URL-escaped spellings too.
@@ -1135,6 +1135,25 @@ values every diagnostic is scrubbed of, in its URL-escaped spellings too.
 | `aws_rds_token` | An RDS IAM authentication token, signed locally from the AWS credential chain. | `endpoint` and `username` required; `region` and `profile` optional. |
 | `gcp_cloudsql_token` | An OAuth2 access token from Google application default credentials. | None. |
 | `azure_db_token` | A Microsoft Entra access token from the Azure default credential chain. | `tenant_id` and `scope`, both optional. |
+| `databricks_lakebase_token` | A Lakebase PostgreSQL OAuth token from the Databricks CLI. | `endpoint` required, `profile` optional. |
+
+Install the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/reference/postgres-commands)
+and configure [authentication](https://docs.databricks.com/aws/en/dev-tools/cli/authentication).
+Choose a profile or set `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID` and
+`DATABRICKS_CLIENT_SECRET` in the process environment. Ptah runs
+`databricks postgres generate-database-credential` for the selected endpoint.
+Native Ptah requires `--allow-config-exec` to run the CLI. Strict compatibility
+mode rejects the declaration even if the selected environment does not use it.
+
+```hcl
+data "databricks_lakebase_token" "db" {
+  endpoint = "projects/shop/branches/main/endpoints/primary"
+}
+
+env "lakebase" {
+  url = urluserinfo("postgres://db.example.org/databricks_postgres?sslmode=require", "app", data.databricks_lakebase_token.db)
+}
+```
 
 `azure_db_token` reads the `AZURE_*` environment variables, a workload
 identity, a managed identity, and an Azure CLI, Azure Developer CLI or Azure

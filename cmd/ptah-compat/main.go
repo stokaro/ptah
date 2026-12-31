@@ -7,7 +7,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/cliobs"
-	"ptah.run/internal/cli/root"
+	"ptah.run/internal/cli/commandrun"
 	"ptah.run/internal/exeext"
 )
 
@@ -32,5 +32,5 @@ func main() {
 	// atlas-renamed.exe still prints `Usage:\n  atlas migrate [command]`, so its
 	// name is static and a drop-in installed as atlas.exe -- which is the only
 	// way to install one on Windows -- has to say atlas too.
-	root.ExecuteCommand(atlas.NewCompatCommandWithPolicy(exeext.TrimmedBase(os.Args[0]), policy))
+	commandrun.ExecuteCommand(atlas.NewCompatCommandWithPolicy(exeext.TrimmedBase(os.Args[0]), policy))
 }

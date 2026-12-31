@@ -10,7 +10,7 @@ import (
 // RevisionTable states how the migrator keeps its own tables on an engine:
 // the revision table in Ptah's layout and in Atlas's, the tag table and the
 // operation log, and the shape of the statements that read and write them.
-// migration/migrator reads it and checks the enumerated values when it does.
+// The registry validates its enumerated values for migration/migrator.
 //
 // The zero value describes no revision table, and the migrator then writes
 // the generic statements it writes for an engine it has no description of.
@@ -195,8 +195,7 @@ type RevisionTable struct {
 	// bytes do not depend on a session setting: "standard" ('...' with
 	// doubled quotes), "dollar" (standard, or dollar-quoted when the value
 	// holds a backslash), "hex" (X'...'), "backslash" (standard with each
-	// backslash doubled), "national" (N'...') or "yql" (a typed YQL Utf8
-	// literal).
+	// backslash doubled) or "national" (N'...').
 	VersionLiteral string `json:"version_literal"`
 	// LiteralRowSource follows each literal of a SELECT that names no table,
 	// such as " FROM dual" where the engine takes no SELECT without FROM.

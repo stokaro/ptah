@@ -108,17 +108,10 @@ func (o *owner) planTable(request *protocol.PlanFeaturesRequest, table *protocol
 	if table.GetAction() != protocol.PlanningTable_ALTER || declared == nil || held == nil {
 		return nil, nil, "the constraints fixture plans only the tables a plan keeps"
 	}
-	for _, index := range declared.GetIndexes() {
-		for _, part := range keyParts(index) {
-			if nullsOrder(part) != "" {
-				return nil, nil, fmt.Sprintf("SQLite keeps no NULLS order in an index key, so the fixture cannot build index %s with NULLS %s", index.GetName(), nullsOrder(part))
-			}
-		}
+	if reason := unsupportedIndexOrder(declared); reason != "" {
+		return nil, nil, reason
 	}
-	// The host hands the fixture a table it keeps for a change of its
-	// constraints or of its indexes, which the host compared, so the fixture
-	// plans it without comparing them again: a plan shows what the host
-	// handed.
+	// The host supplies changed indexes. Check constraints separately to decide whether the table needs a rebuild.
 	wanted, err := declaredConstraints(declared)
 	if err != nil {
 		return nil, nil, err.Error()
@@ -137,8 +130,12 @@ func (o *owner) planTable(request *protocol.PlanFeaturesRequest, table *protocol
 			return nil, nil, fmt.Sprintf("the constraints fixture plans no change of table %s but its columns, constraints and indexes", declared.GetName())
 		}
 	}
+	changed := changedConstraint(wanted, held)
 	if len(common) != 0 {
-		if len(columns) != 0 || !sameConstraints(wanted, held) {
+		if changed != "" {
+			return nil, nil, fmt.Sprintf("the constraints fixture cannot combine index %s with a change to constraint %s on table %s", indexName(common[0]), changed, declared.GetName())
+		}
+		if len(columns) != 0 {
 			return nil, nil, fmt.Sprintf("the constraints fixture plans the indexes of table %s alone, not with its columns or constraints", declared.GetName())
 		}
 		return o.planIndexes(request.GetEngine(), declared, common)
@@ -147,7 +144,7 @@ func (o *owner) planTable(request *protocol.PlanFeaturesRequest, table *protocol
 	// constraints are the declared ones, a column is added or dropped in
 	// place, and SQLite refuses to drop one a constraint the table holds
 	// still names. Otherwise the table is rebuilt with its columns.
-	if len(columns) != 0 && sameConstraints(wanted, held) {
+	if len(columns) != 0 && changed == "" {
 		return o.planColumns(request.GetEngine(), declared, columns)
 	}
 	statements := append(rebuildStatements(declared, held, wanted), regrants(declared.GetName(), table.GetCurrentGrants())...)
@@ -308,19 +305,21 @@ func createIndex(table string, index *protocol.DeclaredIndex) string {
 	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s)%s;", unique, quote(index.GetName()), quote(table), strings.Join(keys, ", "), predicate)
 }
 
-// sameConstraints reports whether a table holds the constraints wanted
-// declares, by name, and each CHECK by the fixture's reading of its text.
-func sameConstraints(wanted []constraint, held *protocol.ObservedTable) bool {
-	if len(wanted) != len(held.GetConstraints()) {
-		return false
-	}
+// changedConstraint names the first difference that makes an in-place
+// column or index change insufficient. The fixture accepts named constraints.
+func changedConstraint(wanted []constraint, held *protocol.ObservedTable) string {
 	for _, value := range wanted {
 		position := slices.IndexFunc(held.GetConstraints(), func(observed *protocol.ObservedConstraint) bool { return observed.GetName() == value.name })
-		if position < 0 || value.check != "" && checkText(value.check) != checkText(held.GetConstraints()[position].GetCheckClause()) {
-			return false
+		if position < 0 || !value.matches(held.GetConstraints()[position]) {
+			return value.name
 		}
 	}
-	return true
+	for _, observed := range held.GetConstraints() {
+		if !slices.ContainsFunc(wanted, func(value constraint) bool { return value.name == observed.GetName() }) {
+			return observed.GetName()
+		}
+	}
+	return ""
 }
 
 // constraint is a foreign key, CHECK or UNIQUE as the fixture writes it.
@@ -328,6 +327,23 @@ type constraint struct {
 	name, check                         string
 	column, table, referenced, onDelete string
 	unique                              []string
+}
+
+func (c constraint) matches(held *protocol.ObservedConstraint) bool {
+	switch {
+	case c.check != "":
+		return held.GetType() == "CHECK" && checkText(c.check) == checkText(held.GetCheckClause())
+	case len(c.unique) > 0:
+		return held.GetType() == "UNIQUE" && slices.Equal(c.unique, held.GetColumnNames())
+	default:
+		rule := c.onDelete
+		if rule == "" {
+			rule = "NO ACTION"
+		}
+		return held.GetType() == "FOREIGN KEY" && slices.Equal(held.GetColumnNames(), []string{c.column}) &&
+			held.GetForeignTable() == c.table && slices.Equal(held.GetForeignColumns(), []string{c.referenced}) &&
+			held.GetDeleteRule() == rule && held.GetUpdateRule() == "NO ACTION"
+	}
 }
 
 // text is the constraint as a table element.
@@ -349,13 +365,26 @@ func (c constraint) text() string {
 	return text
 }
 
-// declaredConstraints are the CHECKs and foreign keys a declaration states on
-// its columns, and the CHECKs, foreign keys and UNIQUE constraints it states
-// as constraints of the table, each named. A column's CHECK without a name
-// takes the name the host compares it under, <table>_<column>_check.
-func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error) {
+func unsupportedIndexOrder(declared *protocol.DeclaredTable) string {
+	for _, index := range declared.GetIndexes() {
+		for _, part := range keyParts(index) {
+			if nullsOrder(part) != "" {
+				return fmt.Sprintf("SQLite keeps no NULLS order in an index key, so the fixture cannot build index %s with NULLS %s", index.GetName(), nullsOrder(part))
+			}
+		}
+	}
+	return ""
+}
+
+func columnConstraints(declared *protocol.DeclaredTable) ([]constraint, error) {
 	var result []constraint
 	for _, column := range declared.GetColumns() {
+		if column.GetDefaultSet() || column.GetDefaultValue() != "" || column.GetDefaultExpression() != "" {
+			return nil, fmt.Errorf("the constraints fixture cannot write the default of column %s on table %s", column.GetName(), declared.GetName())
+		}
+		if rule := column.GetOnUpdate(); rule != "" && !strings.EqualFold(rule, "NO ACTION") {
+			return nil, fmt.Errorf("the fixture cannot write ON UPDATE for %s", column.GetForeignKeyName())
+		}
 		if column.GetCheck() != "" {
 			name := column.GetCheckName()
 			if name == "" {
@@ -372,12 +401,27 @@ func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error)
 				onDelete: strings.ToUpper(column.GetOnDelete())})
 		}
 	}
+	return result, nil
+}
+
+// declaredConstraints are the CHECKs and foreign keys a declaration states on
+// its columns, and the CHECKs, foreign keys and UNIQUE constraints it states
+// as constraints of the table, each named. A column's CHECK without a name
+// takes the name the host compares it under, <table>_<column>_check.
+func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error) {
+	result, err := columnConstraints(declared)
+	if err != nil {
+		return nil, err
+	}
 	for _, declaredConstraint := range declared.GetConstraints() {
 		switch strings.ToUpper(declaredConstraint.GetType()) {
 		case "CHECK":
 			result = append(result, constraint{name: declaredConstraint.GetName(), check: declaredConstraint.GetCheckExpression()})
 		case "FOREIGN KEY":
-			if len(declaredConstraint.GetColumns()) != 1 {
+			if rule := declaredConstraint.GetOnUpdate(); rule != "" && !strings.EqualFold(rule, "NO ACTION") {
+				return nil, fmt.Errorf("the fixture cannot write ON UPDATE for %s", declaredConstraint.GetName())
+			}
+			if len(declaredConstraint.GetColumns()) != 1 || len(declaredConstraint.GetForeignColumns()) > 1 {
 				return nil, fmt.Errorf("the fixture writes a foreign key of one column, and %s has %d", declaredConstraint.GetName(), len(declaredConstraint.GetColumns()))
 			}
 			referenced := declaredConstraint.GetForeignColumn()
@@ -442,19 +486,7 @@ func rebuildStatements(declared *protocol.DeclaredTable, held *protocol.Observed
 	}
 	statements = append(statements, "DROP TABLE "+quote(name)+";", fmt.Sprintf("ALTER TABLE %s RENAME TO %s;", quote(scratch), quote(name)))
 	for _, index := range held.GetIndexes() {
-		var keys []string
-		for _, part := range index.GetParts() {
-			key := quote(part.GetColumn())
-			if part.GetDescending() {
-				key += " DESC"
-			}
-			keys = append(keys, key)
-		}
-		unique := ""
-		if index.GetUnique() {
-			unique = "UNIQUE "
-		}
-		statements = append(statements, fmt.Sprintf("CREATE %sINDEX %s ON %s (%s);", unique, quote(index.GetName()), quote(name), strings.Join(keys, ", ")))
+		statements = append(statements, createIndex(name, &protocol.DeclaredIndex{Name: index.GetName(), Unique: index.GetUnique(), Parts: index.GetParts(), Condition: index.GetCondition()}))
 	}
 	return statements
 }

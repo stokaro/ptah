@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -91,7 +92,7 @@ func sourceLinesProject(c *qt.C, format, first, firstBody, second, secondBody st
 	writeLintE2EFile(c, migrations, first, firstBody)
 	writeLintE2EFile(c, migrations, second, secondBody)
 	dir = "file://migrations?format=" + format
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", dir)
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 	return root, dir
@@ -137,7 +138,7 @@ func TestCompatMigrateLintConvertedSourceLinesE2E(t *testing.T) {
 // binary on the same directories, so the expected values above stay its
 // measurement.
 func TestCommunityMigrateLintConvertedSourceLinesE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range sourceLinesRows {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -57,20 +58,7 @@ func (f providerCLI) storedTable(c *qt.C, name string) string {
 // "<column> -> <table>(<column>) ON DELETE <rule>".
 func (f providerCLI) foreignKeys(c *qt.C, table string) []string {
 	c.Helper()
-	db, err := sql.Open("sqlite", f.databasePath)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(db.Close(), qt.IsNil) }()
-	rows, err := db.QueryContext(c.Context(), `SELECT "from" || ' -> ' || "table" || '(' || "to" || ') ON DELETE ' || on_delete FROM pragma_foreign_key_list(?) ORDER BY id`, table)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(rows.Close(), qt.IsNil) }()
-	var result []string
-	for rows.Next() {
-		var key string
-		c.Assert(rows.Scan(&key), qt.IsNil)
-		result = append(result, key)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return result
+	return sqliteStrings(c, f.databasePath, `SELECT "from" || ' -> ' || "table" || '(' || "to" || ') ON DELETE ' || on_delete FROM pragma_foreign_key_list(?) ORDER BY id`, table)
 }
 
 // insert runs one INSERT on a connection that enforces foreign keys and
@@ -385,4 +373,66 @@ func TestProviderRemovesAReferencedTableAfterItsReferences_HappyPath(t *testing.
 
 	c.Assert(f.tableNames(c), qt.DeepEquals, []string{"kept"})
 	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+func TestProviderSQLitePrefix_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	f := constraintsFixture(c, "", `CREATE TABLE "sqlitedata" ("id" INTEGER NOT NULL PRIMARY KEY)`)
+	f.declare(c, "tables:\n  sqlitedata:\n    columns:\n      id: {type: INTEGER, primary: true, not_null: true}\n")
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+func TestProviderConstraintRebuildKeepsPartialIndex(t *testing.T) {
+	c := qt.New(t)
+	f := constraintsFixture(c, "", heldScoreCheck, heldPositiveScores[1])
+	f.declare(c, declaredScoreCheck("score >= 1")+"    indexes:\n      items_positive: {fields: [score], where: \"score > 0\"}\n")
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "changes"`)
+	f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve")
+	c.Assert(f.storedTable(c, "items_positive"), qt.Equals, heldPositiveScores[1])
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+func TestProviderConstraintAndColumnChange(t *testing.T) {
+	for _, test := range []struct {
+		name, table, schema, want string
+		statements                []string
+	}{
+		{"foreign key", "posts", declaredPosts(`{type: INTEGER, not_null: true, foreign: "owners(id)", foreign_key_name: posts_owner_fk, on_delete: RESTRICT}`) + "      added: {type: INTEGER}\n", "ON DELETE RESTRICT", []string{heldOwners, `CREATE TABLE "posts" ("id" INTEGER NOT NULL PRIMARY KEY, "owner_id" INTEGER NOT NULL, CONSTRAINT "posts_owner_fk" FOREIGN KEY ("owner_id") REFERENCES "owners" ("id") ON DELETE CASCADE)`}},
+		{"unique", "pairs", declaredPairs("      added: {type: INTEGER}\nconstraints:\n  pairs_a_b_key:\n    table: pairs\n    type: UNIQUE\n    columns: [a]\n"), `UNIQUE ("a")`, []string{heldPairs}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := constraintsFixture(c, "", test.statements...)
+			f.declare(c, test.schema)
+			c.Assert(f.plan(c), qt.Contains, `"outcome": "changes"`)
+			f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve")
+			c.Assert(f.storedTable(c, test.table), qt.Contains, test.want)
+			c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+		})
+	}
+}
+
+func TestProviderConstraintUnsupported_FailurePath(t *testing.T) {
+	for _, test := range []struct{ name, held, schema string }{
+		{"unnamed check", `CREATE TABLE "items" ("id" INTEGER NOT NULL PRIMARY KEY, "score" INTEGER NOT NULL, CHECK (score > 0))`, "tables:\n  items:\n    columns:\n      id: {type: INTEGER, primary: true, not_null: true}\n      score: {type: INTEGER, not_null: true}\n"},
+		{"new default", heldScoreCheck, declaredScoreCheck("score >= 0") + "      n: {type: INTEGER, default: 5}\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := constraintsFixture(c, "", test.held)
+			f.declare(c, test.schema)
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+			c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", diagnostics))
+			c.Assert(f.storedTable(c, "items"), qt.Equals, test.held)
+		})
+	}
+}
+
+func TestProviderConstraintAndIndexChange_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := constraintsFixture(c, "", heldOwners, `CREATE TABLE "posts" ("id" INTEGER NOT NULL PRIMARY KEY, "owner_id" INTEGER NOT NULL, CONSTRAINT "posts_owner_fk" FOREIGN KEY ("owner_id") REFERENCES "owners" ("id") ON DELETE CASCADE)`)
+	f.declare(c, declaredPosts(strings.Replace(referencingOwner, "CASCADE", "RESTRICT", 1))+"    indexes:\n      post_owners: {fields: [owner_id]}\n")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", diagnostics))
+	c.Assert(diagnostics, qt.Contains, "constraint posts_owner_fk")
 }

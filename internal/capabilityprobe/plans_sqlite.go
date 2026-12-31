@@ -272,14 +272,6 @@ func sqlitePlan() plan {
 			"CREATE TABLE dfc_child (parent_id INTEGER, CONSTRAINT dfc_c FOREIGN KEY (parent_id) "+
 				"REFERENCES dfc_parent (id) DEFERRABLE INITIALLY DEFERRED)",
 		),
-		// The read-back rather than the acceptance. SQLite takes the name in
-		// the CREATE TABLE and keeps it only inside the statement text it
-		// stores; the column catalog a reader asks reports no constraint at
-		// all, so a name written here is one no comparison could converge on.
-		storedNotNullName(nil,
-			"CREATE TABLE nnc (n INTEGER CONSTRAINT nnc_nn NOT NULL)",
-			"SELECT COUNT(*) FROM pragma_table_info('nnc') WHERE name = 'nnc_nn'",
-		),
 		acceptance(capability.PostgresCatalogFunctions, nil,
 			"SELECT obj_description(1)",
 		),
@@ -311,10 +303,11 @@ func sqlitePlan() plan {
 		acceptance(capability.CatalogCheckConstraintTableName, nil,
 			"SELECT table_name FROM information_schema.check_constraints WHERE 1 = 0",
 		),
-		sqliteDDLInsideTransaction(),
+		ddlInsideTransaction("CREATE TABLE dit (n INTEGER)", "ALTER TABLE dit ADD COLUMN m INTEGER"),
 	}
 
 	return plan{experiments: experiments, undecided: withoutOracleCatalog(withoutColumnPosition(map[capability.Capability]string{
+		capability.NamedNotNullConstraints: "SQLite keeps the CREATE text, but pragma_table_info lists columns and cannot report constraint names",
 		capability.AlterTableAlgorithmLock: "the key names the MySQL-family ALGORITHM and LOCK clauses; " +
 			"this server has neither and rebuilds a table to change it, so a refusal would answer a " +
 			"different question",
@@ -379,32 +372,4 @@ func outcome(attempt Attempt) string {
 		return "accepted"
 	}
 	return "refused"
-}
-
-// sqliteDDLInsideTransaction decides whether the server takes a schema
-// statement inside an explicit transaction block.
-//
-// The other plans declare this key undecidable, because on those engines the
-// answer belongs to the wrapper the migrator opens rather than to a statement.
-// SQLite answers it directly: BEGIN opens a block, the schema statement runs
-// inside it, and the ROLLBACK leaves the table as the setup made it.
-//
-// It decides the narrow key only. Whether a failed migration rolls back as a
-// unit is capability.TransactionalDDL, which this plan declares undecidable
-// beside it.
-func sqliteDDLInsideTransaction() experiment {
-	return experiment{
-		decides: []capability.Capability{capability.DDLInsideTransaction},
-		setup:   []string{"CREATE TABLE dit (n INTEGER)"},
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			attempts, started := s.tryInTransaction(ctx, "ALTER TABLE dit ADD COLUMN m INTEGER")
-			if !started {
-				return verdicts{capability.DDLInsideTransaction: cannotDecide(
-					"the server refused %q (%s), so the schema statement never had a transaction block to be inside of",
-					collapse(attempts[0].Statement), collapse(attempts[0].ServerErr),
-				)}, attempts
-			}
-			return verdicts{capability.DDLInsideTransaction: decided(attempts[1].Accepted)}, attempts
-		},
-	}
 }

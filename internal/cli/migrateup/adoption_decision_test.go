@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/migrationtest"
 )
 
 // TestMigrateUpAdoptsNothingAndSaysSoByFailing pins the decision recorded at
@@ -35,7 +36,7 @@ func TestMigrateUpAdoptsNothingAndSaysSoByFailing(t *testing.T) {
 	// Not a refusal: the run reached the migration and executed its statement.
 	c.Assert(err, qt.ErrorMatches, `(?s).*failed to apply migration 1.*users already exists.*`,
 		qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(0))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(0))
 }
 
 // createUsersTableOutsideMigrations gives the database the one object the first

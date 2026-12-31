@@ -27,7 +27,7 @@ type Article struct {
 
 	// Mode 4: relation - Adds foreign key field + constraint
 	//ptah:embedded mode="relation" field="author_id" ref="users(id)" on_delete="CASCADE"
-	Author User // Results in: author_id BIGINT + FK constraint
+	Author User // PostgreSQL renders author_id INTEGER NOT NULL with a foreign key
 
 	// Mode 5: skip - Ignores this embedded field completely
 	//ptah:embedded mode="skip"

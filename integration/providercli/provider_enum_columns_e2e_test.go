@@ -3,7 +3,6 @@
 package providercli_test
 
 import (
-	"database/sql"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -28,20 +27,7 @@ func enumFixture(c *qt.C, form string) providerCLI {
 // tableNames are the tables the fixture database holds.
 func (f providerCLI) tableNames(c *qt.C) []string {
 	c.Helper()
-	db, err := sql.Open("sqlite", f.databasePath)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(db.Close(), qt.IsNil) }()
-	rows, err := db.QueryContext(c.Context(), `SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(rows.Close(), qt.IsNil) }()
-	var result []string
-	for rows.Next() {
-		var name string
-		c.Assert(rows.Scan(&name), qt.IsNil)
-		result = append(result, name)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return result
+	return tables(c, f.databasePath)
 }
 
 // An engine that holds an enum's values under a CHECK of a TEXT column

@@ -25,9 +25,7 @@ import (
 )
 
 const (
-	referenceEnv         = atlasreference.EnvVar
 	referencePostgresEnv = "PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL"
-	referenceVersion     = atlasreference.Version
 )
 
 type commandResult struct {
@@ -58,7 +56,7 @@ type identityCase struct {
 }
 
 func TestFlywayRevisionIdentityMatchesAtlasCE(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -80,7 +78,7 @@ func TestFlywayRevisionIdentityMatchesAtlasCE(t *testing.T) {
 }
 
 func TestFlywayApplyBaselineUsesExactSourceToken(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -113,7 +111,7 @@ func TestFlywayApplyBaselineUsesExactSourceToken(t *testing.T) {
 }
 
 func TestFlywayApplyToVersionExtensionUsesExactSourceToken(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -141,7 +139,7 @@ func TestFlywayApplyToVersionExtensionUsesExactSourceToken(t *testing.T) {
 }
 
 func TestFlywaySameTokenBaselineInteropFailsClosedWhenAtlasTypeIsAmbiguous(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -170,7 +168,7 @@ func TestFlywaySameTokenBaselineInteropFailsClosedWhenAtlasTypeIsAmbiguous(t *te
 }
 
 func TestFlywaySameTokenBaselineSetMarkerKeepsCEReadableHistory(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -207,7 +205,7 @@ func TestFlywaySameTokenBaselineSetMarkerKeepsCEReadableHistory(t *testing.T) {
 }
 
 func TestFlywayDotPrefixedTokenAtlasCEContract(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
 		{name: "V.foo__dot.sql", body: "CREATE TABLE dot_prefixed_identity (id INTEGER PRIMARY KEY);\n"},
@@ -238,7 +236,7 @@ func TestFlywayDotPrefixedTokenAtlasCEContract(t *testing.T) {
 }
 
 func TestFlywayExecutionFailureNeverLeaksConvertedOrderKey(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -258,7 +256,7 @@ func TestFlywayExecutionFailureNeverLeaksConvertedOrderKey(t *testing.T) {
 }
 
 func TestFlywayDirtyOpaqueStatusCurrentMatchesFailedExactToken(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -303,7 +301,7 @@ func TestFlywayDirtyOpaqueStatusCurrentMatchesFailedExactToken(t *testing.T) {
 // dropped on the way. The refusal was the safe answer to a question that should
 // never have been asked.
 func TestFlywayCrossToolReuseContinuesEitherHistory(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -335,7 +333,7 @@ func TestFlywayCrossToolReuseContinuesEitherHistory(t *testing.T) {
 }
 
 func TestFlywayOnlyRepeatableCrossToolReuseMatchesExactEmptyIdentity(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -366,7 +364,7 @@ func TestFlywayOnlyRepeatableCrossToolReuseMatchesExactEmptyIdentity(t *testing.
 }
 
 func TestFlywayRepeatableBodyChangeRemainsSettled(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	for _, binary := range []string{reference, compat} {
@@ -408,7 +406,7 @@ func assertCrossToolReuseResult(c *qt.C, direction string, result commandResult)
 }
 
 func TestFlywayMigrateSetMatchesAtlasCE(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
@@ -486,7 +484,7 @@ func TestFlywayMigrateSetMatchesAtlasCE(t *testing.T) {
 }
 
 func TestFlywayMigrateSetOrdersRetiredBaselinesLikeAtlasCE(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
@@ -565,7 +563,7 @@ func TestFlywayMigrateSetOrdersRetiredBaselinesLikeAtlasCE(t *testing.T) {
 }
 
 func TestFlywayMigrateSetEmptyIdentityNamesTokenExplicitly(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{{
@@ -590,7 +588,7 @@ func TestFlywayMigrateSetEmptyIdentityNamesTokenExplicitly(t *testing.T) {
 }
 
 func TestFlywaySetRemovesRetiredExactHistoryAboveTarget(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -626,7 +624,7 @@ func TestFlywaySetRemovesRetiredExactHistoryAboveTarget(t *testing.T) {
 }
 
 func TestGolangMigrateIdentityRemainsNumeric(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
@@ -645,7 +643,7 @@ func TestGolangMigrateIdentityRemainsNumeric(t *testing.T) {
 }
 
 func TestFlywayRevisionIdentityMatchesAtlasCEOnPostgres(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	postgresURL := requirePostgresURL(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
@@ -678,7 +676,7 @@ func requirePostgresURL(t *testing.T) string {
 }
 
 func TestFlywayRevisionIdentityRefusesDuplicateEmptyTokensBeforeMutation(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	dir := writeHashedFlywayDir(c, reference, []migrationFile{
@@ -700,7 +698,7 @@ func TestFlywayRevisionIdentityRefusesDuplicateEmptyTokensBeforeMutation(t *test
 func TestEnvironmentWithoutPtahVariables(t *testing.T) {
 	c := qt.New(t)
 
-	c.Assert(environmentWithoutPtahVariables([]string{
+	c.Assert(clirun.WithoutPtahVariables([]string{
 		"PATH=/usr/bin",
 		"PTAH_MIGRATIONS_DIR=/ambient",
 		"ptah_token=secret",
@@ -960,42 +958,13 @@ func postgresSchemaURL(c *qt.C, rawURL, prefix string) (string, func()) {
 func runCommand(c *qt.C, binary string, args ...string) commandResult {
 	c.Helper()
 	cmd := exec.Command(binary, args...)
-	cmd.Env = environmentWithoutPtahVariables(os.Environ())
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	stdout, err := cmd.Output()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return commandResult{code: exitErr.ExitCode(), stdout: string(stdout), stderr: string(exitErr.Stderr)}
 	}
 	c.Assert(err, qt.IsNil, qt.Commentf("%s %s", binary, strings.Join(args, " ")))
 	return commandResult{stdout: string(stdout)}
-}
-
-func environmentWithoutPtahVariables(environment []string) []string {
-	filtered := make([]string, 0, len(environment))
-	for _, entry := range environment {
-		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "PTAH_") {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}
-
-func requireAtlasReference(t *testing.T) string {
-	t.Helper()
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s)", referenceEnv, referenceVersion)
-	}
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- operator-provided pinned reference path
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q", referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
 }
 
 // TestFlywayContinuesAtlasCEHistoryWithoutHandover walks the whole user flow
@@ -1013,7 +982,7 @@ func requireAtlasReference(t *testing.T) string {
 // required. It is asserted rather than merely recorded: a history Ptah appended
 // to stays readable by the binary that started it.
 func TestFlywayContinuesAtlasCEHistoryWithoutHandover(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -1101,7 +1070,7 @@ func linearlyExtendableIdentityCases() []identityCase {
 // stated reasons, which is worth pinning: the community binary names the
 // out-of-order file, and Ptah reports the checksum the chain moved.
 func TestFlywayOutOfOrderInsertionStaysRefusedOnBothSides(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -1156,7 +1125,7 @@ func TestFlywayOutOfOrderInsertionStaysRefusedOnBothSides(t *testing.T) {
 // community binary records the checksum without comparing it, so the same edit
 // is a no-op there.
 func TestFlywayEditedAppliedFileStaysRefusedAfterCEWroteIt(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 

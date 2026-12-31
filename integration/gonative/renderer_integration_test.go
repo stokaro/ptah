@@ -4,7 +4,6 @@ package gonative_test
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -35,339 +34,117 @@ func skipIfNoMariaDBRenderer(t *testing.T) string {
 	return requireReachableEngine(t, dbtarget.MariaDB, "mysql", "MariaDB")
 }
 
-func TestPostgreSQLRenderer_Integration(t *testing.T) {
-	dsn := skipIfNoPostgreSQLRenderer(t)
-	c := qt.New(t)
-
-	db, err := sql.Open("pgx", dsn)
-	c.Assert(err, qt.IsNil)
-	defer db.Close()
-
-	// Test DROP TABLE
-	dropTable := &ast.DropTableNode{
-		Name:     "test_users",
-		IfExists: true,
-	}
-
-	dropSQL, err := builtin.RenderSQL("postgres", dropTable)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(dropSQL), qt.Contains, "DROP TABLE IF EXISTS test_users")
-
-	// Clean up any existing table
-	_, err = db.Exec(dropSQL)
-	c.Assert(err, qt.IsNil)
-
-	// Test CREATE TABLE
-	table := &ast.CreateTableNode{
-		Name: "test_users",
-		Columns: []*ast.ColumnNode{
-			{
-				Name:     "id",
-				Type:     "SERIAL",
-				Primary:  true,
-				Nullable: false,
-			},
-			{
-				Name:     "email",
-				Type:     "VARCHAR(255)",
-				Unique:   true,
-				Nullable: false,
-			},
-			{
-				Name:     "name",
-				Type:     "VARCHAR(100)",
-				Nullable: true,
-			},
-		},
-	}
-
-	createSQL, err := builtin.RenderSQL("postgresql", table)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(createSQL), qt.Contains, "CREATE TABLE test_users")
-
-	// Execute the generated SQL
-	_, err = db.Exec(createSQL)
-	c.Assert(err, qt.IsNil)
-
-	// Verify table was created
-	var tableName string
-	err = db.QueryRow("SELECT table_name FROM information_schema.tables WHERE table_name = 'test_users'").Scan(&tableName)
-	c.Assert(err, qt.IsNil)
-	c.Assert(tableName, qt.Equals, "test_users")
-
-	// Clean up
-	dropTable = &ast.DropTableNode{
-		Name:     "test_users",
-		IfExists: false,
-	}
-	dropSQL, err = builtin.RenderSQL("postgresql", dropTable)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(dropSQL), qt.Contains, "DROP TABLE test_users")
-
-	_, err = db.Exec(dropSQL)
-	c.Assert(err, qt.IsNil)
-}
-
-func TestMySQLRenderer_Integration(t *testing.T) {
-	dsn := skipIfNoMySQLRenderer(t)
-	c := qt.New(t)
-
-	db, err := sql.Open("mysql", dsn)
-	c.Assert(err, qt.IsNil)
-	defer db.Close()
-
-	// Test DROP TABLE
-	dropTable := &ast.DropTableNode{
-		Name:     "test_users",
-		IfExists: true,
-	}
-
-	dropSQL, err := builtin.RenderSQL("mysql", dropTable)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(dropSQL), qt.Contains, "DROP TABLE IF EXISTS test_users")
-
-	// Clean up any existing table
-	_, err = db.Exec(dropSQL)
-	c.Assert(err, qt.IsNil)
-
-	// Test CREATE TABLE with MySQL-specific features
-	table := &ast.CreateTableNode{
-		Name: "test_users",
-		Columns: []*ast.ColumnNode{
-			{
-				Name:     "id",
-				Type:     "INT",
-				Primary:  true,
-				AutoInc:  true,
-				Nullable: false,
-			},
-			{
-				Name:     "email",
-				Type:     "VARCHAR(255)",
-				Unique:   true,
-				Nullable: false,
-			},
-			{
-				Name:     "status",
-				Type:     "ENUM('active', 'inactive')",
-				Nullable: false,
-			},
-		},
-		Options: map[string]string{
-			"ENGINE": "InnoDB",
-		},
-	}
-
-	createSQL, err := builtin.RenderSQL("mysql", table)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(createSQL), qt.Contains, "CREATE TABLE test_users")
-	c.Assert(createSQL, qt.Contains, "ENGINE=InnoDB")
-
-	// Execute the generated SQL
-	_, err = db.Exec(createSQL)
-	fmt.Println(createSQL)
-	c.Assert(err, qt.IsNil)
-
-	// Verify table was created
-	var tableName string
-	err = db.QueryRow("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'test_users'").Scan(&tableName)
-	c.Assert(err, qt.IsNil)
-	c.Assert(tableName, qt.Equals, "test_users")
-
-	// Clean up
-	dropTable = &ast.DropTableNode{
-		Name:     "test_users",
-		IfExists: false,
-	}
-	dropSQL, err = builtin.RenderSQL("mysql", dropTable)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(dropSQL), qt.Contains, "DROP TABLE test_users")
-
-	_, err = db.Exec(dropSQL)
-	c.Assert(err, qt.IsNil)
-}
-
-func TestMariaDBRenderer_Integration(t *testing.T) {
-	dsn := skipIfNoMariaDBRenderer(t)
-	c := qt.New(t)
-
-	db, err := sql.Open("mysql", dsn)
-	c.Assert(err, qt.IsNil)
-	defer db.Close()
-
-	// Test DROP TABLE
-	dropTable := &ast.DropTableNode{
-		Name:     "test_products",
-		IfExists: true,
-	}
-
-	dropSQL, err := builtin.RenderSQL("mariadb", dropTable)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(dropSQL), qt.Contains, "DROP TABLE IF EXISTS test_products")
-
-	// Clean up any existing table
-	_, err = db.Exec(dropSQL)
-	c.Assert(err, qt.IsNil)
-
-	// Test CREATE TABLE with MariaDB-specific features
-	table := &ast.CreateTableNode{
-		Name: "test_products",
-		Columns: []*ast.ColumnNode{
-			{
-				Name:     "id",
-				Type:     "INT",
-				Primary:  true,
-				AutoInc:  true,
-				Nullable: false,
-			},
-			{
-				Name:     "name",
-				Type:     "VARCHAR(255)",
-				Nullable: false,
-			},
-			{
-				Name:     "category",
-				Type:     "ENUM('electronics', 'books', 'clothing')",
-				Nullable: false,
-			},
-		},
-		Options: map[string]string{
-			"ENGINE": "InnoDB",
-		},
-	}
-
-	createSQL, err := builtin.RenderSQL("mariadb", table)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(createSQL), qt.Contains, "CREATE TABLE test_products")
-	c.Assert(createSQL, qt.Contains, "ENGINE=InnoDB")
-
-	// Execute the generated SQL
-	_, err = db.Exec(createSQL)
-	fmt.Println(createSQL)
-	c.Assert(err, qt.IsNil)
-
-	// Verify table was created
-	var tableName string
-	err = db.QueryRow("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'test_products'").Scan(&tableName)
-	c.Assert(err, qt.IsNil)
-	c.Assert(tableName, qt.Equals, "test_products")
-
-	// Clean up
-	dropTable = &ast.DropTableNode{
-		Name:     "test_products",
-		IfExists: false,
-	}
-	dropSQL, err = builtin.RenderSQL("mariadb", dropTable)
-	c.Assert(err, qt.IsNil)
-	c.Assert(legacyRenderedSQL(dropSQL), qt.Contains, "DROP TABLE test_products")
-
-	_, err = db.Exec(dropSQL)
-	c.Assert(err, qt.IsNil)
-}
-
 func TestRenderer_DialectSpecificSQL(t *testing.T) {
-	tests := []struct {
-		name     string
-		dialect  string
-		skipFunc func(*testing.T) string
-		driver   string
-		contains []string
-		excludes []string
+	for _, row := range []struct {
+		dialect, driver, scope string
+		engine                 dbtarget.Engine
+		contains, excludes     []string
+		table                  *ast.CreateTableNode
 	}{
-		{
-			name:     "PostgreSQL specific features",
-			dialect:  "postgresql",
-			skipFunc: skipIfNoPostgreSQLRenderer,
-			driver:   "pgx",
-			contains: []string{"SERIAL"},
-			excludes: []string{"AUTO_INCREMENT", "ENGINE"},
-		},
-		{
-			name:     "MySQL specific features",
-			dialect:  "mysql",
-			skipFunc: skipIfNoMySQLRenderer,
-			driver:   "mysql",
-			contains: []string{"AUTO_INCREMENT", "ENGINE"},
-			excludes: []string{"SERIAL"},
-		},
-		{
-			name:     "MariaDB specific features",
-			dialect:  "mariadb",
-			skipFunc: skipIfNoMariaDBRenderer,
-			driver:   "mysql",
-			contains: []string{"AUTO_INCREMENT", "ENGINE"},
-			excludes: []string{"SERIAL"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dsn := tt.skipFunc(t)
+		{dialect: "postgresql", engine: dbtarget.PostgreSQL, driver: "pgx", scope: "table_schema = 'public'", contains: []string{"SERIAL"}, excludes: []string{"AUTO_INCREMENT", "ENGINE"}, table: &ast.CreateTableNode{
+			Name: "test_users",
+			Columns: []*ast.ColumnNode{
+				{
+					Name:     "id",
+					Type:     "SERIAL",
+					Primary:  true,
+					Nullable: false,
+				},
+				{
+					Name:     "email",
+					Type:     "VARCHAR(255)",
+					Unique:   true,
+					Nullable: false,
+				},
+				{
+					Name:     "name",
+					Type:     "VARCHAR(100)",
+					Nullable: true,
+				},
+			},
+		}},
+		{dialect: "mysql", engine: dbtarget.MySQL, driver: "mysql", scope: "table_schema = DATABASE()", contains: []string{"AUTO_INCREMENT", "ENGINE=InnoDB"}, excludes: []string{"SERIAL"}, table: &ast.CreateTableNode{
+			Name: "test_users",
+			Columns: []*ast.ColumnNode{
+				{
+					Name:     "id",
+					Type:     "INT",
+					Primary:  true,
+					AutoInc:  true,
+					Nullable: false,
+				},
+				{
+					Name:     "email",
+					Type:     "VARCHAR(255)",
+					Unique:   true,
+					Nullable: false,
+				},
+				{
+					Name:     "status",
+					Type:     "ENUM('active', 'inactive')",
+					Nullable: false,
+				},
+			},
+			Options: map[string]string{
+				"ENGINE": "InnoDB",
+			},
+		}},
+		{dialect: "mariadb", engine: dbtarget.MariaDB, driver: "mysql", scope: "table_schema = DATABASE()", contains: []string{"AUTO_INCREMENT", "ENGINE=InnoDB"}, excludes: []string{"SERIAL"}, table: &ast.CreateTableNode{
+			Name: "test_products",
+			Columns: []*ast.ColumnNode{
+				{
+					Name:     "id",
+					Type:     "INT",
+					Primary:  true,
+					AutoInc:  true,
+					Nullable: false,
+				},
+				{
+					Name:     "name",
+					Type:     "VARCHAR(255)",
+					Nullable: false,
+				},
+				{
+					Name:     "category",
+					Type:     "ENUM('electronics', 'books', 'clothing')",
+					Nullable: false,
+				},
+			},
+			Options: map[string]string{
+				"ENGINE": "InnoDB",
+			},
+		}},
+	} {
+		t.Run(row.dialect, func(t *testing.T) {
 			c := qt.New(t)
-
-			db, err := sql.Open(tt.driver, dsn)
+			db, err := sql.Open(row.driver, dbtarget.ScratchDSN(c, row.engine))
 			c.Assert(err, qt.IsNil)
 			defer db.Close()
-
-			// Create a table with dialect-specific features
-			var table *ast.CreateTableNode
-			if tt.dialect == "postgresql" {
-				table = &ast.CreateTableNode{
-					Name: "dialect_test",
-					Columns: []*ast.ColumnNode{
-						{
-							Name:     "id",
-							Type:     "SERIAL",
-							Primary:  true,
-							Nullable: false,
-						},
-					},
-				}
-			} else {
-				// MySQL/MariaDB
-				table = &ast.CreateTableNode{
-					Name: "dialect_test",
-					Columns: []*ast.ColumnNode{
-						{
-							Name:     "id",
-							Type:     "INT",
-							Primary:  true,
-							AutoInc:  true,
-							Nullable: false,
-						},
-					},
-					Options: map[string]string{
-						"ENGINE": "InnoDB",
-					},
-				}
-			}
-
-			sql, err := builtin.RenderSQL(tt.dialect, table)
+			name := row.table.Name
+			before, err := builtin.RenderSQL(row.dialect, &ast.DropTableNode{Name: name, IfExists: true})
 			c.Assert(err, qt.IsNil)
-
-			// Check for dialect-specific content
-			for _, expected := range tt.contains {
-				c.Assert(legacyRenderedSQL(sql), qt.Contains, expected, qt.Commentf("Expected %q in SQL for %s", expected, tt.dialect))
+			c.Assert(legacyRenderedSQL(before), qt.Contains, "DROP TABLE IF EXISTS "+name)
+			_, err = db.ExecContext(c.Context(), before)
+			c.Assert(err, qt.IsNil)
+			create, err := builtin.RenderSQL(row.dialect, row.table)
+			c.Assert(err, qt.IsNil)
+			c.Assert(legacyRenderedSQL(create), qt.Contains, "CREATE TABLE "+name)
+			for _, want := range row.contains {
+				c.Assert(create, qt.Contains, want)
 			}
-
-			for _, excluded := range tt.excludes {
-				if !strings.Contains(sql, excluded) {
-					continue // Good, it's excluded as expected
-				}
-				// If it contains excluded content, that might be okay in some cases
-				// Just log it for debugging
-				t.Logf("SQL for %s contains %q (might be expected): %s", tt.dialect, excluded, sql)
+			for _, unwanted := range row.excludes {
+				c.Assert(create, qt.Not(qt.Contains), unwanted)
 			}
-
-			// Clean up any existing table
-			_, _ = db.Exec("DROP TABLE IF EXISTS dialect_test")
-
-			// Try to execute the SQL (this tests real compatibility)
-			_, err = db.Exec(sql)
-			c.Assert(err, qt.IsNil, qt.Commentf("Failed to execute SQL for %s: %s", tt.dialect, sql))
-
-			// Clean up
-			_, err = db.Exec("DROP TABLE dialect_test")
+			_, err = db.ExecContext(c.Context(), create)
+			c.Assert(err, qt.IsNil)
+			var found string
+			err = db.QueryRowContext(c.Context(), "SELECT table_name FROM information_schema.tables WHERE "+row.scope+" AND table_name = '"+name+"'").Scan(&found)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.Equals, name)
+			drop, err := builtin.RenderSQL(row.dialect, &ast.DropTableNode{Name: name})
+			c.Assert(err, qt.IsNil)
+			c.Assert(legacyRenderedSQL(drop), qt.Contains, "DROP TABLE "+name)
+			_, err = db.ExecContext(c.Context(), drop)
 			c.Assert(err, qt.IsNil)
 		})
 	}
@@ -555,7 +332,7 @@ func TestDropIndex_Integration(t *testing.T) {
 	}
 }
 
-// TestCreateType_Integration tests CREATE TYPE functionality across all dialects
+// TestCreateType_Integration tests CREATE TYPE functionality on PostgreSQL
 func TestCreateType_Integration(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -564,7 +341,6 @@ func TestCreateType_Integration(t *testing.T) {
 		driver     string
 		createType func() *ast.CreateTypeNode
 		contains   []string
-		shouldExec bool
 		cleanupSQL string
 	}{
 		{
@@ -578,40 +354,7 @@ func TestCreateType_Integration(t *testing.T) {
 					SetComment("User status enumeration")
 			},
 			contains:   []string{"CREATE TYPE user_status AS ENUM", "'active'", "'inactive'", "'pending'"},
-			shouldExec: true,
 			cleanupSQL: "DROP TYPE IF EXISTS user_status",
-		},
-		{
-			name:     "MySQL CREATE TYPE (should generate comment)",
-			dialect:  "mysql",
-			skipFunc: skipIfNoMySQL,
-			driver:   "mysql",
-			createType: func() *ast.CreateTypeNode {
-				enumDef := ast.NewEnumTypeDef("active", "inactive")
-				return ast.NewCreateType("status", enumDef).
-					SetComment("Status enumeration")
-			},
-			// The diagnostic names the type. Naming none --
-			// "MYSQL does not support CREATE TYPE - enums are handled inline in
-			// column definitions" -- says nothing about WHICH type when a
-			// schema declares several, and describes enums while the node can
-			// equally be a domain, a composite or a range. All three reach this
-			// renderer for every dialect (stokaro/ptah#929 item 5).
-			contains:   []string{`MYSQL: CREATE TYPE status is not generated for this target; skipped.`},
-			shouldExec: false,
-		},
-		{
-			name:     "MariaDB CREATE TYPE (should generate comment)",
-			dialect:  "mariadb",
-			skipFunc: skipIfNoMariaDBRenderer,
-			driver:   "mysql",
-			createType: func() *ast.CreateTypeNode {
-				enumDef := ast.NewEnumTypeDef("small", "medium", "large")
-				return ast.NewCreateType("size", enumDef).
-					SetComment("Size enumeration")
-			},
-			contains:   []string{`MARIADB: CREATE TYPE size is not generated for this target; skipped.`},
-			shouldExec: false,
 		},
 	}
 
@@ -625,9 +368,8 @@ func TestCreateType_Integration(t *testing.T) {
 			defer db.Close()
 
 			// Clean up any existing type
-			if tt.cleanupSQL != "" {
-				_, _ = db.Exec(tt.cleanupSQL)
-			}
+			_, err = db.Exec(tt.cleanupSQL)
+			c.Assert(err, qt.IsNil)
 
 			// Test CREATE TYPE
 			createType := tt.createType()
@@ -640,20 +382,17 @@ func TestCreateType_Integration(t *testing.T) {
 			}
 
 			// Execute the CREATE TYPE if it should be executable
-			if tt.shouldExec {
-				_, err = db.Exec(createSQL)
-				c.Assert(err, qt.IsNil, qt.Commentf("Failed to execute CREATE TYPE SQL for %s: %s", tt.dialect, createSQL))
+			_, err = db.Exec(createSQL)
+			c.Assert(err, qt.IsNil, qt.Commentf("Failed to execute CREATE TYPE SQL for %s: %s", tt.dialect, createSQL))
 
-				// Clean up
-				if tt.cleanupSQL != "" {
-					_, _ = db.Exec(tt.cleanupSQL)
-				}
-			}
+			// Clean up
+			_, err = db.Exec(tt.cleanupSQL)
+			c.Assert(err, qt.IsNil)
 		})
 	}
 }
 
-// TestAlterType_Integration tests ALTER TYPE functionality across all dialects
+// TestAlterType_Integration tests ALTER TYPE functionality on PostgreSQL
 func TestAlterType_Integration(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -663,7 +402,6 @@ func TestAlterType_Integration(t *testing.T) {
 		setupSQL   string
 		alterType  func() *ast.AlterTypeNode
 		contains   []string
-		shouldExec bool
 		cleanupSQL string
 	}{
 		{
@@ -677,7 +415,6 @@ func TestAlterType_Integration(t *testing.T) {
 					AddOperation(ast.NewAddEnumValueOperation("pending").SetAfter("inactive"))
 			},
 			contains:   []string{"ALTER TYPE test_status ADD VALUE 'pending' AFTER 'inactive'"},
-			shouldExec: true,
 			cleanupSQL: "DROP TYPE IF EXISTS test_status",
 		},
 		{
@@ -691,7 +428,6 @@ func TestAlterType_Integration(t *testing.T) {
 					AddOperation(ast.NewRenameEnumValueOperation("medium", "normal"))
 			},
 			contains:   []string{"ALTER TYPE test_priority RENAME VALUE 'medium' TO 'normal'"},
-			shouldExec: true,
 			cleanupSQL: "DROP TYPE IF EXISTS test_priority",
 		},
 		{
@@ -705,7 +441,6 @@ func TestAlterType_Integration(t *testing.T) {
 					AddOperation(ast.NewRenameTypeOperation("new_type_name"))
 			},
 			contains:   []string{"ALTER TYPE old_type_name RENAME TO new_type_name"},
-			shouldExec: true,
 			cleanupSQL: "DROP TYPE IF EXISTS new_type_name, old_type_name",
 		},
 		{
@@ -723,32 +458,7 @@ func TestAlterType_Integration(t *testing.T) {
 				"ALTER TYPE multi_status ADD VALUE 'archived' AFTER 'published'",
 				"ALTER TYPE multi_status ADD VALUE 'pending' BEFORE 'published'",
 			},
-			shouldExec: true,
 			cleanupSQL: "DROP TYPE IF EXISTS multi_status",
-		},
-		{
-			name:     "MySQL ALTER TYPE (should generate comment)",
-			dialect:  "mysql",
-			skipFunc: skipIfNoMySQLRenderer,
-			driver:   "mysql",
-			alterType: func() *ast.AlterTypeNode {
-				return ast.NewAlterType("some_type").
-					AddOperation(ast.NewAddEnumValueOperation("new_value"))
-			},
-			contains:   []string{"MYSQL does not support ALTER TYPE", "ALTER TABLE MODIFY COLUMN"},
-			shouldExec: false,
-		},
-		{
-			name:     "MariaDB ALTER TYPE (should generate comment)",
-			dialect:  "mariadb",
-			skipFunc: skipIfNoMariaDBRenderer,
-			driver:   "mysql",
-			alterType: func() *ast.AlterTypeNode {
-				return ast.NewAlterType("some_type").
-					AddOperation(ast.NewRenameEnumValueOperation("old", "new"))
-			},
-			contains:   []string{"MARIADB does not support ALTER TYPE", "ALTER TABLE MODIFY COLUMN"},
-			shouldExec: false,
 		},
 	}
 
@@ -762,15 +472,12 @@ func TestAlterType_Integration(t *testing.T) {
 			defer db.Close()
 
 			// Clean up any existing type
-			if tt.cleanupSQL != "" {
-				_, _ = db.Exec(tt.cleanupSQL)
-			}
+			_, err = db.Exec(tt.cleanupSQL)
+			c.Assert(err, qt.IsNil)
 
 			// Setup test type if needed
-			if tt.setupSQL != "" && tt.shouldExec {
-				_, err = db.Exec(tt.setupSQL)
-				c.Assert(err, qt.IsNil)
-			}
+			_, err = db.Exec(tt.setupSQL)
+			c.Assert(err, qt.IsNil)
 
 			// Test ALTER TYPE
 			alterType := tt.alterType()
@@ -783,15 +490,12 @@ func TestAlterType_Integration(t *testing.T) {
 			}
 
 			// Execute the ALTER TYPE if it should be executable
-			if tt.shouldExec {
-				_, err = db.Exec(alterSQL)
-				c.Assert(err, qt.IsNil, qt.Commentf("Failed to execute ALTER TYPE SQL for %s: %s", tt.dialect, alterSQL))
-			}
+			_, err = db.Exec(alterSQL)
+			c.Assert(err, qt.IsNil, qt.Commentf("Failed to execute ALTER TYPE SQL for %s: %s", tt.dialect, alterSQL))
 
 			// Clean up
-			if tt.cleanupSQL != "" {
-				_, _ = db.Exec(tt.cleanupSQL)
-			}
+			_, err = db.Exec(tt.cleanupSQL)
+			c.Assert(err, qt.IsNil)
 		})
 	}
 }

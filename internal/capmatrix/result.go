@@ -122,7 +122,7 @@ func (r CellResult) Verdict() Verdict {
 func (r CellResult) Reasons() []string {
 	var reasons []string
 	reasons = append(reasons, r.probeReasons()...)
-	if r.Tier == 3 && r.Suite == nil {
+	if r.Tier == 3 && r.Suite == nil && r.SuiteSkip == "" {
 		reasons = append(reasons, "the integration suite produced no recorded outcome")
 	}
 	if r.Suite != nil && !r.Suite.OK {

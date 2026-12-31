@@ -103,7 +103,7 @@ func newCompatNamedSchemaRun(c *qt.C, placement compatSchemaPlacement, files map
 // extra, in the project directory, with no PTAH_* variable but env.
 func (r compatNamedSchemaRun) compat(c *qt.C, env, verb []string, extra ...string) clirun.Result {
 	c.Helper()
-	options := clirun.Options{Timeout: time.Minute, Dir: r.root, Env: append(environmentWithoutPtahVariables(), env...)}
+	options := clirun.Options{Timeout: time.Minute, Dir: r.root, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}
 	return clirun.Run(c, clirun.Compat, options, slices.Concat(verb, r.args, extra)...)
 }
 

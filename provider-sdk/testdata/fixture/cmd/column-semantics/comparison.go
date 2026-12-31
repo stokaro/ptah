@@ -11,6 +11,7 @@ import (
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
+//nolint:gocognit,gocyclo // Each column aspect has its own comparison and evidence in the same response.
 func (*columns) CompareColumns(ctx context.Context, request *protocol.CompareColumnsRequest) (*protocol.ComparedColumns, error) {
 	result := &protocol.ComparedColumns{Complete: true}
 	for _, table := range request.Tables {

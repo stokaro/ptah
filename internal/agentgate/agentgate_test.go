@@ -2,6 +2,7 @@ package agentgate_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -247,7 +248,13 @@ func TestRun_SchemaThatWillNotLoadSkipsTheGatesThatNeedIt(t *testing.T) {
 	validate := resultFor(c, report, agentgate.GateSchemaValidate)
 	c.Assert(validate.Skipped, qt.IsTrue)
 	c.Assert(validate.SkipReason, qt.Equals, "the schema did not load")
-	c.Assert(resultFor(c, report, agentgate.GateSchemaRender).Skipped, qt.IsTrue)
+	render := resultFor(c, report, agentgate.GateSchemaRender)
+	c.Assert(render.Skipped, qt.IsTrue)
+	for _, skipped := range []agentgate.Result{validate, render} {
+		encoded, err := json.Marshal(skipped)
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(encoded), qt.Contains, `"diagnostics":[]`)
+	}
 }
 
 func TestRun_TestsHappyPath(t *testing.T) {

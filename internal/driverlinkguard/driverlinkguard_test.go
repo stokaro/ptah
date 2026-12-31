@@ -147,6 +147,15 @@ func loadRoot(c *qt.C, root string) *packages.Package {
 	return loaded[0]
 }
 
+func TestLanguageServerNeedsNoDatabase(t *testing.T) {
+	c := qt.New(t)
+	root := loadRoot(c, "ptah.run/cmd/ptah-ls")
+	chain := chainToPackage(root, func(p *packages.Package) bool {
+		return p.PkgPath == connectionLayer || p.Module != nil && slices.Contains(driverModules, p.Module.Path)
+	})
+	c.Assert(chain, qt.IsNil, qt.Commentf("language server dependency: %s", strings.Join(chain, " -> ")))
+}
+
 // chainToModule walks the import graph breadth-first and returns the shortest
 // import chain from root to a package whose module the predicate accepts, or
 // nil when no package in the graph does.
@@ -155,6 +164,10 @@ func loadRoot(c *qt.C, root string) *packages.Package {
 // one with the fewest packages to argue about, and the edge worth cutting is
 // usually its first hop.
 func chainToModule(root *packages.Package, want func(module string) bool) []string {
+	return chainToPackage(root, func(p *packages.Package) bool { return p.Module != nil && want(p.Module.Path) })
+}
+
+func chainToPackage(root *packages.Package, want func(*packages.Package) bool) []string {
 	parent := map[string]*packages.Package{root.PkgPath: nil}
 	queue := []*packages.Package{root}
 
@@ -162,7 +175,7 @@ func chainToModule(root *packages.Package, want func(module string) bool) []stri
 		current := queue[0]
 		queue = queue[1:]
 
-		if current.Module != nil && want(current.Module.Path) {
+		if want(current) {
 			return chainTo(current, parent)
 		}
 
@@ -198,4 +211,37 @@ func sortedKeys(imports map[string]*packages.Package) []string {
 	}
 	slices.Sort(paths)
 	return paths
+}
+
+func TestCommandsLoadNoThemeRegistry(t *testing.T) {
+	for _, name := range []string{"ptah", "ptah-compat"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			root := loadRoot(c, "ptah.run/cmd/"+name)
+			chain := chainToPackage(root, func(p *packages.Package) bool {
+				native := p.PkgPath == "ptah.run/internal/cli/root" || p.PkgPath == "ptah.run/internal/cli/assist"
+				return name == "ptah-compat" && native || strings.HasPrefix(p.PkgPath, "github.com/alecthomas/chroma/") && (p.Name == "lexers" || p.Name == "styles")
+			})
+			c.Assert(chain, qt.IsNil, qt.Commentf("unexpected dependency: %s", strings.Join(chain, " -> ")))
+		})
+	}
+}
+
+func TestLocalMigrationsExcludeRemoteClients(t *testing.T) {
+	for _, pkg := range []string{"ptah.run/migration/generator", "ptah.run/migration/shadow"} {
+		t.Run(pkg, func(t *testing.T) {
+			c := qt.New(t)
+			chain := chainToModule(loadRoot(c, pkg), remoteClientModule)
+			c.Assert(chain, qt.IsNil, qt.Commentf("remote client linked through %s", strings.Join(chain, " -> ")))
+		})
+	}
+}
+
+func remoteClientModule(module string) bool {
+	for _, prefix := range []string{"github.com/aws/aws-sdk-go-v2", "github.com/Azure/azure-sdk-for-go", "cloud.google.com/go", "google.golang.org/grpc", "oras.land", "gocloud.dev"} {
+		if module == prefix || strings.HasPrefix(module, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

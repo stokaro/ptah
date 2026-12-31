@@ -158,13 +158,13 @@ func mysql() descriptor.Dialect {
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed:        true,
-			DynamicSQL:      "prepare-from",
+			DynamicSQL:      descriptor.DynamicSQLPrepareFrom,
 			InjectionAdvice: "prepare a literal statement with ? placeholders and pass the values through EXECUTE ... USING; an identifier that must vary has no placeholder and needs a whitelist",
 			NotNullConsequence: "a row holding NULL fails the rebuild under the strict SQL mode MySQL defaults to (Invalid use of NULL value), " +
 				"and is silently rewritten to the type's implicit default (0, '', or the zero date) when strict mode is off; " +
 				"a DEFAULT in the same clause applies to new rows only. The rebuild itself runs in place with writes allowed (ALGORITHM=INPLACE, LOCK=NONE)",
 			OnlineMeasured:   true,
-			TypeRestatements: "mytype",
+			TypeRestatements: descriptor.TypeRestatementsMySQL,
 			AtlasAnalyzer:    "MY",
 			// The read lists every view and trigger of the database it reads.
 			ListedObjects: []string{"view", "trigger"},
@@ -219,7 +219,7 @@ func mysql() descriptor.Dialect {
 		// How the common model is lowered for the engine.
 		GeneratedTimeouts:        descriptor.GeneratedTimeouts{Lock: "3s", Statement: "30s"},
 		GeneratedColumnDefault:   "VIRTUAL",
-		InlineEnum:               descriptor.InlineEnum{Type: descriptor.InlineEnumValues, TrailingSpacesRemoved: true},
+		InlineEnum:               descriptor.InlineEnum{TrailingSpacesRemoved: true},
 		IndexesBeforeForeignKeys: true,
 		// Measured on MySQL 8.4.13, where the target requires a unique reference,
 		// with Error 6125 for an indexed column no unique key covers, and on 8.0.46,
@@ -491,8 +491,8 @@ func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 		CreateSchema:      createSchema,
 		EngineClause:      " ENGINE=InnoDB",
 		RequiredEngine:    "InnoDB",
-		FirstRow:          "limit",
-		RowLock:           "for-update",
+		FirstRow:          descriptor.FirstRowLimit,
+		RowLock:           descriptor.RowLockForUpdate,
 		Update:            updateRevision,
 		Respell:           respellRevision(),
 		Conflict: `ON DUPLICATE KEY UPDATE
@@ -526,12 +526,12 @@ operator_version = VALUES(operator_version)`,
 		// A hexadecimal binary literal is independent of sql_mode. Escaping a
 		// backslash as `\\` works under MySQL's default mode but changes the
 		// value when NO_BACKSLASH_ESCAPES is enabled.
-		VersionLiteral: "hex",
+		VersionLiteral: descriptor.VersionLiteralHex,
 		DerivedTableAs: " AS",
 		// A URL that names no database is the whole server, where the pinned
 		// community binary keeps its revision table in a database of its own,
 		// measured on MySQL 8.4.11 and MariaDB 11.8.9 (stokaro/ptah#3789).
-		AtlasSchema: "database",
+		AtlasSchema: descriptor.AtlasSchemaDatabase,
 	}
 }
 
@@ -776,7 +776,7 @@ func mysqlComparison() descriptor.Comparison {
 		PrimaryKeyName:                 "PRIMARY",
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
-		RoutineTypeAliases:             "mysqlroutine",
+		RoutineTypeAliases:             descriptor.RoutineTypeAliasesMySQL,
 		RoutineCommentCharacteristic:   true,
 		TriggerOrder:                   true,
 		ViewPredicatesAsIntegers:       true,
@@ -785,7 +785,7 @@ func mysqlComparison() descriptor.Comparison {
 		ViewSQLSecurity:                true,
 		AutoIncrementFlag:              true,
 		// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).
-		OperatorPrecedence: "mysql-operators",
+		OperatorPrecedence: descriptor.OperatorPrecedenceMySQL,
 		// A whole server compares its databases too.
 		ServerDatabases: true,
 		// A mysql:// URL may name a MariaDB server, which stores

@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -288,7 +289,7 @@ func TestCompatMigrateDownRestoresADroppedCheckE2E(t *testing.T) {
 			referenceName, _ := scratch.builtFrom(c, droppedCheckTable)
 			root := c.TempDir()
 			generateCheckDrop(c, target, filepath.Join(root, "m"))
-			options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://m")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))

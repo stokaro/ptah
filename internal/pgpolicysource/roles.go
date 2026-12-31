@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
 )
@@ -103,7 +104,7 @@ func parseRole(entry string) (pgpolicy.RoleSelector, error) {
 	if !plainIdentifier(entry) {
 		return pgpolicy.RoleSelector{}, fmt.Errorf("%w: role %q must be double-quoted to be a name", schemaext.ErrInvalidValue, entry)
 	}
-	return pgpolicy.RoleSelector{Name: lowerASCII(entry)}, nil
+	return pgpolicy.RoleSelector{Name: identifier.FoldLower.Apply(entry)}, nil
 }
 
 // SpellsKeyword reports a role name spelled like a role keyword in some
@@ -121,7 +122,7 @@ func SpellsKeyword(name string) bool {
 // bareName reports a name PostgreSQL reads back unchanged when it is written
 // without quotes: an identifier in lower case that spells no keyword.
 func bareName(name string) bool {
-	return plainIdentifier(name) && lowerASCII(name) == name && !SpellsKeyword(name)
+	return plainIdentifier(name) && identifier.FoldLower.Apply(name) == name && !SpellsKeyword(name)
 }
 
 // plainIdentifier reports an unquoted PostgreSQL identifier: a letter or an
@@ -134,15 +135,4 @@ func plainIdentifier(text string) bool {
 		}
 	}
 	return text != ""
-}
-
-// lowerASCII folds ASCII letters only, as PostgreSQL folds an unquoted
-// identifier in a multibyte encoding.
-func lowerASCII(text string) string {
-	return strings.Map(func(char rune) rune {
-		if char >= 'A' && char <= 'Z' {
-			return char + ('a' - 'A')
-		}
-		return char
-	}, text)
 }

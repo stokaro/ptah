@@ -21,11 +21,17 @@ import (
 // does each engine whose comparisons read it. Contract 25.32.
 const DeclaredRelationsFeature = "models.declared-relations"
 
-// Kinds of a declared relation, as a ComparisonIdentity names them.
 const (
-	relationTable            = "table"
-	relationView             = "view"
-	relationMaterializedView = "materialized view"
+	// TableKind identifies a table in references and declared relations.
+	TableKind = "table"
+	// ViewKind identifies a view in references and declared relations.
+	ViewKind = "view"
+	// MaterializedViewKind identifies a materialized view in references and view facets.
+	MaterializedViewKind = "materialized_view"
+	// DeclaredMaterializedViewKind is the host comparison kind in
+	// CompareModelsRequest.declared_relations. Translate to MaterializedViewKind
+	// before matching a declared relation to a reference or a view facet.
+	DeclaredMaterializedViewKind = "materialized view"
 )
 
 // validateDeclaredRelationsFeature refuses an engine that lists the feature
@@ -44,9 +50,9 @@ func validateDeclaredRelationsFeature(description *protocol.Description, engine 
 // validateDeclaredRelations checks the kind of each declared relation: a
 // view or a materialized view, or a table as well under the feature.
 func validateDeclaredRelations(description *protocol.Description, request *protocol.CompareModelsRequest) error {
-	kinds := []string{relationView, relationMaterializedView}
+	kinds := []string{ViewKind, DeclaredMaterializedViewKind}
 	if EngineOffers(description, request.GetEngine(), DeclaredRelationsFeature) && slices.Contains(request.GetTargetFeatures(), DeclaredRelationsFeature) {
-		kinds = append(kinds, relationTable)
+		kinds = append(kinds, TableKind)
 	}
 	for _, relation := range request.GetDeclaredRelations() {
 		if !slices.Contains(kinds, relation.GetKind()) {

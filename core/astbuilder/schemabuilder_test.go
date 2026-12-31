@@ -261,3 +261,43 @@ func TestSchemaBuilder_MultipleEnums(t *testing.T) {
 	c.Assert(enum2.Name, qt.Equals, "role")
 	c.Assert(enum2.Values, qt.DeepEquals, []string{"admin", "user", "guest"})
 }
+
+func TestSchemaBuilder_OpeningAttachesEachStatementOnce(t *testing.T) {
+	c := qt.New(t)
+	s := astbuilder.NewSchema()
+	table := s.Table("orders")
+	index := s.Index("i", "orders", "id")
+	table.Column("id", "INTEGER")
+	index.Unique()
+	want := []ast.Node{astbuilder.NewTable("orders").Column("id", "INTEGER").End().Build(), astbuilder.NewIndex("i", "orders", "id").Unique().Build()}
+	c.Assert(s.Build().Statements, qt.DeepEquals, want)
+	index.End()
+	table.End()
+	table.End()
+	index.End()
+	c.Assert(s.Build().Statements, qt.DeepEquals, want)
+}
+
+func TestSchemaBuilder_StandaloneSettersAgree(t *testing.T) {
+	c := qt.New(t)
+	table := astbuilder.NewTable("orders").Comment("orders").Engine("InnoDB").Option("charset", "utf8").
+		Column("id", "INT").Primary().AutoIncrement().End().
+		Column("user_id", "INT").NotNull().ForeignKey("users", "id", "fk_user").OnDelete("CASCADE").OnUpdate("RESTRICT").End().
+		Column("note", "TEXT").NotNull().Nullable().Unique().Collate("C").Comment("label").Default("'new'").End().
+		Column("n", "INT").Generated("id+1", "stored").Check("n > 0").End().
+		Column("ts", "DATE").DefaultExpression("CURRENT_DATE").End().
+		PrimaryKey("id").Unique("u", "user_id", "note").
+		ForeignKey("fk", []string{"user_id"}, "users", "id").OnDelete("RESTRICT").End().
+		CompositeForeignKey("composite", []string{"user_id", "id"}, "items", []string{"owner", "id"}).OnUpdate("CASCADE").End().Build()
+	index := astbuilder.NewIndex("i", "orders", "user_id").Unique().Type("BTREE").IfNotExists().Comment("lookup").Build()
+	s := astbuilder.NewSchema().Table("orders").Comment("orders").Engine("InnoDB").Option("charset", "utf8").
+		Column("id", "INT").Primary().AutoIncrement().End().
+		Column("user_id", "INT").NotNull().ForeignKey("users", "id", "fk_user").OnDelete("CASCADE").OnUpdate("RESTRICT").End().
+		Column("note", "TEXT").NotNull().Nullable().Unique().Collate("C").Comment("label").Default("'new'").End().
+		Column("n", "INT").Generated("id+1", "stored").Check("n > 0").End().
+		Column("ts", "DATE").DefaultExpression("CURRENT_DATE").End().
+		PrimaryKey("id").Unique("u", "user_id", "note").
+		ForeignKey("fk", []string{"user_id"}, "users", "id").OnDelete("RESTRICT").End().
+		CompositeForeignKey("composite", []string{"user_id", "id"}, "items", []string{"owner", "id"}).OnUpdate("CASCADE").End().End().Index("i", "orders", "user_id").Unique().Type("BTREE").IfNotExists().Comment("lookup").End()
+	c.Assert(s.Build().Statements, qt.DeepEquals, []ast.Node{table, index})
+}

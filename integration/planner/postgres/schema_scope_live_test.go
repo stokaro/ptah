@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/planner"
 )
 
@@ -29,8 +30,6 @@ import (
 // makes the wrong answer apply cleanly rather than fail. The desired schema
 // declares exactly one `users` table, in `reporting`.
 func TestPlannerDoesNotWriteToARelationTheSchemaNeverDeclaredLive(t *testing.T) {
-	adminURL := livePostgresURLForRLSEnable(t)
-
 	tests := []struct {
 		name string
 		// declaredSchema is the schema the desired `users` table declares.
@@ -60,7 +59,7 @@ func TestPlannerDoesNotWriteToARelationTheSchemaNeverDeclaredLive(t *testing.T) 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			dbURL := createRLSEnableDatabase(c, adminURL)
+			dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 			executeSQL(c, dbURL, []string{
 				`CREATE SCHEMA app`,
 				`CREATE SCHEMA reporting`,

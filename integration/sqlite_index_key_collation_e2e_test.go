@@ -50,7 +50,7 @@ func sqliteCollationDatabase(c *qt.C, root, statements string) (*sql.DB, string)
 // in-memory SQLite dev database.
 func runSQLiteCollationDiff(c *qt.C, target clirun.Target, root string, env []string, from, to string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, target, clirun.Options{Dir: root, Env: slices.Concat(environmentWithoutPtahVariables(), env)},
+	return clirun.Run(c, target, clirun.Options{Dir: root, Env: slices.Concat(clirun.WithoutPtahVariables(os.Environ()), env)},
 		"schema", "diff", "--from", from, "--to", to, "--dev-url", "sqlite://dev?mode=memory")
 }
 

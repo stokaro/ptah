@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/clisurface"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -70,7 +71,7 @@ func TestRecoveryRefusals_NameTheSchemaAndTableTheMigratorWasGiven(t *testing.T)
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
 			`'ptah migrations repair --repeatable <identity> --force --dir-format atlas --revision-format atlas `+
 			`--migrations-schema main' and roll back again, or roll forward with a new migration instead$`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsTrue)
 	})
 
 	t.Run("a resume over a changed file", func(t *testing.T) {
@@ -88,7 +89,7 @@ func TestRecoveryRefusals_NameTheSchemaAndTableTheMigratorWasGiven(t *testing.T)
 
 		c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 cannot resume automatically: .*then use `+
 			`'ptah migrations repair --version 2 --force --migrations-schema main --migrations-table revisions'$`)
-		c.Assert(dirtyRetryTableExists(c, conn, "audit"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "audit"), qt.IsFalse)
 	})
 }
 

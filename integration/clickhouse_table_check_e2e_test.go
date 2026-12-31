@@ -396,7 +396,7 @@ func TestApplyClickHouseTableChecks_WithoutTheScansAHeldRowStays(t *testing.T) {
 				c.Assert(checkInsert(c, conn, "(1, 0, 'a')"), qt.IsNil)
 				dir := checkEntityDir(c, tableChecks("", [2]string{"t_held", "v > 0"}))
 
-				applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(environmentWithoutPtahVariables(), test.env...)},
+				applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)},
 					append([]string{"schema", "apply", "--db-url", url, "--root-dir", dir, "--auto-approve"}, test.args...)...)
 
 				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
@@ -437,13 +437,13 @@ func TestApplyClickHouseTableChecks_CompatReadsTheScanVariable(t *testing.T) {
 				project := "env \"local\" {\n  url = \"" + url + "\"\n  src = \"file://schema.sql\"\n  dev = \"" + devURL + "\"\n}\n"
 				c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"), []byte(project), 0o600), qt.IsNil)
 				c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(createdT), 0o600), qt.IsNil)
-				first := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+				first := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 					"schema", "apply", "--env", "local", "--auto-approve")
 				c.Assert(first.ExitCode, qt.Equals, 0, historyComment(first))
 				c.Assert(checkInsert(c, conn, "(1, 0)"), qt.IsNil)
 				c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(checkedT), 0o600), qt.IsNil)
 
-				applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)},
+				applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)},
 					"schema", "apply", "--env", "local", "--auto-approve")
 
 				c.Assert(applied.ExitCode, qt.Equals, test.wantExit, historyComment(applied))
@@ -536,7 +536,7 @@ const (
 // change named add.
 func plannedChecks(c *qt.C, target clirun.Target, dir string, env, args []string) string {
 	c.Helper()
-	got := clirun.Run(c, target, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), env...)}, args...)
+	got := clirun.Run(c, target, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}, args...)
 	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 	written, err := filepath.Glob(filepath.Join(dir, "migrations", "*_add*.sql"))
 	c.Assert(err, qt.IsNil)
@@ -627,7 +627,7 @@ func TestPlanClickHouseTableChecks_CompatMigrateDiffReadsTheOptOut(t *testing.T)
 			url := createdDevDialectDatabase(c, server, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			devURL := createdDevDialectDatabase(c, server, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := planningProject(c, url, devURL, createdT, test.query)
-			initial := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, "migrate", "diff", "--env", "local", "init")
+			initial := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, "migrate", "diff", "--env", "local", "init")
 			c.Assert(initial.ExitCode, qt.Equals, 0, historyComment(initial))
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(checkedT), 0o600), qt.IsNil)
 
@@ -700,7 +700,7 @@ func TestPlanClickHouseTableChecks_CompatMigrateDiffWritesTheNoteUnderItsChange(
 			url := createdDevDialectDatabase(c, server, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			devURL := createdDevDialectDatabase(c, server, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := planningProject(c, url, devURL, createdT, test.query)
-			initial := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, "migrate", "diff", "--env", "local", "init")
+			initial := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, "migrate", "diff", "--env", "local", "init")
 			c.Assert(initial.ExitCode, qt.Equals, 0, historyComment(initial))
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(checkedT), 0o600), qt.IsNil)
 

@@ -3,10 +3,7 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -17,7 +14,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 const retentionKind = schemaext.Kind("example.org/fixture/retention")
@@ -127,11 +123,7 @@ func TestProviderGoAnnotations_FailurePath(t *testing.T) {
 
 func TestProviderGoDirectiveOnAnUnhostedFrontendDirective_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	executable := testutils.BuildFixtureProvider(c, "go-unhosted-directive")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	host, err := providerhost.Start(c.Context(), providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"})
+	host, err := providerhost.Start(c.Context(), fixtureSpec(c, "go-unhosted-directive"))
 	c.Assert(err, qt.ErrorMatches, `.*Go directive "ptah:schema:constraint" of engine "fixture" adds attributes to a frontend directive the host does not read for providers.*`)
 	c.Assert(host, qt.IsNil)
 }

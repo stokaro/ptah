@@ -47,7 +47,7 @@ func TestMigrationsCheckpointReplaysARoleGrantIntoAnotherDatabaseE2E(t *testing.
 			} {
 				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 			}
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			checkpoint := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
 				"--shadow-db", shadow, "--trust-replay-sql")
@@ -117,7 +117,7 @@ func TestMigrationsCheckpointLeavesOutTheRolesTheServerHeldE2E(t *testing.T) {
 				"CREATE ROLE IF NOT EXISTS "+member+";\nGRANT "+member+" TO "+granted+";\n"+
 				fmt.Sprintf(test.fourth, recreated)), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.down.sql"), []byte("DROP TABLE t1;\n"), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			arguments := []string{"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow, "--trust-replay-sql", "--dry-run"}
 
 			first := clirun.Run(c, clirun.Ptah, options, arguments...)

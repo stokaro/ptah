@@ -132,7 +132,7 @@ func TestClickHouseRowPolicyScope_LeavesTheCatalogUnreadE2E(t *testing.T) {
 					writeTablesProject(c, dir, account.url, run.schema)
 					before := rowPolicyCatalogQueries(c, conn, account.user)
 
-					got := clirun.Run(c, run.target, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, run.args...)
+					got := clirun.Run(c, run.target, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, run.args...)
 
 					c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s\nstdout:\n%s\nstderr:\n%s", account.user, got.Stdout, got.Stderr))
 					c.Assert(rowPolicyCatalogQueries(c, conn, account.user), qt.Equals, before)

@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rolescope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlitevirtual"
@@ -518,7 +519,7 @@ func scopeInspectSchema(
 		Exclude:               opts.Exclude,
 		ExcludeSources:        opts.ExcludeSources,
 		DefaultSchema:         info.Schema,
-		RealmRelativePatterns: ConnectionIsRealmScoped(info),
+		RealmRelativePatterns: schemacompare.ConnectionIsRealmScoped(info),
 		Dialect:               info.Dialect,
 		NameFolding:           info.NameFolding,
 	}
@@ -526,7 +527,7 @@ func scopeInspectSchema(
 		scope.Selections = opts.Runtime.Selections()
 	}
 	var err error
-	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, info.Dialect, identifier.ForDialect(info.Dialect), scope, databaseSide(schema))
+	scope.Bindings, err = schemacompare.ScopeBindings(ctx, opts.Runtime, info.Dialect, identifier.ForDialect(info.Dialect), scope, schemacompare.DatabaseSide(schema))
 	if err != nil {
 		return nil, atlasfilter.ExcludeReport{}, err
 	}
@@ -565,19 +566,7 @@ func describesSchemas(info catalog.ServerInfo, opts InspectOptions) bool {
 	if len(schemascope.UniqueNames(opts.Schemas)) > 0 {
 		return true
 	}
-	return ConnectionIsRealmScoped(info)
-}
-
-// ConnectionIsRealmScoped reports whether a run over this connection describes
-// the whole realm rather than the one schema its URL named.
-//
-// It is the question [ptah.run/internal/atlasfilter.Scope]'s
-// RealmRelativePatterns answers, asked from the connection every surface
-// already holds. Spelled once, by [atlasfilter.ConnectionNaming], so that
-// `schema inspect`, `schema apply`, `schema clean` and `migrate diff` cannot
-// end up counting the same exclude pattern different ways.
-func ConnectionIsRealmScoped(info catalog.ServerInfo) bool {
-	return atlasfilter.ConnectionNaming(info).RealmRelative
+	return schemacompare.ConnectionIsRealmScoped(info)
 }
 
 // An untracked file may be an operator's own input. Report it without
@@ -626,13 +615,13 @@ func warnUnwrittenFiles(plan []fileplan.File, diagnostics io.Writer) {
 // inspection. Metrics need the same projection, including unmatched patterns.
 func SelectInspectSchema(ctx context.Context, schema *catalog.Database, info catalog.ServerInfo, opts InspectOptions) (*catalog.Database, error) {
 	schema, excludeReport, err := scopeInspectSchema(ctx, schema, info, opts)
-	if emptySelection(err) {
+	if schemacompare.EmptySelection(err) {
 		reportEmptySelection(opts.Diagnostics, err)
 		err = nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	reportUnmatchedExclude(opts.Diagnostics, opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(excludeReport)), opts.ExcludeSources, atlasfilter.StoredSpellings(excludeReport))
+	schemacompare.ReportUnmatchedExclude(opts.Diagnostics, opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(excludeReport)), opts.ExcludeSources, atlasfilter.StoredSpellings(excludeReport))
 	return schema, nil
 }

@@ -6,10 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +18,7 @@ import (
 	"ptah.run/internal/clirun"
 	pglock "ptah.run/internal/dblockext/postgres"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/locktest"
 )
 
 // Two migration histories in one PostgreSQL database are two schemas with a
@@ -59,24 +58,10 @@ type lockNameTarget struct {
 func newLockNameTarget(c *qt.C) lockNameTarget {
 	c.Helper()
 
-	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	name := fmt.Sprintf("ptah_lock_name_%d", time.Now().UnixNano())
-	execOnServer(c, c.Context(), adminURL, "CREATE DATABASE "+name)
-	c.Cleanup(func() {
-		// The test's context is canceled before cleanup runs, so the drop
-		// carries its own bounded one.
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		execOnServer(c, ctx, adminURL, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	})
-
-	parsed, err := url.Parse(adminURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	target := lockNameTarget{url: parsed.String(), dir: make(map[string]string)}
+	target := lockNameTarget{url: dbtarget.Scratch(c, dbtarget.PostgreSQL), dir: make(map[string]string)}
 
 	for _, schema := range []string{lockNameHistoryA, lockNameHistoryB} {
-		execOnServer(c, c.Context(), target.url, "CREATE SCHEMA "+schema)
+		locktest.Exec(c, c.Context(), target.url, "CREATE SCHEMA "+schema)
 		target.dir[schema] = writeHistory(c, schema)
 	}
 	return target
@@ -150,7 +135,7 @@ func holdLock(c *qt.C, target lockNameTarget, name string) (release func()) {
 // cleanEnv is the environment of a run with no PTAH_* variable in it, so the
 // flags a test passes are the only inputs.
 func cleanEnv(extra ...string) []string {
-	env := slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+	env := clirun.WithoutPtahVariables(os.Environ())
 	return append(env, extra...)
 }
 

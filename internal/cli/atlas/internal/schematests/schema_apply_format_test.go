@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/migration/migrator"
 )
 
@@ -562,7 +563,7 @@ func TestSchemaApplyRefusesAnAtlasProjectDiffSkipLabeledForAnotherDialect(t *tes
 
 	stdout, _, err := atlastest.RunCompatStreams(c, "schema", "apply", "--env", "local", "--auto-approve")
 
-	c.Assert(err, qt.ErrorIs, atlasschema.ErrDiffPolicyForAnotherDialect)
+	c.Assert(err, qt.ErrorIs, schemacompare.ErrDiffPolicyForAnotherDialect)
 	c.Assert(err, qt.ErrorMatches, `(?s).*the diff "postgres" block of the project file sets drop_column = true in its skip block, `+
 		`which Ptah applies only to a plan for postgres\. This plan is for "sqlite" and holds a change that value decides: drop_column of "t\.b"\..*`)
 	c.Assert(stdout, qt.Not(qt.Contains), "DROP")

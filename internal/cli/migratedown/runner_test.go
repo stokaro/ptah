@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/migratedown"
 	"ptah.run/internal/cli/migrateup"
+	"ptah.run/internal/migrationtest"
 )
 
 // A runner Ptah does not model is refused before the source is read and the
@@ -88,5 +89,5 @@ func TestMigrateDownCommand_GolangMigrateRunnerOnSQLiteKeepsTheTransactionAround
 
 	c.Assert(err, qt.ErrorMatches, `.*migration 1 cannot run tx-mode file down statement 1 because it controls transaction state.*`)
 	c.Assert(tableCensus(c, dbPath), qt.DeepEquals, []string{"schema_migrations", "schema_migrations_log", "t"})
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }

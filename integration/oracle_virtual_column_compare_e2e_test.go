@@ -34,7 +34,7 @@ func TestSchemaCompareOracleVirtualColumnE2E(t *testing.T) {
 	changed, same := declare("price * qty * 2"), declare("price * qty")
 	project := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(project, "ptah.yaml"), []byte("env:\n  local:\n    url: "+account.url+"\n    dev: "+dev.url+"\n"), 0o600), qt.IsNil)
-	bare := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	bare := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	inProject := bare
 	inProject.Dir = project
 
@@ -64,7 +64,7 @@ func TestSchemaCompareOracleUnreachableProjectDevE2E(t *testing.T) {
 	project := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(project, "ptah.yaml"),
 		[]byte("env:\n  local:\n    url: "+account.url+"\n    dev: oracle://u:p@127.0.0.1:1/x\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: project, Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: project, Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	failed := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--env", "local", "--schema-file",
 		writeDeclaredSchema(c, "CREATE TABLE t (a NUMBER(10), b NUMBER GENERATED ALWAYS AS (a * 2) VIRTUAL);\n"))

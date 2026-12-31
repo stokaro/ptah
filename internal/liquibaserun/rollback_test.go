@@ -2,6 +2,8 @@ package liquibaserun_test
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -524,6 +526,31 @@ func TestRollbackSQL_ReadsADollarSignAsTheLexerDoes_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, `has a rollback Liquibase does not run as written: .*`)
 			c.Assert(sql, qt.Equals, "")
 			c.Assert(lexerReadsAString(test.first+"\n"+test.second, test.dialect, len(test.first)), qt.IsTrue)
+		})
+	}
+}
+
+func TestRollbackSQL_ReportsFirstChangedJoinAcrossReadings(t *testing.T) {
+	c := qt.New(t)
+	// Only the backslash-escape reading remains inside a quote at the first
+	// join. The other reading also rejects the later joined identifier.
+	body := "SELECT 1;\n/* liquibase rollback\nSELECT 'x\\';\nSELECT 2;\nDROP TABLE first\nbad;\n*/"
+	_, err := readChangeset(c, body).Rollback.SQL()
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, "and \"SELECT 2;\" run as")
+}
+
+func BenchmarkRollbackSQL(b *testing.B) {
+	for _, size := range []int{500, 1000, 2000, 4000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			const line = "INSERT INTO t VALUES (1, 'some text of a row');\n"
+			rollback := readChangeset(qt.New(b), "SELECT 1;\n/* liquibase rollback\n"+strings.Repeat(line, size)+"*/").Rollback
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := rollback.SQL(); err != nil {
+					b.Fatal(err)
+				}
+			}
 		})
 	}
 }

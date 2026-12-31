@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -38,7 +39,7 @@ func runRealmDrift(c *qt.C, fixture realmCurrentSchemaFixture, args ...string) (
 	command := append([]string{
 		"schema", "drift", "--schema-file", "schema.sql", "--db-url", fixture.targetURL, "--format", "json",
 	}, args...)
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}, command...)
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}, command...)
 	var report realmDriftReport
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &report), qt.IsNil,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))

@@ -36,7 +36,7 @@ func newDriftExcludeRun(c *qt.C, project string) driftExcludeRun {
 	}
 	c.Assert(os.WriteFile(filepath.Join(run.projectDir, "ptah.yaml"), []byte(project), 0o600), qt.IsNil)
 	// From a directory of its own, so the setup reads no project file.
-	setup := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+	setup := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "up", "--db-url", run.target, "--migrations-dir", run.migrationsDir, "--to-version", "1")
 	c.Assert(setup.ExitCode, qt.Equals, 0, historyComment(setup))
 	execPostgresFamilySQL(c, c.Context(), run.target, "INSERT INTO drift_users (id, email) VALUES (1, 'kept@example.test')")
@@ -51,7 +51,7 @@ func newDriftExcludeRun(c *qt.C, project string) driftExcludeRun {
 // from standard output.
 func (r driftExcludeRun) check(c *qt.C, env []string, args ...string) (migrator.RunResult, clirun.Result) {
 	c.Helper()
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: append(environmentWithoutPtahVariables(), env...)},
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrations", "up", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
 			"--check-drift", "--shadow-db", r.shadow, "--json"}, args...)...)
 	var result migrator.RunResult

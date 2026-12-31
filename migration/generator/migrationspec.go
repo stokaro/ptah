@@ -18,7 +18,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/rebuildrating"
@@ -57,7 +57,7 @@ type nativeBodies struct {
 }
 
 // files returns spec's up and down files, each a name and its contents.
-func (spec generatedMigrationSpec) files() (up, down atlasmigrate.PublicationArtifact) {
+func (spec generatedMigrationSpec) files() (up, down migrationwrite.PublicationArtifact) {
 	if spec.Native.format != "" {
 		up.Name = migrationfile.NativeFileName(spec.Version, spec.Name, "up", spec.Native.format)
 		down.Name = migrationfile.NativeFileName(spec.Version, spec.Name, "down", spec.Native.format)
@@ -80,7 +80,7 @@ func planGeneratedMigrationSpecs(
 	version int64,
 	migrationName string,
 	policy DiffPolicy,
-	qualifier atlasmigrate.Qualifier,
+	qualifier migrationwrite.Qualifier,
 ) ([]generatedMigrationSpec, []safety.StatementAssessment, error) {
 	// Apply the diff policy once, up front, BEFORE any concurrent-index split.
 	// The split separates an index redefinition's added and removed entries into
@@ -258,7 +258,7 @@ type generatedMigrationSpecOptions struct {
 	Plan      *BidirectionalSchemaPlan
 	Version   int64
 	Name      string
-	Qualifier atlasmigrate.Qualifier
+	Qualifier migrationwrite.Qualifier
 	// AllowValueRounding writes each migration direction with a note in place of the
 	// check of each column type change that keeps fewer digits after the
 	// point; see [DiffPolicy.AllowValueRounding].
@@ -410,7 +410,7 @@ func renderGeneratedDownMigrationSQL(
 	ctx context.Context,
 	service renderer.Service,
 	plan *BidirectionalSchemaPlan,
-	qualifier atlasmigrate.Qualifier,
+	qualifier migrationwrite.Qualifier,
 	preamble string,
 ) (string, error) {
 	priorSchema := plan.PriorSchema

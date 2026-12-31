@@ -157,8 +157,8 @@ func oraclePlan() plan {
 			[]string{"CREATE TABLE rls (n NUMBER(10))"},
 			"ALTER TABLE rls ENABLE ROW LEVEL SECURITY",
 		),
-		oracleRoleManagement(),
-		// After oracleRoleManagement, whose key it requires: an experiment
+		roleManagement("CREATE TABLE rm_t (n NUMBER(10))"),
+		// After roleManagement, whose key it requires: an experiment
 		// runs only on the observations of the ones before it.
 		oracleKeepSequenceGrants(),
 		acceptance(capability.ForeignKeys,
@@ -274,13 +274,10 @@ func oraclePlan() plan {
 		acceptance(capability.CatalogCheckConstraintTableName, nil,
 			"SELECT table_name FROM information_schema.check_constraints WHERE 1 = 0",
 		),
-		acceptance(capability.DDLInsideTransaction,
-			[]string{"CREATE TABLE dit (n NUMBER(10))"},
-			"ALTER TABLE dit ADD (m NUMBER(10))",
-		),
 	}
 
 	return plan{experiments: experiments, undecided: withoutNoCheck(withoutColumnPosition(map[capability.Capability]string{
+		capability.DDLInsideTransaction: "Oracle starts transactions implicitly. An isolated ALTER TABLE cannot establish acceptance inside a driver transaction.",
 		capability.AlterTableAlgorithmLock: "the key names the MySQL-family ALGORITHM and LOCK clauses; " +
 			"this server spells its own online-redefinition machinery as a package, so a refusal would " +
 			"answer a different question",
@@ -319,7 +316,7 @@ func oraclePlan() plan {
 // the catalog names the grant afterwards.
 //
 // The grantee is a role the probe creates and registers for cleanup, as
-// [oracleRoleManagement] does. PUBLIC is refused with ORA-28034, "cannot
+// [roleManagement] does. PUBLIC is refused with ORA-28034, "cannot
 // grant KEEP SEQUENCE to an Oracle supplied user", and so is every account
 // the image ships. The count reads DBA_TAB_PRIVS rather than the
 // ALL_TAB_PRIVS the reader asks, because the probe connection is neither the
@@ -328,12 +325,12 @@ func oraclePlan() plan {
 // which is what differs. Measured as SYSTEM: DBA_TAB_PRIVS answers 1 on
 // 23.26 and 0 on 21.3.
 func oracleKeepSequenceGrants() experiment {
-	const role = "ptah_capprobe_ksr"
 	return experiment{
 		decides:  []capability.Capability{capability.CatalogKeepSequenceGrants},
 		requires: []capability.Capability{capability.RoleManagement},
 		setup:    []string{"CREATE SEQUENCE kspg"},
 		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			role := s.namespace + "_ksr"
 			created := s.exec(ctx, "CREATE ROLE "+role)
 			attempts := []Attempt{created}
 			if !created.Accepted {
@@ -356,34 +353,6 @@ func oracleKeepSequenceGrants() experiment {
 				)}, attempts
 			}
 			return verdicts{capability.CatalogKeepSequenceGrants: decided(true)}, attempts
-		},
-	}
-}
-
-// oracleRoleManagement decides RoleManagement and registers the role it created
-// for cleanup.
-//
-// A role is database-scoped in Oracle, so DROP USER ... CASCADE does not remove
-// it. Measured: a run that forgot one made the NEXT run answer
-// `ORA-01921: role name 'RLM' conflicts with another user or role name` -- and
-// that refusal read as the engine not supporting roles, which happened to match
-// the preset. A key agreeing for the wrong reason is worse than one that
-// disagrees, because nothing looks wrong.
-func oracleRoleManagement() experiment {
-	const role = "ptah_capprobe_role"
-	return experiment{
-		decides: []capability.Capability{capability.RoleManagement},
-		setup:   []string{"CREATE TABLE rm_t (n NUMBER(10))"},
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			created := s.exec(ctx, "CREATE ROLE "+role)
-			attempts := []Attempt{created}
-			if !created.Accepted {
-				return verdicts{capability.RoleManagement: decided(false)}, attempts
-			}
-			s.roles = append(s.roles, role)
-			granted := s.exec(ctx, "GRANT SELECT ON rm_t TO "+role)
-			attempts = append(attempts, granted)
-			return verdicts{capability.RoleManagement: decided(granted.Accepted)}, attempts
 		},
 	}
 }

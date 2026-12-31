@@ -605,22 +605,6 @@
       "qualified": false
     },
     {
-      "category": "table_constraints_added",
-      "severities": [
-        "warning"
-      ],
-      "bare": true,
-      "qualified": false
-    },
-    {
-      "category": "table_constraints_removed",
-      "severities": [
-        "destructive"
-      ],
-      "bare": true,
-      "qualified": false
-    },
-    {
       "category": "tables_added",
       "severities": [
         "safe"

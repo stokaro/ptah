@@ -63,7 +63,7 @@ func TestSchemaDiffRemovesAColumnUniqueByRebuild_HappyPathE2E(t *testing.T) {
 			c.Assert(readSQLiteCount(c, db, "SELECT count(*) FROM pragma_index_list('parent')"), qt.Equals, 0)
 			c.Assert(readSQLiteCount(c, db, "SELECT count(*) FROM pragma_foreign_key_list('child')"), qt.Equals, 0)
 			c.Assert(os.WriteFile(filepath.Join(root, "sound.sql"), []byte(sqliteUniqueRemovalSound), 0o600), qt.IsNil)
-			again := clirun.Run(c, run.target, clirun.Options{Dir: root, Env: slices.Concat(environmentWithoutPtahVariables(), run.env)},
+			again := clirun.Run(c, run.target, clirun.Options{Dir: root, Env: slices.Concat(clirun.WithoutPtahVariables(os.Environ()), run.env)},
 				"schema", "diff", "--from", atlasurl.SQLiteURLFromPath(path), "--to", "file://sound.sql", "--dev-url", "sqlite://dev?mode=memory")
 			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", again.Stderr))
 			c.Assert(again.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")

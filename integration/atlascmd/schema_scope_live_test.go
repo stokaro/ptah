@@ -79,7 +79,7 @@ func livePostgresTableExists(t *testing.T, dbURL, schema, table string) bool {
 func TestSchemaApplySchemaScopeLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_scope_apply_dev_"+uniqueScopeSuffix())
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_scope_apply_dev_"+uniqueScopeSuffix())
 	appSchema, auditSchema := createScopeSchemas(t, dbURL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	desired := "CREATE TABLE " + appSchema + ".users (\n  id SERIAL PRIMARY KEY,\n  email VARCHAR(255)\n);\n"
@@ -110,7 +110,7 @@ func TestSchemaApplySchemaScopeLivePostgres(t *testing.T) {
 func TestSchemaApplySchemaScopeCrossSchemaDependencyLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_scope_dependency_dev_"+uniqueScopeSuffix())
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_scope_dependency_dev_"+uniqueScopeSuffix())
 	appSchema, auditSchema := createScopeSchemas(t, dbURL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	// The desired state declares both tables; the schema scope selects only
@@ -156,7 +156,7 @@ func TestSchemaDiffSchemaScopeLivePostgres(t *testing.T) {
 		"schema", "diff",
 		"--from", dbURL,
 		"--to", "file://" + schemaPath,
-		"--dev-url", createDisposableDatabase(c, dbURL, "ptah_scope_diff_dev_"+uniqueScopeSuffix()),
+		"--dev-url", dbtarget.NamedPostgres(c, dbURL, "ptah_scope_diff_dev_"+uniqueScopeSuffix()),
 		"--schema", appSchema,
 	})
 
@@ -199,7 +199,7 @@ table "users" {
 	out := runCompatSchemaDiff(c,
 		"--from", dbURL,
 		"--to", "file://"+schemaPath,
-		"--dev-url", createDisposableDatabase(c, dbURL, "ptah_scope_ext_dev_"+uniqueScopeSuffix()),
+		"--dev-url", dbtarget.NamedPostgres(c, dbURL, "ptah_scope_ext_dev_"+uniqueScopeSuffix()),
 		"--schema", appSchema,
 		"--include", appSchema+".users",
 	)
@@ -228,8 +228,8 @@ func TestSchemaApplyNonExtensionScopeDoesNotDropUnmentionedExtensionLivePostgres
 	c := qt.New(t)
 	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	targetURL := createDisposableDatabase(c, adminURL, "ptah_scope_apply_support_target_"+suffix)
-	devURL := createDisposableDatabase(c, adminURL, "ptah_scope_apply_support_dev_"+suffix)
+	targetURL := dbtarget.NamedPostgres(c, adminURL, "ptah_scope_apply_support_target_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, adminURL, "ptah_scope_apply_support_dev_"+suffix)
 	seedDatabase(c, targetURL,
 		`CREATE SCHEMA app`,
 		`CREATE TABLE app.users (id bigint PRIMARY KEY)`,
@@ -266,7 +266,7 @@ func TestSchemaApplyNonExtensionScopeDoesNotDropUnmentionedExtensionLivePostgres
 func extensionCommentApply(c *qt.C, devURL string) (string, error) {
 	c.Helper()
 	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	targetURL := createDisposableDatabase(c, adminURL, "ptah_scope_apply_comment_target_"+uniqueScopeSuffix())
+	targetURL := dbtarget.NamedPostgres(c, adminURL, "ptah_scope_apply_comment_target_"+uniqueScopeSuffix())
 	seedDatabase(c, targetURL,
 		`CREATE SCHEMA app`,
 		`CREATE TABLE app.users (id bigint PRIMARY KEY)`,
@@ -296,7 +296,7 @@ func extensionCommentApply(c *qt.C, devURL string) (string, error) {
 // and runs seed on it, and returns its URL.
 func extensionCommentDev(c *qt.C, seed ...string) string {
 	c.Helper()
-	devURL := createDisposableDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), "ptah_scope_apply_comment_dev_"+uniqueScopeSuffix())
+	devURL := dbtarget.NamedPostgres(c, dbtarget.URL(c, dbtarget.PostgreSQL), "ptah_scope_apply_comment_dev_"+uniqueScopeSuffix())
 	seedDatabase(c, devURL, seed...)
 	return devURL
 }

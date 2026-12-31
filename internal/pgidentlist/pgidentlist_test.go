@@ -74,9 +74,3 @@ func TestSplit_FailurePath(t *testing.T) {
 		})
 	}
 }
-
-// TestFoldUnquoted pins that only ASCII letters fold.
-func TestFoldUnquoted(t *testing.T) {
-	c := qt.New(t)
-	c.Assert(pgidentlist.FoldUnquoted("OtherÄ_1"), qt.Equals, "otherÄ_1")
-}

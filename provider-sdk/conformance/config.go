@@ -9,8 +9,8 @@ import (
 )
 
 // Canary is the text an author puts where a credential goes in
-// Config.CredentialAddress. No reply, reason or message of the provider may
-// quote it.
+// Config.CredentialAddress. The suite searches diagnostic reasons, gRPC error
+// messages, execution and transaction messages, session fields and context roots.
 const Canary = "ptah-conformance-canary-3f9c1a"
 
 // Config says which provider the suite checks and what it may use to check
@@ -34,8 +34,7 @@ type Config struct {
 	// credential goes, such as user:<Canary>@ in front of the host. The
 	// suite resolves it offline when the provider resolves database
 	// contexts, and opens it in the live part. Point it at a server that is
-	// not there or refuses the login: what the suite checks is that nothing
-	// the provider sends back quotes the canary.
+	// unavailable or refuses the login. See Canary for the fields checked.
 	CredentialAddress string
 	// Calls are requests to the provider's offline services.
 	Calls []Call
@@ -74,7 +73,8 @@ type Live struct {
 	// characters counts as quoted only where a reply quotes it as a
 	// credential, such as after "password=" or after the user name and a
 	// ":", since its letters are part of ordinary words; a longer password
-	// lets the suite find more.
+	// lets the suite find more. Choose a password distinct from the user,
+	// database name and server version.
 	Address string
 	// Schemas scopes every read the suite makes. Empty reads the whole
 	// database, which then must not change while the suite runs.

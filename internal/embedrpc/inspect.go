@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedstore"
 	"ptah.run/internal/embedverify"
+	"ptah.run/internal/providerpage"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -132,6 +133,7 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 	}
 	return func(yield func(embedverify.Pair, error) bool) {
 		token := ""
+		var progress providerpage.Progress
 		for {
 			page, err := b.session.Store.ReadEmbeddingVerification(ctx, &protocol.ReadEmbeddingVerificationRequest{
 				SessionId: b.session.ID, Spec: record, PageToken: token, MaxRows: verificationPage,
@@ -139,6 +141,12 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 			if err != nil {
 				yield(embedverify.Pair{}, fmt.Errorf("read generation %s for verification on %s: %w", spec.Identity().Short(), b.engineName(), err))
 				return
+			}
+			if !page.GetComplete() {
+				if err := progress.Advance("verification", len(page.GetRows()), page.GetNextPageToken()); err != nil {
+					yield(embedverify.Pair{}, err)
+					return
+				}
 			}
 			for _, row := range page.GetRows() {
 				pair, err := pairOf(spec, row)

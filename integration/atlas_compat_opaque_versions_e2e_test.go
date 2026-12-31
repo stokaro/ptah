@@ -4,12 +4,14 @@ package integration_test
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -25,7 +27,7 @@ const revisionIdentityTemplate = `{{ json .OutOfOrder }}|{{ json .Pending }}|{{ 
 func TestCompatAtlasRevisionIdentityE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	prepareVersionOrder(c, dir, run, []string{"10_b.sql", "1R__rep.sql"}, []string{"1_a.sql"})
 
 	status := run(append(append([]string{"migrate", "status"}, versionOrderTarget...), "--format", revisionIdentityTemplate)...)
@@ -43,10 +45,10 @@ func TestCompatAtlasRevisionIdentityE2E(t *testing.T) {
 // community binary on the same history.
 func TestCompatAtlasRevisionIdentityMatchesTheCommunityBinaryE2E(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	communityDir, compatDir := c.TempDir(), c.TempDir()
-	community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-	compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+	community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+	compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 	prepareVersionOrder(c, communityDir, community, []string{"10_b.sql", "1R__rep.sql"}, []string{"1_a.sql"})
 	prepareVersionOrder(c, compatDir, compat, []string{"10_b.sql", "1R__rep.sql"}, []string{"1_a.sql"})
 
@@ -71,13 +73,13 @@ func TestCompatAtlasRevisionIdentityMatchesTheCommunityBinaryE2E(t *testing.T) {
 func TestNativeAtlasRevisionIdentityE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	hash := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	hash := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	up := []string{
 		"migrations", "up", "--db-url", "sqlite://app.db", "--migrations-dir", "migrations",
 		"--dir-format", "atlas", "--revision-format", "atlas",
 	}
 	native := func() clirun.Result {
-		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, up...)
+		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, up...)
 	}
 	writeVersionOrderFiles(c, dir, hash, []string{"10_b.sql", "1R__rep.sql"})
 	applied := native()
@@ -114,7 +116,7 @@ func TestCompatAtlasOpaqueVersionsE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, dir, run, []string{"1_a.sql", tt.name})
 
 			got := run(append([]string{"migrate", "apply"}, versionOrderTarget...)...)
@@ -130,13 +132,13 @@ func TestCompatAtlasOpaqueVersionsE2E(t *testing.T) {
 // . 2_b.sql sorts above 1.x.sql, 1-x_y.sql, 1a_x.sql and 00_x.sql, so it
 // is pending, and below v1_x.sql and x_y.sql, so it is out of order.
 func TestCompatAtlasOpaqueVersionsMatchTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, tt := range opaqueVersionCases {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			prepareVersionOrder(c, communityDir, community, []string{"1_a.sql", tt.name}, []string{"2_b.sql"})
 			prepareVersionOrder(c, compatDir, compat, []string{"1_a.sql", tt.name}, []string{"2_b.sql"})
 
@@ -157,7 +159,7 @@ func TestCompatAtlasOpaqueVersionsMatchTheCommunityBinaryE2E(t *testing.T) {
 func TestCompatAtlasEmptyVersion_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	writeVersionOrderFiles(c, dir, run, []string{"1_a.sql", "_x.sql"})
 
 	got := run(append([]string{"migrate", "apply"}, versionOrderTarget...)...)
@@ -171,7 +173,7 @@ func TestCompatAtlasEmptyVersion_FailurePath(t *testing.T) {
 // the revision table format given.
 func nativeAtlasUp(c *qt.C, dir, revisionFormat string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "up", "--db-url", "sqlite://app.db", "--migrations-dir", "migrations",
 		"--dir-format", "atlas", "--revision-format", revisionFormat,
 	)
@@ -182,7 +184,7 @@ func nativeAtlasUp(c *qt.C, dir, revisionFormat string) clirun.Result {
 func TestNativeAtlasOpaqueVersionE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()), []string{"1_a.sql", "v1_x.sql"})
+	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())), []string{"1_a.sql", "v1_x.sql"})
 
 	got := nativeAtlasUp(c, dir, "atlas")
 
@@ -197,7 +199,7 @@ func TestNativeAtlasOpaqueVersionE2E(t *testing.T) {
 func TestNativeAtlasOpaqueVersion_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()), []string{"1_a.sql", "v1_x.sql"})
+	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())), []string{"1_a.sql", "v1_x.sql"})
 
 	got := nativeAtlasUp(c, dir, "ptah")
 
@@ -247,7 +249,7 @@ func TestCompatAtlasOpaqueVersionOperandsE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, dir, run, []string{"00_z.sql", "1_a.sql", "2_b.sql", "v1_x.sql"})
 
 			got := run(append(slices.Clone(tt.args), versionOrderTarget...)...)
@@ -262,7 +264,7 @@ func TestCompatAtlasOpaqueVersionOperandsE2E(t *testing.T) {
 // set and --baseline, which the pinned community binary has, to it on
 // the same directory. It has no --to-version.
 func TestCompatAtlasOpaqueVersionOperandsMatchTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name string
 		args []string
@@ -276,8 +278,8 @@ func TestCompatAtlasOpaqueVersionOperandsMatchTheCommunityBinaryE2E(t *testing.T
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			files := []string{"00_z.sql", "1_a.sql", "2_b.sql", "v1_x.sql"}
 			writeVersionOrderFiles(c, communityDir, community, files)
 			writeVersionOrderFiles(c, compatDir, compat, files)
@@ -300,10 +302,10 @@ func TestCompatAtlasOpaqueVersionOperandsMatchTheCommunityBinaryE2E(t *testing.T
 // version 3.
 func TestCompatAtlasOpaqueVersionOperandNamingNoFile_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	communityDir, compatDir := c.TempDir(), c.TempDir()
-	community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-	compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+	community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+	compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 	files := []string{"00_z.sql", "1_a.sql", "2_b.sql", "v1_x.sql"}
 	writeVersionOrderFiles(c, communityDir, community, files)
 	writeVersionOrderFiles(c, compatDir, compat, files)
@@ -383,7 +385,7 @@ func TestCompatAtlasSetRefusalLeavesTheRevisionTable_FailurePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, dir, run, tt.files)
 
 			got := run(append(append([]string{"migrate", "set"}, tt.args...), versionOrderTarget...)...)
@@ -400,13 +402,13 @@ func TestCompatAtlasSetRefusalLeavesTheRevisionTable_FailurePath(t *testing.T) {
 // refusal to the pinned community binary: the same exit code and
 // message, and the same tables and rows afterwards.
 func TestCompatAtlasSetRefusalMatchesTheCommunityBinary_FailurePath(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, tt := range setRefusalCases {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, communityDir, community, tt.files)
 			writeVersionOrderFiles(c, compatDir, compat, tt.files)
 			args := append(append([]string{"migrate", "set"}, tt.args...), versionOrderTarget...)
@@ -478,7 +480,7 @@ func TestCompatAtlasSetBehindAHigherFileE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, dir, run, tt.files)
 
 			got := run(append([]string{"migrate", "set", tt.version}, versionOrderTarget...)...)
@@ -496,13 +498,13 @@ func TestCompatAtlasSetBehindAHigherFileE2E(t *testing.T) {
 // sorting above the target, so `set 1` prints nothing and records no row, and
 // the version the operator named is dropped in silence.
 func TestCompatAtlasSetBehindAHigherFileOnTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, tt := range setNameOrderCases {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, communityDir, community, tt.files)
 			writeVersionOrderFiles(c, compatDir, compat, tt.files)
 			args := append([]string{"migrate", "set", tt.version}, versionOrderTarget...)
@@ -526,7 +528,7 @@ func TestCompatAtlasSetBehindAHigherFileOnTheCommunityBinaryE2E(t *testing.T) {
 func TestCompatAtlasLintSchemaStartsAtTheFirstListedFileE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	writeVersionOrderFiles(c, dir, run, []string{"9_a.sql", "10_b.sql", "11_c.sql"})
 
 	got := run("migrate", "lint", "--dir", "file://migrations", "--dev-url", "sqlite://file?mode=memory",

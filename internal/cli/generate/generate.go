@@ -96,6 +96,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterSchemaCommandTimeout(flags)
 }
 
+//nolint:gocyclo // Input modes and output destinations share the rendering options.
 func generateCommand(cmd *cobra.Command, opts *options) error {
 	stdout := cmd.OutOrStdout()
 	stderr := cmd.ErrOrStderr()

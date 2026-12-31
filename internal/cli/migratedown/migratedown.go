@@ -45,6 +45,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/rollbacklimit"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -464,6 +465,7 @@ func typedCommand(cmd *cobra.Command) string {
 var errJSONNeedsConfirmation = fmt.Errorf("--%s needs --%s or --%s: a run that prints a document for a program cannot stop to ask for confirmation",
 	jsonFlag, confirmFlag, dryRunFlag)
 
+//nolint:gocognit,gocyclo // Rollback selection and execution share one connection and error report.
 func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.Document) error {
 	if err := refuseFlagCombinations(cmd.Flags(), opts); err != nil {
 		return err
@@ -1692,8 +1694,8 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 	}
 	defer releaseDev()
 
-	ctx := atlasschema.WithIgnoredExtensions(readscope.LeaveOutWithSetting(cmd.Context(), dbcli.ProjectFile), r.ignoredExtensions)
-	ctx = atlasschema.WithProjectDiffPolicy(ctx, r.projectPolicy)
+	ctx := schemacompare.WithIgnoredExtensions(readscope.LeaveOutWithSetting(cmd.Context(), dbcli.ProjectFile), r.ignoredExtensions)
+	ctx = schemacompare.WithProjectDiffPolicy(ctx, r.projectPolicy)
 	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		Runtime:          r.runtime,
 		TargetConnection: r.conn,

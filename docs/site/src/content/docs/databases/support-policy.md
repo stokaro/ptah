@@ -83,6 +83,19 @@ accepted as evidence for that line. On PostgreSQL, the probe tests
 schema publications in its own temporary schema. Cleanup drops the
 publications that the server accepted.
 
+Run the capability probe on a disposable database. SQLite requires an
+empty database. The probe counts user tables such as `sqlitedata` and
+ignores SQLite's internal `sqlite_` prefix. A refused cleanup statement
+appears in the text report with the affected object and the server error.
+
+The PostgreSQL probe uses a separate role name and a nonblocking advisory
+lock for each run. An existing `fuzzystrmatch` extension makes the extension
+comment check undecidable. The probe leaves its comment intact. SQLite's
+column catalog cannot establish constraint names, and a standalone Oracle
+schema statement cannot establish behavior inside a driver transaction.
+The probe excludes these questions from the number of decisions it promises.
+Tier 3 reports list cells that omit the integration suite and explain why.
+
 ## Support and capability answer different questions
 
 - **Support level:** how often and where Ptah tests this release line.

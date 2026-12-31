@@ -505,6 +505,8 @@ func refuseEditWithJSON(cmd *cobra.Command, opts schemaApplyOptions) error {
 
 // applySchema runs one apply and says how it ended. The outcome is empty when
 // the error is not nil.
+//
+//nolint:gocognit,gocyclo // Keep confirmation and execution under one resolved schema target.
 func applySchema(
 	cmd *cobra.Command,
 	opts schemaApplyOptions,
@@ -725,6 +727,7 @@ func applySchema(
 	return outcome, nil
 }
 
+//nolint:gocyclo // Keep every write inside the lock held by this session.
 func runSchemaApplyOnLockedSession(
 	ctx context.Context,
 	cmd *cobra.Command,

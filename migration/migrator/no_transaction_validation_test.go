@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -33,7 +34,7 @@ func TestNoTransactionTimeoutValidation_UpLeavesNoRevision(t *testing.T) {
 	err = mig.MigrateUp(ctx)
 	c.Assert(err, qt.ErrorMatches, `migration 1 declares timeouts: migration timeouts are not supported for dialect "sqlite": .*`)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 
 	status, err := mig.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
@@ -62,7 +63,7 @@ func TestNoTransactionTimeoutValidation_DownPreservesAppliedRevision(t *testing.
 	c.Assert(err, qt.ErrorMatches, `migration 1 declares timeouts: migration timeouts are not supported for dialect "sqlite": .*`)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(1))
 	c.Assert(noTransactionRevisionState(c, conn), qt.Equals, "applied")
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 
 	status, err := mig.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
@@ -93,13 +94,13 @@ func TestNoTransactionTimeoutValidation_DefaultTimeoutCanBeFixedAndRetried(t *te
 	err = mig.MigrateUp(ctx)
 	c.Assert(err, qt.ErrorMatches, `migration 1 declares timeouts: migration timeouts are not supported for dialect "sqlite": .*`)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 
 	mig = mig.WithDefaultTimeouts(migrationfile.Timeouts{})
 	c.Assert(mig.MigrateUp(ctx), qt.IsNil)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(1))
 	c.Assert(noTransactionRevisionState(c, conn), qt.Equals, "applied")
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 }
 
 func TestNoTransactionControlValidation_UpLeavesNoRevision(t *testing.T) {
@@ -131,7 +132,7 @@ func TestNoTransactionControlValidation_UpLeavesNoRevision(t *testing.T) {
 			err := mig.MigrateUp(c.Context())
 			c.Assert(err, qt.ErrorMatches, `migration 1 cannot run up statement 1 without a transaction because .* controls transaction state;.*`)
 			c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
-			c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 		})
 	}
 }
@@ -153,7 +154,7 @@ func TestNoTransactionControlValidation_DownPreservesAppliedRevision(t *testing.
 	c.Assert(err, qt.ErrorMatches, `migration 1 cannot run down statement 1 without a transaction because .* controls transaction state;.*`)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(1))
 	c.Assert(noTransactionRevisionState(c, conn), qt.Equals, "applied")
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 }
 
 func TestNoTransactionControlValidation_RepairPreservesDirtyRevision(t *testing.T) {
@@ -210,7 +211,7 @@ func TestProgrammaticMigration_UpNoTransactionUsesAutocommit(t *testing.T) {
 
 	err := mig.MigrateUp(ctx)
 	c.Assert(err, qt.ErrorMatches, `(?s).*failed to execute SQL.*no such table: missing_table.*`)
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 	c.Assert(noTransactionRevisionState(c, conn), qt.Equals, "failed")
 	var applied, total int
 	c.Assert(
@@ -239,7 +240,7 @@ func TestNoTransaction_InMemorySQLiteUsesPinnedBookkeeping(t *testing.T) {
 
 	c.Assert(mig.MigrateUp(ctx), qt.IsNil)
 	c.Assert(noTransactionRevisionState(c, conn), qt.Equals, "applied")
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 }
 
 func openNoTransactionValidationSQLite(c *qt.C) *dbschema.DatabaseConnection {
@@ -264,14 +265,4 @@ func noTransactionRevisionState(c *qt.C, conn *dbschema.DatabaseConnection) stri
 	var state string
 	c.Assert(conn.QueryRow("SELECT state FROM schema_migrations WHERE version = 1").Scan(&state), qt.IsNil)
 	return state
-}
-
-func noTransactionTableExists(c *qt.C, conn *dbschema.DatabaseConnection, table string) bool {
-	c.Helper()
-	var count int64
-	c.Assert(
-		conn.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&count),
-		qt.IsNil,
-	)
-	return count == 1
 }

@@ -162,9 +162,9 @@ func TestOwnedLifecycleKeepsRefusals_FailurePath(t *testing.T) {
 		diff *difftypes.SchemaDiff
 		want string
 	}{
-		{"untransported constraint transition", modified(func(d *difftypes.TableDiff) {
-			d.ConstraintsAdded = []string{"untransported"}
-		}), `.*TableDiff\.ConstraintsAdded.*`},
+		{"untransported projection transition", modified(func(d *difftypes.TableDiff) {
+			d.ProjectionsAdded = []schemaext.TableProjection{{Name: "untransported", Definition: "(SELECT added)"}}
+		}), `.*TableDiff\.ProjectionsAdded.*`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)

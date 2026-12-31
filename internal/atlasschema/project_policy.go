@@ -1,12 +1,10 @@
 package atlasschema
 
 import (
-	"context"
-	"io"
-
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/planext"
-	"ptah.run/internal/chpolicy"
+	"ptah.run/internal/projectpolicy"
+	"ptah.run/internal/schemacompare"
 )
 
 // ProjectDiffPolicy is the diff policy of a project file's diff blocks, for
@@ -18,9 +16,11 @@ import (
 // comparison.
 func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 	policy := DiffPolicy{
-		MergeTree:                     cfg.Diff.MergeTree,
+		MergeTree: projectpolicy.MergeTreeDiffConfig{
+			Cluster:          cfg.Diff.MergeTree.Cluster,
+			MaterializeIndex: projectpolicy.ConfigBool(cfg.Diff.MergeTree.MaterializeIndex),
+		},
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
-		GuardedSkips:                  cfg.Diff.Skip.GuardedSkips(),
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
 		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
@@ -30,7 +30,13 @@ func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 		Clauses:                       cfg.Diff.StatementClauses(),
 
 		TableRebuildDialects:   cfg.Diff.TableRebuildDialects(),
-		UndecidedSchemaObjects: cfg.Schema.Mode.UndecidedSchemaObjects(),
+		UndecidedSchemaObjects: UndecidedSchemaObjects(cfg.Schema.Mode),
+	}
+	if skips := cfg.Diff.Skip.GuardedSkips(); len(skips) != 0 {
+		policy.GuardedSkips = make(map[string]projectpolicy.ConfigBool, len(skips))
+		for key, value := range skips {
+			policy.GuardedSkips[key] = projectpolicy.ConfigBool(value)
+		}
 	}
 	for _, dialect := range cfg.Diff.PolicyDialects() {
 		labeled := cfg.Diff.Dialects[dialect]
@@ -50,54 +56,39 @@ func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 	settings := make(DiffSettings)
 	for setting, value := range map[DiffSetting]projectconfig.ConfigBool{
-		SkipSetting(planext.DropTable):  values.Skip.DropTable,
-		SkipSetting(planext.DropColumn): values.Skip.DropColumn,
-		SkipSetting(planext.DropIndex):  values.Skip.DropIndex,
-		SkipSetting(planext.DropEnum):   values.Skip.DropEnum,
-		SkipSetting(planext.DropSchema): values.Skip.DropSchema,
-		ConcurrentIndexCreateSetting:    values.ConcurrentIndex.Create,
-		ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
-		notNullLockSafeSetting:          values.Postgres.NotNullLockSafe,
-		materializedLockSafeSetting:     values.Postgres.MaterializedLockSafe,
-		addTableIfNotExistsSetting:      values.Guards.AddTableIfNotExists,
-		addColumnIfNotExistsSetting:     values.Guards.AddColumnIfNotExists,
-		addIndexIfNotExistsSetting:      values.Guards.AddIndexIfNotExists,
-		dropTableIfExistsSetting:        values.Guards.DropTableIfExists,
-		dropTableCascadeSetting:         values.Guards.DropTableCascade,
-		materializedWithNoDataSetting:   values.Postgres.MaterializedWithNoData,
+		schemacompare.SkipSetting(planext.DropTable):  values.Skip.DropTable,
+		schemacompare.SkipSetting(planext.DropColumn): values.Skip.DropColumn,
+		schemacompare.SkipSetting(planext.DropIndex):  values.Skip.DropIndex,
+		schemacompare.SkipSetting(planext.DropEnum):   values.Skip.DropEnum,
+		schemacompare.SkipSetting(planext.DropSchema): values.Skip.DropSchema,
+		schemacompare.ConcurrentIndexCreateSetting:    values.ConcurrentIndex.Create,
+		schemacompare.ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
+		schemacompare.NotNullLockSafeSetting:          values.Postgres.NotNullLockSafe,
+		schemacompare.MaterializedLockSafeSetting:     values.Postgres.MaterializedLockSafe,
+		schemacompare.AddTableIfNotExistsSetting:      values.Guards.AddTableIfNotExists,
+		schemacompare.AddColumnIfNotExistsSetting:     values.Guards.AddColumnIfNotExists,
+		schemacompare.AddIndexIfNotExistsSetting:      values.Guards.AddIndexIfNotExists,
+		schemacompare.DropTableIfExistsSetting:        values.Guards.DropTableIfExists,
+		schemacompare.DropTableCascadeSetting:         values.Guards.DropTableCascade,
+		schemacompare.MaterializedWithNoDataSetting:   values.Postgres.MaterializedWithNoData,
 	} {
 		if value.Set {
 			settings[setting] = value.Value
 		}
 	}
 	for name, value := range values.Skip.GuardedSkips() {
-		settings[SkipSetting(planext.ChangeKind(name))] = value.Value
+		settings[schemacompare.SkipSetting(planext.ChangeKind(name))] = value.Value
 	}
 	return settings
 }
 
-// PlanningContext attaches execution settings read by the dialect planner.
-// Compatibility and native commands use the same path for a project policy.
-func (p DiffPolicy) PlanningContext(ctx context.Context, diagnostics io.Writer) context.Context {
-	return chpolicy.WithOptions(ctx, chpolicy.Options{Cluster: p.MergeTree.Cluster, MaterializeIndex: p.MergeTree.MaterializeIndex.Value, Diagnostics: diagnostics})
-}
-
-type projectDiffPolicyKey struct{}
-
-// WithProjectDiffPolicy returns ctx carrying the policy of a project file's
-// diff blocks, for [ProjectDiffPolicyFrom].
-//
-// It reaches [ptah.run/migration/generator.PlanMigration], whose options are
-// public API and hold one value for each setting, with no labeled block: the
-// planner resolves them once it knows the dialect it plans for. The
-// comparison of [ptah.run/migration/shadow.PlanDynamicRollback] reads only the
-// settings the schema.mode block leaves undecided from it.
-func WithProjectDiffPolicy(ctx context.Context, policy DiffPolicy) context.Context {
-	return context.WithValue(policy.PlanningContext(ctx, nil), projectDiffPolicyKey{}, policy)
-}
-
-// ProjectDiffPolicyFrom returns the policy [WithProjectDiffPolicy] put in ctx.
-func ProjectDiffPolicyFrom(ctx context.Context) (DiffPolicy, bool) {
-	policy, found := ctx.Value(projectDiffPolicyKey{}).(DiffPolicy)
-	return policy, found
+// UndecidedSchemaObjects passes the resolved schema policy to planners that
+// run without a project loader. The public configuration types keep their
+// own identities even where their fields match these planning values.
+func UndecidedSchemaObjects(mode projectconfig.SchemaModeConfig) []projectpolicy.SchemaModeSetting {
+	var result []projectpolicy.SchemaModeSetting
+	for _, setting := range mode.UndecidedSchemaObjects() {
+		result = append(result, projectpolicy.SchemaModeSetting(setting))
+	}
+	return result
 }

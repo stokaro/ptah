@@ -41,15 +41,6 @@ import (
 	"ptah.run/internal/triggerorder"
 )
 
-// escapeSQLStringLiteral properly escapes a string value for use in SQL string literals.
-// It escapes single quotes by doubling them according to SQL standard and wraps the result in single quotes.
-// This prevents SQL injection attacks when embedding user-provided values in SQL statements.
-func escapeSQLStringLiteral(value string) string {
-	// Escape single quotes by doubling them (SQL standard)
-	escaped := strings.ReplaceAll(value, "'", "''")
-	return "'" + escaped + "'"
-}
-
 // defaultGeneratedKind is the persistence a generated column is created with:
 // the one the field states, or else the target's default, which its descriptor
 // states (PostgreSQL spells it STORED, SQL Server PERSISTED).
@@ -126,69 +117,7 @@ func handleEnumTypes(field schemamodel.Field, enums []schemamodel.Enum, targetPl
 		return field
 	}
 
-	// The comparison lowers the column with these same values, so the column
-	// built here is the one a read of the server reports. A column typed ENUM
-	// that carries its values and names no declared enum is an enum as well:
-	// the bare type ENUM is refused by every inline dialect, and on SQLite it
-	// is a TEXT column without the CHECK. A column the comparison has lowered
-	// is no enum column, so it is built as it stands.
-	values := schemaprep.InlineEnumValues(field, enums, targetPlatform)
-	if len(values) == 0 {
-		return field
-	}
-	return applyInlineEnumModel(field, values, targetPlatform)
-}
-
-func applyInlineEnumModel(field schemamodel.Field, values []string, targetPlatform string) schemamodel.Field {
-	// A target that reads a backslash in a string as an escape stores e\f
-	// for the literal 'e\\f', so each backslash in a value is doubled.
-	backslashEscapes := describe(targetPlatform).Lexical.BackslashEscapes
-	quotedValues := make([]string, len(values))
-	for i, value := range values {
-		if backslashEscapes {
-			value = strings.ReplaceAll(value, `\`, `\\`)
-		}
-		quotedValues[i] = escapeSQLStringLiteral(value)
-	}
-
-	// The target's descriptor states the form. A type that lists the values,
-	// as MySQL's ENUM does, or numbers them, as ClickHouse's Enum8 does, holds
-	// them itself; any other type holds them under a CHECK.
-	inline := describe(targetPlatform).InlineEnum
-	newField := field
-	switch inline.Type {
-	case "":
-		return newField
-	case descriptor.InlineEnumValues:
-		newField.Type = fmt.Sprintf("ENUM(%s)", strings.Join(quotedValues, ", "))
-		return newField
-	case descriptor.InlineEnumNumbered:
-		newField.Type = schemaprep.ClickHouseEnumType(values)
-		return newField
-	default:
-		newField.Type = inline.Type
-	}
-	column := field.Name
-	switch inline.Check {
-	case descriptor.InlineEnumCheckBare:
-	case descriptor.InlineEnumCheckQuoted:
-		// The column reference is spelled by the same rule the renderer
-		// spells the declaration with, because Oracle refuses a CHECK whose
-		// spelling disagrees with the column it constrains: measured,
-		// `"view_count" NUMBER(10) CHECK (view_count >= 0)` answers ORA-00904
-		// while the two agreeing forms are accepted. sqlident.Ident is what
-		// the Oracle renderer's escapeIdentifier calls, so the two cannot
-		// drift apart, and on SQL Server it is the bracketed name.
-		column = sqlident.Ident(targetPlatform, field.Name)
-	default:
-		return newField
-	}
-	enumCheck := fmt.Sprintf("%s IN (%s)", column, strings.Join(quotedValues, ", "))
-	if field.Check != "" {
-		enumCheck = fmt.Sprintf("(%s) AND %s", field.Check, enumCheck)
-	}
-	newField.Check = enumCheck
-	return newField
+	return schemaprep.LowerInlineEnumForDDL(field, enums, targetPlatform)
 }
 
 // FromField converts a schemamodel.Field to an ast.ColumnNode with comprehensive attribute mapping.

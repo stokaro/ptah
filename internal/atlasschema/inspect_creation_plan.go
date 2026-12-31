@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/planstyle"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -185,7 +186,7 @@ func planCreation(
 	// The plan is printed as the inspected database's SQL and run later, on a
 	// session nobody knows yet, so it is written for the default sql_mode; see
 	// [backslashmode.ForLater].
-	changes, plan, err := planChanges(ctx, runtime, compared, info.Dialect, planext.Options{
+	changes, plan, err := schemacompare.PlanChanges(ctx, runtime, compared, info.Dialect, planext.Options{
 		Capabilities: backslashmode.ForLater(info.Capabilities),
 		Statements:   planstyle.Statements,
 		Shape:        planext.StatementShapeCatalog,
@@ -193,7 +194,7 @@ func planCreation(
 	if err != nil {
 		return nil, nil, err
 	}
-	explaining, err := nameDiffChanges(changes, plan, info.Dialect)
+	explaining, err := schemacompare.NameDiffChanges(changes, plan, info.Dialect)
 	if err != nil {
 		return nil, nil, err
 	}

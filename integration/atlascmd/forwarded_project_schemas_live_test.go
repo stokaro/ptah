@@ -22,7 +22,7 @@ func TestMigrateCheckpointProjectSchemasLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	devURL := createDisposableDatabase(c, dbURL, "ptah_checkpoint_project_dev_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_checkpoint_project_dev_"+suffix)
 	appSchema := "ptah_checkpoint_project_app_" + suffix
 	auditSchema := "ptah_checkpoint_project_audit_" + suffix
 	root := c.TempDir()
@@ -61,7 +61,7 @@ func TestSchemaTestProjectSchemasLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	devURL := createDisposableDatabase(c, dbURL, "ptah_schema_test_project_dev_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_schema_test_project_dev_"+suffix)
 	appSchema := "ptah_schema_test_project_app_" + suffix
 	auditSchema := "ptah_schema_test_project_audit_" + suffix
 	root := c.TempDir()
@@ -97,7 +97,7 @@ func TestSchemaTestProjectSchemasLivePostgres(t *testing.T) {
 func TestSchemaTestProjectSchemasUnqualifiedTableLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_schema_test_unqualified_dev_"+uniqueScopeSuffix())
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_schema_test_unqualified_dev_"+uniqueScopeSuffix())
 	root := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "schema.sql"), []byte("CREATE TABLE users (id integer);\n"), 0o600), qt.IsNil)
 	c.Assert(os.Mkdir(filepath.Join(root, "tests"), 0o700), qt.IsNil)

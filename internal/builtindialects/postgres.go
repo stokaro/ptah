@@ -137,10 +137,10 @@ func postgres() descriptor.Dialect {
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed:         true,
-			DynamicSQL:       "execute",
+			DynamicSQL:       descriptor.DynamicSQLExecute,
 			InjectionAdvice:  "quote an identifier with quote_ident() or format('%I'), a literal with quote_literal() or format('%L'), and pass values through USING with $1 placeholders",
 			OnlineMeasured:   true,
-			TypeRestatements: "pgtype",
+			TypeRestatements: descriptor.TypeRestatementsPostgres,
 			AtlasAnalyzer:    "PG",
 			// The advisory data reviews PostgreSQL's own contrib modules,
 			// fixed in its server releases, and the dev database's catalog
@@ -217,7 +217,7 @@ func postgres() descriptor.Dialect {
 			// Table 4.2 of the PostgreSQL manual: pg_get_constraintdef prints
 			// n > 0 OR n IS NULL AND n <> 5 as
 			// ((n > 0) OR ((n IS NULL) AND (n <> 5))), measured on 18.
-			OperatorPrecedence:   "postgres-operators",
+			OperatorPrecedence:   descriptor.OperatorPrecedencePostgres,
 			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
@@ -239,11 +239,11 @@ func postgres() descriptor.Dialect {
 			IdentityColumns:                true,
 			IdentitySequenceOptions:        true,
 			SerialOwnsSequence:             true,
-			ExpressionProbes:               "pg-catalog",
+			ExpressionProbes:               descriptor.ExpressionProbesPostgres,
 			BatchExpressionProbes:          true,
 			RolePasswords:                  true,
 			DefaultGeneratedKind:           "STORED",
-			RoutineTypeAliases:             "pg-aliases",
+			RoutineTypeAliases:             descriptor.RoutineTypeAliasesPostgres,
 			RoutineOverloads:               true,
 			QualifiedTypeNames:             true,
 			// YugabyteDB leaves this off: a routine created in pg_temp

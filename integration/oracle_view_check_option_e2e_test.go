@@ -22,7 +22,7 @@ import (
 func TestSchemaApplyOracleViewCheckOptionE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	declared := filepath.Join(c.TempDir(), "schema.yaml")
 	c.Assert(os.WriteFile(declared, []byte(`tables:
   t:
@@ -59,7 +59,7 @@ views:
 func TestSchemaApplyOracleNamedCheckOptionE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	declared := writeDeclaredSchema(c, "CREATE TABLE t (id NUMBER(10) PRIMARY KEY);\n"+
 		"CREATE VIEW v AS SELECT id FROM t WHERE id > 0 WITH CHECK OPTION CONSTRAINT v_ck;\n")
 

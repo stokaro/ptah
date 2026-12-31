@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,8 +103,8 @@ func TestMigrationsEngineSQLiteRefusesANamedEngineE2E(t *testing.T) {
 			atlasDir := c.TempDir()
 			writeFiles(c, atlasDir, map[string]string{"20260101000001_create.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY);\n"})
 			dirURL := "file://" + filepath.ToSlash(atlasDir)
-			env := append(environmentWithoutPtahVariables(), test.env...)
-			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Timeout: time.Minute, Env: environmentWithoutPtahVariables()},
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
+			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Timeout: time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrate", "hash", "--dir", dirURL)
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 			args := make([]string, 0, len(test.args))

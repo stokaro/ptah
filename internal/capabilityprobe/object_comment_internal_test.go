@@ -1,7 +1,7 @@
 package capabilityprobe
 
 // White-box testing required: the object-comment keys are decided by
-// objectCommentObservation, an unexported step between an accepted COMMENT ON
+// commentRead().observe, an unexported step between an accepted COMMENT ON
 // and the verdict, and the only other way to reach it is a live server of each
 // kind -- which is what the matrix runs, and what a unit run has none of.
 
@@ -44,7 +44,7 @@ func TestObjectCommentObservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := objectCommentObservation(tc.read, tc.stored)
+			got := commentRead().observe(tc.read, tc.stored)
 
 			c.Assert(got, qt.Equals, tc.want)
 		})

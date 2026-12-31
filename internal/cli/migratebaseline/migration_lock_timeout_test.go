@@ -2,7 +2,6 @@ package migratebaseline_test
 
 import (
 	"bytes"
-	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,9 +10,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/dbschema"
 	"ptah.run/internal/cli/migratebaseline"
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/migrationtest"
 )
 
 // `migrations baseline` writes revision rows under the same session advisory
@@ -114,7 +113,7 @@ func TestMigrateBaselineWithoutMigrationLockTimeoutStillRecords(t *testing.T) {
 	)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(baselineRecordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // writeBaselineMigrations writes a two-migration ptah-format directory whose
@@ -156,19 +155,6 @@ func runBaselineThroughRoot(args ...string) (string, error) {
 	cmd.SetArgs(append([]string{"migrations", "baseline"}, args...))
 	err := cmd.Execute()
 	return out.String(), err
-}
-
-func baselineRecordedVersion(c *qt.C, dbPath string) int64 {
-	c.Helper()
-
-	conn, err := dbschema.ConnectToDatabase(context.Background(), "sqlite://"+dbPath)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	var version int64
-	err = conn.QueryRowContext(context.Background(),
-		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations WHERE state = 'applied'`).Scan(&version)
-	c.Assert(err, qt.IsNil)
-	return version
 }
 
 // fmtBaselineLockRefusal renders the refusal a dialect with no advisory lock

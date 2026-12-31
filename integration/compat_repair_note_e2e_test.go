@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func compatRestructuredRevision(c *qt.C) (target, dir string) {
 			"INSERT INTO missing VALUES (1);\n",
 	})
 	dirURL := "file://" + filepath.ToSlash(dir)
-	options := clirun.Options{Timeout: time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Timeout: time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", dirURL)
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 	failed := clirun.Run(c, clirun.Compat, options, "migrate", "apply", "--url", target, "--dir", dirURL)
@@ -89,7 +90,7 @@ func TestCompatMigrateApplyNamesThePtahBinaryForTheRepairE2E(t *testing.T) {
 				args = append(args, fill.Replace(arg))
 			}
 
-			got := clirun.Run(c, test.target, clirun.Options{Timeout: time.Minute, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, test.target, clirun.Options{Timeout: time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())},
 				args...)
 
 			c.Assert(got.ExitCode, qt.Equals, test.exitCode, qt.Commentf("%s%s", got.Stdout, got.Stderr))

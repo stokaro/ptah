@@ -176,3 +176,16 @@ func TestIdentifierRulesRequireExplicitSupportedSemantics(t *testing.T) {
 func rules(table, column, index protocol.IdentifierRules_Comparison, namespace protocol.IdentifierRules_IndexNamespace) *protocol.IdentifierRules {
 	return &protocol.IdentifierRules{TableNames: table, ColumnNames: column, IndexNames: index, IndexNamespace: namespace}
 }
+
+func TestEngineFeatureNeedsProvider_FailurePath(t *testing.T) {
+	for _, feature := range []string{provider.SequenceStartIsNextValueFeature, provider.VulnerabilityScanFeature, provider.VulnerabilityScanNotApplicableFeature} {
+		t.Run(feature, func(t *testing.T) {
+			c := qt.New(t)
+			d := description()
+			d.Engines[0].Features = append(d.Engines[0].Features, feature)
+			err := provider.ValidateDescription(d, nil)
+			c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+			c.Assert(err.Error(), qt.Contains, "engine "+feature+" requires the provider's")
+		})
+	}
+}

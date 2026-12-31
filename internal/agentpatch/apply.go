@@ -13,9 +13,9 @@ import (
 	"ptah.run/internal/agentgate"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/migrateops"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 	"ptah.run/migration/migrationfile"
 )
@@ -84,7 +84,7 @@ type Result struct {
 // lands; a gate whose failure left the write in place would make "verification
 // is mandatory" a description of an event rather than of an outcome.
 func Apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) {
-	ops := applyOps{write: writeOne, lock: atlasmigrate.WithMigrationDirectoryLock}
+	ops := applyOps{write: writeOne, lock: migrationwrite.WithMigrationDirectoryLock}
 	return ops.apply(ctx, plan, verifier)
 }
 

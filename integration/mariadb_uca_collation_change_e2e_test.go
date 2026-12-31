@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -106,7 +107,7 @@ func TestCompatSchemaApplyChangesAMariaDBTableToAUCACollationE2E(t *testing.T) {
 // ptah-compat is compared with: the plans the pinned community binary prints
 // for the same files on the same servers.
 func TestMariaDBUCACollationChangeOnTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, engine := range mariaDBUCAEngines {
 		for _, row := range mariaDBUCARows {
 			t.Run(engine.name+"/"+row.name, func(t *testing.T) {

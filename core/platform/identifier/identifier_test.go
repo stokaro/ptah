@@ -361,3 +361,8 @@ func TestComparisonKeys(t *testing.T) {
 		)
 	})
 }
+
+func TestFoldLower_OnlyASCII(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(identifier.FoldLower.Apply("OtherÄ_1\xff"), qt.Equals, "otherÄ_1\xff")
+}

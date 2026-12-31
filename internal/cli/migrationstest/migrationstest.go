@@ -152,6 +152,7 @@ The command exits non-zero if any case fails.`,
 	return cmd
 }
 
+//nolint:gocognit,gocyclo // Each test source has distinct setup and shares the final result and cleanup.
 func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error) {
 	runtime, err := engineruntime.Resolve(ctx)
 	if err != nil {

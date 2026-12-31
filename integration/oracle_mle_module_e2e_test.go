@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestMigrationsOracleMLEModuleE2E(t *testing.T) {
 	dir := c.TempDir()
 	writeRoutineMigration(c, dir, "1700000000_module.up.sql", "CREATE TABLE before_module (id NUMBER);\n"+module+"\n/\nCREATE TABLE after_module (id NUMBER);\n")
 	writeRoutineMigration(c, dir, "1700000000_module.down.sql", "DROP MLE MODULE plu_mod;\nDROP TABLE after_module;\nDROP TABLE before_module;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

@@ -3,7 +3,6 @@ package drift_test
 import (
 	"encoding/json"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,17 +12,8 @@ import (
 
 	"ptah.run/internal/cli/drift"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 )
-
-// refusedAddress is a loopback host:port nothing listens on.
-func refusedAddress(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return address
-}
 
 // decodeOnly reads stdout as exactly one JSON document of type T, refusing a
 // field T does not declare and anything after the document.
@@ -49,7 +39,7 @@ func TestRunDrift_AnUnreachableTargetIsAFailureDocumentOnStdout(t *testing.T) {
 	c.Assert(os.WriteFile(schemaFile, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
 
 	code, stdout, stderr := runDriftCommand(c,
-		"--db-url", "postgres://ptah:secret@"+refusedAddress(c)+"/app?sslmode=disable",
+		"--db-url", "postgres://ptah:secret@"+testutils.RefusedAddress(c)+"/app?sslmode=disable",
 		"--schema-file", schemaFile, "--format", "json")
 
 	c.Assert(code, qt.Equals, 2)
@@ -69,7 +59,7 @@ func TestRunDrift_AnUnreachableRegistryHasNoKind(t *testing.T) {
 
 	code, stdout, _ := runDriftCommand(c,
 		"--db-url", "sqlite://"+filepath.Join(c.TempDir(), "target.db"),
-		"--schema-file", "oci://"+refusedAddress(c)+"/schemas/app:v1", "--plain-http",
+		"--schema-file", "oci://"+testutils.RefusedAddress(c)+"/schemas/app:v1", "--plain-http",
 		"--format", "json")
 
 	c.Assert(code, qt.Equals, 2)

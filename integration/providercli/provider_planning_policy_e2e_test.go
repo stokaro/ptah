@@ -38,20 +38,7 @@ func rebuildFixture(c *qt.C) providerCLI {
 // columns reads the columns of items back through the test's own driver.
 func (f providerCLI) columns(c *qt.C) []string {
 	c.Helper()
-	db, err := sql.Open("sqlite", f.databasePath)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(db.Close(), qt.IsNil) }()
-	rows, err := db.QueryContext(c.Context(), `SELECT name FROM pragma_table_info('items') ORDER BY cid`)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(rows.Close(), qt.IsNil) }()
-	var names []string
-	for rows.Next() {
-		var name string
-		c.Assert(rows.Scan(&name), qt.IsNil)
-		names = append(names, name)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return names
+	return sqliteColumns(c, f.databasePath, "items")
 }
 
 // TestProviderPlanningPolicy_HappyPath plans a change only a rebuild can make

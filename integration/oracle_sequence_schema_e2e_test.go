@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ func TestSchemaApplyOracleSequenceInAnotherAccountE2E(t *testing.T) {
 	c := qt.New(t)
 	applier := newOracleRoutineAccountWithPrivileges(c, "CREATE SEQUENCE, CREATE ANY SEQUENCE")
 	owner := newOracleRoutineAccountWithPrivileges(c, "CREATE SEQUENCE")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", applier.url, "--schema-file",
 		writeDeclaredSchema(c, "CREATE SEQUENCE "+owner.name+".s1 START WITH 5;\nCREATE SEQUENCE s2;\n"), "--auto-approve")
@@ -36,7 +37,7 @@ func TestSchemaApplyOracleSequenceInAnotherAccountE2E(t *testing.T) {
 func TestSchemaApplyOracleSequenceInItsOwnAccountE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE SEQUENCE")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	kept := func(cache string) string {
 		return "CREATE SEQUENCE " + account.name + ".s1" + cache + ";\nCREATE SEQUENCE " + account.name + ".\"Mixed\"" + cache + ";\n" +
 			"CREATE SEQUENCE \"a.b\"" + cache + ";\n"

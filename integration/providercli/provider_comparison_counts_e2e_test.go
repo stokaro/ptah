@@ -3,10 +3,7 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -17,7 +14,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/migration/safety"
 	"ptah.run/provider-sdk/provider"
 	transport "ptah.run/provider-sdk/runtime"
@@ -32,11 +28,7 @@ const (
 // with the given environment.
 func comparisonCountsSpec(c *qt.C, environment ...string) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "comparison-counts")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture", Environment: environment}
+	return fixtureSpec(c, "comparison-counts", environment...)
 }
 
 // driftReport is the part of a JSON drift report these tests read.

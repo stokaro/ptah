@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -25,7 +23,6 @@ import (
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/sqlschema"
-	"ptah.run/internal/testutils"
 )
 
 // retentionFacet is the fixture's retention model, which a table and a
@@ -36,11 +33,7 @@ const retentionFacet schemaext.Kind = "example.org/fixture/retention"
 // documents whole, from the SDK version the host pins.
 func sqlDocumentSpec(c *qt.C) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "sql-document")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	return fixtureSpec(c, "sql-document")
 }
 
 func writeSQLSchema(c *qt.C, dir string, files map[string]string) {

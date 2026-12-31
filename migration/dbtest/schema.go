@@ -360,11 +360,6 @@ func preserveUnmanagedObjects(ctx context.Context, diff *difftypes.SchemaDiff, d
 	for i := range diff.TablesModified {
 		tableDiff := diff.TablesModified[i]
 		tableDiff.ColumnsRemoved = nil
-		tableDiff.ConstraintsRemoved = matchingNames(
-			tableDiff.ConstraintsRemoved,
-			tableDiff.ConstraintsAdded,
-			semantics.IndexIdentityKey,
-		)
 		// An opaque feature cannot by itself authorize an additive table change.
 		tableDiff.FeatureChanges = nil
 		if tableDiff.HasChanges() || slices.ContainsFunc(features[i+1], declaresRemoval) {
@@ -420,19 +415,6 @@ func additiveFeatureChanges(ctx context.Context, diff *difftypes.SchemaDiff, sel
 func declaresRemoval(change schemaext.ChangeRecord) bool {
 	_, declares := change.Value.(schemaext.StateRemoval)
 	return declares
-}
-
-func matchingNames(removed, added []string, key func(string) string) []string {
-	matching := make([]string, 0, len(removed))
-	for _, name := range removed {
-		position := slices.IndexFunc(added, func(addedName string) bool {
-			return key(addedName) == key(name)
-		})
-		if position >= 0 {
-			matching = append(matching, added[position])
-		}
-	}
-	return matching
 }
 
 func matchingIndexRefs(

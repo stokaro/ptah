@@ -75,7 +75,14 @@ func validateRenderOmission(omission *protocol.RenderOmission) error {
 // omissionReason accepts a lower-case ASCII token: a letter, then letters,
 // digits and underscores, such as "unsupported".
 func omissionReason(reason string) bool {
-	if reason == "" || len(reason) > maxDiagnosticBytes || reason[0] < 'a' || reason[0] > 'z' {
+	return lowerToken(reason, maxDiagnosticBytes)
+}
+
+// lowerToken checks ASCII syntax. A zero limit preserves the negotiated
+// vocabulary of selector types and blocker kinds, which are identifiers
+// rather than bounded diagnostic text.
+func lowerToken(reason string, limit int) bool {
+	if reason == "" || (limit > 0 && len(reason) > limit) || reason[0] < 'a' || reason[0] > 'z' {
 		return false
 	}
 	for _, r := range reason {

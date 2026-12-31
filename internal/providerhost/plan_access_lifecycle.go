@@ -30,6 +30,9 @@ func nativeAccessWindows(request featureplan.Request, nodes []ast.Node, metadata
 	grants := grantObjects{selected: selections.selected}
 	var movable []int
 	access := make(map[int]objectidentity.Key)
+	var principals []int
+	isPrincipal := make([]bool, len(nodes))
+	byResource := make(map[objectidentity.Key][]int)
 	for index, node := range nodes {
 		var objectType string
 		switch typed := node.(type) {
@@ -38,6 +41,10 @@ func nativeAccessWindows(request featureplan.Request, nodes []ast.Node, metadata
 		case *ast.RevokePrivilegeNode:
 			objectType = typed.ObjectType
 		default:
+			if _, _, principal := principalEffect(builder, node); principal {
+				principals = append(principals, index)
+				isPrincipal[index] = true
+			}
 			continue
 		}
 		if !grants.OwnsGrantType(objectType) {
@@ -47,43 +54,50 @@ func nativeAccessWindows(request featureplan.Request, nodes []ast.Node, metadata
 		if err != nil {
 			return nil, nil, err
 		}
-		if index >= len(metadata) || len(expected.Effects) != 2 || !slices.EqualFunc(metadata[index].Effects, expected.Effects, func(a, b plangraph.Effect) bool {
-			return a.Action == b.Action && a.Subject.Key() == b.Subject.Key()
-		}) {
+		if index >= len(metadata) || !sameAccessEffects(metadata[index].Effects, expected.Effects) {
 			return nil, nil, fmt.Errorf("%w: native access operand differs from its established footprint", schemaext.ErrInvalidValue)
 		}
 		movable = append(movable, index)
 		access[index] = expected.Effects[1].Subject.Key()
+		key := access[index]
+		byResource[key] = append(byResource[key], index)
 	}
+	// Merge the two ordered lists for each grant. Earlier accesses to the
+	// same resource already emitted their edges when we visited them.
 	var dependencies []featurehost.CommonDependency
 	for _, index := range movable {
-		for other, node := range nodes {
-			_, _, principal := principalEffect(builder, node)
-			if key, known := access[other]; !principal && (!known || key != access[index]) {
-				continue
+		others := byResource[access[index]]
+		others = others[1:]
+		byResource[access[index]] = others
+		for _, principal := range principals {
+			for len(others) > 0 && others[0] < principal {
+				dependencies = append(dependencies, featurehost.CommonDependency{Before: index, After: others[0]})
+				others = others[1:]
 			}
-			before, after := min(index, other), max(index, other)
-			edge := featurehost.CommonDependency{Before: before, After: after}
-			if before != after && !slices.Contains(dependencies, edge) {
-				dependencies = append(dependencies, edge)
-			}
+			dependencies = append(dependencies, featurehost.CommonDependency{Before: min(index, principal), After: max(index, principal)})
+		}
+		for _, other := range others {
+			dependencies = append(dependencies, featurehost.CommonDependency{Before: index, After: other})
 		}
 	}
-	return movable, afterTheStepsAhead(movable, dependencies), nil
+	// The nearest fixed step stays ahead of each access in a run. Edges
+	// from principals are already present.
+	previous := -1
+	for _, index := range movable {
+		if _, ok := access[index-1]; !ok {
+			previous = index - 1
+		}
+		if previous >= 0 && !isPrincipal[previous] {
+			dependencies = append(dependencies, featurehost.CommonDependency{Before: previous, After: index})
+		}
+	}
+	return movable, dependencies, nil
 }
 
-// afterTheStepsAhead adds to dependencies an edge from the nearest common
-// node ahead of each movable one that is not movable itself, unless the
-// edge is there already. A movable node at the start follows nothing.
-func afterTheStepsAhead(movable []int, dependencies []featurehost.CommonDependency) []featurehost.CommonDependency {
-	for _, index := range movable {
-		previous := index - 1
-		for previous >= 0 && slices.Contains(movable, previous) {
-			previous--
-		}
-		if edge := (featurehost.CommonDependency{Before: previous, After: index}); previous >= 0 && !slices.Contains(dependencies, edge) {
-			dependencies = append(dependencies, edge)
-		}
-	}
-	return dependencies
+// The second effect identifies the resource used to order access steps.
+// Neither effect may differ from the footprint the host established.
+func sameAccessEffects(got, want []plangraph.Effect) bool {
+	return len(want) == 2 && slices.EqualFunc(got, want, func(a, b plangraph.Effect) bool {
+		return a.Action == b.Action && a.Subject.Key() == b.Subject.Key()
+	})
 }

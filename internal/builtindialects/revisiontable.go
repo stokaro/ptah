@@ -214,17 +214,17 @@ func postgresFamilyRevisionTable() descriptor.RevisionTable {
 		CreateApplyLog:    createApplyLog,
 		CreateRepeatables: createRepeatables,
 		CreateSchema:      createSchema,
-		FirstRow:          "limit",
-		RowLock:           "for-update",
+		FirstRow:          descriptor.FirstRowLimit,
+		RowLock:           descriptor.RowLockForUpdate,
 		Update:            updateRevision,
 		Respell:           respellRevision(),
 		Conflict:          conflictOnConflict,
 		ConflictAtlas:     conflictOnConflictAtlas,
 		UpsertTag:         upsertTagOnConflict,
 		VersionCast:       "BIGINT",
-		VersionLiteral:    "dollar",
+		VersionLiteral:    descriptor.VersionLiteralDollar,
 		DerivedTableAs:    " AS",
-		AtlasSchema:       "search-path",
+		AtlasSchema:       descriptor.AtlasSchemaSearchPath,
 	}
 }
 
@@ -239,12 +239,12 @@ func GenericRevisionTable() descriptor.RevisionTable {
 		CreateLog:      createLog,
 		CreateApplyLog: createApplyLog,
 		CreateSchema:   createSchema,
-		FirstRow:       "limit",
+		FirstRow:       descriptor.FirstRowLimit,
 		Update:         updateRevision,
 		Respell:        respellRevision(),
 		UpsertTag:      upsertTagOnDuplicateKey,
 		VersionCast:    "BIGINT",
-		VersionLiteral: "standard",
+		VersionLiteral: descriptor.VersionLiteralStandard,
 		DerivedTableAs: " AS",
 	}
 }

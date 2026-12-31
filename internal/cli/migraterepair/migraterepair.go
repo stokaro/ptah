@@ -174,6 +174,7 @@ func lockNameRequest(cmd *cobra.Command, projectCfg projectconfig.Config, dbURL 
 		cmd, projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName).Present, dbURL)
 }
 
+//nolint:gocyclo // Keep repair checks and the selected write under one target lifetime.
 func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	integrityPolicy, err := migrationintegrity.Resolve()
 	if err != nil {

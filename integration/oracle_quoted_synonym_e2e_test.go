@@ -22,7 +22,7 @@ import (
 func TestSchemaApplyOracleQuotedSynonymsE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE SYNONYM")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	const tables = `CREATE TABLE "mixedCase" (id NUMBER(9) PRIMARY KEY);` + "\n" + `CREATE TABLE mixedCase (id NUMBER(9) PRIMARY KEY);` + "\n"
 	const bare = "CREATE SYNONYM aL FOR mixedCase;\n"
 	declared := writeDeclaredSchema(c, tables+bare+`CREATE SYNONYM "aL" FOR "mixedCase";`+"\n"+`CREATE SYNONYM q FOR `+account.name+`."mixedCase";`+"\n")

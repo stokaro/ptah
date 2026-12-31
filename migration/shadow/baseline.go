@@ -14,11 +14,11 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/internal/shadowdb"
@@ -188,7 +188,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
 	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
-	shadowSchema = atlasschema.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
+	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConn.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return baselineError("schema-match", "conversion_error", "convert shadow schema", err)

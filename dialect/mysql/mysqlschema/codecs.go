@@ -3,7 +3,6 @@ package mysqlschema
 import (
 	_ "embed" // Embed the definition that identifies the table options wire format.
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -54,20 +53,7 @@ func TableCoverage(representation schemaext.Representation, knowledge schemaext.
 
 // coverage records one claim about kind, whose models codecs define.
 func coverage(kind schemaext.Kind, codecs []schemaext.Codec, representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, len(codecs))
-	for _, codec := range codecs {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == kind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: %s coverage requires a schema representation", schemaext.ErrInvalidValue, kind)
+	return schemaext.OwnedCoverage(Owner, codecs, kind, representation, knowledge, subjects)
 }
 
 func shape(object schemaext.ObjectShape) func(json.RawMessage) error {

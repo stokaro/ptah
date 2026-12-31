@@ -168,6 +168,10 @@ func TestEqual_TellsBindingsApart(t *testing.T) {
 			Predicates: []mssqlschema.Predicate{block(orders, mssqlschema.AfterUpdate, "tenant_id")}, SchemaBinding: &on}},
 		{name: "replication left out", other: mssqlschema.DesiredSecurityPolicy{
 			Predicates: []mssqlschema.Predicate{block(orders, mssqlschema.AfterUpdate, "tenant_id")}, NotForReplication: true}},
+		{name: "resolve the table schema", other: mssqlschema.DesiredSecurityPolicy{
+			Predicates: base.Predicates, ResolveTableSchema: true}},
+		{name: "resolve the policy schema", other: mssqlschema.DesiredSecurityPolicy{
+			Predicates: base.Predicates, ResolveSchema: true}},
 		{name: "a struct name", other: mssqlschema.DesiredSecurityPolicy{
 			Predicates: []mssqlschema.Predicate{block(orders, mssqlschema.AfterUpdate, "tenant_id")}, StructName: "Tenancy"}},
 		{name: "the server's spelling", other: mssqlschema.DesiredSecurityPolicy{

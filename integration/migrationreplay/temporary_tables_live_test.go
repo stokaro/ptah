@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/migration/migrationfile"
@@ -18,7 +19,7 @@ import (
 
 func TestPostgresTemporaryTableReplay_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	realmURL := newPostgresReplayRealmDatabase(c)
+	realmURL := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	realm, err := dbschema.ConnectToDatabase(c.Context(), realmURL)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(realm)
@@ -106,7 +107,7 @@ func waitForRelationGone(c *qt.C, realm *dbschema.DatabaseConnection, name strin
 
 func TestPostgresTemporaryTableReplay_StatementFailure(t *testing.T) {
 	c := qt.New(t)
-	realm, err := dbschema.ConnectToDatabase(c.Context(), newPostgresReplayRealmDatabase(c))
+	realm, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(realm)
 	snapshot := fstest.MapFS{
@@ -129,7 +130,7 @@ SELECT missing_column FROM temporary_stage;
 
 func TestPostgresTemporaryTableReplay_Cancellation(t *testing.T) {
 	c := qt.New(t)
-	realm, err := dbschema.ConnectToDatabase(c.Context(), newPostgresReplayRealmDatabase(c))
+	realm, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(realm)
 	ctx, cancel := context.WithCancel(c.Context())

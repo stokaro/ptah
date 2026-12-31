@@ -382,22 +382,32 @@ func completeWrites(writes []embedrun.TargetWrite, next []string) int {
 // last source row, which is stored whole.
 func commitOutcome(writes []embedrun.TargetWrite, spent embedrun.BatchOutcome) embedrun.BatchOutcome {
 	outcome := embedrun.BatchOutcome{
-		Cursor:           writes[len(writes)-1].Key,
-		RowsScanned:      int64(len(writes)),
+		Cursor: writes[len(writes)-1].Key,
+
 		PromptTokens:     spent.PromptTokens,
 		TotalTokens:      spent.TotalTokens,
 		UsageReported:    spent.UsageReported,
 		TargetCommitted:  true,
 		DeletesCommitted: true,
 	}
+	countSourceRows(&outcome, writes)
+	return outcome
+}
+
+// A commit contains whole source rows. Each row has one ordinal zero,
+// including a skip, regardless of how many provider requests it spans.
+func countSourceRows(outcome *embedrun.BatchOutcome, writes []embedrun.TargetWrite) {
 	for _, write := range writes {
-		if write.Kind == embedrun.WriteSkip {
-			outcome.RowsSkipped++
+		if write.Ordinal != 0 {
 			continue
 		}
-		outcome.RowsEmbedded++
+		outcome.RowsScanned++
+		if write.Kind == embedrun.WriteSkip {
+			outcome.RowsSkipped++
+		} else {
+			outcome.RowsEmbedded++
+		}
 	}
-	return outcome
 }
 
 // prepare canonicalizes a page's rows and hashes their inputs.
@@ -500,7 +510,7 @@ func (e *Engine) commitProgress(
 func (e *Engine) embed(
 	ctx context.Context, batch embedrun.Batch, resolved *string,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
-	inputs, embedded := embeddableInputs(batch)
+	inputs := embeddableInputs(batch)
 	var outcome embedrun.BatchOutcome
 	var result embedprovider.Result
 	if len(inputs) > 0 {
@@ -546,8 +556,6 @@ func (e *Engine) embed(
 		writes = append(writes, write)
 	}
 
-	outcome.RowsEmbedded = int64(embedded)
-	outcome.RowsSkipped = int64(len(batch.Rows) - embedded)
 	return writes, outcome, nil
 }
 
@@ -557,7 +565,7 @@ func (e *Engine) embed(
 // write, because verification reads a skip as a deliberate gap rather than as
 // missing coverage -- dropping it here would make it indistinguishable from a
 // row nobody got to.
-func embeddableInputs(batch embedrun.Batch) ([]string, int) {
+func embeddableInputs(batch embedrun.Batch) []string {
 	inputs := make([]string, 0, len(batch.Rows))
 	for _, row := range batch.Rows {
 		if row.Skipped {
@@ -565,7 +573,7 @@ func embeddableInputs(batch embedrun.Batch) ([]string, int) {
 		}
 		inputs = append(inputs, row.Input)
 	}
-	return inputs, len(inputs)
+	return inputs
 }
 
 // fail records why a run stopped and returns what the store holds.

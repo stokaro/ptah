@@ -67,7 +67,7 @@ func TestMigrationsDownPlanInMemoryDevDatabaseE2E(t *testing.T) {
 			migrations := writeMemoryDevHistory(c, dir)
 			targetURL := atlasurl.SQLiteURLFromPath(filepath.Join(dir, "target.db"))
 			target := []string{test.urlFlag, targetURL, test.dirFlag, test.dirScheme + filepath.ToSlash(migrations)}
-			opts := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			opts := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.binary, opts, append(test.apply, target...)...)
 			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))

@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -33,16 +34,6 @@ func emptyRollbackMigrator(c *qt.C, down string) (*dbschema.DatabaseConnection, 
 	c.Assert(m.Initialize(c.Context()), qt.IsNil)
 	c.Assert(m.MigrateUp(c.Context()), qt.IsNil)
 	return conn, m
-}
-
-// tableExists asks the database, so a test reads what the rollback left rather
-// than what the migrator reported.
-func tableExists(c *qt.C, conn *dbschema.DatabaseConnection, table string) bool {
-	c.Helper()
-	var found int
-	err := conn.QueryRowContext(c.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&found)
-	c.Assert(err, qt.IsNil)
-	return found == 1
 }
 
 // TestMigrateDown_RefusesADownFileWithNoStatements is the defect: the rollback ran
@@ -78,9 +69,9 @@ func TestMigrateDown_RefusesADownFileWithNoStatements(t *testing.T) {
 			version, versionErr := m.GetCurrentVersion(c.Context())
 			c.Assert(versionErr, qt.IsNil)
 			c.Assert(version, qt.Equals, int64(2))
-			c.Assert(tableExists(c, conn, "subscriptions"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "subscriptions"), qt.IsTrue)
 			c.Assert(m.MigrateDownTo(c.Context(), 0), qt.ErrorAs, &refused)
-			c.Assert(tableExists(c, conn, "first"), qt.IsTrue, qt.Commentf("the plan is refused whole, before its first file"))
+			c.Assert(migrationtest.HasTable(c, conn, "first"), qt.IsTrue, qt.Commentf("the plan is refused whole, before its first file"))
 		})
 	}
 }
@@ -109,7 +100,7 @@ func TestMigrateDown_RunsNothingForADirectiveAndMovesTheVersion(t *testing.T) {
 			version, err := m.GetCurrentVersion(c.Context())
 			c.Assert(err, qt.IsNil)
 			c.Assert(version, qt.Equals, int64(1))
-			c.Assert(tableExists(c, conn, "subscriptions"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "subscriptions"), qt.IsTrue)
 		})
 	}
 }
@@ -127,7 +118,7 @@ func TestMigrateDown_RefusesADirectiveBesideStatements(t *testing.T) {
 	c.Assert(err, qt.ErrorAs, &refused)
 	c.Assert(refused.Statements, qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, `.*migration 2: 0000000002_second.down.sql states .* and holds 1 statement\(s\).*`)
-	c.Assert(tableExists(c, conn, "subscriptions"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "subscriptions"), qt.IsTrue)
 }
 
 // TestMigrateDown_RefusesAMalformedDirective names the value rather than reading a
@@ -160,7 +151,7 @@ func TestMigrateDown_ADownOfStatementsIsNotAffected(t *testing.T) {
 
 			c.Assert(m.MigrateDown(c.Context()), qt.IsNil)
 
-			c.Assert(tableExists(c, conn, "subscriptions"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "subscriptions"), qt.IsFalse)
 		})
 	}
 }

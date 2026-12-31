@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"database/sql"
+	"os"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ END;
 `)
 	writeRoutineMigration(c, dir, "1700000000_units.down.sql", "DROP TRIGGER slash_trg;\n/\nDROP PACKAGE slash_pkg;\n/\n"+
 		"DROP PACKAGE slash_two;\nDROP TABLE slash_u;\nDROP PROCEDURE slash_p;\nDROP TABLE slash_t;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

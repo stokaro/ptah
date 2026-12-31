@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/migrationwrite"
 )
 
 type atlasMigrateStatusOptions struct {
@@ -58,6 +59,7 @@ metadata.`,
 	return cmd
 }
 
+//nolint:gocognit,gocyclo // Status modes share revision reads and branch only for the selected output.
 func runAtlasMigrateStatus(
 	cmd *cobra.Command,
 	opts atlasMigrateStatusOptions,
@@ -127,8 +129,7 @@ func runAtlasMigrateStatus(
 	// "nosuchfmt"`, so the dir-format diagnostic is reachable and only the
 	// scheme outranks it. Ptah answered `database URL is required` here.
 	//
-	// Only a command-line --dir is gated; a directory named by atlas.hcl is out
-	// of scope for stokaro/ptah#1186.
+	// Only the flag preserves the original scheme. The project loader strips it.
 	dirFromProject := loaded &&
 		!cmd.Flags().Changed("dir") &&
 		projectCfg.StringValue(projectconfig.StringMigrationDir).Present
@@ -272,7 +273,7 @@ func runAtlasMigrateStatus(
 		AppliedRevisions: result.AppliedRevisions,
 		RevisionVersions: tokens.revisionVersions(),
 		Repeatables:      readsRepeatables,
-		StringOrder:      atlasmigrate.ReadsNativeAtlasDir(format),
+		StringOrder:      migrationwrite.ReadsNativeAtlasDir(format),
 	}
 	if formatOutput {
 		if err := atlasreport.WriteMigrateStatusFormat(cmd.OutOrStdout(), opts.format, reportOpts); err != nil {

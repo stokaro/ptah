@@ -139,7 +139,7 @@ func TestNewClient_TransportFailurePath(t *testing.T) {
 			Transport: ociartifact.TransportOptions{CAFile: path},
 		})
 
-		c.Assert(err, qt.ErrorMatches, ".*contains no PEM certificate")
+		c.Assert(err, qt.ErrorMatches, ".*holds no PEM certificate.*")
 	})
 }
 
@@ -156,4 +156,20 @@ func TestNewClient_UnconfiguredTransportIsTheDefault(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(client, qt.IsNotNil)
+}
+
+func TestNewClient_RejectsPartiallyReadableBundle(t *testing.T) {
+	c := qt.New(t)
+	certPath, keyPath := selfSignedPair(c)
+	cert, err := os.ReadFile(certPath)
+	c.Assert(err, qt.IsNil)
+	key, err := os.ReadFile(keyPath)
+	c.Assert(err, qt.IsNil)
+	bundle, err := os.CreateTemp(t.TempDir(), "mixed-*.pem")
+	c.Assert(err, qt.IsNil)
+	_, writeErr := bundle.Write(append(cert, key...))
+	c.Assert(bundle.Close(), qt.IsNil)
+	c.Assert(writeErr, qt.IsNil)
+	_, err = ociartifact.NewClient(ociartifact.ClientOptions{Transport: ociartifact.TransportOptions{CAFile: bundle.Name()}})
+	c.Assert(err, qt.ErrorMatches, ".*block 2 is .*PRIVATE KEY.*")
 }

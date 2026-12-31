@@ -110,8 +110,8 @@ func TestBackfill_CommitsEverySourceRowWhole(t *testing.T) {
 				cursors = append(cursors, landed.cursor)
 			}
 			c.Assert(cursors, qt.DeepEquals, test.wantCursors)
-			c.Assert(run.Progress.RowsScanned, qt.Equals, int64(9))
-			c.Assert(run.Progress.RowsEmbedded, qt.Equals, int64(9))
+			c.Assert(run.Progress.RowsScanned, qt.Equals, int64(3))
+			c.Assert(run.Progress.RowsEmbedded, qt.Equals, int64(3))
 		})
 	}
 }
@@ -130,7 +130,7 @@ func TestBackfill_AFailureInsideARowKeepsTheCheckpointBeforeIt(t *testing.T) {
 	stored, err := h.store.Run(t.Context(), "run-1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stored.Cursor, qt.DeepEquals, []string{"2"})
-	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(4))
+	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(2))
 
 	resumed := chunkedHarness(c, 2)
 	stored.Status = embedrun.StatusRunning
@@ -141,7 +141,7 @@ func TestBackfill_AFailureInsideARowKeepsTheCheckpointBeforeIt(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(committedSets(resumed.target.commits), qt.DeepEquals, [][]committedSet{{{Key: "3", Ordinals: []int{0, 1, 2, 3, 4}}}})
-	c.Assert(run.Progress.RowsEmbedded, qt.Equals, int64(9))
+	c.Assert(run.Progress.RowsEmbedded, qt.Equals, int64(3))
 }
 
 // TestBackfill_CountsTheTokensOfEveryRequest keeps what the provider reported
@@ -172,7 +172,7 @@ func TestBackfill_CountsTheTokensOfAnUnfinishedRow(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `provider: .*503`)
 	stored, err := h.store.Run(t.Context(), "run-1")
 	c.Assert(err, qt.IsNil)
-	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(4))
+	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(2))
 	c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, int64(6))
 	c.Assert(stored.Progress.ProviderUsageBatches, qt.Equals, int64(2))
 }
@@ -191,7 +191,7 @@ func TestBackfill_CountsTheTokensOfARefusedCommit(t *testing.T) {
 	stored, err := h.store.Run(t.Context(), "run-1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stored.Cursor, qt.DeepEquals, []string{"2"})
-	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(4))
+	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(2))
 	c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, int64(9))
 }
 
@@ -253,4 +253,21 @@ func TestCatchUp_RefusesUnverifiableChangedKey(t *testing.T) {
 	_, _, err := caughtUp(c, h, fourChanges(), source)
 	c.Assert(err, qt.ErrorMatches, `(?s).*key \[1\] needs 3 chunks.*limit is 2.*`)
 	c.Assert(h.provider.calls, qt.HasLen, 0)
+}
+
+func TestCatchUp_CountsChunkedSourceRowsAcrossRequests(t *testing.T) {
+	c := qt.New(t)
+	h := chunkedHarness(c, 1)
+	source := livingRows("1")
+	source.rows[embedcatchup.KeyIdentity([]string{"1"})] = h.source.rows[0]
+	changes := &fakeChanges{
+		pages:    [][]embedcatchup.Event{{changed(101, 1, "1", embedcatchup.OperationUpdate)}},
+		horizons: []uint64{102},
+	}
+	run, delta, err := caughtUp(c, h, changes, source)
+	c.Assert(err, qt.IsNil)
+	c.Assert(h.provider.calls, qt.HasLen, 3)
+	c.Assert(delta.RowsScanned, qt.Equals, int64(1))
+	c.Assert(delta.RowsEmbedded, qt.Equals, int64(1))
+	c.Assert(run.Progress.RowsEmbedded, qt.Equals, int64(1))
 }

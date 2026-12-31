@@ -23,7 +23,7 @@ func TestAtlasStrictCompatLeavesUnreadVariables_HappyPathE2E(t *testing.T) {
 		t.Run(variable, func(t *testing.T) {
 			c := qt.New(t)
 			root, database := strictRunnerDirectory(c)
-			env := append(environmentWithoutPtahVariables(), "PTAH_ATLAS_STRICT_COMPAT=1", variable)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_ATLAS_STRICT_COMPAT=1", variable)
 
 			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env},
 				"migrate", "apply", "--dir", "file://m", "--url", "sqlite://app.db")
@@ -40,7 +40,7 @@ func TestAtlasStrictCompatLeavesUnreadVariables_HappyPathE2E(t *testing.T) {
 func TestAtlasStrictCompatRefusesAReadVariable_FailurePathE2E(t *testing.T) {
 	c := qt.New(t)
 	root, database := strictRunnerDirectory(c)
-	env := append(environmentWithoutPtahVariables(), "PTAH_ATLAS_STRICT_COMPAT=1", "PTAH_TO_VERSION=2")
+	env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_ATLAS_STRICT_COMPAT=1", "PTAH_TO_VERSION=2")
 
 	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env},
 		"migrate", "apply", "--dir", "file://m", "--url", "sqlite://app.db")

@@ -1,7 +1,7 @@
 package capabilityprobe
 
 // White-box testing required: the MATCH keys are decided by
-// recordedObservation, an unexported step between an accepted foreign key and
+// clauseRead().observe, an unexported step between an accepted foreign key and
 // the verdict, and the only other way to reach it is a live server of each
 // kind -- which is what the matrix runs, and what a unit run has none of.
 
@@ -44,7 +44,7 @@ func TestRecordedObservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := recordedObservation(tc.read, tc.stored)
+			got := clauseRead().observe(tc.read, tc.stored)
 
 			c.Assert(got, qt.Equals, tc.want)
 		})

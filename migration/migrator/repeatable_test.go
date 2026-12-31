@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -106,18 +107,6 @@ func repeatableStatus(c *qt.C, dbPath string, fsys fstest.MapFS) *migrator.Migra
 	status, err := mig.GetMigrationStatus(c.Context())
 	c.Assert(err, qt.IsNil)
 	return status
-}
-
-// repeatableTableCount counts the SQLite tables named table.
-func repeatableTableCount(c *qt.C, dbPath, table string) int {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://"+dbPath)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	var count int
-	c.Assert(conn.QueryRowContext(c.Context(),
-		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&count), qt.IsNil)
-	return count
 }
 
 // h1 is the digest a repeatable migration is recorded under, computed here
@@ -225,7 +214,7 @@ func TestRepeatableMigrations_HappyPath(t *testing.T) {
 		c.Assert(plan.Repeatables, qt.HasLen, 1)
 		c.Assert(plan.Repeatables[0].Checksum, qt.Equals, h1(repeatableViewUp))
 		c.Assert(repeatableAudit(c, dbPath), qt.HasLen, 0)
-		c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "schema_migrations_repeatable"), qt.IsFalse)
 
 		applied, err := runRepeatableUp(c, dbPath, fsys, migrator.MigrateUpOptions{})
 		c.Assert(err, qt.IsNil)
@@ -256,7 +245,7 @@ func TestRepeatableMigrations_HappyPath(t *testing.T) {
 
 		c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
 		c.Assert(repeatableAudit(c, dbPath), qt.HasLen, 0)
-		c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "schema_migrations_repeatable"), qt.IsFalse)
 	})
 
 	t.Run("a run that retries dirty work runs the fixed repeatable migration", func(t *testing.T) {
@@ -403,7 +392,7 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 		_, err := runRepeatableUp(c, dbPath, fsys, migrator.MigrateUpOptions{TargetVersion: 1})
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableBoundError))
 		c.Assert(err, qt.ErrorMatches, `cannot run up to target version 1: .* repeatable migrations user_names are pending.*`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsFalse)
 	})
 
 	t.Run("a rollback over a recorded repeatable migration is refused", func(t *testing.T) {
@@ -417,7 +406,7 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 		err = mig.MigrateDownTo(c.Context(), 0)
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
 		c.Assert(err, qt.ErrorMatches, `cannot roll back: this database records repeatable migrations user_names, .*`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsTrue)
 	})
 
 	t.Run("MigrateTo refuses a directory that holds repeatable migrations", func(t *testing.T) {
@@ -427,7 +416,7 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 
 		err := mig.MigrateTo(c.Context(), 1)
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableMigrationsUnsupportedError))
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsFalse)
 	})
 
 	t.Run("a repeatable migration takes no check directive", func(t *testing.T) {
@@ -439,7 +428,7 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 
 		_, err := runRepeatableUp(c, dbPath, fsys, migrator.MigrateUpOptions{})
 		c.Assert(err, qt.ErrorMatches, `repeatable migration R__user_names.sql declares a -- \+ptah check directive.*`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsFalse)
 	})
 
 	t.Run("an edited applied versioned migration is refused before any repeatable runs", func(t *testing.T) {
@@ -467,7 +456,7 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 		err = mig.MigrateDownTo(c.Context(), 0)
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
 		c.Assert(err, qt.ErrorMatches, `cannot roll back: this database records repeatable migrations user_names, .*`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsTrue)
 	})
 
 	t.Run("a rollback through a provider that does not load repeatable migrations is refused too", func(t *testing.T) {
@@ -484,7 +473,7 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 
 		err = mig.MigrateDownTo(c.Context(), 0)
 		c.Assert(err, qt.ErrorAs, new(*migrator.RepeatableRollbackError))
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsTrue)
 	})
 
 	t.Run("a dirty record no file carries blocks every up run, a retry included", func(t *testing.T) {
@@ -514,8 +503,8 @@ func TestRepeatableMigrations_FailurePath(t *testing.T) {
 		_, err := runRepeatableUp(c, dbPath, repeatableFiles(map[string]string{"R__vacuum.sql": "VACUUM;\n"}),
 			migrator.MigrateUpOptions{})
 		c.Assert(err, qt.ErrorMatches, `(?s).*R__vacuum.sql cannot run inside a transaction: .*VACUUM.*`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
-		c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "schema_migrations_repeatable"), qt.IsFalse)
 	})
 }
 
@@ -557,8 +546,8 @@ func TestRepeatableRefusalPrecedesVersionedSQL(t *testing.T) {
 			dbPath := filepath.Join(c.TempDir(), "app.db")
 			_, err := runRepeatableUp(c, dbPath, repeatableFiles(map[string]string{"R__unsafe.sql": test.sql}), migrator.MigrateUpOptions{})
 			c.Assert(err, qt.ErrorMatches, "(?s).*R__unsafe.sql.*"+test.reason+".*")
-			c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
-			c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+			c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "schema_migrations_repeatable"), qt.IsFalse)
 		})
 	}
 }

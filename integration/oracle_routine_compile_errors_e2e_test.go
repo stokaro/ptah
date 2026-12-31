@@ -58,7 +58,7 @@ func TestMigrationsUpOracleFailsOnARoutineThatDoesNotCompileE2E(t *testing.T) {
 		[]byte("CREATE OR REPLACE FUNCTION broken_f RETURN NUMBER IS\n"+brokenRoutineBody+"\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "20260101000000_broken.down.sql"),
 		[]byte("DROP FUNCTION broken_f;\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 	status := clirun.Run(c, clirun.Ptah, options, "migrations", "status", "--db-url", account.url, "--migrations-dir", dir)

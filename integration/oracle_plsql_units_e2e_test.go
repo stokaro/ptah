@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"database/sql"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ CREATE TABLE after_get_ddl (id NUMBER);
 		"DROP PACKAGE pj;\nDROP FUNCTION plu_jf;\nDROP PROCEDURE plu_np;\nDROP TYPE plu_pt;\nDROP TYPE plu_nums;\nDROP TABLE plu_log;\n"+
 		"DROP TABLE plu_t;\nDROP TABLE after_callspec;\nDROP TABLE after_java;\nDROP TABLE after_spec;\nDROP TABLE after_body;\n"+
 		"DROP TABLE after_type;\nDROP TABLE after_trigger;\nDROP TABLE after_procedure;\nDROP TABLE after_get_ddl;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -170,7 +171,7 @@ CREATE OR REPLACE PACKAGE BODY plu_open AS
 CREATE TABLE after_unclosed (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_unclosed.down.sql", "DROP TABLE before_unclosed;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

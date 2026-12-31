@@ -149,7 +149,7 @@ func newHistoryReplay(c *qt.C, engine historyReplayEngine) historyReplay {
 // carries no PTAH_ variable but env.
 func runHistoryReplay(c *qt.C, program clirun.Target, h historyReplay, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, program, clirun.Options{Dir: h.root, Env: append(environmentWithoutPtahVariables(), env...)}, args...)
+	return clirun.Run(c, program, clirun.Options{Dir: h.root, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}, args...)
 }
 
 // historyReplayNoteColumns counts the note columns the target's items table

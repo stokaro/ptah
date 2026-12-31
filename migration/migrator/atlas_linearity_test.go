@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -48,7 +49,7 @@ func TestAtlasLinearity_NumericByDefault(t *testing.T) {
 	err := runAtlasUp(c, dbPath, atlasLinearityFiles("1_a.sql", "2_b.sql", "10_b.sql"))
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "10", "2"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "10", "2"})
 }
 
 // TestAtlasLinearity_HappyPath applies, under the string rule, a file whose
@@ -63,7 +64,7 @@ func TestAtlasLinearity_HappyPath(t *testing.T) {
 	err := runAtlasUpStringLinearity(c, dbPath, atlasLinearityFiles("1_a.sql", "20260101000000_ts.sql", "3__x.sql"))
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "20260101000000", "3"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "20260101000000", "3"})
 }
 
 // TestAtlasLinearity_FailurePath refuses, under the string rule, a file that
@@ -90,7 +91,7 @@ func TestAtlasLinearity_FailurePath(t *testing.T) {
 
 			_, ok := errors.AsType[*migrator.OutOfOrderError](err)
 			c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
-			c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, tt.applied)
+			c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, tt.applied)
 		})
 	}
 }

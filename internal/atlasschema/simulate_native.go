@@ -17,6 +17,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devseed"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/migration/safety"
 )
 
@@ -78,7 +79,7 @@ func (p ApplyRuntimePlan) simulateNativeOnDev(ctx context.Context, opts Simulate
 	ctx = dev.guarded
 	defer func() { resultErr = dev.finish(resultErr) }()
 	defer discardDevRehearsalArtifacts(ctx, dev.conn, dev.baseline)
-	if err := checkDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
+	if err := schemacompare.CheckDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
 		return err
 	}
 
@@ -299,7 +300,7 @@ func operationSignatures(ctx context.Context, runtime safety.Runtime, planned pl
 // a URL for a whole server, whose plan names each table by its database.
 func sqlUnitSignature(sql string, info catalog.ServerInfo) (action, subject string) {
 	own := ""
-	if schemaScopeNamesDatabase(info.Dialect) {
+	if schemacompare.SchemaScopeNamesDatabase(info.Dialect) {
 		own = info.Schema
 	}
 	var actions, subjects []string

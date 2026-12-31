@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationwrite"
 )
 
 func TestResolveApplyDir_AtlasFormatReadsDirectoryUnchanged(t *testing.T) {
@@ -343,7 +344,7 @@ func TestResolveApplyDirFormat(t *testing.T) {
 			c.Assert(string(got), qt.Equals, tt.format)
 			// The gate keys on this same value: only the native Atlas format
 			// reads a directory that can carry atlas.sum.
-			c.Assert(atlasmigrate.ReadsNativeAtlasDir(got), qt.Equals, tt.format == "atlas")
+			c.Assert(migrationwrite.ReadsNativeAtlasDir(got), qt.Equals, tt.format == "atlas")
 		})
 	}
 

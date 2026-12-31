@@ -15,13 +15,13 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemasource"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/checkscan"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -42,12 +42,16 @@ import (
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/migrationstate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
+	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/generator"
@@ -400,8 +404,8 @@ func recoverAndCaptureGeneratePriorMigrations(
 	policy migrationintegrity.Policy,
 ) (fs.FS, error) {
 	var priorSnapshot fs.FS
-	err := atlasmigrate.WithMigrationDirectoryLock(ctx, migrationsDir, 0, func(context.Context) error {
-		if err := atlasmigrate.RecoverPendingPublicationLocked(migrationsDir); err != nil {
+	err := migrationwrite.WithMigrationDirectoryLock(ctx, migrationsDir, 0, func(context.Context) error {
+		if err := migrationwrite.RecoverPendingPublicationLocked(migrationsDir); err != nil {
 			return fmt.Errorf("recover migration publication before shadow verification: %w", err)
 		}
 		captured, captureErr := captureAndAuthorizeGeneratePriorMigrations(
@@ -499,7 +503,7 @@ func planGeneratedMigrationByReplay(
 		// A name the desired schema writes without a schema is placed
 		// where the dev database resolves it, and the migration names
 		// that schema, as `ptah-compat migrate diff` writes it.
-		replayOpts.Generated, err = atlasschema.PlaceUnqualifiedNames(replayConn.Info(), desired)
+		replayOpts.Generated, err = schemacompare.PlaceUnqualifiedNames(replayConn.Info(), desired)
 		if err != nil {
 			return err
 		}
@@ -529,12 +533,12 @@ func planGeneratedMigrationByReplay(
 func withReplayedPlan(cmd *cobra.Command, opts generateReplayOptions,
 	visit func(context.Context, *dbschema.DatabaseConnection, devclean.Baseline, fs.FS) error,
 ) error {
-	return atlasmigrate.WithMigrationDirectoryLock(
+	return migrationwrite.WithMigrationDirectoryLock(
 		cmd.Context(),
 		opts.migrationsDir,
 		0,
 		func(lockedCtx context.Context) error {
-			if err := atlasmigrate.RecoverPendingPublicationLocked(opts.migrationsDir); err != nil {
+			if err := migrationwrite.RecoverPendingPublicationLocked(opts.migrationsDir); err != nil {
 				return fmt.Errorf("recover migration publication before replay: %w", err)
 			}
 			priorMigrations, err := captureAndAuthorizeGeneratePriorMigrations(
@@ -680,6 +684,7 @@ func generateSourcePaths(cmd *cobra.Command) (rootDirs, schemaFiles []string, er
 	return rootDirs, schemaFiles, err
 }
 
+//nolint:gocognit,gocyclo // Validation and generation share resolved directory and dev database options.
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	variables, err := resolveGenerateVariables(cmd)
 	if err != nil {
@@ -767,9 +772,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	// The labeled diff blocks apply once the planner knows the dialect; see
-	// [atlasschema.WithProjectDiffPolicy].
-	cmd.SetContext(atlasschema.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
-	connectTimeoutValue, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
+	// [schemacompare.WithProjectDiffPolicy].
+	cmd.SetContext(schemacompare.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
+	connectTimeoutValue, err := generateTimeoutValue(cmd, projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout))
 	if err != nil {
 		return err
 	}
@@ -794,16 +799,10 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	connectTimeoutValue = dbcli.EffectiveString(
-		cmd,
-		dbcli.ConnectTimeoutFlagName,
-		connectTimeoutValue,
-		projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout),
-	)
 
 	// Early qualifier syntax validation; the generator re-validates the
 	// single-schema scope and dialect support once the dialect is known.
-	if _, err := atlasmigrate.ParseQualifier(qualifierValue); err != nil {
+	if _, err := migrationwrite.ParseQualifier(qualifierValue); err != nil {
 		return err
 	}
 	if err := validateGenerateMode(cmd, projectCfg, devURL, dbURL); err != nil {
@@ -812,23 +811,6 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err := variables.replay.RequireDatabase(generateShadowDBFlag+" or --"+generateDevURLFlag, devURL, shadowDB); err != nil {
 		return err
 	}
-
-	// A `docker://` dev or shadow database is provisioned here, not handed to
-	// the connector: without this the value reached dbschema.ConnectToDatabase
-	// and came back as `unsupported database dialect: docker`, naming a dialect
-	// the user never wrote, while ptah-compat migrate diff provisioned the same
-	// value for the same workflow (stokaro/ptah#1701).
-	//
-	// After every refusal decidable from the flags, so a run that was going to
-	// be refused never starts a container -- the order migrate checkpoint
-	// already holds. A directly connectable URL passes through untouched, which
-	// is why both calls are unconditional.
-	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, shadowDB, variables.devServerDisposable)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	defer databases.release()
-	devURL, shadowDB = databases.devURL, databases.shadowDB
 
 	targetURL, flag := dbURL, "--db-url"
 	if replay {
@@ -841,10 +823,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return err
 	}
-	// The URLs may come from the project file, and a docker dev URL is a real
-	// address only now, so the runtime is resolved once they are known: an
-	// engine a provider serves starts that provider here.
-	runtime, err := engineruntime.Resolve(cmd.Context(), engineruntime.DatabaseURL(dbURL), engineruntime.DatabaseURL(devURL))
+	// A dev URL names its engine before Docker starts the server.
+	runtime, err := engineruntime.Resolve(cmd.Context(), engineruntime.DatabaseURL(dbURL), engineruntime.DevURL(devURL))
 	if err != nil {
 		return err
 	}
@@ -865,6 +845,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	if err := validateGenerateTarget(cmd.Context(), targetURL, dialect, migrationFormat, schemas); err != nil {
+		return err
+	}
 	priorMigrations, dirFormat, err := captureGeneratePriorMigrations(
 		cmd.Context(),
 		cmd.ErrOrStderr(),
@@ -886,6 +869,17 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	inputs, err := generateInputs(cmd, projectCfg, runtime, rootDirs, schemaFiles, commands)
 	if err != nil {
 		return err
+	}
+	// Provision only after flag validation. Planning and replay need the
+	// resolved connection URLs, including any shadow database.
+	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, shadowDB, variables.devServerDisposable)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	defer databases.release()
+	devURL, shadowDB = databases.devURL, databases.shadowDB
+	if replay {
+		targetURL = devURL
 	}
 	loadDesired, loadShadowDesired := desiredLoaders(cmd, runtime, inputs, shadowDB)
 
@@ -1172,4 +1166,34 @@ func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
 	}
 
 	return generationSafety{reportFormat: reportFormat, checkDestructive: checkDestructive, allowDestructive: allowDestructive}, nil
+}
+
+// validateGenerateTarget checks built-in engines without a connection.
+// Executable providers advertise native formats through their schema writer.
+func validateGenerateTarget(ctx context.Context, targetURL, dialect, migrationFormat string, schemas []string) error {
+	if _, provided := providerurl.Provided(ctx, targetURL); provided {
+		return nil
+	}
+	if _, err := migrationsplit.NativeFormat(dialect, migrationFormat, nil); err != nil {
+		return err
+	}
+	if len(schemas) == 0 || !devdocker.IsURL(targetURL) {
+		return nil
+	}
+	spec, err := devdocker.Parse(targetURL)
+	if err != nil {
+		return err
+	}
+	if spec.Dialect == platform.MySQL || spec.Dialect == platform.MariaDB {
+		return schemascope.RefuseOutsideNamedDatabase(spec.Database, schemas)
+	}
+	return nil
+}
+
+func generateTimeoutValue(cmd *cobra.Command, configured projectconfig.Value[string]) (string, error) {
+	value, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
+	if err != nil {
+		return "", err
+	}
+	return dbcli.EffectiveString(cmd, dbcli.ConnectTimeoutFlagName, value, configured), nil
 }

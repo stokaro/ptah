@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"slices"
 	"sync"
 
 	"ptah.run/dbschema"
@@ -22,7 +21,7 @@ type sessionLock struct {
 }
 
 func (s *session) SessionLocker() (dbschema.SessionLocker, error) {
-	if !slices.Contains(s.target.engine.GetFeatures(), provider.LocksFeature) || !slices.Contains(s.target.host.description.GetFeatures(), provider.LocksFeature) {
+	if !s.target.negotiated(provider.LocksFeature) {
 		return nil, unsupported("session locks for the selected engine")
 	}
 	return sessionLocker{session: s}, nil

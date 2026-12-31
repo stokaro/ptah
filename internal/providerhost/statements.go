@@ -53,7 +53,7 @@ func (s *session) OperatorStatements(readOnly bool) (*sql.DB, error) {
 	if s.closed.Load() {
 		return nil, fmt.Errorf("provider session is closed")
 	}
-	if !s.target.offers(provider.StatementsFeature) {
+	if !s.target.negotiated(provider.StatementsFeature) {
 		return nil, unsupported("statements the operator wrote")
 	}
 	db := sql.OpenDB(statementConnector{session: s, readOnly: readOnly})

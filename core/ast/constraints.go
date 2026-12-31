@@ -1,5 +1,9 @@
 package ast
 
+import (
+	"slices"
+)
+
 // NewPrimaryKeyConstraint creates a table-level primary key constraint.
 //
 // This function creates a primary key constraint that spans one or more columns.
@@ -15,7 +19,7 @@ package ast
 func NewPrimaryKeyConstraint(columns ...string) *ConstraintNode {
 	return &ConstraintNode{
 		Type:        PrimaryKeyConstraint,
-		Columns:     columns,
+		Columns:     slices.Clone(columns),
 		ColumnParts: constraintColumnParts(columns),
 	}
 }
@@ -36,7 +40,7 @@ func NewUniqueConstraint(name string, columns ...string) *ConstraintNode {
 	return &ConstraintNode{
 		Type:        UniqueConstraint,
 		Name:        name,
-		Columns:     columns,
+		Columns:     slices.Clone(columns),
 		ColumnParts: constraintColumnParts(columns),
 	}
 }
@@ -60,7 +64,7 @@ func NewForeignKeyConstraint(name string, columns []string, ref *ForeignKeyRef) 
 	return &ConstraintNode{
 		Type:        ForeignKeyConstraint,
 		Name:        name,
-		Columns:     columns,
+		Columns:     slices.Clone(columns),
 		ColumnParts: constraintColumnParts(columns),
 		Reference:   ref,
 	}

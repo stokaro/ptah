@@ -49,7 +49,7 @@ CREATE SQL SECURITY INVOKER VIEW v8 AS SELECT t.id, a.name FROM t JOIN `+crm+`.a
 CREATE SQL SECURITY INVOKER VIEW v9 AS SELECT u.id = t.x AS flag FROM t JOIN u ON u.id = t.id;
 CREATE SQL SECURITY INVOKER VIEW v10 AS SELECT t.id, u.id = t.x AS flag FROM t LEFT JOIN u ON u.id = t.id WHERE u.id = t.x;
 `), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema,
 				"--auto-approve")
 			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
@@ -92,7 +92,7 @@ CREATE SQL SECURITY INVOKER VIEW c1 AS SELECT t.id, u.b FROM t, u WHERE t.id = u
 CREATE SQL SECURITY INVOKER VIEW c2 AS SELECT t.id FROM t, u JOIN w ON w.id = u.id;
 CREATE SQL SECURITY INVOKER VIEW c3 AS SELECT t.id FROM t JOIN u ON u.id = t.id, w;
 `), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
 			again := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
@@ -141,7 +141,7 @@ CREATE SQL SECURITY INVOKER VIEW v AS SELECT t.a FROM t LEFT JOIN u ON t.id = u.
 			c.Assert(os.WriteFile(using, []byte(tables+`CREATE SQL SECURITY INVOKER VIEW w AS SELECT id FROM t LEFT JOIN u USING (id);
 CREATE SQL SECURITY INVOKER VIEW v AS SELECT t.a FROM t LEFT JOIN u USING (id) WHERE id IS NULL;
 `), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", right, "--auto-approve")
 			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", using, "--auto-approve")
@@ -186,7 +186,7 @@ func TestSchemaApplyViewReadsAnAliasNamedForAUsingColumnE2E(t *testing.T) {
 			alias := filepath.Join(dir, "alias.sql")
 			c.Assert(os.WriteFile(alias, []byte(tables+
 				"CREATE SQL SECURITY INVOKER VIEW v AS SELECT u.b AS id FROM t LEFT JOIN u USING (id) GROUP BY id, u.b;\n"), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			first := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", column, "--auto-approve")
 			second := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", alias, "--auto-approve")

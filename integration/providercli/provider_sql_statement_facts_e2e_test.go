@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +10,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 // sqlStatementsSpec builds the fixture command whose engine reads its SQL
@@ -21,12 +18,7 @@ import (
 // EXISTS of a table's name does nothing, and "none" states every fact false.
 func sqlStatementsSpec(c *qt.C, facts string) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "sql-statements")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture",
-		Environment: []string{"FIXTURE_STATEMENT_FACTS=" + facts}}
+	return fixtureSpec(c, "sql-statements", "FIXTURE_STATEMENT_FACTS="+facts)
 }
 
 // TestNativeCLIReadsADropViewIfExistsTheServerSkips plans and applies a SQL

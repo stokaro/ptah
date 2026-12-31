@@ -50,8 +50,8 @@ func TestNativeTargetRefusesCommonSchemaServices(t *testing.T) {
 func TestProviderTargetCarriesSequenceStartSemantics(t *testing.T) {
 	c := qt.New(t)
 	selected := &target{
-		engine: &protocol.Engine{Id: "fixture", Features: []string{sequenceStartIsNextValueFeature}},
-		host:   &Host{description: &protocol.Description{Features: []string{sequenceStartIsNextValueFeature}}},
+		engine: &protocol.Engine{Id: "fixture", Features: []string{provider.SequenceStartIsNextValueFeature}},
+		host:   &Host{description: &protocol.Description{Features: []string{provider.SequenceStartIsNextValueFeature}}},
 	}
 	c.Assert(selected.registration().Comparison.SequenceStartIsNextValue, qt.IsTrue)
 }

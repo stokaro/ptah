@@ -134,6 +134,10 @@ it, the system's roots are used. TLS 1.2 or later is required, and no flag
 turns verification off. The transport reads `HTTPS_PROXY` and `NO_PROXY` from
 the environment.
 
+Supply a regular PEM file of at most 4 MiB with at least one certificate.
+Ptah refuses the entire file if any block is damaged or contains anything
+other than a certificate. The error identifies the file and block number.
+
 A pull follows up to 10 redirects, never to `http://` and never to a host
 with a byte outside printable ASCII. While a credential is set, a redirect to
 another origin (scheme, host and port) is refused, so the credential is never

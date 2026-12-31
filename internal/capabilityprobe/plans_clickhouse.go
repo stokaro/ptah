@@ -177,7 +177,7 @@ func clickHousePlan() plan {
 			"the function the PostgreSQL-family trigger read takes a WHEN "+
 				"condition from; ClickHouse has neither it nor pg_trigger",
 		),
-		roleManagement(t),
+		roleManagement(t.table("rm_t", "n int", "n")),
 		foreignKeys(
 			[]string{
 				t.table("fk_parent", "id Int64", "id"),

@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 )
 
 // Without --shadow-db the baseline compares the target with the Go entities
@@ -114,7 +115,7 @@ func TestMigrateBaselineEntityDrift_HappyPathForcedWithoutEntities(t *testing.T)
 	)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(baselineRecordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // The control: entities that declare the target's tables are a source, and
@@ -130,7 +131,7 @@ func TestMigrateBaselineEntityDrift_HappyPathWithEntities(t *testing.T) {
 	)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(baselineRecordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // A source that declares an object is compared, however little it declares: a

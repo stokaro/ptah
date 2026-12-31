@@ -7,8 +7,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
+	"ptah.run/internal/schemacompare"
 )
 
 // dialectSkipDiffProject is a schema diff from a SQLite schema holding
@@ -50,7 +50,7 @@ func TestSchemaDiffRefusesADiffSkipLabeledForAnotherDialect(t *testing.T) {
 
 	stdout, _, err := atlastest.RunCompatStreams(c, "schema", "diff", "--env", "local", "--from", from)
 
-	c.Assert(err, qt.ErrorIs, atlasschema.ErrDiffPolicyForAnotherDialect)
+	c.Assert(err, qt.ErrorIs, schemacompare.ErrDiffPolicyForAnotherDialect)
 	c.Assert(err, qt.ErrorMatches, `(?s).*sets drop_table = true in its skip block.*holds a change that value decides: drop_table of "old_users"\..*`)
 	c.Assert(stdout, qt.Equals, "")
 }

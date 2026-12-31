@@ -2,14 +2,11 @@ package chronologyguard_test
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // datedToAnIssue matches a preposition standing immediately in front of a Ptah
@@ -440,11 +439,11 @@ type findings struct {
 // tracks. Reading the tree is a large part of what a rule costs under -race,
 // so the two tests share one pass over it, made once per test binary.
 var treeFindings = sync.OnceValues(func() (findings, error) {
-	root, err := repositoryRoot()
+	root, err := sourceguard.Root()
 	if err != nil {
 		return findings{}, err
 	}
-	paths, err := goFiles(root)
+	paths, err := sourceguard.GoFiles(root)
 	if err != nil {
 		return findings{}, err
 	}
@@ -615,7 +614,7 @@ func narratedPastIn(fset *token.FileSet, file *ast.File, rel string) []string {
 		var joined strings.Builder
 		open := ""
 		for _, comment := range group.List {
-			blanked, next := outsideQuotes(comment.Text, open)
+			blanked, next := sourceguard.OutsideQuotes(comment.Text, open)
 			open = next
 			joined.WriteString(strings.TrimPrefix(strings.TrimSpace(blanked), "//"))
 			joined.WriteString("\n")
@@ -644,7 +643,7 @@ func datingClausesIn(fset *token.FileSet, file *ast.File, rel string) []string {
 		// reason.
 		open := ""
 		for _, comment := range group.List {
-			blanked, next := outsideQuotes(comment.Text, open)
+			blanked, next := sourceguard.OutsideQuotes(comment.Text, open)
 			open = next
 			for _, match := range datedToAnIssue.FindAllString(blanked, -1) {
 				found = append(found, fmt.Sprintf("%s:%d: %q",
@@ -653,77 +652,4 @@ func datingClausesIn(fset *token.FileSet, file *ast.File, rel string) []string {
 		}
 	}
 	return found
-}
-
-// outsideQuotes blanks the backticked and quoted spans in one comment line,
-// keeping its length so a match still reports a column a reader can count to,
-// and returns the delimiter a span left open for the next line ("" when none).
-func outsideQuotes(line, open string) (blanked, stillOpen string) {
-	out := make([]byte, 0, len(line))
-	for index := 0; index < len(line); index++ {
-		char := line[index : index+1]
-		switch {
-		case open != "":
-			out = append(out, ' ')
-			if char == open {
-				open = ""
-			}
-		case char == "`" || char == `"`:
-			out = append(out, ' ')
-			open = char
-		default:
-			out = append(out, line[index])
-		}
-	}
-	return string(out), open
-}
-
-// goFiles lists the repository's Go files, tests included.
-//
-// git is the path source for the reason scripts/check-test-style.sh gives: a
-// filesystem walk descends into every linked worktree parked under the
-// repository, and judges code that is not in this working tree at all.
-func goFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "-c", "core.quotePath=false",
-		"ls-files", "--cached", "--others", "--exclude-standard", "--", "*.go")
-	cmd.Dir = root
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("list the tracked Go files: %w", err)
-	}
-
-	var paths []string
-	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
-		if line == "" {
-			continue
-		}
-		// --cached includes index entries removed from the working tree, so a
-		// move names both the deleted source and the untracked destination
-		// until it is staged. Judge what exists here.
-		_, err := os.Stat(filepath.Join(root, line))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", line, err)
-		}
-		paths = append(paths, line)
-	}
-	if len(paths) <= 100 {
-		return nil, fmt.Errorf("selected %d files; a guard that scans nothing is also green", len(paths))
-	}
-	return paths, nil
-}
-
-// repositoryRoot answers where the corpus starts, from git rather than from a
-// relative path this file would have to keep in step with its own location.
-func repositoryRoot() (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("find the repository root: %w", err)
-	}
-	return strings.TrimSpace(out.String()), nil
 }

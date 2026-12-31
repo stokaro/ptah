@@ -4,16 +4,14 @@ package migrator_test
 
 import (
 	"context"
-	"fmt"
-	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/migrator"
 )
 
@@ -204,23 +202,7 @@ func preflightScratchConnection(t *testing.T, setup string) *dbschema.DatabaseCo
 	t.Helper()
 	c := qt.New(t)
 
-	adminConn, err := dbschema.ConnectToDatabase(t.Context(), postgresTestURL(t))
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(adminConn)
-
-	database := fmt.Sprintf("ptah_pf_%d", time.Now().UnixNano())
-	_, err = adminConn.ExecContext(t.Context(), `CREATE DATABASE "`+database+`"`)
-	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() {
-		cleanupConn, cleanupErr := dbschema.ConnectToDatabase(context.Background(), postgresTestURL(t))
-		if cleanupErr != nil {
-			return
-		}
-		defer dbschema.CloseAndWarn(cleanupConn)
-		_, _ = cleanupConn.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+database+`" WITH (FORCE)`)
-	})
-
-	conn, err := dbschema.ConnectToDatabase(t.Context(), preflightDatabaseURL(c, postgresTestURL(t), database))
+	conn, err := dbschema.ConnectToDatabase(t.Context(), dbtarget.Scratch(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 	if strings.TrimSpace(setup) != "" {
@@ -228,16 +210,6 @@ func preflightScratchConnection(t *testing.T, setup string) *dbschema.DatabaseCo
 		c.Assert(err, qt.IsNil)
 	}
 	return conn
-}
-
-// preflightDatabaseURL points an address at another database on the same
-// server.
-func preflightDatabaseURL(c *qt.C, address, database string) string {
-	c.Helper()
-	parsed, err := url.Parse(address)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + database
-	return parsed.String()
 }
 
 func preflightRelationExists(c *qt.C, conn *dbschema.DatabaseConnection, name string) bool {

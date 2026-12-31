@@ -42,6 +42,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolegraph"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemafingerprint"
 	"ptah.run/internal/schemaremoval"
@@ -155,7 +156,7 @@ type PlanFile struct {
 	// not because the database changed; see [PlanScope].
 	Scope *PlanScope `json:"scope,omitempty"`
 	// PlacedSchema is the schema the plan placed every name the desired schema
-	// writes without a schema in, empty when it placed none; see [namingFor].
+	// writes without a schema in, empty when it placed none; see [schemacompare.NamingFor].
 	// The rehearsal and the end-state verification of the plan place the
 	// desired schema's names there too, rather than deciding again from the dev
 	// database the apply names: a plan computed against one dev database and
@@ -508,7 +509,7 @@ func PreparePlanFileReportingUndecided(
 		SchemasBeyondURL: scope.schemasBeyondURL,
 		SupportSchemas:   scope.supportSchemas,
 		Scope:            new(planScopeOf(conn.Info())),
-		PlacedSchema:     computation.naming.schema,
+		PlacedSchema:     computation.naming.Schema,
 		ManagedRows:      computation.snapshot.rowSets,
 		RowsFingerprint:  rowsFingerprint,
 		Roundings:        roundings,
@@ -704,7 +705,7 @@ func readPlanTarget(ctx context.Context,
 // selectPlanCurrent applies a saved plan's object selectors to a
 // fresh read the way the plan was computed: unqualified objects owned by the
 // connection's default schema, patterns counted against the scope
-// [ConnectionIsRealmScoped] answers, as computeApplyPlan counts them, and each
+// [schemacompare.ConnectionIsRealmScoped] answers, as computeApplyPlan counts them, and each
 // standalone feature object kept or left out whole by the tables it binds.
 // Counted against the default schema on a realm-scoped URL, a
 // `schema.table.child` pattern the plan was computed with is refused here as
@@ -713,27 +714,27 @@ func selectPlanCurrent(ctx context.Context, current *catalog.Database, include, 
 	runtime selectext.Runtime, supportSchemas ...string,
 ) (*catalog.Database, error) {
 	scope := atlasfilter.Scope{
-		Include: include, Exclude: exclude, DefaultSchema: info.Schema, RealmRelativePatterns: ConnectionIsRealmScoped(info), Selections: runtime.Selections(),
+		Include: include, Exclude: exclude, DefaultSchema: info.Schema, RealmRelativePatterns: schemacompare.ConnectionIsRealmScoped(info), Selections: runtime.Selections(),
 		Dialect: info.Dialect, NameFolding: info.NameFolding,
 	}
 	var err error
-	scope.Bindings, err = scopeBindings(ctx, runtime, info.Dialect, identifier.ForDialect(info.Dialect), scope, databaseSide(current))
+	scope.Bindings, err = schemacompare.ScopeBindings(ctx, runtime, info.Dialect, identifier.ForDialect(info.Dialect), scope, schemacompare.DatabaseSide(current))
 	if err != nil {
 		return nil, err
 	}
-	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(runtime, info.Dialect); err != nil {
+	if scope.ForeignKeyIndexes, err = schemacompare.ScopeForeignKeyIndexes(runtime, info.Dialect); err != nil {
 		return nil, err
 	}
 	// The plan was computed with both states, which is where a selector
 	// written for a constraint a rewrite would lose is refused.
 	all := current
-	current, _, err = scopeDatabaseSide(current, scope, "plan target")
+	current, _, err = schemacompare.ScopeDatabaseSide(current, scope, "plan target")
 	if len(supportSchemas) > 0 && all != nil && current != nil {
-		current.Schemas = atlasfilter.PairSchemas(all.Schemas, current.Schemas, supportSchemas, catalogSchemaName)
+		current.Schemas = atlasfilter.PairSchemas(all.Schemas, current.Schemas, supportSchemas, schemacompare.CatalogSchemaName)
 	}
 	// A plan may create the first selected object or drop the last one.
 	// Only the paired comparison can reject a selection empty on both sides.
-	if emptySelection(err) {
+	if schemacompare.EmptySelection(err) {
 		return current, nil
 	}
 	return current, err
@@ -1408,7 +1409,7 @@ func planSourceFingerprint(ctx context.Context,
 		return "", err
 	}
 	scoped := *unreserved
-	target := described(info.Dialect)
+	target := schemacompare.Descriptor(info.Dialect)
 	roleScope := target.Roles.OutOfScope
 	scoped.RoleMemberships = rolegraph.ForPlan(current, bodies, roleScope, info.Capabilities)
 	scoped.Roles = rolegraph.ForPlanRoles(current, bodies, roleScope, info.Capabilities)

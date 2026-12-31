@@ -64,6 +64,12 @@ var beginMarker = []byte("-----BEGIN")
 // error names the path as an absolute one and never quotes the file's
 // contents, which a misplaced private key would put in a log.
 func Load(path string) (*x509.CertPool, error) {
+	return LoadWithRoots(path, nil)
+}
+
+// LoadWithRoots adds each certificate to a copy of roots. A failed parse
+// never changes the caller's trust pool. Nil starts with an empty pool.
+func LoadWithRoots(path string, roots *x509.CertPool) (*x509.CertPool, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve CA bundle path: %w", err)
@@ -72,7 +78,7 @@ func Load(path string) (*x509.CertPool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseBundle(absolute, data)
+	return parseBundle(absolute, data, roots)
 }
 
 // readPEM reads at most MaxSize bytes of a regular file.
@@ -109,8 +115,11 @@ func readPEM(path, kind string) ([]byte, error) {
 // with damaged base64, and returns the next block it can: decoding from the
 // start of the file would load the rest of the bundle without the damaged
 // certificate and say nothing.
-func parseBundle(path string, data []byte) (*x509.CertPool, error) {
+func parseBundle(path string, data []byte, roots *x509.CertPool) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
+	if roots != nil {
+		pool = roots.Clone()
+	}
 	count := 0
 	rest := data
 	for {

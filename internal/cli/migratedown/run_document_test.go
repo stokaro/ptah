@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/migratedown"
 	"ptah.run/internal/cli/migrateup"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -202,5 +203,5 @@ func TestMigrateDown_EnvironmentCannotApproveRollback(t *testing.T) {
 	t.Setenv("PTAH_CONFIRM", "1")
 	_, err := runDownThroughRoot("--db-url", atlasurl.SQLiteURLFromPath(dbPath), "--migrations-dir", dir, "--target", "0", "--json")
 	c.Assert(err, qt.ErrorMatches, "(?s).*--json needs --confirm or --dry-run.*")
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }

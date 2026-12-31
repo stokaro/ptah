@@ -64,8 +64,6 @@ that names a `spanner://`, `cloudspanner://` or `google-spanner://` URL or the
 manifest; a manifest entry, described below, overrides it. The
 [install procedure](../../executable-providers/#install-an-official-provider)
 covers how a release is chosen, the checks, and where the file is stored.
-Remaining work on official providers is tracked in
-[issue #4204](https://github.com/stokaro/ptah/issues/4204).
 
 List the catalog without executing providers:
 
@@ -110,6 +108,11 @@ A successful check reports `"status": "compatible"`. Read the
 before treating that result as database capability evidence.
 
 ## Resolve a refusal
+
+For `docker://spannerpg/<tag>`, `ptah-compat` points to the Spanner provider
+when the installation is missing. This alias identifies the PostgreSQL
+interface. The installed provider must claim the dev URL to run it. Strict
+compatibility mode reports `unsupported docker image "spannerpg"`.
 
 With no manifest entry and no installed provider, an explicit selection reports
 `provider_missing`, engine ID `spanner`, the command

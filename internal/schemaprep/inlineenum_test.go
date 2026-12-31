@@ -1,6 +1,7 @@
 package schemaprep_test
 
 import (
+	"cmp"
 	"strconv"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/modelast"
 	"ptah.run/internal/schemaprep"
 )
 
@@ -20,18 +22,19 @@ func TestLowerInlineEnums(t *testing.T) {
 		name      string
 		dialect   string
 		field     schemamodel.Field
+		wantDDL   string
 		wantType  string
 		wantCheck string
 	}{
 		{
 			name: "mysql inline values", dialect: "mysql",
 			field:    schemamodel.Field{Name: "s", Type: "ENUM", Enum: []string{"a", "it's"}},
-			wantType: "enum('a','it''s')",
+			wantType: "enum('a','it''s')", wantDDL: "ENUM('a', 'it''s')",
 		},
 		{
 			name: "mysql, a backslash, which escapes", dialect: "mysql",
 			field:    schemamodel.Field{Name: "s", Type: "ENUM", Enum: []string{`e\f`, "it's"}},
-			wantType: `enum('e\\f','it''s')`,
+			wantType: `enum('e\\f','it''s')`, wantDDL: `ENUM('e\\f', 'it''s')`,
 		},
 		{
 			name: "sqlite, a backslash, which is a character", dialect: "sqlite",
@@ -41,7 +44,7 @@ func TestLowerInlineEnums(t *testing.T) {
 		{
 			name: "mariadb named enum", dialect: "mariadb",
 			field:    schemamodel.Field{Name: "s", Type: "status"},
-			wantType: "enum('a','b')",
+			wantType: "enum('a','b')", wantDDL: "ENUM('a', 'b')",
 		},
 		{
 			name: "sqlite beside its own check", dialect: "sqlite",
@@ -95,6 +98,11 @@ func TestLowerInlineEnums(t *testing.T) {
 			c.Assert(lowered[0].Type, qt.Equals, test.wantType)
 			c.Assert(lowered[0].Check, qt.Equals, test.wantCheck)
 			c.Assert(fields[0], qt.DeepEquals, test.field)
+
+			rendered := modelast.FromField(test.field, enums, test.dialect)
+			wantDDL := cmp.Or(test.wantDDL, test.wantType)
+			c.Assert(rendered.Type, qt.Equals, wantDDL)
+			c.Assert(rendered.Check, qt.Equals, test.wantCheck)
 		})
 	}
 }

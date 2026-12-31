@@ -33,7 +33,12 @@ func RefuseOutsideURLDatabase(address string, requested []string) error {
 	if err != nil {
 		return err
 	}
-	limit := target.Database()
+	return RefuseOutsideNamedDatabase(target.Database(), names)
+}
+
+// RefuseOutsideNamedDatabase checks schema selection against the database named by
+// a MySQL-family endpoint, including a dev database awaiting provisioning.
+func RefuseOutsideNamedDatabase(limit string, names []string) error {
 	if limit == "" {
 		return nil
 	}

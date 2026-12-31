@@ -112,6 +112,10 @@ func TestSet_DecodeEntrySection_FailurePath(t *testing.T) {
 
 func TestNewSet_EntryKeys_FailurePath(t *testing.T) {
 	var seen []map[string]string
+	badTableRead := entryOwner(&seen)
+	badTableRead.EntryAttributes[0].Reads = []string{"engine"}
+	badIndexRead := entryOwner(&seen)
+	badIndexRead.EntryAttributes[1].Reads = []string{"unique"}
 	noDecoder := entryOwner(&seen)
 	noDecoder.EntryAttributes[0].Decode = nil
 	noEntry := entryOwner(&seen)
@@ -124,6 +128,8 @@ func TestNewSet_EntryKeys_FailurePath(t *testing.T) {
 		extensions []yamlext.Extension
 		wantErr    string
 	}{
+		{name: "table read", extensions: []yamlext.Extension{badTableRead}, wantErr: `.*cannot read "engine".*`},
+		{name: "index read", extensions: []yamlext.Extension{badIndexRead}, wantErr: `.*cannot read "unique".*`},
 		{name: "attributes without a decoder", extensions: []yamlext.Extension{noDecoder},
 			wantErr: `YAML extension of example.org/paint declares entry attributes without an entry or a decoder`},
 		{name: "attributes of no entry", extensions: []yamlext.Extension{noEntry},

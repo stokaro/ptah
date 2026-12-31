@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -36,7 +37,7 @@ func TestRepairMigration_FailurePath(t *testing.T) {
 		c.Assert(revisions[1].Dirty, qt.IsTrue)
 		c.Assert(revisions[1].Applied, qt.Equals, 1)
 		c.Assert(revisions[1].Total, qt.Equals, 2)
-		c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 	})
 
 	t.Run("the dirty revision recorded no applied statement", func(t *testing.T) {
@@ -58,7 +59,7 @@ func TestRepairMigration_FailurePath(t *testing.T) {
 		revisions, revisionsErr := mig.GetRevisions(c.Context())
 		c.Assert(revisionsErr, qt.IsNil)
 		c.Assert(revisions[1].Dirty, qt.IsTrue)
-		c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 	})
 }
 
@@ -136,6 +137,6 @@ func TestRepairMigration_HappyPath(t *testing.T) {
 		err := fixed.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
 		c.Assert(err, qt.IsNil)
-		c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 	})
 }

@@ -85,6 +85,9 @@ type AtlasLoadOptions struct {
 	// option for its strict policy. The zero value mints the token when a
 	// selected value reaches the block.
 	RejectAzureDBToken bool
+	// RejectDatabricksLakebaseToken rejects the declaration even if the
+	// selected environment never requests a credential.
+	RejectDatabricksLakebaseToken bool
 	// IgnoreDockerBlocks leaves every top-level docker block unread, as Atlas
 	// Community Edition leaves it: the block is reported as ignored, and a
 	// reference to its url fails with `Unsupported attribute`. The default
@@ -318,6 +321,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.rejectCompositeSchema = opts.RejectCompositeSchema
 	p.rejectExternalSchema = opts.RejectExternalSchema
 	p.rejectAzureDBToken = opts.RejectAzureDBToken
+	p.rejectDatabricksLakebaseToken = opts.RejectDatabricksLakebaseToken
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
@@ -509,7 +513,8 @@ type atlasParser struct {
 	// rejectExternalSchema is [AtlasLoadOptions.RejectExternalSchema].
 	rejectExternalSchema bool
 	// rejectAzureDBToken is [AtlasLoadOptions.RejectAzureDBToken].
-	rejectAzureDBToken bool
+	rejectAzureDBToken            bool
+	rejectDatabricksLakebaseToken bool
 }
 
 // hclSchemaVarScope is one data "hcl_schema" block's contribution to the

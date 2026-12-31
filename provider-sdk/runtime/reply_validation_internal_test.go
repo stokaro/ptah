@@ -45,3 +45,86 @@ func TestPlanningClientValidatesTheRequestOnce(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(proto.Equal(result, reply), qt.IsTrue)
 }
+
+// In-process peers can retain a message after a call. Mutating a nested
+// record there must leave the caller's copy intact.
+type retainingPeer struct {
+	protocol.ProviderClient
+	normalized *protocol.NormalizedValues
+	compared   *protocol.ComparedModels
+	decoded    *protocol.DecodedSource
+	mutate     func()
+}
+
+func (p *retainingPeer) NormalizeValues(_ context.Context, request *protocol.NormalizeValuesRequest, _ ...grpc.CallOption) (*protocol.NormalizedValues, error) {
+	request.TargetFeatures = []string{"not-supported"}
+	p.mutate = func() { request.Values[0].Value.Owner.Name = "changed" }
+	return p.normalized, nil
+}
+
+func (p *retainingPeer) CompareModels(_ context.Context, request *protocol.CompareModelsRequest, _ ...grpc.CallOption) (*protocol.ComparedModels, error) {
+	p.mutate = func() { request.Desired.Records[0].Subject = nil }
+	return p.compared, nil
+}
+
+func (p *retainingPeer) ConvertValues(_ context.Context, request *protocol.ConvertValuesRequest, _ ...grpc.CallOption) (*protocol.NormalizedValues, error) {
+	p.mutate = func() { request.Values[0].Value.Owner.Name = "changed" }
+	return p.normalized, nil
+}
+
+func (p *retainingPeer) DecodeSource(_ context.Context, request *protocol.DecodeSourceRequest, _ ...grpc.CallOption) (*protocol.DecodedSource, error) {
+	p.mutate = func() { request.Documents[0].Id = "changed" }
+	return p.decoded, nil
+}
+
+func TestNormalizationClientValidatesTheRequestOnce(t *testing.T) {
+	c := qt.New(t)
+	d, request, reply := normalizationExchange()
+	original := proto.CloneOf(request)
+	changed := proto.CloneOf(request)
+	changed.TargetFeatures = []string{"not-supported"}
+	c.Assert(provider.ValidateNormalizedValues(d, changed, reply), qt.ErrorMatches, "invalid provider protocol exchange: invalid or unsupported target feature")
+	peer := &retainingPeer{normalized: reply}
+	client := &Client{description: d, rpc: peer}
+	result, err := client.NormalizeValues(c.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(proto.Equal(result, reply), qt.IsTrue)
+	peer.mutate()
+	c.Assert(proto.Equal(request, original), qt.IsTrue)
+}
+
+func TestComparisonClientOwnsRequest(t *testing.T) {
+	c := qt.New(t)
+	d, request, reply := runtimeComparisonExchange()
+	original := proto.CloneOf(request)
+	peer := &retainingPeer{compared: reply}
+	client := &Client{description: d, rpc: peer}
+	_, err := client.CompareModels(c.Context(), request)
+	c.Assert(err, qt.IsNil)
+	peer.mutate()
+	c.Assert(proto.Equal(request, original), qt.IsTrue)
+}
+
+func TestConversionClientOwnsRequest(t *testing.T) {
+	c := qt.New(t)
+	d, request, reply := runtimeConversionExchange()
+	original := proto.CloneOf(request)
+	peer := &retainingPeer{normalized: reply}
+	client := &Client{description: d, rpc: peer}
+	_, err := client.ConvertValues(c.Context(), request)
+	c.Assert(err, qt.IsNil)
+	peer.mutate()
+	c.Assert(proto.Equal(request, original), qt.IsTrue)
+}
+
+func TestSourceClientOwnsRequest(t *testing.T) {
+	c := qt.New(t)
+	d, request, reply := emptySourceExchange()
+	original := proto.CloneOf(request)
+	peer := &retainingPeer{decoded: reply}
+	client := &Client{description: d, rpc: peer}
+	_, err := client.DecodeSource(c.Context(), request)
+	c.Assert(err, qt.IsNil)
+	peer.mutate()
+	c.Assert(proto.Equal(request, original), qt.IsTrue)
+}

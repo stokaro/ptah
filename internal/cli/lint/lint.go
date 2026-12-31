@@ -180,6 +180,7 @@ type runOptions struct {
 	replay         dbcli.ReplayFlags
 }
 
+//nolint:gocyclo // Preserve the distinction between lint findings and execution failures.
 func runLint(cmd *cobra.Command, opts runOptions) error {
 	integrityPolicy, err := migrationintegrity.Resolve()
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -49,7 +50,7 @@ func Tokens(text string) []string {
 		value := token.Value
 		switch {
 		case token.Type == lexer.TokenIdentifier:
-			value = FoldUnquoted(value)
+			value = identifier.FoldLower.Apply(value)
 		case isOperatorRun(token) && len(entries) > 0 && previousEnd == token.Start &&
 			strings.Trim(entries[len(entries)-1], operatorCharacters) == "":
 			entries[len(entries)-1] += value
@@ -151,7 +152,7 @@ func (t tokenList) stringLiteralAt(position int) bool {
 // keywordAt reports whether the token at position is word written unquoted.
 func (t tokenList) keywordAt(position int, word string) bool {
 	return position < len(t) && t[position].Type == lexer.TokenIdentifier &&
-		FoldUnquoted(t[position].Value) == word
+		identifier.FoldLower.Apply(t[position].Value) == word
 }
 
 func (t tokenList) keywordIn(position int, words []string) bool {
@@ -175,22 +176,10 @@ func (t tokenList) nameAt(position int) (string, bool) {
 	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`):
 		return UnquoteIdentifier(token.Value), true
 	case token.Type == lexer.TokenIdentifier && token.Value != "" && !isDigit(token.Value[0]):
-		return FoldUnquoted(token.Value), true
+		return identifier.FoldLower.Apply(token.Value), true
 	default:
 		return "", false
 	}
-}
-
-// FoldUnquoted folds an unquoted identifier as PostgreSQL does: ASCII letters
-// to lower case, every other character kept. The result is the name the
-// catalog stores for the identifier.
-func FoldUnquoted(value string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, value)
 }
 
 // UnquoteIdentifier removes the double quotes around an identifier and undoes

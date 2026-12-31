@@ -178,7 +178,7 @@ func applyEditedSQLitePlan(c *qt.C, statement string) (clirun.Result, *sql.DB) {
 	editor := filepath.Join(root, "ahead.sh")
 	script := fmt.Sprintf("#!/bin/sh\ncat %q \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n", filepath.Join(root, "ahead.sql"))
 	c.Assert(os.WriteFile(editor, []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the editor must be executable
-	env := append(environmentWithoutPtahVariables(), "VISUAL="+editor, "PTAH_ALLOW_NONINTERACTIVE_EDIT=1")
+	env := append(clirun.WithoutPtahVariables(os.Environ()), "VISUAL="+editor, "PTAH_ALLOW_NONINTERACTIVE_EDIT=1")
 
 	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: env}, "schema", "apply",
 		"--db-url", atlasurl.SQLiteURLFromPath(filepath.Join(root, "app.db")), "--schema-file", "schema.sql", "--edit", "--auto-approve")
@@ -262,7 +262,7 @@ func addSQLitePragmaMigration(c *qt.C, root, name, body string) {
 
 func runSQLitePragmaSurface(c *qt.C, target clirun.Target, dir string, args []string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, target, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+	return clirun.Run(c, target, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 }
 
 func openSQLitePragmaDatabase(c *qt.C, path string) *sql.DB {

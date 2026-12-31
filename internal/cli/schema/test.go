@@ -294,6 +294,8 @@ The command exits non-zero if any case fails.`,
 // The two must stay separate: --report json and --report html are consumed by
 // machines, and a note interleaved with them makes a passing run unparseable
 // while still exiting 0.
+//
+//nolint:gocyclo // Each schema test mode has its own setup and result handling.
 func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (runErr error) {
 	runtime, err := engineruntime.Resolve(ctx)
 	if err != nil {

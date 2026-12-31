@@ -1,7 +1,6 @@
 package capabilityprobe
 
 import (
-	"context"
 	"fmt"
 
 	"ptah.run/core/platform"
@@ -81,8 +80,9 @@ func matchExperiment(
 	switch dialect {
 	case platform.Postgres, platform.CockroachDB, platform.YugabyteDB:
 		return recordedExperiment(key, setup, statement, fmt.Sprintf(
-			"SELECT COUNT(*) FROM pg_constraint WHERE conname = '%s_fk' AND confmatchtype = '%s'",
-			child, postgresMatchType[match]))
+			"SELECT COUNT(*) FROM pg_constraint WHERE conrelid = '%s'::regclass "+
+				"AND conname = '%s_fk' AND confmatchtype = '%s'",
+			child, child, postgresMatchType[match]))
 	case platform.MySQL, platform.MariaDB:
 		return recordedExperiment(key, setup, statement, fmt.Sprintf(
 			"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS "+
@@ -121,28 +121,9 @@ func sqliteEnforcementAndMatch() []experiment {
 // record it: one row is a key the server keeps, and none is a clause the
 // server took and dropped.
 func recordedExperiment(key capability.Capability, setup []string, statement, readBack string) experiment {
-	return experiment{
-		decides: []capability.Capability{key},
-		setup:   setup,
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			attempt := s.exec(ctx, statement)
-			if !attempt.Accepted {
-				return verdicts{key: decided(false)}, []Attempt{attempt}
-			}
-			stored, read := s.query(ctx, readBack)
-			return verdicts{key: recordedObservation(read, stored)}, []Attempt{attempt, read}
-		},
-	}
+	return readBackExperiment(key, nil, setup, []string{statement}, readBack, clauseRead())
 }
 
-// recordedObservation reads one recorded-clause answer.
-func recordedObservation(read Attempt, stored int64) observation {
-	if !read.Accepted {
-		return cannotDecide("the clause was accepted and the read-back %q was refused (%s)",
-			collapse(read.Statement), collapse(read.ServerErr))
-	}
-	if stored != 1 {
-		return annotated(false, "the server accepted the clause and does not record it")
-	}
-	return decided(true)
+func clauseRead() catalogRead {
+	return catalogRead{refused: readUndecidable, subject: "clause", missing: "the server accepted the clause and does not record it"}
 }

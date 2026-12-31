@@ -1065,6 +1065,10 @@ part opens and closes sessions, reads the database under every host profile,
 takes one lock from two sessions in two processes, begins and finishes
 transactions, applies and reverts the author's changes, runs units the
 database refuses, opens the credential address, and sends session-bound reads.
+The session closure, isolation and restart checks need `schema.inspect`.
+Without it, the suite marks those checks as inapplicable. If the read after
+a refused prefix shows a change, the suite attempts the configured revert
+regardless of the reported outcome.
 
 An engine that one process holds at a time, such as one linked into its
 provider, keeps a second process out of the database, so a session of a
@@ -1075,17 +1079,20 @@ process, the check then requires a second process to fail to open the
 database while the first holds a session of it
 ([ADR 0107](../docs/adr/0107-the-lock-check-of-an-engine-one-process-holds-contends-from-that-process.md)).
 
-Across the run, a refusal or a result carries a reason only when both sides
-list `errors.reasons`, and then one reason of the valid shape; no reason,
-execution or transaction message or session field quotes the live address, a
-credential in it, or the canary. They are matched in any letter case, and by
-the rule Ptah hides a password in its own output with: a credential of five
-characters or more counts wherever a reply holds it, and a shorter one only
-where the reply quotes it as a credential, such as between the `:` and the `@`
-of an address, after the user name and a `:`, or as the value of `password=`.
-The letters of a short credential inside a word, as `data` stands in
-`database`, are the reply's own. So a live password of five characters or more
-lets the suite find more.
+A refusal or result may carry a reason only when both sides list
+`errors.reasons`. The suite checks the shape of the reason. It also checks
+that no reason, gRPC error, execution or transaction message, context root
+or session field quotes the live address, a credential in it, or the canary.
+
+The check ignores letter case. A credential of five characters or more
+counts wherever a reply holds it. A shorter one counts only where the reply
+quotes it as a credential, such as between the `:` and the `@` of an address,
+after the username and a `:`, or as the value of `password=`. The letters
+`data` inside `database` do not count as a credential.
+
+Choose a password of at least five characters that differs from the server
+version. The suite refuses a configuration if a password of that length
+occurs in the user or database path. A provider may need to report those names.
 
 A credential is the password of the live address and the value of each of its
 query parameters whose name says it carries one. Names are compared without case or
@@ -1462,6 +1469,15 @@ relation is declared. An object of the provider's own models, such as a
 topic, is not a relation and is never listed: the comparison's state carries
 the objects of its own models, and [declared objects](#declared-objects)
 those of a model another comparison owns.
+
+Use `provider.TableKind` and `provider.ViewKind` in both declarations and
+references. For a materialized view, declared relations use the host's
+comparison kind `provider.DeclaredMaterializedViewKind` (`materialized view`).
+References and view facets use `provider.MaterializedViewKind`
+(`materialized_view`). These spellings preserve the contracts of existing
+providers. Translate the kind before calling `CompareIdentities` across
+those fields. Both model and view comparisons reject repeated declared
+columns of the same table.
 
 The provider and each engine whose comparisons read the list declare this
 two-way feature, and the engine needs a model comparison.
@@ -2162,7 +2178,9 @@ get. A missing table is a complete page with `exists=false`; an empty table is a
 complete page with `exists=true` and no rows. A read that cannot finish is an
 error and no page. The SDK refuses a page of another table, more rows than the
 bound, an unset value, a value of the wrong kind, and a completion that
-disagrees with the next page token.
+disagrees with the next page token. Every unfinished page must return rows
+and a fresh token. Ptah rejects a token that appeared on any earlier
+page of the same read.
 
 `RenderRowWrites` is offline. The host sends `RowWrite` operations with a mode
 (`INSERT`, `UPSERT`, `UPDATE_BY_KEY`, `DELETE_BY_KEY`), the table, the columns
@@ -2663,7 +2681,8 @@ has the shape a generation creates. `DropEmbeddingGeneration` checks ownership
 before it drops anything, so a refusal drops nothing.
 
 **Reads.** `ScanEmbeddingSource` and `ReadEmbeddingVerification` page at most
-10,000 rows. A verification page keeps a key's rows together and never splits
+10,000 rows. An unfinished verification page must return rows and a token
+that no earlier page of the read returned. A verification page keeps a key's rows together and never splits
 them across pages. A host must check each key against the page size it
 will request before embedding. Ptah requests 1,000 rows and refuses a
 larger set during input preparation. The stored side carries the width of a vector, never the
@@ -2722,8 +2741,8 @@ validates, spells and renders:
   engine carries has exactly one `CommonObjectCoverage`, `COMPLETE` or
   `UNINSPECTED` with a reason, and an object appears only for a kind the read
   covered completely. `roles_out_of_scope` names the roles the server holds
-  that the read does not describe. An engine whose observed sequence start is
-  the counter's next value lists `schema.sequence-start-is-next-value`. The
+  that the read does not describe. If the observed sequence start is the
+  counter's next value, both the provider and the engine list `schema.sequence-start-is-next-value`. The
   host then treats a declared start the counter has reached as unchanged.
 - **`PrepareCommonObjects`** is offline. It returns the declaration in the
   engine's spelling, such as a view body as the server stores it or a
@@ -3216,6 +3235,12 @@ accepted with the same description and that has not changed since. The SDK's
 client and server validate each request once and call the reply-only form,
 so each side validates a request once per call. A caller that cannot vouch
 for the request calls the full validator.
+
+For value normalization, pair `provider.ValidateValueInputs` with
+`provider.ValidateNormalizedValuesReply`. Use
+`provider.ValidateNormalizedValues` to check the whole exchange. The client
+copies its input before sending it for normalization, model comparison,
+value conversion or source decoding.
 
 ## Source encoding
 
@@ -3783,7 +3808,13 @@ CHECK comparison's held table.
 
 ## Provider-owned server advisories
 
-An engine that lists `security.vulnerability-scan` can also list
+For an engine without a server to assess, list
+`security.vulnerability-scan-not-applicable` on both the provider and the
+engine. Ptah then reports `not_applicable`. Without a declaration it reports
+`unassessed`.
+
+For a server that supports assessment, list `security.vulnerability-scan`
+on both the provider and the engine. You can also list
 `security.advisory-snapshot` at both provider and engine scope. It then puts a
 reviewed, offline JSON snapshot in `Engine.advisory_snapshot_json`. The snapshot
 uses schema version 2 and names the engine ID as its product. An advisory's

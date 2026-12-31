@@ -119,47 +119,9 @@ func TestInferenceCutoverWithoutVerifyE2E(t *testing.T) {
 	c.Assert(string(body), qt.Not(qt.Contains), `"source_rows"`)
 }
 
-// writeDirectCutoverSpec writes the specification this lifecycle uses.
 func writeDirectCutoverSpec(c *qt.C, endpoint string) string {
 	c.Helper()
-	document := fmt.Sprintf(`
-version: 1
-name: cli articles
-source:
-  schema: public
-  table: articles
-  key_fields: [id]
-  input_fields: [title, body]
-  version_strategy: updated_at
-  version_field: updated_at
-  mutable: true
-preprocessing:
-  separator: "\n"
-  null_policy: empty
-  empty_policy: skip
-  unicode_normalization: none
-  truncate: refuse
-model:
-  provider: openai-compatible
-  endpoint_class: local
-  endpoint: %s/v1
-  identifier: test-embed
-  revision: "1"
-  reported_dimension: 4
-  normalization: none
-target:
-  schema: public
-  table: articles
-  column: embedding_direct
-  representation: vector
-  metric: cosine
-consistency:
-  mode: outbox
-policy:
-  require_exact_approval: true
-  require_consistency_mode: true
-`, endpoint)
-	path := filepath.Join(c.TempDir(), "spec-direct.yaml")
-	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
-	return path
+	spec := defaultCLISpec(endpoint)
+	spec.column = "embedding_direct"
+	return writeCLISpecFrom(c, spec)
 }

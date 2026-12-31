@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaselection"
 )
 
@@ -57,7 +58,7 @@ func (s PlanScope) describe(dialect string) string {
 		return "every schema of the database"
 	default:
 		noun := "schema"
-		if described(dialect).Schemas.Selection == descriptor.SchemaSelectionDatabase {
+		if schemacompare.Descriptor(dialect).Schemas.Selection == descriptor.SchemaSelectionDatabase {
 			noun = "database"
 		}
 		return fmt.Sprintf("%s %q", noun, s.Name)

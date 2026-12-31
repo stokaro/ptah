@@ -2,19 +2,8 @@ package entities
 
 import "time"
 
-// 020-field-check-constraints-modified evolves 019 to exercise the three
-// non-trivial CHECK lifecycle paths:
+// The status CHECK keeps its name and rejects draft. The plan replaces its expression.
 //
-//   - price: rename the constraint by introducing an explicit `check_name=`.
-//     The comparator "trusts the name" (Postgres rewrites the stored
-//     expression, so text compare is hostile to idempotency), so a rename is
-//     what triggers a drop+add for a same-column same-expression CHECK.
-//   - stock: drop the CHECK entirely.
-//   - status: keep `check_name=` and expression identical, drop one allowed
-//     value from the IN list — this case is what PR #112's "trust the name"
-//     contract deliberately ignores; a same-name CHECK is treated as
-//     unchanged. We assert below that no needless drop+add fires.
-
 //ptah:schema:table name="products"
 //ptah:schema:index table="products" name="idx_products_name" columns="name"
 type Product struct {
@@ -35,11 +24,6 @@ type Product struct {
 	//ptah:schema:field name="stock" type="INTEGER" not_null="true" default_expr="0"
 	Stock int
 
-	// status: same `check_name=` as 019, but the expression is narrowed.
-	// Because the comparator trusts the name, the diff should NOT emit a
-	// drop+add — the constraint is treated as unchanged. This guards against
-	// a future regression where someone reintroduces expression-text
-	// comparison and accidentally regens every CHECK on every run.
 	//ptah:schema:field name="status" type="VARCHAR(32)" not_null="true" default="active" check="status IN ('active','archived')" check_name="products_status_valid"
 	Status string
 

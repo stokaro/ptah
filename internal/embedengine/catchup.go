@@ -213,8 +213,6 @@ func (e *Engine) embedRereadRows(
 			return nil, outcome, classified{"provider", err}
 		}
 		writes = append(writes, batchWrites...)
-		outcome.RowsEmbedded += batchOutcome.RowsEmbedded
-		outcome.RowsSkipped += batchOutcome.RowsSkipped
 	}
 	// UsageReported is accumulated above rather than decided here, and ANY
 	// request reporting is enough. Requiring all of them reads as the stricter
@@ -228,6 +226,7 @@ func (e *Engine) embedRereadRows(
 	// itself, and the totals hold what those answers said. It under-reports a
 	// mixed page rather than saying anything false. A backfill commit that covers
 	// several requests follows the same rule.
+	countSourceRows(&outcome, writes)
 	return writes, outcome, nil
 }
 

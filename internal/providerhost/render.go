@@ -25,10 +25,7 @@ func (t *target) Render(ctx context.Context, request renderer.Request) (renderer
 	if err := request.Capabilities.Validate(); err != nil {
 		return renderer.Result{}, err
 	}
-	capabilities := make(map[string]bool)
-	for name, value := range request.Capabilities.All() {
-		capabilities[string(name)] = value
-	}
+	capabilities := capabilityFlags(request.Capabilities)
 	fragments := make([]renderer.Fragment, len(request.Nodes))
 	indexes := make([]int, 0, len(request.Nodes))
 	changes := make([]*protocol.Change, 0, len(request.Nodes))
@@ -64,7 +61,7 @@ func (t *target) Render(ctx context.Context, request renderer.Request) (renderer
 	if refusal := result.GetRefusal(); refusal != nil {
 		return renderer.Result{}, t.renderRefusal(request.Nodes, refusal)
 	}
-	none, err := t.readNoInputs(ctx, result.GetUnits())
+	inputs, err := discoverInputs(ctx, result.GetUnits(), t.executionInputs)
 	if err != nil {
 		return renderer.Result{}, err
 	}
@@ -73,10 +70,8 @@ func (t *target) Render(ctx context.Context, request renderer.Request) (renderer
 		if err != nil {
 			return renderer.Result{}, err
 		}
-		if !none {
-			if fragment.Inputs, err = t.renderedInputs(ctx, unit); err != nil {
-				return renderer.Result{}, err
-			}
+		if inputs != nil {
+			fragment.Inputs = inputs[i]
 		}
 		fragments[indexes[i]] = fragment
 	}

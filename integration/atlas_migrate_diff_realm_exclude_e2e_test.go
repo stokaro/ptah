@@ -153,7 +153,7 @@ func TestAtlasCompatMigrateDiffCountsExcludesFromARealmDevURL_HappyPathE2E(t *te
 			c := qt.New(t)
 			devURL := migrateDiffRealmDevURL(c, test.query)
 			root := migrateDiffRealmRoot(c, migrateDiffRealmSchema)
-			env := append(environmentWithoutPtahVariables(), test.env...)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
 			args := append([]string{
 				"migrate", "diff", "add", "--dir", "file://migrations", "--to", "file://schema.sql", "--dev-url", devURL,
 			}, test.args...)
@@ -177,7 +177,7 @@ func migrateDiffRealmReplayRoot(c *qt.C) string {
 		"CREATE TABLE notes (id bigint PRIMARY KEY, body text NOT NULL);\n"+
 			"ALTER TABLE notes ADD COLUMN search_vector text;\n",
 	), 0o600), qt.IsNil)
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 	return root
@@ -191,7 +191,7 @@ func TestAtlasCompatMigrateDiffCountsReplayExcludesFromARealmDevURL_HappyPathE2E
 	c := qt.New(t)
 	devURL := migrateDiffRealmDevURL(c, nil)
 	root := migrateDiffRealmReplayRoot(c)
-	env := append(environmentWithoutPtahVariables(), migrateDiffExcludeEnvVar+"=public.notes.search_vector")
+	env := append(clirun.WithoutPtahVariables(os.Environ()), migrateDiffExcludeEnvVar+"=public.notes.search_vector")
 
 	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env},
 		"migrate", "diff", "add", "--dir", "file://migrations", "--to", "file://schema.sql", "--dev-url", devURL)
@@ -212,7 +212,7 @@ func TestAtlasCompatMigrateDiffReplayWithoutExclude_HappyPathE2E(t *testing.T) {
 	devURL := migrateDiffRealmDevURL(c, nil)
 	root := migrateDiffRealmReplayRoot(c)
 
-	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "diff", "add", "--dir", "file://migrations", "--to", "file://schema.sql", "--dev-url", devURL)
 
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))
@@ -228,7 +228,7 @@ func TestAtlasCompatMigrateDiffRefusesARealmPatternOnABoundDevURL_FailurePathE2E
 	c := qt.New(t)
 	devURL := migrateDiffRealmDevURL(c, url.Values{"search_path": {"public"}})
 	root := migrateDiffRealmRoot(c, migrateDiffRealmSchema)
-	env := append(environmentWithoutPtahVariables(), migrateDiffExcludeEnvVar+"=public.notes.search_vector")
+	env := append(clirun.WithoutPtahVariables(os.Environ()), migrateDiffExcludeEnvVar+"=public.notes.search_vector")
 
 	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env},
 		"migrate", "diff", "add", "--dir", "file://migrations", "--to", "file://schema.sql", "--dev-url", devURL)

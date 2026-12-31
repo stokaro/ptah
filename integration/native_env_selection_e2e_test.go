@@ -62,7 +62,7 @@ func TestNativeMigrationsUpWithoutEnvLeavesTheEnvDatabaseAloneE2E(t *testing.T) 
 			c := qt.New(t)
 			dir := nativeEnvProject(c, project.file, project.content)
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, "migrations", "up")
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, "migrations", "up")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			c.Assert(got.Stdout, qt.Equals, "")
@@ -94,7 +94,7 @@ func TestNativeMigrationsUpWithEnvMigratesTheEnvDatabaseE2E(t *testing.T) {
 
 				got := clirun.Run(c, clirun.Ptah, clirun.Options{
 					Dir: dir,
-					Env: append(environmentWithoutPtahVariables(), selection.env...),
+					Env: append(clirun.WithoutPtahVariables(os.Environ()), selection.env...),
 				}, append([]string{"migrations", "up"}, selection.args...)...)
 
 				c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

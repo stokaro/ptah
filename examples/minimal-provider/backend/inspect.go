@@ -66,7 +66,7 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 // engine does not describe. SQLite names its own objects sqlite_*.
 func refuseOtherObjects(ctx context.Context, db *sql.DB) error {
 	var count int
-	query := "SELECT count(*) FROM sqlite_schema WHERE type IN ('view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%'"
+	query := "SELECT count(*) FROM sqlite_schema WHERE type IN ('view', 'trigger', 'index') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
 	if err := db.QueryRowContext(ctx, query).Scan(&count); err != nil {
 		return readFailed(ctx)
 	}
@@ -78,7 +78,7 @@ func refuseOtherObjects(ctx context.Context, db *sql.DB) error {
 
 // tableNames lists the tables of the database in name order.
 func tableNames(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
 	if err != nil {
 		return nil, readFailed(ctx)
 	}

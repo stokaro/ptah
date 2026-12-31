@@ -241,20 +241,8 @@ func runSchemaTestCommand(c *qt.C, args ...string) (string, error) {
 // so an `options` value reaches the driver with its escapes.
 func createPostgresDatabase(c *qt.C, query string, statements ...string) string {
 	c.Helper()
-	serverURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	name := fmt.Sprintf("ptah_schema_test_scope_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000_000)
-	admin, err := dbschema.ConnectToDatabase(context.Background(), serverURL)
+	parsed, err := url.Parse(dbtarget.Scratch(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
-		dbschema.CloseAndWarn(admin)
-	})
-	_, err = admin.ExecContext(context.Background(), `CREATE DATABASE "`+name+`"`)
-	c.Assert(err, qt.IsNil)
-
-	parsed, err := url.Parse(serverURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
 	created, err := dbschema.ConnectToDatabase(context.Background(), parsed.String())
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(created)

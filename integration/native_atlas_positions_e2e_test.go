@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // positionFiles run under their positions in file-name order, because 00 is
@@ -26,7 +28,7 @@ var mixedPositionFiles = []string{"1_x.sql", "2_x.sql", "10_x.sql", "v1_x.sql"}
 // writePositionFiles writes files with their atlas.sum into dir.
 func writePositionFiles(c *qt.C, dir string, files []string) {
 	c.Helper()
-	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()), files)
+	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())), files)
 }
 
 // documentMembers decodes one JSON object and returns its members.

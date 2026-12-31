@@ -207,3 +207,27 @@ func describePair(pair embedverify.Pair) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+func TestBackend_VerificationCorpusRefusesTokenCycle(t *testing.T) {
+	c := qt.New(t)
+	page := func(key, token string) *protocol.EmbeddingVerificationPage {
+		return &protocol.EmbeddingVerificationPage{Rows: []*protocol.EmbeddingVerificationRow{{
+			Key: keyed(key), Stored: &protocol.EmbeddingStoredRow{Generation: "g", Kind: protocol.EmbeddingWriteKind_EMBEDDING_WRITE_KIND_SKIP},
+		}}, NextPageToken: token}
+	}
+	store := &fakeRows{pages: []*protocol.EmbeddingVerificationPage{
+		page("1", "A"), page("2", "B"), page("3", "A"), {Complete: true},
+	}}
+	corpus, err := backendOver(store).VerificationCorpus(c.Context(), targetSpec())
+	c.Assert(err, qt.IsNil)
+	var received []error
+	for _, err := range corpus {
+		received = append(received, err)
+	}
+	c.Assert(received, qt.HasLen, 3)
+	c.Assert(received[0], qt.IsNil)
+	c.Assert(received[1], qt.IsNil)
+	c.Assert(received[2], qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(received[2].Error(), qt.Contains, "verification page")
+	c.Assert(store.pages, qt.HasLen, 1)
+}

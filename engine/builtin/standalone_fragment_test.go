@@ -390,3 +390,29 @@ func withoutCarrierName(message string) string {
 		"type "+carrierName, "a type",
 	).Replace(message)
 }
+
+// No node declared in core/ast can reach the default dispatch branch.
+type unroutedNode struct{}
+
+func (n *unroutedNode) Accept(v ast.Visitor) error { return v.VisitNode(n) }
+
+func TestVisitNode_UnknownNode(t *testing.T) {
+	for _, dialect := range renderedDialects() {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			renderer, err := builtin.NewRendererWithCapabilities(dialect, capability.ForDialect(dialect))
+			c.Assert(err, qt.IsNil)
+			err = renderer.VisitNode(&unroutedNode{})
+			c.Assert(err, qt.ErrorIs, unknownNodeSentinel(dialect))
+			c.Assert(err, qt.ErrorMatches, ".*builtin_test[.]unroutedNode.*")
+			c.Assert(renderer.Output(), qt.Equals, "")
+		})
+	}
+}
+
+func unknownNodeSentinel(dialect string) error {
+	if slices.Contains([]string{platform.Postgres, platform.CockroachDB, platform.YugabyteDB}, dialect) {
+		return ptaherr.ErrInvalidSchemaDiff
+	}
+	return ptaherr.ErrUnsupportedFeature
+}

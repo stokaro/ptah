@@ -69,7 +69,7 @@ func TestMigrationsLintRoutineComplexityE2E(t *testing.T) {
 			c := qt.New(t)
 			dir := complexityProject(c, test.policy)
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrations", "lint", "--migrations-dir", "migrations", "--latest", "1")
 
 			c.Assert(got.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
@@ -97,13 +97,13 @@ func TestCompatMigrateLintRoutineComplexityE2E(t *testing.T) {
 		wantStdout []string
 		wantAbsent []string
 	}{
-		{name: "the default surface", env: environmentWithoutPtahVariables(), wantStdout: []string{finding}, wantAbsent: make([]string, 0)},
+		{name: "the default surface", env: clirun.WithoutPtahVariables(os.Environ()), wantStdout: []string{finding}, wantAbsent: make([]string, 0)},
 		{name: "the strict CE policy", env: strictEnvironment(), wantStdout: make([]string, 0), wantAbsent: []string{"complexity/"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := complexityProject(c, "complexity:\n  control-flow: 2\n")
-			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrate", "hash", "--dir", "file://migrations")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 

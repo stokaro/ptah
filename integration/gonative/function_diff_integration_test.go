@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/dbschema/postgres"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -31,7 +32,7 @@ import (
 // SECURITY qualifier, applies the generated SQL, and confirms the function's
 // live definition in the database has actually changed.
 func TestFunctionDiff_BodyAndSecurityChange_Integration(t *testing.T) {
-	dsn := skipIfNoPostgreSQL(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.PostgreSQL)
 	c := qt.New(t)
 
 	db, err := sql.Open("pgx", dsn)
@@ -139,7 +140,7 @@ func TestFunctionDiff_BodyAndSecurityChange_Integration(t *testing.T) {
 // from issue #89 (VOLATILE → STABLE). The new schema reader exposes
 // p.provolatile, so the diff must catch it and emit CREATE OR REPLACE.
 func TestFunctionDiff_VolatilityChange_Integration(t *testing.T) {
-	dsn := skipIfNoPostgreSQL(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.PostgreSQL)
 	c := qt.New(t)
 
 	db, err := sql.Open("pgx", dsn)

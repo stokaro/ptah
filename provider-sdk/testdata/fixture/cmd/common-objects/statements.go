@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -67,6 +68,8 @@ func (p *commonObjects) Render(ctx context.Context, request *protocol.RenderRequ
 // password, and the change of another. An engine with common table identity
 // has no schema.validate of its own: the host validates a declaration by
 // rendering it, so this refusal is the provider's judgment of the role.
+//
+//nolint:gocyclo // One case per protocol change keeps the fixture statement vocabulary in one place.
 func writeStatement(change *protocol.CommonObjectChange) (string, error) {
 	var written statement
 	switch operation := change.GetOperation().(type) {
@@ -148,7 +151,13 @@ func readStatement(sql string) (statement, bool, error) {
 	var read statement
 	decoder := json.NewDecoder(bytes.NewReader([]byte(text)))
 	decoder.DisallowUnknownFields()
-	return read, true, decoder.Decode(&read)
+	if err := decoder.Decode(&read); err != nil {
+		return statement{}, true, err
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return statement{}, true, fmt.Errorf("unexpected content after the fixture statement")
+	}
+	return read, true, nil
 }
 
 // AnalyzeSQL reads a source that is one of the program's statements as one
@@ -202,7 +211,7 @@ func (p *commonObjects) Execute(ctx context.Context, request *protocol.ExecuteRe
 				return &protocol.Execution{Outcome: outcomeAfter(applied), AppliedCount: applied, DiagnosticCode: execution.GetDiagnosticCode()}, err
 			}
 			if table, dropped := droppedTable(unit.GetSql()); dropped {
-				err = p.WithSession(ctx, request.GetSessionId(), request.GetTransactionId(), func(access backend.Access) error { return dropTableGrants(access, table) })
+				err = p.WithSession(ctx, request.GetSessionId(), request.GetTransactionId(), func(access backend.Access) error { return dropTableState(access, table) })
 				if err != nil {
 					return &protocol.Execution{Outcome: protocol.Execution_PARTIAL, AppliedCount: applied + 1, DiagnosticCode: "fixture.common-object"}, nil
 				}
@@ -230,15 +239,16 @@ func droppedTable(sql string) (string, bool) {
 	return strings.ReplaceAll(quoted[1:len(quoted)-1], `""`, `"`), true
 }
 
-// dropTableGrants removes the grants on a table the database dropped: the
-// fixture keeps a table's grants as an engine that holds them in the table's
-// own access list does, so they go with the table, as a view's do.
-func dropTableGrants(access backend.Access, table string) error {
+// dropTableState removes grants and comments that belong to a dropped table.
+func dropTableState(access backend.Access, table string) error {
 	held, err := loadState(access.Path)
 	if err != nil {
 		return err
 	}
 	held.Grants = slices.DeleteFunc(held.Grants, func(grant stateGrant) bool { return grant.Kind == "table" && grant.Name == table })
+	held.Comments = slices.DeleteFunc(held.Comments, func(comment stateComment) bool {
+		return (comment.Kind == "table" && comment.Name == table) || (comment.Kind == "column" && comment.Table == table)
+	})
 	return saveState(access.Path, held)
 }
 
@@ -291,42 +301,114 @@ func apply(ctx context.Context, access backend.Access, read statement) error {
 		held.setComment(stateComment{Kind: "materialized_view", Name: read.Name})
 		// A materialized view's grants go with it, as a view's do.
 		held.Grants = slices.DeleteFunc(held.Grants, func(grant stateGrant) bool { return grant.Kind == "table" && grant.Name == read.Name })
-	case "create_role":
-		if held.role(read.Name) >= 0 {
-			return fmt.Errorf("role %s exists", read.Name)
-		}
-		held.Roles = append(held.Roles, stateRole{Name: read.Name, Login: read.Login, Group: read.Kind == "group"})
-		held.setComment(stateComment{Kind: "role", Name: read.Name, Text: read.Text})
-	case "alter_role":
-		i := held.role(read.Name)
-		if i < 0 {
-			return fmt.Errorf("no role %s", read.Name)
-		}
-		held.Roles[i].Login = read.Login
-	case "drop_role":
-		held.Roles = slices.DeleteFunc(held.Roles, func(role stateRole) bool { return role.Name == read.Name })
-		held.setComment(stateComment{Kind: "role", Name: read.Name})
-	case "add_member", "remove_member":
-		i := held.role(read.Member)
-		if i < 0 || held.role(read.Name) < 0 {
-			return fmt.Errorf("no role %s or group %s", read.Member, read.Name)
-		}
-		held.Roles[i].MemberOf = slices.DeleteFunc(held.Roles[i].MemberOf, func(group string) bool { return group == read.Name })
-		if read.Op == "add_member" {
-			held.Roles[i].MemberOf = append(held.Roles[i].MemberOf, read.Name)
-		}
 	case "grant", "revoke":
+		if err := held.validateGrant(ctx, access.Querier, read); err != nil {
+			return err
+		}
 		applyGrant(&held, read)
 	case "comment":
+		if err := held.requireTarget(ctx, access.Querier, read); err != nil {
+			return err
+		}
 		held.setComment(stateComment{Kind: read.Kind, Table: read.Table, Name: read.Name, Text: read.Text})
 	default:
-		return fmt.Errorf("unknown fixture statement %s", read.Op)
+		if err := held.applyRole(read); err != nil {
+			return err
+		}
 	}
 	return saveState(access.Path, held)
 }
 
+func (s *state) validateGrant(ctx context.Context, db backend.Querier, read statement) error {
+	if read.Op == "revoke" {
+		return nil
+	}
+	if s.role(read.Member) < 0 {
+		return fmt.Errorf("no role %s", read.Member)
+	}
+	return s.requireTarget(ctx, db, read)
+}
+
+func (s *state) applyRole(read statement) error {
+	switch read.Op {
+	case "create_role":
+		if s.role(read.Name) >= 0 {
+			return fmt.Errorf("role %s exists", read.Name)
+		}
+		s.Roles = append(s.Roles, stateRole{Name: read.Name, Login: read.Login, Group: read.Kind == "group"})
+		s.setComment(stateComment{Kind: "role", Name: read.Name, Text: read.Text})
+	case "alter_role":
+		i := s.role(read.Name)
+		if i < 0 {
+			return fmt.Errorf("no role %s", read.Name)
+		}
+		s.Roles[i].Login = read.Login
+	case "drop_role":
+		if s.role(read.Name) < 0 {
+			return fmt.Errorf("no role %s", read.Name)
+		}
+		if slices.ContainsFunc(s.Grants, func(grant stateGrant) bool { return grant.Role == read.Name }) ||
+			slices.ContainsFunc(s.Roles, func(role stateRole) bool {
+				return slices.Contains(role.MemberOf, read.Name) || (role.Name == read.Name && len(role.MemberOf) != 0)
+			}) {
+			return fmt.Errorf("role %s still has grants or memberships", read.Name)
+		}
+		s.Roles = slices.DeleteFunc(s.Roles, func(role stateRole) bool { return role.Name == read.Name })
+		s.setComment(stateComment{Kind: "role", Name: read.Name})
+	case "add_member", "remove_member":
+		i := s.role(read.Member)
+		if i < 0 || s.role(read.Name) < 0 {
+			return fmt.Errorf("no role %s or group %s", read.Member, read.Name)
+		}
+		s.Roles[i].MemberOf = slices.DeleteFunc(s.Roles[i].MemberOf, func(group string) bool { return group == read.Name })
+		if read.Op == "add_member" {
+			s.Roles[i].MemberOf = append(s.Roles[i].MemberOf, read.Name)
+		}
+	default:
+		return fmt.Errorf("unknown fixture statement %s", read.Op)
+	}
+	return nil
+}
+
 // applyGrant adds or takes away each privilege of a statement on its object,
 // or only the grant option of a revocation that names it.
+func (s *state) requireTarget(ctx context.Context, db backend.Querier, read statement) error {
+	var exists bool
+	var err error
+	switch read.Kind {
+	case "role", "group":
+		exists = s.role(read.Name) >= 0
+	case "materialized_view":
+		exists = s.matView(read.Name) >= 0
+	case "column":
+		err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name=?)", read.Table, read.Name).Scan(&exists)
+	case "table":
+		// Grants on a view carry the table kind as well.
+		if read.Op == "grant" {
+			exists = s.matView(read.Name) >= 0
+			if !exists {
+				err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type IN ('table','view') AND name=?)", read.Name).Scan(&exists)
+			}
+		} else {
+			err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)", read.Name).Scan(&exists)
+		}
+	case "view", "index":
+		err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type=? AND name=?)", read.Kind, read.Name).Scan(&exists)
+	}
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("no %s %s", read.Kind, read.Name)
+	}
+	for _, column := range read.Columns {
+		if err := s.requireTarget(ctx, db, statement{Kind: "column", Table: read.Name, Name: column}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func applyGrant(held *state, read statement) {
 	for _, privilege := range read.Privileges {
 		same := func(grant stateGrant) bool {

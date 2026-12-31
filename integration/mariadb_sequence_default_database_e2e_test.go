@@ -80,7 +80,7 @@ func TestMigrationsDownPlanNamesNoShadowDatabaseInASequenceDefaultE2E(t *testing
 	dir := writeSequenceDefaultMigrations(c, 2)
 	options := clirun.Options{
 		Dir: c.TempDir(), Timeout: 2 * time.Minute,
-		Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+		Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"),
 	}
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", target, "--migrations-dir", dir,
 		"--allow-destructive")
@@ -104,7 +104,7 @@ func TestMigrationsCheckpointNamesNoShadowDatabaseInASequenceDefaultE2E(t *testi
 	c := qt.New(t)
 	shadowName, shadow := newMySQLFamilyScratch(c, dbtarget.MariaDBDevServer).database(c, "seq_ckp")
 	dir := writeSequenceDefaultMigrations(c, 1)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	got := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
 		"--shadow-db", shadow, "--trust-replay-sql", "--dry-run")
@@ -127,7 +127,7 @@ func TestSchemaApplySequenceDefaultConvergesE2E(t *testing.T) {
 	schema := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schema, []byte("CREATE SEQUENCE s;\nCREATE TABLE t2 (id int PRIMARY KEY DEFAULT NEXTVAL(s), n int);\n"),
 		0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	apply := []string{"schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve"}
 	first := clirun.Run(c, clirun.Ptah, options, apply...)
 	c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
@@ -192,7 +192,7 @@ func TestSchemaApplyQualifiedSequenceDefaultConvergesE2E(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			target := map[bool]string{false: url, true: server}[test.wholeServer]
 			file := writeDeclaredSchemaFile(c, "schema.hcl", strings.NewReplacer("{app}", app, "{crm}", crm).Replace(qualifiedSequenceDefaultsHCL))
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			apply := []string{"schema", "apply", "-u", target, "-s", app, "--to", "file://" + filepath.ToSlash(file)}
 
 			applied := clirun.Run(c, clirun.Compat, options, append(apply, "--auto-approve")...)

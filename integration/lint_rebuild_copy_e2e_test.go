@@ -31,7 +31,7 @@ func lintRebuildCopy(c *qt.C, createColumns, copyStatement string) clirun.Result
 		"DROP TABLE items;\n" +
 		"ALTER TABLE new_items RENAME TO items;\n"
 	c.Assert(os.WriteFile(filepath.Join(migrations, "2.sql"), []byte(rebuild), 0o600), qt.IsNil)
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", "sqlite://dev?mode=memory", "--latest", "1")
 }
 

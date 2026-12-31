@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -16,6 +15,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	yaml "go.yaml.in/yaml/v3"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // config is the sliver of .golangci.yml this test reads. Decoding the two keys
@@ -216,29 +217,25 @@ func moduleDirectories(c *qt.C, root string) map[string]string {
 }
 
 func trackedGoFiles(c *qt.C, root string) []string {
-	return trackedFiles(c, root, "*.go")
+	c.Helper()
+	files, err := sourceguard.GoFiles(root)
+	c.Assert(err, qt.IsNil)
+	return files
 }
 
-// trackedFiles asks git rather than walking the filesystem, for the reason
-// scripts/check-test-style.sh already documents: a walk descends into linked
-// worktrees parked under this one and reports files belonging to a different
-// checkout.
 func trackedFiles(c *qt.C, root string, patterns ...string) []string {
-	args := append([]string{"-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard", "--"}, patterns...)
-	command := exec.Command("git", args...)
-	command.Dir = root
-	output, err := command.Output()
+	c.Helper()
+	files, err := sourceguard.Files(root, patterns...)
 	c.Assert(err, qt.IsNil)
-
-	files := strings.Fields(string(output))
 	c.Assert(len(files) > 0, qt.IsTrue, qt.Commentf("git listed no %v files", patterns))
 	return files
 }
 
 func repositoryRoot(c *qt.C) string {
-	output, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	c.Helper()
+	root, err := sourceguard.Root()
 	c.Assert(err, qt.IsNil)
-	return strings.TrimSpace(string(output))
+	return root
 }
 
 func loadConfig(c *qt.C) config {

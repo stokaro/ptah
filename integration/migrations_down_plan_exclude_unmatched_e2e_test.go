@@ -36,7 +36,7 @@ func newDownPlanExcludeRun(c *qt.C, file, project string) downPlanExcludeRun {
 	}
 	c.Assert(os.WriteFile(filepath.Join(run.projectDir, file), []byte(project), 0o600), qt.IsNil)
 	// From a directory of its own, so the setup reads no project file.
-	setup := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+	setup := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "up", "--db-url", run.target, "--migrations-dir", run.migrationsDir)
 	c.Assert(setup.ExitCode, qt.Equals, 0, historyComment(setup))
 	run.createAuditEvents(c)
@@ -55,7 +55,7 @@ func (r downPlanExcludeRun) createAuditEvents(c *qt.C) {
 // directory, with no PTAH_* variable but env.
 func (r downPlanExcludeRun) down(c *qt.C, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: append(environmentWithoutPtahVariables(), env...)},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrations", "down", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
 			"--target", "1", "--plan", "--shadow-db", r.dev, "--confirm"}, args...)...)
 }
@@ -64,7 +64,7 @@ func (r downPlanExcludeRun) down(c *qt.C, env []string, args ...string) clirun.R
 // run asks, and answer is what the operator types.
 func (r downPlanExcludeRun) downAnswering(c *qt.C, answer string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: environmentWithoutPtahVariables(), Stdin: answer + "\n"},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: clirun.WithoutPtahVariables(os.Environ()), Stdin: answer + "\n"},
 		"migrations", "down", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
 		"--target", "1", "--plan", "--shadow-db", r.dev)
 }
@@ -284,7 +284,7 @@ func TestAtlasCompatMigrateDownPlanExcludeUnmatchedE2E_FailurePath(t *testing.T)
 		target:     postgresScratchDevURL(c, "ptah_downx_target"),
 		dev:        postgresScratchDevURL(c, "ptah_downx_dev"),
 	}
-	options := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 	hash := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hash.ExitCode, qt.Equals, 0, historyComment(hash))
 	apply := clirun.Run(c, clirun.Compat, options, "migrate", "apply", "--url", run.target, "--dir", "file://migrations")

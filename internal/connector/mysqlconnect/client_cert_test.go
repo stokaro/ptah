@@ -72,8 +72,12 @@ func TestConnect_ClientCertificate_FailurePath_Server(t *testing.T) {
 	c.Assert(err, qt.ErrorAs, new(x509.HostnameError))
 	c.Assert(server.handshakes.Load(), qt.Equals, int32(0))
 	untrusted := startFakeServer(c, issue(c, authority, "127.0.0.1"))
-	err = connect(c, "maria://app@"+untrusted.address+"/shop?"+params.Encode())
+	_, unrelated := newAuthority(c, "unrelated CA")
+	err = connect(c, caURL("maria", untrusted.address, unrelated, params.Encode()+"&"))
 	c.Assert(err, qt.ErrorAs, new(x509.UnknownAuthorityError))
+	// System trust stores can report a platform-specific cause inside the TLS error.
+	err = connect(c, "maria://app@"+untrusted.address+"/shop?"+params.Encode())
+	c.Assert(err, qt.ErrorAs, new(*tls.CertificateVerificationError))
 	c.Assert(untrusted.handshakes.Load(), qt.Equals, int32(0))
 }
 

@@ -10,10 +10,10 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/portablegrants"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/tablelookup"
@@ -53,7 +53,7 @@ type Request struct {
 	ExcludeSources atlasfilter.ExcludeSources
 	// Inclusion keeps only the objects it selects on both states, after
 	// Exclusion. Selectors that select nothing are refused.
-	Inclusion atlasschema.Inclusion
+	Inclusion schemacompare.Inclusion
 	// Diagnostics receives the warning about an exclude selector that matched
 	// nothing on either state. Nil discards it.
 	Diagnostics io.Writer

@@ -204,9 +204,8 @@ func operation(action synonym.Action, comment string, s synonym.Synonym) *synony
 }
 
 // TestOperation_WritesTheStatements pins the statements each action writes.
-// Neither engine can change a synonym's target in place and CREATE SYNONYM
-// refuses a name that exists, so a retarget is the drop and then the create,
-// and the declaration's comment stays above the create it documents. An
+// Only SQL Server drops the synonym before creating it again. On both
+// engines the declaration's comment stays above the create it documents. An
 // Oracle compile is a block that compiles the synonym only where the catalog
 // holds it INVALID, and the comment stays with the create.
 func TestOperation_WritesTheStatements(t *testing.T) {
@@ -224,6 +223,8 @@ func TestOperation_WritesTheStatements(t *testing.T) {
 			want: []string{"-- why", "CREATE SYNONYM [app].[orders] FOR [sales].[orders];"}},
 		{name: "drop", target: platform.SQLServer, operation: operation(synonym.Drop, "", orders),
 			want: []string{"DROP SYNONYM IF EXISTS [app].[orders];"}},
+		{name: "Oracle retarget", target: platform.Oracle, operation: operation(synonym.Retarget, "why", orders),
+			want: []string{"-- why", "CREATE OR REPLACE SYNONYM app.orders FOR sales.orders;"}},
 		{name: "retarget", target: platform.SQLServer, operation: operation(synonym.Retarget, "why", orders),
 			want: []string{"DROP SYNONYM IF EXISTS [app].[orders];", "-- why", "CREATE SYNONYM [app].[orders] FOR [sales].[orders];"}},
 		{name: "an alias in the default schema", target: platform.SQLServer,

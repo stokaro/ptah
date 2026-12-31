@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemavalidate"
@@ -166,6 +167,8 @@ func comparisonDialect(ctx context.Context, address string) (string, error) {
 // Compare resolves the desired schema from Go entities, schema files, and/or an
 // external command, reads the live database schema, applies command filters, and
 // returns a dialect-aware schema diff.
+//
+//nolint:gocyclo // Both sides of the comparison share resolution and scope validation.
 func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return nil, err
@@ -216,11 +219,11 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	}
 	// Placed and read as `schema apply` and `schema compare` place and read
 	// them, so the comparison finds what apply plans and names each object by
-	// its schema; see [atlasschema.PlaceUnqualifiedNames] and
+	// its schema; see [schemacompare.PlaceUnqualifiedNames] and
 	// [readscope.Qualified]. On a realm-scoped PostgreSQL URL without them, a
 	// table of the current schema reads with no schema on both sides, and an
 	// IgnoredTables entry such as public.audit_log matches neither.
-	desired, err = atlasschema.PlaceUnqualifiedNames(conn.Info(), desired)
+	desired, err = schemacompare.PlaceUnqualifiedNames(conn.Info(), desired)
 	if err != nil {
 		return nil, err
 	}

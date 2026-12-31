@@ -16,11 +16,8 @@ import (
 	"ptah.run/internal/schemaclean"
 )
 
-// The provider here serves the engine "ydb", whose built-in descriptor says
-// the revision tables are found by name through the writer. The provider's
-// writer cannot do that, so a plan that read the descriptor by the dialect's
-// name instead of asking the provider fails with "cannot find tables by name"
-// rather than naming the provider's objects.
+// The provider lists every object in its cleanup scope, including revision
+// tables. The host must not supplement the list with a catalog probe.
 
 // providerWriter is the writer of a provider's session: it lists what the
 // provider's cleanup removes and runs that cleanup, as internal/providerhost

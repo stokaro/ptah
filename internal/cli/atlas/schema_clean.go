@@ -25,7 +25,9 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/schemaclean"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemamode"
 )
 
@@ -52,7 +54,7 @@ type atlasSchemaCleanOptions struct {
 	schemas atlasSchemaCleanList
 	// undecided are the schema.mode settings the selected env leaves absent
 	// that a drop needs stated; see [schemamode.RefuseCleanup].
-	undecided []projectconfig.SchemaModeSetting
+	undecided []projectpolicy.SchemaModeSetting
 }
 
 // scoped reports whether a selector narrowed the cleanup plan. A scoped run
@@ -122,6 +124,7 @@ var errAtlasServerCleanSelectors = errors.New(
 	"--include and --exclude are not supported when the URL names no database; " +
 		"schema clean drops every user database of the server, so name a database in the URL to clean part of one")
 
+//nolint:gocognit,gocyclo // Keep scope and confirmation checks beside the destructive operation.
 func runAtlasSchemaClean(
 	cmd *cobra.Command,
 	opts atlasSchemaCleanOptions,
@@ -174,7 +177,7 @@ func runAtlasSchemaClean(
 			return cmdutil.Fail(cmd, err)
 		}
 		opts.schemas = atlasSchemaCleanList{names: names, origin: atlasEnvOrigin(projectCfg), env: projectCfg.EnvName}
-		opts.undecided = projectCfg.Schema.Mode.UndecidedSchemaObjects()
+		opts.undecided = atlasschema.UndecidedSchemaObjects(projectCfg.Schema.Mode)
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
@@ -364,7 +367,7 @@ func narrowAtlasSchemaCleanPlan(
 		Exclude:               opts.exclude,
 		ExcludeSources:        opts.excludeSources,
 		DefaultSchema:         conn.Info().Schema,
-		RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
+		RealmRelativePatterns: schemacompare.ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.runtime.Selections(),
 		NameFolding:           conn.Info().NameFolding,
 	}, conn.Info().Dialect)

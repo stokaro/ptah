@@ -235,11 +235,8 @@ func (s commonSpeller) LowerDesired(ctx context.Context, request schemapreparati
 	if err := request.Capabilities.Validate(); err != nil {
 		return nil, err
 	}
-	remote := &protocol.PrepareCommonObjectsRequest{Engine: t.engine.GetId(), Identifiers: identifiers, Capabilities: make(map[string]bool),
+	remote := &protocol.PrepareCommonObjectsRequest{Engine: t.engine.GetId(), Identifiers: identifiers, Capabilities: capabilityFlags(request.Capabilities),
 		TargetFeatures: featureSet(t.engine.GetFeatures()), Declared: declared}
-	for name, value := range request.Capabilities.All() {
-		remote.Capabilities[string(name)] = value
-	}
 	reply, err := t.host.client.PrepareCommonObjects(ctx, remote)
 	if err != nil {
 		return nil, err

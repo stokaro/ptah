@@ -17,8 +17,8 @@ import (
 	"ptah.run/internal/agentgate"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/fsdurable"
+	"ptah.run/internal/migrationwrite"
 )
 
 type passingGates struct{}
@@ -57,7 +57,7 @@ func committedWrite(plan *Plan, file FileChange) error {
 func TestCommittedWriteIsRestoredOnSyncFailure(t *testing.T) {
 	c := qt.New(t)
 	plan := updatePlan(c)
-	ops := applyOps{write: committedWrite, lock: atlasmigrate.WithMigrationDirectoryLock}
+	ops := applyOps{write: committedWrite, lock: migrationwrite.WithMigrationDirectoryLock}
 	_, err := ops.apply(t.Context(), plan, passingGates{})
 	c.Assert(err, qt.ErrorIs, fsdurable.ErrReplacementCommitted)
 	c.Assert(agentdiag.Of(err).Code, qt.Equals, agentdiag.CodeWriteFailed)
@@ -69,7 +69,7 @@ func TestCommittedWriteIsRestoredOnSyncFailure(t *testing.T) {
 func TestFailedRestoreIsNotRetryable(t *testing.T) {
 	c := qt.New(t)
 	plan := updatePlan(c)
-	ops := applyOps{lock: atlasmigrate.WithMigrationDirectoryLock, write: func(plan *Plan, file FileChange) error {
+	ops := applyOps{lock: migrationwrite.WithMigrationDirectoryLock, write: func(plan *Plan, file FileChange) error {
 		err := committedWrite(plan, file)
 		name := filepath.Join(plan.scope.Path(), file.Path)
 		return errors.Join(err, os.Remove(name), os.Mkdir(name, 0o700))

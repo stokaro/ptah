@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +13,6 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/sqlident"
-	"ptah.run/internal/testutils"
 )
 
 // sqlLexicalSpec builds the fixture command whose engine reads its SQL
@@ -29,12 +26,7 @@ import (
 // itself, and "none" states none.
 func sqlLexicalSpec(c *qt.C, lexical string) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "sql-lexical")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture",
-		Environment: []string{"FIXTURE_LEXICAL=" + lexical}}
+	return fixtureSpec(c, "sql-lexical", "FIXTURE_LEXICAL="+lexical)
 }
 
 // lexicalSchema is a SQL schema whose first comment holds a comment and a

@@ -199,6 +199,8 @@ func runSchemaPlan(cmd *cobra.Command, opts schemaPlanOptions) error {
 // fails with. The evidence carries no plan when the error is not nil, and
 // carries the exclude selectors that matched nothing once the selection was
 // applied, whatever the error.
+//
+//nolint:gocognit,gocyclo // Source selection and plan output share target and scope checks.
 func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (result atlasschema.PlanEvidence, resultErr error) {
 	if err := sqlitevirtual.ValidateExplicitURLToggle(opts.dbURL); err != nil {
 		return atlasschema.PlanEvidence{}, err
@@ -308,6 +310,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (re
 	}
 
 	var conn *dbschema.DatabaseConnection
+	//nolint:nestif // An explicit source changes the allowed target and dev database options.
 	if opts.from != "" {
 		if fileurl.Is(opts.from) {
 			opts.from, err = schemafile.LocalFilePath(opts.from)

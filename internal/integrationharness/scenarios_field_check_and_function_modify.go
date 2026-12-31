@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"ptah.run/dbschema"
-	"ptah.run/migration/schemadiff"
 )
 
 // testDynamicFunctionAttributeModification migrates from 014-rls-functions to
@@ -17,16 +17,7 @@ import (
 //   - set_tenant_context: body switches from set_config(..., false) to
 //     set_config(..., true), and SECURITY DEFINER is dropped (back to INVOKER).
 //   - get_current_tenant_id: volatility tightens from STABLE to IMMUTABLE.
-//
-// Before PR #129 the diff comparator already populated diff.FunctionsModified
-// for these changes, but the postgres planner had no handler for that field —
-// the rewrites silently never reached the database. This scenario is what the
-// natural-migration fixture suite was missing to catch that class of bug.
 func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	// Reads pg_proc directly, so explicitly hard-skip on non-PostgreSQL
-	// rather than going through skipNonPostgreSQL — that helper only
-	// records the skip step but lets the caller keep running, which would
-	// crash here with "Table 'pg_proc' doesn't exist" on MySQL/MariaDB.
 	if conn.Info().Dialect != "postgres" {
 		return recorder.RecordStep("Skip Non-PostgreSQL", "Function attribute modification reads pg_proc; PostgreSQL-only", func() error {
 			return nil
@@ -101,68 +92,14 @@ func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschem
 		return err
 	}
 
-	return recorder.RecordStep("Verify Function Idempotency", "Re-diff and confirm no further FunctionsModified entries are emitted", func() error {
-		// We deliberately don't assert a fully-clean re-diff here: the
-		// fixture inherits NOW()/CURRENT_TIMESTAMP-style column defaults
-		// from 014-rls-functions, and Ptah's column-diff path is currently
-		// case-sensitive against pg_attrdef (which lowercases function
-		// names). That's a pre-existing comparator bug unrelated to issue
-		// #89, and surfacing it under this scenario would obscure the
-		// thing this test is actually about: that the function modify
-		// reached the database and stays put.
-		//
-		// What we DO assert: a re-diff produces no FunctionsModified
-		// entries — i.e. PR #129's planner emit path landed and is
-		// idempotent over body / SECURITY / volatility / language /
-		// parameters / returns.
-		desired, err := vem.GenerateSchemaFromEntities()
-		if err != nil {
-			return fmt.Errorf("failed to parse entities: %w", err)
-		}
-		dbSchema, err := conn.Reader().ReadSchemaContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read database schema: %w", err)
-		}
-		diff, err := schemadiff.CompareWithDatabase(ctx, conn, desired, dbSchema, nil, vem.runtime)
-		if err != nil {
-			return fmt.Errorf("failed to compare schemas: %w", err)
-		}
-		if len(diff.FunctionsModified) > 0 {
-			summary := make([]string, 0, len(diff.FunctionsModified))
-			for _, f := range diff.FunctionsModified {
-				summary = append(summary, fmt.Sprintf("%s: %v", f.FunctionName, f.Changes))
-			}
-			return fmt.Errorf("functions idempotency violation: post-migration diff still flags %d function(s) as modified:\n%s",
-				len(diff.FunctionsModified), strings.Join(summary, "\n"))
-		}
-		return nil
+	return recorder.RecordStep("Verify Function Idempotency", "Compare the entire live schema with the modified fixture", func() error {
+		return validateSchemaConsistency(ctx, conn, vem, "018-rls-functions-modified")
 	})
 }
 
-// testDynamicFieldCheckConstraintEvolution exercises the field-level CHECK
-// constraint lifecycle (PR #123 / issue #112) through the natural fixture
-// migration path:
-//
-//  1. Migrate to 000-initial (baseline, no field-level CHECKs).
-//  2. Migrate to 019-field-check-constraints: introduces three CHECKs —
-//     `products_price_check` (auto-named, on an existing column),
-//     `products_stock_check` (inline on a new column), and
-//     `products_status_valid` (explicit check_name= on a new column).
-//  3. Migrate to 020-field-check-constraints-modified:
-//     - price gets an explicit check_name → constraint is renamed
-//     (drop old auto-name + add new name).
-//     - stock loses its CHECK annotation → ConstraintsRemoved.
-//     - status keeps the same check_name and tightens the IN list; the
-//     "trust the name" contract from #112 means the diff does NOT regen
-//     this constraint — same-name CHECK is treated as unchanged.
-//  4. Re-diff to confirm idempotency.
-//
-// The synthesized CHECK drop here is exactly the path that was a silent no-op
-// in master before PR #129's planner fix. With the DO-block drop in place,
-// this test verifies the natural-migration flow round-trips correctly.
+// testDynamicFieldCheckConstraintEvolution checks that PostgreSQL applies
+// additions, renames, removals and a changed expression under the same name.
 func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	// Reads pg_constraint directly, so explicitly hard-skip on non-PostgreSQL.
-	// (See the matching comment on testDynamicFunctionAttributeModification.)
 	if conn.Info().Dialect != "postgres" {
 		return recorder.RecordStep("Skip Non-PostgreSQL", "Field-level CHECK lifecycle reads pg_constraint; PostgreSQL-only", func() error {
 			return nil
@@ -197,7 +134,7 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 				return fmt.Errorf("expected CHECK constraint %q on products; got: %v", want, names)
 			}
 		}
-		return nil
+		return checkProductsStatus(ctx, conn, "active", "draft", "archived")
 	}); err != nil {
 		return err
 	}
@@ -216,12 +153,12 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 	}
 
 	if err := recorder.RecordStep("Rename + Drop + Same-name CHECKs", "Migrate to 020-field-check-constraints-modified", func() error {
-		return vem.MigrateToVersion(ctx, conn, "020-field-check-constraints-modified", "Rename one CHECK, drop one, leave same-name unchanged")
+		return vem.MigrateToVersion(ctx, conn, "020-field-check-constraints-modified", "Rename one CHECK, drop one, replace a same-name expression")
 	}); err != nil {
 		return err
 	}
 
-	if err := recorder.RecordStep("Verify Modify Lifecycle", "Old auto-name gone, new name present, dropped constraint absent, same-name untouched", func() error {
+	if err := recorder.RecordStep("Verify Modify Lifecycle", "Old auto-name gone, new name present, dropped constraint absent, draft status refused", func() error {
 		names, err := readUserCheckConstraints(ctx, conn, "products")
 		if err != nil {
 			return err
@@ -236,9 +173,12 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 			return fmt.Errorf("products_stock_check should have been dropped; got: %v", names)
 		}
 		if !names["products_status_valid"] {
-			return fmt.Errorf("products_status_valid should still exist (same-name CHECK is treated as unchanged); got: %v", names)
+			return fmt.Errorf("products_status_valid should still exist; got: %v", names)
 		}
-		return nil
+		if err := checkProductsStatus(ctx, conn, "active", "archived"); err != nil {
+			return err
+		}
+		return refuseDraftStatus(ctx, conn)
 	}); err != nil {
 		return err
 	}
@@ -291,8 +231,8 @@ func readFunctionAttributes(ctx context.Context, conn *dbschema.DatabaseConnecti
 // on a table. Synthetic `<col>_not_null` constraints created by PG18 to back
 // NOT NULL declarations are filtered out — they are owned by the column, not
 // by the user's annotation, and the diff layer already ignores them.
-func readUserCheckConstraints(_ctx context.Context, conn *dbschema.DatabaseConnection, table string) (map[string]bool, error) {
-	rows, err := conn.Query(`
+func readUserCheckConstraints(ctx context.Context, conn *dbschema.DatabaseConnection, table string) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, `
 		SELECT con.conname
 		FROM pg_constraint con
 		JOIN pg_class c ON c.oid = con.conrelid
@@ -338,4 +278,31 @@ func hasNonCommentStatement(statements []string) bool {
 		return true
 	}
 	return false
+}
+
+// PostgreSQL rewrites IN to ANY with casts. Check the allowed values
+// independently of that spelling and exercise the tightened constraint.
+func checkProductsStatus(ctx context.Context, conn *dbschema.DatabaseConnection, allowed ...string) error {
+	var def string
+	err := conn.QueryRowContext(ctx, "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='products'::regclass AND conname='products_status_valid'").Scan(&def)
+	if err != nil {
+		return fmt.Errorf("read products_status_valid: %w", err)
+	}
+	for _, status := range []string{"active", "archived", "draft"} {
+		if strings.Contains(def, "'"+status+"'") != slices.Contains(allowed, status) {
+			return fmt.Errorf("products_status_valid %s: expected allowed statuses %v", def, allowed)
+		}
+	}
+	return nil
+}
+
+func refuseDraftStatus(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	_, err := conn.ExecContext(ctx, "INSERT INTO products (name, price, status) VALUES ('ptah_draft_probe',1,'draft')")
+	if err == nil {
+		return fmt.Errorf("products_status_valid accepted draft")
+	}
+	if !strings.Contains(err.Error(), "products_status_valid") || !strings.Contains(err.Error(), "23514") {
+		return fmt.Errorf("expected a products_status_valid CHECK violation: %w", err)
+	}
+	return nil
 }

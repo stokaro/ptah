@@ -19,9 +19,7 @@ const driftPage = "../../docs/site/src/content/docs/reference/drift-findings.md"
 // undocumentedCategories are the categories the page's tables leave out, each
 // with the reason.
 var undocumentedCategories = map[string]string{
-	"table_constraints_added":   "a table's own constraint lists, which only a diff assembled by hand fills",
-	"table_constraints_removed": "a table's own constraint lists, which only a diff assembled by hand fills",
-	"feature_changes":           "named with the owner's change kind, which the page describes in prose",
+	"feature_changes": "named with the owner's change kind, which the page describes in prose",
 }
 
 // TestDriftPage_NamesEveryCategory holds the page's tables and the classifier

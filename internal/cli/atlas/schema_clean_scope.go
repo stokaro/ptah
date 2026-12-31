@@ -23,6 +23,8 @@ import (
 // the implicit object alone is refused, because the server drops it with its
 // owner. A selector a project setting stands for, such as `objects = false`,
 // leaves out the independent sequences and lets an owned one go with its table.
+//
+//nolint:gocyclo // Each operation kind needs its own scope check before destructive execution.
 func scopeAtlasSchemaCleanPlan(
 	plan schemaclean.Plan,
 	scope atlasfilter.Scope,

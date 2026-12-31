@@ -123,10 +123,15 @@ A block pasted from the clipboard arrives as one question, so a schema or an
 error message keeps its line breaks instead of being asked a line at a time.
 
 As the answer arrives, Ptah prints each complete Markdown block or finished
-line of prose to the terminal. It holds unfinished text until it can render it
+line of prose to the terminal. Code blocks highlight common SQL, Go, and
+configuration tokens even if the block has no language label.
+Ptah holds unfinished text until it can render it
 or the answer ends. The spinner stays visible while you wait. Ptah wraps the
 answer to the terminal width when it prints each part. Resizing the window
 does not reformat text that Ptah has already printed.
+
+Set `NO_COLOR` or use `TERM=dumb` for a plain opening message. The audit
+notice on standard error is plain on both `ptah assist` and `ptah mcp`.
 
 The history lives in the session and is not written to disk. The conversation
 itself is saved under `.ptah/sessions` unless `--ephemeral` is passed, and a

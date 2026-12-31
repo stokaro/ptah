@@ -63,25 +63,6 @@ func (f devCLI) applyWithDev(c *qt.C, devURL string) (string, int) {
 	return diagnostics, code
 }
 
-// tables lists the tables a fixture database file holds.
-func tables(c *qt.C, path string) []string {
-	c.Helper()
-	db, err := sql.Open("sqlite", path)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(db.Close(), qt.IsNil) }()
-	rows, err := db.QueryContext(c.Context(), "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Assert(rows.Close(), qt.IsNil) }()
-	var names []string
-	for rows.Next() {
-		var name string
-		c.Assert(rows.Scan(&name), qt.IsNil)
-		names = append(names, name)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return names
-}
-
 func createTable(c *qt.C, path, name string) {
 	c.Helper()
 	db, err := sql.Open("sqlite", path)

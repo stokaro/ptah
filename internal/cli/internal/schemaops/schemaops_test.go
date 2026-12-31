@@ -11,10 +11,10 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemasource"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/sourceformats"
@@ -186,7 +186,7 @@ func TestFilterGeneratedTables_RemovesAPlacedTableNamedByItsSchema(t *testing.T)
 		RLSEnabledTables: []schemamodel.RLSEnabledTable{{Table: "notes"}},
 	}
 
-	placed, err := atlasschema.PlaceUnqualifiedNames(info, desired)
+	placed, err := schemacompare.PlaceUnqualifiedNames(info, desired)
 	c.Assert(err, qt.IsNil)
 	filtered := schemaops.FilterGeneratedTables(placed, []string{"public.notes"})
 	unplaced := schemaops.FilterGeneratedTables(desired, []string{"public.notes"})

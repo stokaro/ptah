@@ -25,10 +25,6 @@ import (
 //     server.
 //  3. Read back the live engine + ORDER BY clause via system.tables and
 //     assert they match what the annotation promised.
-//
-// The scenario is a no-op in CI because CI does not provision a ClickHouse
-// service; both the live-connection guard (Dialect != "clickhouse") and the
-// CLICKHOUSE_URL guard above must be true for the test body to execute.
 func testClickHouseMergeTreeEngine(ctx context.Context, conn *dbschema.DatabaseConnection, _ fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != "clickhouse" {
 		return recorder.RecordStep("Skip Non-ClickHouse", "MergeTree engine assertions read system.tables; ClickHouse-only", func() error {

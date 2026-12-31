@@ -27,7 +27,7 @@ import (
 // ok is false, and next is i+1, where the token stands for no text: a word, a
 // number or any other kind, a bit string `B'...'` or `X'...'`, a zero-length
 // quoted identifier, a constant whose escapes or UESCAPE clause the server
-// refuses, a Unicode escape string or identifier under
+// refuses, a Unicode escape string under
 // [Options.BackslashEscapes], which the server refuses, and a string whose
 // escapes write a zero byte or bytes that are not UTF-8, which a UTF-8 server
 // refuses.
@@ -67,9 +67,6 @@ func identifierValue(source string, tokens []Token, i int, options Options) (str
 	if text[0] == '"' {
 		name := undoubled(text, '"')
 		return name, i + 1, name != ""
-	}
-	if options.BackslashEscapes {
-		return "", 0, false
 	}
 	raw := undoubled(text[2:], '"')
 	escape, next, ok := unicodeEscapeClause(source, tokens, i+1, options)

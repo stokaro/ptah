@@ -32,7 +32,7 @@ import (
 	"ptah.run/core/annotation"
 	"ptah.run/core/lintext"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/providerhost"
+	"ptah.run/internal/providerdescription"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -75,7 +75,7 @@ func LintRules(served schemaext.TargetResolver) ([]lintext.Rule, error) {
 	}
 	var rules []lintext.Rule
 	for _, engine := range engines {
-		rules = append(rules, providerhost.PublishedLintRules(engine)...)
+		rules = append(rules, providerdescription.PublishedLintRules(engine)...)
 	}
 	slices.SortFunc(rules, compareRules)
 	return rules, nil
@@ -98,7 +98,7 @@ func LintRuntime(runtime lintext.Runtime, served schemaext.TargetResolver) (lint
 	}
 	published := publishedLint{Runtime: runtime, engines: make(map[string][]lintext.Rule)}
 	for _, engine := range engines {
-		rules := providerhost.PublishedLintRules(engine)
+		rules := providerdescription.PublishedLintRules(engine)
 		slices.SortFunc(rules, compareRules)
 		for _, name := range append([]string{engine.GetId()}, engine.GetAliases()...) {
 			published.engines[name] = rules
@@ -144,7 +144,7 @@ func (p publishedLint) LintRules(target string) ([]lintext.Rule, error) {
 // provider, each claiming the directives of its engines that served does not
 // resolve, as one set. The extensions describe directives and attributes for
 // a catalog; reading a declaration through them is refused, naming the
-// provider to select (see [providerhost.PublishedAnnotations]).
+// provider to select (see [providerdescription.PublishedAnnotations]).
 func AnnotationSet(served schemaext.TargetResolver) (annotation.Set, error) {
 	descriptions, err := Descriptions()
 	if err != nil {
@@ -156,7 +156,7 @@ func AnnotationSet(served schemaext.TargetResolver) (annotation.Set, error) {
 		if len(engines) == 0 {
 			continue
 		}
-		extension, claims, err := providerhost.PublishedAnnotations(&protocol.Description{ProviderId: description.GetProviderId(), Engines: engines})
+		extension, claims, err := providerdescription.PublishedAnnotations(&protocol.Description{ProviderId: description.GetProviderId(), Engines: engines})
 		if err != nil {
 			return annotation.Set{}, fmt.Errorf("read the Go annotation claims of %s: %w", description.GetProviderId(), err)
 		}

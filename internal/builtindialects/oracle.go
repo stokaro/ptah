@@ -232,7 +232,6 @@ END;`,
 		},
 
 		// How the common model is lowered for the engine.
-		InlineEnum: descriptor.InlineEnum{Type: "VARCHAR2(255)", Check: descriptor.InlineEnumCheckQuoted},
 		// No rounding condition: measured on Oracle 23.26, ALTER TABLE MODIFY refuses
 		// a lower NUMBER scale (ORA-01440) and a lower TIMESTAMP or INTERVAL precision
 		// (ORA-30082) while the column holds a row, whatever the value.
@@ -606,7 +605,7 @@ END;`,
 			"actor_origin":  "VARCHAR2(64) NULL",
 			"repeatable":    "VARCHAR2(255) NULL",
 		},
-		FirstRow:          "fetch",
+		FirstRow:          descriptor.FirstRowFetch,
 		EmptyStringIsNull: true,
 		JSONAsText:        true,
 		Update:            updateRevision,
@@ -619,7 +618,7 @@ WHEN NOT MATCHED THEN INSERT (tag, version, recorded_at)
 VALUES (source.tag, source.version, source.recorded_at)`,
 		// Oracle has no BIGINT: `CAST('12' AS BIGINT)` answers ORA-00902.
 		VersionCast:       "NUMBER(19)",
-		VersionLiteral:    "standard",
+		VersionLiteral:    descriptor.VersionLiteralStandard,
 		LiteralRowSource:  " FROM dual",
 		SerializableInSQL: true,
 	}

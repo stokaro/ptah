@@ -47,7 +47,7 @@ func twoDeclarationsRoot(c *qt.C, a, b string) string {
 
 func runTwoDeclarations(c *qt.C, root string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 }
 
 // assertTwoDeclarationsConverge applies the schema twice, removes a row of one

@@ -95,8 +95,7 @@ func runChat(cmd *cobra.Command, opts *chatOptions) error {
 	// prompt read the same stdin, and two readers would each hold a partial
 	// line, so the second would consume what the first was waiting for. See
 	// prompt.go.
-	input := newPrompter(cmd.InOrStdin(), cmd.OutOrStdout())
-	defer input.close() //nolint:errcheck // restoring a terminal that was never raw cannot fail
+	input := newPlainPrompter(cmd.InOrStdin(), cmd.OutOrStdout())
 	tools, err := connectTools(cmd, session, terminalApprover(cmd, input))
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -126,15 +125,12 @@ func converse(
 	provider aiprovider.Provider,
 	tools toolSession,
 	talk *conversation,
-	input prompter,
+	input *plainPrompter,
 ) error {
 	out := cmd.OutOrStdout()
 	trace := opts.trace
 
 	for {
-		// The prompt is the prompter's, not a Fprint before it: the line
-		// editor has to redraw it whenever the line is re-wrapped, so it has
-		// to own it.
 		line, readErr := input.ask("> ")
 		request := strings.TrimSpace(line)
 

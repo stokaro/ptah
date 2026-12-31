@@ -5,12 +5,9 @@ package atlas_test
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -21,42 +18,6 @@ import (
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/schemaload"
 )
-
-// createRLSSpellingDatabases provisions an empty target database and a separate
-// empty dev database, and registers their removal.
-//
-// They must be two databases rather than two schemas: the dev database is reset
-// destructively before the plan is rehearsed on it, and `schema apply` refuses
-// outright when --dev-url may address the target.
-func createRLSSpellingDatabases(t *testing.T, adminURL string) (targetURL, devURL string) {
-	t.Helper()
-	c := qt.New(t)
-	suffix := fmt.Sprintf("%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
-	targetName := "ptah_rls_target_" + suffix
-	devName := "ptah_rls_dev_" + suffix
-	conn, err := dbschema.ConnectToDatabase(context.Background(), adminURL)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = conn.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+targetName+" WITH (FORCE)")
-		_, _ = conn.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+devName+" WITH (FORCE)")
-		dbschema.CloseAndWarn(conn)
-	})
-	for _, name := range []string{targetName, devName} {
-		_, err := conn.ExecContext(context.Background(), "CREATE DATABASE "+name)
-		c.Assert(err, qt.IsNil)
-	}
-	return databaseURL(c, adminURL, targetName), databaseURL(c, adminURL, devName)
-}
-
-// databaseURL rewrites the database component of a PostgreSQL URL, keeping
-// credentials, host and query parameters.
-func databaseURL(c *qt.C, adminURL, database string) string {
-	c.Helper()
-	parsed, err := url.Parse(adminURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + database
-	return parsed.String()
-}
 
 // rlsPolicyRows reports the relations carrying a row-level security policy in
 // the public schema, as `relname/polname` pairs.
@@ -149,8 +110,8 @@ func runCompatSchemaApply(targetURL, devURL, schemaPath string, extra ...string)
 // no policy at all — a silently relocated access-control declaration.
 func TestSchemaApplyRLSReferenceToUndeclaredRelationRefusedLivePostgres(t *testing.T) {
 	c := qt.New(t)
-	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, adminURL)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(
 		`CREATE TABLE "ORDERS" (id INTEGER PRIMARY KEY, tenant_id INTEGER);
@@ -180,8 +141,8 @@ CREATE POLICY p ON orders FOR ALL TO PUBLIC USING (tenant_id = 1);
 // exits 0 with both policies in pg_policy.
 func TestSchemaApplyRLSDeclaredRelationAcceptedLivePostgres(t *testing.T) {
 	c := qt.New(t)
-	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, adminURL)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(
 		`CREATE TABLE orders (id INTEGER PRIMARY KEY, tenant_id INTEGER);
@@ -223,8 +184,8 @@ CREATE POLICY tenant_isolation ON shipments FOR ALL TO PUBLIC USING (tenant_id =
 // when the alternative is guessing which relation was meant.
 func TestSchemaApplyRLSQuotedReferenceRefusedLivePostgres(t *testing.T) {
 	c := qt.New(t)
-	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, adminURL)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(
 		`CREATE TABLE orders (id INTEGER PRIMARY KEY, tenant_id INTEGER);
@@ -307,8 +268,8 @@ func renderSchemaFile(t *testing.T, schemaPath string) error {
 // recorded rather than worked around.
 func TestRenderedRLSQualifiedMixedCaseReferenceLandsOnTheNamedRelationLivePostgres(t *testing.T) {
 	c := qt.New(t)
-	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, _ := createRLSSpellingDatabases(t, adminURL)
+
+	targetURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(
 		`CREATE SCHEMA "App";
@@ -333,8 +294,8 @@ CREATE POLICY tenant_isolation ON "App".ORDERS FOR ALL TO PUBLIC USING (tenant_i
 // the catalog rather than in a string comparison.
 func TestRenderedRLSQuotedReferenceIsRefusedByPostgres(t *testing.T) {
 	c := qt.New(t)
-	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, _ := createRLSSpellingDatabases(t, adminURL)
+
+	targetURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	schemaPath := filepath.Join(t.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(
 		`CREATE TABLE orders (id INTEGER PRIMARY KEY, tenant_id INTEGER);

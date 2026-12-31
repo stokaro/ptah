@@ -240,23 +240,12 @@ func viewSecurityShape(properties []string) func(json.RawMessage) error {
 	}
 }
 
+var viewSecurityCoverageSource = schemaext.OwnedCoverageSource(Owner, ViewSecurityCodecs)
+
 // ViewSecurityCoverage records knowledge of view security for one
 // representation: the whole kind, and any subject that departs from it. A
 // source that makes no claim leaves a view it declares without a value with the
 // clause the database holds.
 func ViewSecurityCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range ViewSecurityCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == ViewSecurityKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: view security coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return viewSecurityCoverageSource(ViewSecurityKind, representation, knowledge, subjects)
 }

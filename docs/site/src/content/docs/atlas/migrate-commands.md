@@ -1902,8 +1902,10 @@ drops and creates again, such as a view the forward plan changes with
 `-- reverse: modify "v" view`.
 
 The words follow the engine, as the binary's do. On MySQL and MariaDB a schema
-reads `add new schema named "s"` and `drop schema named "s"`, in lower case. On
-SQLite an added column reads `add column "c" to table: "t"`, and a table rebuild
+reads `add new schema named "s"` and `drop schema named "s"`, in lower case.
+An alteration reads `modify "t" table` even when it changes only a comment
+or renames a column or index. A table rename has its own heading.
+On SQLite an added column reads `add column "c" to table: "t"`, and a table rebuild
 names each step: `disable the enforcement of foreign-keys constraints`,
 `create "new_t" table`, `copy rows from old table "t" to new temporary table
 "new_t"`, `drop "t" table after copying rows`, `rename temporary table "new_t"
@@ -3265,9 +3267,9 @@ The stderr line ends with the bytes `20 0a`: one ASCII space followed by the
 line feed. Nothing is created. The requirement applies to `PTAH_DIR` as well as
 the flag.
 
-A directory named by `atlas.hcl` `migration.dir` still accepts a bare path and
-remains looser than Atlas, as tracked in
-[#1186](https://github.com/stokaro/ptah/issues/1186). The native
+For `migration.dir` in `atlas.hcl`, use `file://migrations`. The project
+loader [also accepts a bare path](../retained-divergences/#a-directory-without-a-scheme-in-a-project-file).
+The native
 `PTAH_MIGRATIONS_DIR` is not read here; see
 [Native environment variables](#native-environment-variables).
 

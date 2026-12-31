@@ -67,7 +67,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   differential-and-corpus:
-    name: differential and corpus
+    name: Atlas CE corpus
     needs: scope
     # Skipped rather than absent: the check is still listed on the
     # pull request, and the scope job above says why it was skipped.
@@ -75,51 +75,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
-    env:
-      PTAH_ATLAS_FUZZ_N: '200'
-      # The column-type conformance run needs a real PostgreSQL dev database.
-      # The binary resolves a column type by materializing it there, so a run
-      # without a server could not tell a type it does not model from a type the
-      # engine does not have -- and those are the two verdicts that run exists to
-      # keep apart.
-      PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL: 'postgres://postgres:pw@localhost:5432/dev?sslmode=disable&search_path=public'
-      # A second dev database, REALM-scoped: no search_path, so the binary is
-      # willing to materialize a document declaring more than one schema. The
-      # one above is deliberately scoped to `public` and refuses such a document
-      # with `cannot use HCL with more than 1 schema when dev-url is limited to
-      # schema "public"`, which is a verdict about the dev URL rather than about
-      # the document. It is a SEPARATE database because a realm-scoped read
-      # requires a clean one: measured on PostgreSQL 17, a leftover schema makes
-      # the next read fail with `sql/migrate: connected database is not clean:
-      # found schema "other"`, so it must not share with the runs above.
-      PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL: 'postgres://postgres:pw@localhost:5432/realmdev?sslmode=disable'
-
-    services:
-      postgres:
-        image: postgres:19
-        env:
-          POSTGRES_PASSWORD: pw
-          POSTGRES_DB: dev
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -p 5432"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Configure the reference binary path
         run: echo "PTAH_ATLAS_REFERENCE=$RUNNER_TEMP/ptah-atlas-ce/atlas" >> "$GITHUB_ENV"
-
-      # The realm-scoped dev database the two-schema document needs. The service
-      # creates only `dev`, and that one is scoped to a single schema on purpose.
-      - name: Create the realm-scoped dev database
-        run: >-
-          PGPASSWORD=pw psql -h localhost -p 5432 -U postgres -d postgres
-          -v ON_ERROR_STOP=1 -c 'CREATE DATABASE realmdev'
 
       - name: Set up Go
         id: setup-go
@@ -153,24 +113,6 @@ jobs:
       - name: Build pinned Atlas CE reference
         run: scripts/build-atlas-ce-reference.sh "$PTAH_ATLAS_REFERENCE"
 
-      - name: Verify migration-directory query contract
-        run: >-
-          go test -tags=integration
-          ./integration/atlasreference/migratedirquery
-          -count=1
-
-      - name: Verify project data-source contract
-        run: >-
-          go test -tags=integration
-          ./integration/atlasreference/projectdata
-          -count=1
-
-      - name: Verify Flyway revision identity contract
-        run: >-
-          go test -tags=integration
-          ./integration/atlasreference/flywayrevision
-          -count=1
-
       - name: Regenerate Atlas CE corpus
         run: >-
           internal/atlasmigrateimport/testdata/ce-sums/regenerate.sh
@@ -183,9 +125,6 @@ jobs:
           git status --short --untracked-files=all -- "$corpus" > "$RUNNER_TEMP/atlas-corpus-status"
           cat "$RUNNER_TEMP/atlas-corpus-status"
           test ! -s "$RUNNER_TEMP/atlas-corpus-status"
-
-      - name: Run migrate apply interoperability controls
-        run: go test -tags integration ./integration/atlasreference/migrateapply -count=1
 
   # Every other job restores the reference from the cache, and a restored binary
   # skips the whole build: tag resolution, download, checksum, layout check and

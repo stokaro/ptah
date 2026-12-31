@@ -97,7 +97,7 @@ func TestMigrationsCheckpointReplaysRoutineAndDatabaseGrantsE2E(t *testing.T) {
 				"GRANT EXECUTE ON FUNCTION f1 TO "+role+";\n",
 				"GRANT EXECUTE, ALTER ROUTINE ON PROCEDURE p1 TO "+role+";\n",
 				"GRANT INSERT ON * TO "+role+";\n")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			checkpoint := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
 				"--shadow-db", shadow, "--trust-replay-sql")
@@ -137,7 +137,7 @@ func TestMigrationsCheckpointAtlasLayoutReplaysARoutineE2E(t *testing.T) {
 			dir := c.TempDir()
 			c.Assert(os.WriteFile(filepath.Join(dir, "20250101000000_base.sql"),
 				[]byte("-- atlas:txmode none\n\n"+routineGrantRoutines), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			hashed := clirun.Run(c, clirun.Ptah, options, "migrations", "hash", "--migrations-dir", dir, "--dir-format", "atlas")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 
@@ -184,7 +184,7 @@ func TestMigrationsGenerateRevokesRoutineAndDatabaseGrantsE2E(t *testing.T) {
 				0o600), qt.IsNil)
 			options := clirun.Options{
 				Dir: c.TempDir(), Timeout: 2 * time.Minute,
-				Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+				Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"),
 			}
 			base := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
 			c.Assert(base.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", base.Stdout, base.Stderr))

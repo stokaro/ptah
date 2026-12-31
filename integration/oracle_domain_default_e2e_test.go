@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestSchemaApplyOracleDomainDefaultE2E(t *testing.T) {
 	)
 	c := qt.New(t)
 	account := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE SEQUENCE, CREATE DOMAIN")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	run := func(verb, schema string, flags ...string) clirun.Result {
 		return clirun.Run(c, clirun.Ptah, options, append([]string{"schema", verb, "--db-url", account.url, "--schema-file", writeDeclaredSchema(c, schema)}, flags...)...)
 	}

@@ -42,25 +42,14 @@ func (s RoleSelection) MarshalJSON() ([]byte, error) {
 	return json.Marshal(wire(s.canonical()))
 }
 
+var rowPolicyCoverageSource = schemaext.OwnedCoverageSource(Owner, RowPolicyCodecs)
+
 // RowPolicyCoverage records knowledge of row policies for one representation:
 // the whole kind, and any policy or table that departs from it. Known absence
 // needs complete enumeration, so a read that could not see every policy of a
 // database claims less than complete knowledge for what it could not see.
 func RowPolicyCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range RowPolicyCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: "ptah.run/clickhouse", Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == RowPolicyKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: row policy coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return rowPolicyCoverageSource(RowPolicyKind, representation, knowledge, subjects)
 }
 
 func desiredRowPolicyShape(data json.RawMessage) error {

@@ -218,3 +218,15 @@ func TestStrictCompatRefusesDockerYDBAsTheBinaryDoes(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatSpannerPGDevURL(t *testing.T) {
+	c := qt.New(t)
+	isolateProviderStore(c)
+	args := []string{"schema", "inspect", "--url", "file://schema.sql", "--dev-url", "docker://spannerpg/1.5.58"}
+	_, msg, err := runCompatWithPolicy(atlascompatpolicy.Full(), args...)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(msg, qt.Contains, "ptah providers install spanner")
+	_, msg, err = runCompatWithPolicy(atlascompatpolicy.StrictCE(), args...)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(msg, qt.Equals, "Error: unsupported docker image \"spannerpg\"\n")
+}
