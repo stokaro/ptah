@@ -71,7 +71,8 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 
 A flag that shapes the file is refused for a target that does not use it.
 `--title` and `--open` say nothing about what the file holds, so such a target
-ignores them with a warning.
+ignores them with a warning. With `--out`, the command prints how many tables,
+fields and enums the written file holds.
 
 Export warnings — such as an enum whose values cannot be resolved, or a foreign
 key to a filtered-out table — are written to stderr. A schema piped from stdout

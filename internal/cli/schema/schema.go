@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/schemamodel"
 	"ptah.run/internal/annotationmeta"
 	"ptah.run/internal/annotationschema"
 	"ptah.run/internal/cli/compare"
@@ -544,7 +543,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, rendered.Diagnostics, "OpenAPI schema"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, rendered.Diagnostics, "OpenAPI schema"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	case exportFormatHTML:
@@ -560,7 +559,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		for _, diagnostic := range rendered.Diagnostics {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", diagnostic)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, nil, "schema documentation"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, nil, "schema documentation"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 		if err := openExportedDocument(cmd, opts, rendered.Data); err != nil {
@@ -578,7 +577,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		for _, diagnostic := range rendered.Diagnostics {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", diagnostic)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, nil, "schema documentation"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, nil, "schema documentation"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	case exportFormatGraphQL:
@@ -595,7 +594,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, rendered.Diagnostics, "GraphQL schema"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, rendered.Diagnostics, "GraphQL schema"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	case exportFormatProtobuf:
@@ -620,7 +619,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		for _, warning := range rendered.Warnings() {
 			fmt.Fprintln(cmd.ErrOrStderr(), warning)
 		}
-		if err := emitAPISchema(cmd, opts, db, []byte(rendered.DBML), nil, "DBML schema"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, []byte(rendered.DBML), nil, "DBML schema"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	default:
@@ -685,9 +684,12 @@ func runHCLExport(cmd *cobra.Command, opts exportOptions, rootDir string) error 
 
 // emitAPISchema writes an OpenAPI or GraphQL export. With no --out the schema is
 // written verbatim to stdout (for piping to a validator); with --out it is
-// written to the file and a human-readable summary is printed. Diagnostics always
-// go to stderr so they never corrupt a piped schema.
-func emitAPISchema(cmd *cobra.Command, opts exportOptions, db *schemamodel.Database, data []byte, diagnostics []schemaexport.Diagnostic, label string) error {
+// written to the file and a human-readable summary is printed, which counts what
+// the file holds and not what the source declared. Diagnostics always go to
+// stderr so they never corrupt a piped schema.
+func emitAPISchema(
+	cmd *cobra.Command, opts exportOptions, contents schemaexport.Contents, data []byte, diagnostics []schemaexport.Diagnostic, label string,
+) error {
 	errOut := cmd.ErrOrStderr()
 	for _, diagnostic := range diagnostics {
 		fmt.Fprintf(errOut, "%s: %s: %s\n", diagnostic.Severity, diagnostic.Path, diagnostic.Message)
@@ -708,7 +710,7 @@ func emitAPISchema(cmd *cobra.Command, opts exportOptions, db *schemamodel.Datab
 
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "Exported %s to %s\n", label, outPath)
-	fmt.Fprintf(out, "Found %d table(s), %d field(s), %d enum(s)\n", len(db.Tables), len(db.Fields), len(db.Enums))
+	fmt.Fprintf(out, "Exported %d table(s), %d field(s), %d enum(s)\n", contents.Tables, contents.Fields, contents.Enums)
 	if len(diagnostics) > 0 {
 		fmt.Fprintf(out, "%d export warning(s) reported\n", len(diagnostics))
 	}

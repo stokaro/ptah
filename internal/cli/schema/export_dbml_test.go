@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/cli/schema"
 )
 
 // dbmlModel is a schema with a key, a unique column, a foreign key and a view,
@@ -135,4 +137,44 @@ func TestSchemaExportRefusesAnUnknownTargetAndNamesDBML(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, "dbml")
+}
+
+// TestSchemaExportDBMLFilteredDocumentReadsBack leaves out a table that two
+// foreign keys and a trigger name, and gives the document back to Ptah.
+func TestSchemaExportDBMLFilteredDocumentReadsBack(t *testing.T) {
+	tests := []struct {
+		name   string
+		filter []string
+	}{
+		{name: "excluded", filter: []string{"--exclude-tables", "a"}},
+		{name: "not included", filter: []string{"--include-tables", "b"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeSchemaSQL(c, `CREATE TABLE a (id int primary key, n int, UNIQUE (id, n));
+CREATE TABLE b (id int primary key, n int, a_id int references a(id),
+  CONSTRAINT b_pair FOREIGN KEY (id, n) REFERENCES a (id, n));
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER ta BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f();
+`)
+			outPath := filepath.Join(filepath.Dir(path), "out.dbml")
+
+			_, stderr, err := runSchemaExport(append([]string{
+				"--to", "dbml", "--schema-file", path, "--dialect", "postgres", "--out", outPath,
+			}, test.filter...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			c.Assert(stderr, qt.Equals, `warning: foreign key b_a_id_fkey of table b references table a; the table filter leaves that table out, so the export leaves the key out
+warning: foreign key b_pair of table b references table a; the table filter leaves that table out, so the export leaves the key out
+warning: DBML cannot express functions (1); the export leaves them out
+`)
+			validate := schema.NewSchemaCommand()
+			var report strings.Builder
+			validate.SetOut(&report)
+			validate.SetErr(&report)
+			validate.SetArgs([]string{"validate", "--schema-file", outPath, "--dialect", "postgres"})
+			c.Assert(validate.Execute(), qt.IsNil, qt.Commentf("%s", &report))
+		})
+	}
 }

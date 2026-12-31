@@ -161,6 +161,19 @@ warning: DBML cannot express views (2); the export leaves them out
 warning: DBML cannot express triggers (1); the export leaves them out
 ```
 
+A table filter leaves out the foreign keys that point to a table it leaves out,
+because a document with such a key names a table it does not define. The export
+names each of them:
+
+```console
+$ ptah schema export --schema-file ./schema.sql --dialect postgres --to dbml \
+    --exclude-tables customers --out ./orders.dbml
+warning: foreign key orders_customer_id_fkey of table orders references table customers; the table filter leaves that table out, so the export leaves the key out
+```
+
+The triggers, policies, grants and managed rows of a table that the filter
+leaves out are not counted as a loss.
+
 A ClickHouse `JSON` or `Time` column is counted in such a warning too. DBML
 writes the type under its portable name, which a ClickHouse reader takes as
 [another type](../../databases/clickhouse/#json-and-time-columns).

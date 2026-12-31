@@ -96,9 +96,16 @@ type Options struct {
 type Result struct {
 	Data        []byte
 	Diagnostics []schemaexport.Diagnostic
+	// Contents counts the component schemas, their properties, and the enum
+	// types the properties list the values of.
+	Contents schemaexport.Contents
 }
 
 type tableSchemaResult struct {
+	properties int
+	// enums identifies the enum type of every property that has one. A type
+	// with inline values has no name to share, so it counts per column.
+	enums       []string
 	schema      *schemaObject
 	diagnostics []schemaexport.Diagnostic
 }
@@ -131,14 +138,22 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 		policy = schemaexport.FieldPolicyAll
 	}
 	schemas := newOrderedMap()
+	contents := schemaexport.Contents{Tables: len(tables)}
+	usedEnums := make(map[string]bool)
 	for _, table := range tables {
 		result, err := renderTableSchema(db, table, names[table.QualifiedName()], policy, enums)
 		if err != nil {
 			return Result{}, err
 		}
 		diagnostics = append(diagnostics, result.diagnostics...)
+		contents.Fields += result.properties
+		for _, enum := range result.enums {
+			usedEnums[enum] = true
+		}
 		schemas.set(names[table.QualifiedName()], result.schema)
 	}
+
+	contents.Enums = len(usedEnums)
 
 	doc := document{
 		OpenAPI: openAPIVersion,
@@ -160,7 +175,7 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 	if err := enc.Close(); err != nil {
 		return Result{}, fmt.Errorf("finalize OpenAPI document: %w", err)
 	}
-	return Result{Data: buf.Bytes(), Diagnostics: diagnostics}, nil
+	return Result{Data: buf.Bytes(), Diagnostics: diagnostics, Contents: contents}, nil
 }
 
 func validateComponentNames(tables []schemamodel.Table) error {
@@ -261,7 +276,7 @@ func renderTableSchema(
 	pk := schemaexport.PrimaryKeySet(table, fields)
 	obj := &schemaObject{Type: "object", Description: table.Comment}
 	properties := newOrderedMap()
-	var required []string
+	var required, enumTypes []string
 	for _, field := range fields {
 		// The API type is substituted once here, so the mapping, the array
 		// detection and the enum lookup below all read one answer.
@@ -275,6 +290,13 @@ func renderTableSchema(
 		property, diag := columnSchema(name, projected, enums, pk)
 		if diag != nil {
 			diagnostics = append(diagnostics, *diag)
+		}
+		element, _ := schemaexport.ElementType(projected.Type)
+		if len(property.Enum) > 0 || property.Items != nil && len(property.Items.Enum) > 0 {
+			if _, named := enums[element]; !named {
+				element = name + "." + field.Name
+			}
+			enumTypes = append(enumTypes, element)
 		}
 		// readOnly and writeOnly are OpenAPI's own words for the two
 		// directions, so the shape is declared on the property rather than
@@ -297,6 +319,8 @@ func renderTableSchema(
 		obj.Properties = properties
 	}
 	return tableSchemaResult{
+		properties:  properties.len(),
+		enums:       enumTypes,
 		schema:      obj,
 		diagnostics: diagnostics,
 	}, nil

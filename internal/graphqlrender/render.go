@@ -33,6 +33,10 @@ type Options struct {
 type Result struct {
 	Data        []byte
 	Diagnostics []schemaexport.Diagnostic
+	// Contents counts the object types, the columns they publish, and the enum
+	// types. A relation field and the types of an operation repeat what a column
+	// or a table already says, so they are not counted.
+	Contents schemaexport.Contents
 }
 
 // Render renders db as deterministic GraphQL SDL.
@@ -106,7 +110,8 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 		b.warn("schema", "no exportable tables; nothing was emitted for them")
 	}
 
-	return Result{Data: []byte(b.render()), Diagnostics: b.diagnostics}, nil
+	contents := schemaexport.Contents{Tables: len(b.objectTypes), Fields: b.publishedColumns, Enums: len(b.enumTypes)}
+	return Result{Data: []byte(b.render()), Diagnostics: b.diagnostics, Contents: contents}, nil
 }
 
 // validateGraphQLExport refuses contract declarations that the renderer would
@@ -348,6 +353,8 @@ type builder struct {
 	queryFields     []gqlField
 	usedQueryFields map[string]bool
 	diagnostics     []schemaexport.Diagnostic
+	// publishedColumns counts the columns of the object types.
+	publishedColumns int
 }
 
 // column pairs an emitted object field with the source column it came from, so
@@ -425,6 +432,7 @@ func (b *builder) addTable(db *schemamodel.Database, table schemamodel.Table, po
 	}
 
 	b.objectTypes = append(b.objectTypes, built.object)
+	b.publishedColumns += len(built.published)
 	if err := b.addInputs(table, typeName, built.inputs, pk); err != nil {
 		return err
 	}

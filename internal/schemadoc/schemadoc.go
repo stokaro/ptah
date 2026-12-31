@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/htmlstyle"
+	"ptah.run/internal/schemaexport"
 )
 
 // ChangeKind is what a comparison found about one table.
@@ -62,6 +63,8 @@ type Options struct {
 type Result struct {
 	Data        []byte
 	Diagnostics []string
+	// Contents counts the tables, columns and enums the document lists.
+	Contents schemaexport.Contents
 }
 
 const defaultTitle = "Schema reference"
@@ -105,7 +108,8 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 	writeBody(&out, doc)
 	writeFooter(&out)
 	out.WriteString(`</main></div></body></html>`)
-	return Result{Data: []byte(out.String()), Diagnostics: diagnostics}, nil
+	contents := schemaexport.Contents{Tables: len(doc.Tables), Fields: countColumns(doc), Enums: len(doc.Enums)}
+	return Result{Data: []byte(out.String()), Diagnostics: diagnostics, Contents: contents}, nil
 }
 
 // Stylesheet is the appearance this package renders with, for a caller that

@@ -30,6 +30,8 @@ type Options struct {
 type Result struct {
 	Data        []byte
 	Diagnostics []string
+	// Contents counts the tables, columns and enums the document lists.
+	Contents schemaexport.Contents
 }
 
 const defaultTitle = "Schema reference"
@@ -83,12 +85,14 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 	for _, field := range schemaexport.DocumentColumns(db) {
 		columns[field.StructName] = append(columns[field.StructName], field)
 	}
+	contents := schemaexport.Contents{Tables: len(tables), Enums: len(db.Enums)}
 	for _, table := range tables {
+		contents.Fields += len(columns[table.StructName])
 		writeTable(&out, db, table, columns[table.StructName])
 		writeIndexes(&out, indexes[table.QualifiedName()])
 	}
 	writeEnums(&out, db)
-	return Result{Data: []byte(out.String()), Diagnostics: diagnostics}, nil
+	return Result{Data: []byte(out.String()), Diagnostics: diagnostics, Contents: contents}, nil
 }
 
 func writeTable(out *strings.Builder, db *schemamodel.Database, table schemamodel.Table, columns []schemamodel.Field) {

@@ -115,6 +115,10 @@ error: --api-field-policy is only supported with --to openapi-v3, graphql, or pr
 `--title` and `--open` say nothing about what the file holds. A target that does
 not use one of them ignores it with a warning.
 
+With `--out`, the command prints how many tables, fields and enums the written
+file holds. Tables and columns that a filter or the field policy left out are not
+in these numbers.
+
 Pass `--dialect sqlserver` for a SQL Server source. Its `BIT` becomes
 `boolean` in OpenAPI, `Boolean` in GraphQL and `bool` in Protobuf.
 Without a dialect, or with PostgreSQL or MySQL, `BIT` is binary.
