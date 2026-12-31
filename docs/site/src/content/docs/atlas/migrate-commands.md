@@ -870,7 +870,8 @@ statement it would execute through its run log; that narration is selected by
 the native `--log-level` and `--log-format` flags. The Atlas surface does not
 model those flags, but a forwarded verb passes through any flag its native
 target registers, so `ptah-compat migrate down --log-level info` is accepted and
-restores the full narration. See [Apply migrations](../../versioned/apply/).
+restores the full narration. `PTAH_LOG_LEVEL` sets the level of `migrate down`
+too, and `--log-level` wins over it. See [Apply migrations](../../versioned/apply/).
 
 The apply path executes every Atlas OSS migration directory format selected by
 `migration.format` or the directory URL `?format=` parameter: `atlas`,

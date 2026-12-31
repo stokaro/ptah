@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/banner"
+	"ptah.run/internal/cli/cliobs"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -2318,7 +2319,9 @@ func atlasFlagName(valueFlags map[string]struct{}, arg string) (name string, inl
 // default for every invocation.
 //
 // The result is PREPENDED, so an explicit `--log-level` from the user still
-// wins: pflag keeps the last value.
+// wins: pflag keeps the last value. The environment ranks below every flag, so
+// a level PTAH_LOG_LEVEL names would lose to the argument; there is none then,
+// and the native command reads the variable itself.
 //
 // warn rather than error: it reproduces the #968 threshold exactly, so a
 // Warn-level diagnostic that exists on no other channel -- a migration lock
@@ -2327,7 +2330,7 @@ func quietingLogLevelArgs(verb atlasVerb, args []string) []string {
 	if !verb.quietNarration {
 		return nil
 	}
-	if !logFormatWritesReportDirectly(args) {
+	if cliobs.EnvironmentLogLevelSet() || !logFormatWritesReportDirectly(args) {
 		return nil
 	}
 	return []string{"--log-level", "warn"}
