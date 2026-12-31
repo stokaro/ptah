@@ -137,21 +137,75 @@ func TestCanonicalInputs_TheOrdinalIsThePositionInTheSet(t *testing.T) {
 // The bound assertion is the pair: a splitter that avoided the rune problem by
 // never cutting would satisfy the UTF-8 half and produce one oversized chunk.
 func TestCanonicalInputs_EveryChunkIsValidUTF8AndWithinTheBound(t *testing.T) {
-	c := qt.New(t)
-	// U+4E2D, three bytes each, and a bound of 20 which is not a multiple of 3.
-	text := strings.Repeat("中", 40)
-	spec := chunkingSpec(20, 0)
+	tests := []struct {
+		name    string
+		text    string
+		bound   int
+		overlap int
+	}{
+		// U+4E2D, three bytes each, and a bound of 20 which is not a multiple of 3.
+		{name: "three-byte runes", text: strings.Repeat("中", 40), bound: 20, overlap: 0},
+		{name: "three-byte runes, the largest overlap", text: strings.Repeat("中", 40), bound: 20, overlap: 19},
+		{name: "four-byte runes, the largest overlap", text: strings.Repeat("😀", 20), bound: 19, overlap: 18},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			spec := chunkingSpec(test.bound, test.overlap)
 
-	set, err := spec.CanonicalInputs(
-		embedgen.Row{Key: []string{"1"}, Fields: []*string{new(text)}})
+			set, err := spec.CanonicalInputs(
+				embedgen.Row{Key: []string{"1"}, Fields: []*string{new(test.text)}})
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(len(set.Chunks) > 1, qt.IsTrue)
-	for _, input := range set.Chunks {
-		c.Assert(utf8.ValidString(input.Text), qt.IsTrue,
-			qt.Commentf("chunk %d is not valid UTF-8: %q", input.Ordinal, input.Text))
-		c.Assert(len(input.Text) <= 20, qt.IsTrue,
-			qt.Commentf("chunk %d is %d bytes and the bound is 20", input.Ordinal, len(input.Text)))
+			c.Assert(err, qt.IsNil)
+			c.Assert(len(set.Chunks) > 1, qt.IsTrue)
+			for _, input := range set.Chunks {
+				c.Assert(utf8.ValidString(input.Text), qt.IsTrue,
+					qt.Commentf("chunk %d is not valid UTF-8: %q", input.Ordinal, input.Text))
+				c.Assert(len(input.Text) <= test.bound, qt.IsTrue,
+					qt.Commentf("chunk %d is %d bytes and the bound is %d", input.Ordinal, len(input.Text), test.bound))
+			}
+		})
+	}
+}
+
+// TestCanonicalInputs_AnOverlapNearTheBoundIsKept covers every accepted overlap
+// close to the bound, for runes of each length.
+//
+// A chunk ends at a rune boundary, so it can hold fewer bytes than the bound,
+// down to fewer than the overlap. A repeat of all of it would not advance, and a
+// repeat of nothing is an overlap the author asked for and did not get. The next
+// chunk repeats the overlap, or everything the chunk holds, less one rune at
+// most.
+func TestCanonicalInputs_AnOverlapNearTheBoundIsKept(t *testing.T) {
+	texts := map[int]rune{1: '0', 2: 'а', 3: '\u4E00', 4: '\U0001F300'}
+	for size, from := range texts {
+		t.Run(fmt.Sprintf("runes of %d bytes", size), func(t *testing.T) {
+			c := qt.New(t)
+			var text strings.Builder
+			for index := range 40 {
+				text.WriteRune(from + rune(index))
+			}
+			for bound := embedgen.MinimumChunkBytes; bound <= 40; bound++ {
+				for overlap := bound - 6; overlap < bound; overlap++ {
+					set, err := chunkingSpec(bound, overlap).CanonicalInputs(
+						embedgen.Row{Key: []string{"1"}, Fields: []*string{new(text.String())}})
+					c.Assert(err, qt.IsNil)
+
+					chunks := textsOf(set.Chunks)
+					offsets, reach := chunkOffsets(text.String(), chunks)
+					c.Assert(reach, qt.Equals, text.Len())
+					c.Assert(gapsIn(offsets, chunks), qt.HasLen, 0)
+					for index := 1; index < len(offsets); index++ {
+						before := chunks[index-1]
+						repeated := offsets[index-1] + len(before) - offsets[index]
+						c.Assert(offsets[index] > offsets[index-1], qt.IsTrue)
+						c.Assert(repeated >= min(overlap, len(before))-size, qt.IsTrue,
+							qt.Commentf("bound %d, overlap %d: chunk %d repeats %d bytes", bound, overlap, index, repeated))
+						c.Assert(repeated <= overlap, qt.IsTrue)
+					}
+				}
+			}
+		})
 	}
 }
 

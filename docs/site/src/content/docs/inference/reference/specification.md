@@ -143,7 +143,9 @@ overlap at or above it is refused rather than clamped, because it describes a
 split that never reaches the end of the input.
 
 Every piece begins and ends on a rune boundary, so a chunk is never handed to a
-provider as invalid UTF-8.
+provider as invalid UTF-8. The repeated part can therefore be up to three bytes
+shorter than `overlap_bytes`. Where a chunk holds no more bytes than the
+overlap, the next one repeats all of it without the first character.
 
 With a database provider, all the chunks for one key must fit in one
 verification page. Backfill and catch-up refuse a key with more than
