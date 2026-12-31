@@ -42,6 +42,11 @@ const (
 	MaxManifestBytes int64 = 1 << 20
 	// MaxFileBytes is the largest CSV file read.
 	MaxFileBytes int64 = 64 << 20
+	// MaxManifestFileBytes is the most bytes the tables of one manifest may
+	// read from their files together. A file two tables name counts twice,
+	// because each table holds its own rows, and a file of a snapshot counts
+	// uncompressed.
+	MaxManifestFileBytes int64 = 128 << 20
 	// MaxTableRows is the most rows one table may read from its file or
 	// generate.
 	MaxTableRows = 1_000_000

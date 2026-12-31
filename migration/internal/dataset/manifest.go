@@ -158,7 +158,9 @@ type sourceTable struct {
 	rows   []row
 	line   []int
 	sha256 string
-	masks  []datamask.Mask
+	// size is the number of bytes read from the file.
+	size  int64
+	masks []datamask.Mask
 	// maxRows is the row ceiling the manifest set for this table.
 	maxRows int
 }
@@ -184,9 +186,10 @@ func (d *Dataset) TableNames() []string {
 
 // Open reads the manifest at path and every CSV file it names, relative to
 // the manifest's directory and confined to it. It refuses, wrapping
-// [ErrRefused], a file over its byte ceiling, a table over its row ceiling, a
-// checksum that does not match its pin, a missing or short salt, and every
-// manifest error that does not need the database to find.
+// [ErrRefused], a file over its byte ceiling, files over their common one, a
+// table over its row ceiling, a checksum that does not match its pin, a missing
+// or short salt, and every manifest error that does not need the database to
+// find.
 func Open(path string) (*Dataset, error) {
 	data, err := readBounded(path, MaxManifestBytes, "the manifest")
 	if err != nil {
@@ -217,11 +220,13 @@ func openManifest(path string, data []byte, root fs.FS) (*Dataset, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	total := 0
+	unread := MaxManifestFileBytes
 	for _, spec := range parsed.Tables {
-		table, err := parsed.openTable(root, spec)
+		table, err := parsed.openTable(root, spec, unread)
 		if err != nil {
 			return nil, fmt.Errorf("%s: table %s: %w", path, spec.Table, err)
 		}
+		unread -= table.size
 		total += table.rowCount()
 		if total > MaxManifestRows {
 			return nil, refusef("%s: the tables read or generate more than %d rows together", path, MaxManifestRows)
@@ -717,8 +722,8 @@ func (m *manifest) maxFileBytes() int64 {
 }
 
 // openTable reads the file of a CSV table, or checks the row count of a
-// generated one.
-func (m *manifest) openTable(root fs.FS, spec tableSpec) (*sourceTable, error) {
+// generated one. unread is how many bytes the tables may still read together.
+func (m *manifest) openTable(root fs.FS, spec tableSpec, unread int64) (*sourceTable, error) {
 	table := &sourceTable{spec: spec, maxRows: m.maxRows()}
 	if spec.Generate != nil {
 		if spec.Generate.Rows > table.maxRows {
@@ -731,7 +736,7 @@ func (m *manifest) openTable(root fs.FS, spec tableSpec) (*sourceTable, error) {
 		return nil, err
 	}
 	table.masks = masks
-	if err := table.readCSV(root, m.maxFileBytes()); err != nil {
+	if err := table.readCSV(root, m.maxFileBytes(), unread); err != nil {
 		return nil, err
 	}
 	if spec.SHA256 != "" && !strings.EqualFold(spec.SHA256, table.sha256) {
@@ -747,9 +752,10 @@ func (m *manifest) openTable(root fs.FS, spec tableSpec) (*sourceTable, error) {
 	return table, nil
 }
 
-// readCSV reads the table's file through the root, within limit bytes and
-// the table's row ceiling, and digests the bytes it read.
-func (t *sourceTable) readCSV(root fs.FS, limit int64) error {
+// readCSV reads the table's file through the root, within limit bytes, the
+// unread bytes the manifest's tables have left and the table's row ceiling, and
+// digests the bytes it read.
+func (t *sourceTable) readCSV(root fs.FS, limit, unread int64) error {
 	name := filepath.FromSlash(t.spec.CSV)
 	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" {
 		return refusef("csv %s is absolute; name a file in the manifest's directory", t.spec.CSV)
@@ -760,25 +766,28 @@ func (t *sourceTable) readCSV(root fs.FS, limit int64) error {
 	}
 	defer file.Close()
 	digest := sha256.New()
-	bounded := &limitedReader{reader: io.TeeReader(file, digest), remaining: limit}
+	ceiling := min(limit, unread)
+	bounded := &limitedReader{reader: io.TeeReader(file, digest), remaining: ceiling}
+	tooLarge := refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
+	if unread < limit {
+		tooLarge = refusef("csv %s: the tables read more than %d bytes of files together", t.spec.CSV, MaxManifestFileBytes)
+	}
 	check := csvLines{line: 1}
 	reader := csv.NewReader(io.TeeReader(bounded, &check))
 	if err := t.readRecords(reader); err != nil {
 		if bounded.exceeded {
-			return refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
+			return tooLarge
 		}
 		return err
 	}
 	if bounded.exceeded {
-		return refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
-	}
-	if check.reason != "" {
-		return refusef("csv %s: line %d: %s", t.spec.CSV, check.line, check.reason)
+		return tooLarge
 	}
 	if check.cr {
 		return refusef("csv %s: line %d: trailing carriage return", t.spec.CSV, check.line)
 	}
 	t.sha256 = digestHex(digest)
+	t.size = ceiling - bounded.remaining
 	return nil
 }
 
@@ -854,34 +863,45 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// csvLines checks the original stream for records encoding/csv would change
-// or skip. The reader validates quote placement. In valid CSV a doubled
-// quote leaves the field's quoted state unchanged.
+// maxLineFields is the most fields one line of a CSV file may hold. It is above
+// the 1,600 columns a PostgreSQL table has at most. The CSV reader keeps about
+// 40 bytes for each field of the line it reads, so a file of separators alone
+// would take many times its size in memory before the reader compares the line
+// with the header.
+const maxLineFields = 4096
+
+// csvLines checks the original stream for records encoding/csv would change,
+// skip or hold at many times their size. A Write returns the first one it finds
+// as an error, which ends the read. The reader validates quote placement. In
+// valid CSV a doubled quote leaves the field's quoted state unchanged.
 type csvLines struct {
-	line                int
+	line, separators    int
 	quoted, cr, content bool
-	reason              string
 }
 
 func (c *csvLines) Write(data []byte) (int, error) {
-	for _, b := range data {
-		if c.reason != "" {
-			break
-		}
-		if b == '\n' {
-			switch {
-			case c.quoted && c.cr:
-				c.reason = "CRLF inside a quoted field would lose its carriage return"
-			case !c.quoted && !c.content:
-				c.reason = "an empty line would skip a record"
-			default:
-				c.line++
-			}
-			c.content = false
-		} else {
+	for i, b := range data {
+		switch {
+		case b != '\n':
 			c.content = c.content || c.cr || b != '\r'
 			if b == '"' {
 				c.quoted = !c.quoted
+			}
+			if b == ',' && !c.quoted {
+				c.separators++
+			}
+			if c.separators >= maxLineFields {
+				return i, fmt.Errorf("line %d: more than %d fields", c.line, maxLineFields)
+			}
+		case c.quoted && c.cr:
+			return i, fmt.Errorf("line %d: CRLF inside a quoted field would lose its carriage return", c.line)
+		case !c.quoted && !c.content:
+			return i, fmt.Errorf("line %d: an empty line would skip a record", c.line)
+		default:
+			c.line++
+			c.content = false
+			if !c.quoted {
+				c.separators = 0
 			}
 		}
 		c.cr = b == '\r'
