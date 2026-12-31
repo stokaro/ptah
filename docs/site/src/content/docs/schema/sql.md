@@ -1359,6 +1359,12 @@ the column list takes a column or a function of one column, as in
 `PRIMARY KEY (toDate(ts), id)`. Write any other expression in the `ORDER BY`
 after the engine.
 
+A table takes one primary key. A file that adds a second one is refused at the
+statement that adds it: a `CREATE TABLE` with two keys, on its columns or beside
+them, and an `ALTER TABLE` that adds a key, or a column with one, to a table that
+has a key. On ClickHouse, the columns that say `PRIMARY KEY` form one key, and a
+`PRIMARY KEY` clause beside them is refused.
+
 On SQLite, an unnamed `UNIQUE` constraint matches the live key by its columns.
 SQLite's internal `sqlite_autoindex_...` name remains available for selection.
 
