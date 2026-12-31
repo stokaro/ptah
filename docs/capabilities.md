@@ -1179,6 +1179,10 @@ file, exactly as any other command reaching the same URL would.
   only `DROP INDEX CONCURRENTLY` remains disabled. Bidirectional generation
   therefore keeps a concurrent YugabyteDB create and uses ordinary `DROP INDEX`
   for its rollback; only the forward file requires no-transaction execution.
+  The `advisory_locks` probe reserves a random key with `pg_try_advisory_lock`.
+  It calls `pg_advisory_lock` on the same session and releases each acquisition.
+  CockroachDB accepts the reservation and unlock calls but rejects `pg_advisory_lock`.
+
   CockroachDB and YugabyteDB integration coverage uses opt-in common-subset
   scenarios that run against live OSS containers in CI. The distributed-SQL
   reader gate also seeds table, index, view, materialized view, sequence, and

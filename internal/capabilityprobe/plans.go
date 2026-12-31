@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -1140,8 +1141,33 @@ func advisoryLocks() experiment {
 			if held != 1 {
 				return verdicts{key: cannotDecide("advisory lock %s is already held", lock)}, attempts
 			}
-			released := s.exec(ctx, "SELECT pg_advisory_unlock("+lock+")")
-			return verdicts{key: decided(released.Accepted)}, append(attempts, released)
+			supported, ran := checkHeldAdvisoryLock(ctx, s, lock)
+			return verdicts{key: decided(supported)}, append(attempts, ran...)
 		},
 	}
+}
+
+// CockroachDB accepts both pg_try_advisory_lock and pg_advisory_unlock
+// without providing pg_advisory_lock. Exercise that function on the key
+// the pinned session already holds. Bound the wait even if a server reports
+// a successful reservation without taking the lock.
+func checkHeldAdvisoryLock(ctx context.Context, s *session, lock string) (bool, []Attempt) {
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	acquired := s.exec(limited, "SELECT pg_advisory_lock("+lock+")")
+	attempts := []Attempt{acquired}
+
+	// Release the reservation even on refusal. PostgreSQL counts each
+	// successful acquisition on the same session separately.
+	releases := 1
+	if acquired.Accepted {
+		releases++
+	}
+	supported := acquired.Accepted
+	for range releases {
+		ok, released := s.query(ctx, "SELECT CASE WHEN pg_advisory_unlock("+lock+") THEN 1 ELSE 0 END")
+		attempts = append(attempts, released)
+		supported = supported && released.Accepted && ok == 1
+	}
+	return supported, attempts
 }
