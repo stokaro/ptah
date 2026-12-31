@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -576,14 +577,22 @@ func openMergedProjectConfigWithPolicy(
 	}, nil
 }
 
+// atlasConfigPathValue returns the path a --config value names. A file:// URL
+// is percent-decoded, as the other flags that take one decode it, and a path
+// without a scheme is the name as it is on disk.
 func atlasConfigPathValue(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", fmt.Errorf("--config must not be empty")
 	}
-	if path, found := fileurl.Cut(value); found {
-		if strings.TrimSpace(path) == "" {
+	if escaped, found := fileurl.Cut(value); found {
+		if strings.TrimSpace(escaped) == "" {
 			return "", fmt.Errorf("--config must not be empty")
+		}
+		path, err := url.PathUnescape(escaped)
+		if err != nil {
+			return "", fmt.Errorf("decode --config URL %q: it holds a %% that starts no escape; "+
+				"write a %% of the name as %%25, or give the path without file://", value)
 		}
 		return path, nil
 	}

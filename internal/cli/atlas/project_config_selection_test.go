@@ -2,6 +2,7 @@ package atlas_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -100,6 +101,50 @@ func TestCompatCommand_ConfigSelectingOneFile_HappyPath(t *testing.T) {
 			c.Assert(code, qt.Equals, 0, qt.Commentf("stderr:\n%s\nstdout:\n%s", stderr, stdout))
 		})
 	}
+}
+
+// TestCompatCommand_ConfigFileURLIsDecoded_HappyPath selects a project file
+// whose directory holds a space or a percent sign. A URL escapes both, and a
+// path without a scheme is the name on disk.
+func TestCompatCommand_ConfigFileURLIsDecoded_HappyPath(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		dir  string
+		args []string
+	}{
+		{name: "escaped space", dir: "my dir", args: []string{"schema", "inspect", "-c", "file://my%20dir/atlas.hcl", "--env", "x"}},
+		{name: "literal space", dir: "my dir", args: []string{"schema", "inspect", "-c", "file://my dir/atlas.hcl", "--env", "x"}},
+		{name: "scheme in capitals", dir: "my dir", args: []string{"schema", "inspect", "-c", "FILE://my%20dir/atlas.hcl", "--env", "x"}},
+		{name: "escaped percent", dir: "a%20b", args: []string{"schema", "inspect", "-c", "file://a%2520b/atlas.hcl", "--env", "x"}},
+		{name: "bare path with a percent", dir: "a%20b", args: []string{"schema", "inspect", "-c", "a%20b/atlas.hcl", "--env", "x"}},
+		{name: "bare path with no escape", dir: "50%", args: []string{"schema", "inspect", "-c", "50%/atlas.hcl", "--env", "x"}},
+		{name: "forwarding command", dir: "my dir", args: []string{"migrate", "hash", "-c", "file://my%20dir/atlas.hcl", "--env", "x"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.MkdirAll(filepath.Join(row.dir, "migrations"), 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(row.dir, "atlas.hcl"), []byte(
+				"env \"x\" {\n  url = \"sqlite://a.db\"\n  migration {\n    dir = \"file://migrations\"\n  }\n}\n"), 0o600), qt.IsNil)
+
+			stdout, stderr, code := runCompat(c, row.args...)
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("stderr:\n%s\nstdout:\n%s", stderr, stdout))
+		})
+	}
+}
+
+func TestCompatCommand_ConfigFileURLWithABadEscape_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.Mkdir("50%", 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join("50%", "atlas.hcl"), []byte("env \"x\" {}\n"), 0o600), qt.IsNil)
+
+	_, stderr, code := runCompat(c, "schema", "inspect", "-c", "file://50%/atlas.hcl", "--env", "x")
+
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(stderr, qt.Equals, `Error: decode --config URL "file://50%/atlas.hcl": it holds a % that starts no escape; `+
+		"write a % of the name as %25, or give the path without file://\n")
 }
 
 // TestCompatCommand_ConfigHelpLineIsUnchanged_HappyPath keeps the refusal from

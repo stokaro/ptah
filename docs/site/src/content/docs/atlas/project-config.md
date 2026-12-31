@@ -1901,7 +1901,9 @@ ptah-compat migrate hash --env local --var dir=migrations
 ```
 
 `--config` and `-c` select a local project config path. `file://` config URLs
-are accepted; other URL schemes fail explicitly. `--var name=value` can be
+are accepted; other URL schemes fail explicitly. In a `file://` URL a percent
+escape stands for its character, so `file://my%20dir/atlas.hcl` names the file in
+`my dir`. A path without a scheme is used as it is written. `--var name=value` can be
 repeated. Repeating the same variable name produces a string list for supported
 Atlas HCL expressions.
 

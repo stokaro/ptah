@@ -796,8 +796,9 @@ Atlas-compatible commands under `ptah-compat schema ...` and
 `ptah-compat migrate ...` accept Atlas project flags:
 
 - `--config path/to/atlas.hcl` or `-c path/to/atlas.hcl` selects the project
-  config file. Ptah also accepts local `file://` config URLs. Other URL schemes
-  fail explicitly.
+  config file. Ptah also accepts local `file://` config URLs and decodes percent
+  escapes in them; a path without a scheme is used as it is written. Other URL
+  schemes fail explicitly.
 - `--env <name>` selects a named Atlas environment.
 - `--var name=value` provides a variable override. The flag can be repeated;
   repeated values for the same variable become a string list, matching Atlas's
