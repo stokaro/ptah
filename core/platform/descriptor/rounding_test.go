@@ -91,6 +91,21 @@ func TestNewRegistry_Rounding_FailurePath(t *testing.T) {
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "true" for an array has no {column}`,
 		},
 		{
+			name:     "a code page condition with no column",
+			rounding: descriptor.Rounding{CodePage: "1 = 0"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "1 = 0" for a code page has no {column}`,
+		},
+		{
+			name:     "a code page condition with no type",
+			rounding: descriptor.Rounding{CodePage: "{column} <> {column} COLLATE {collation}"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "{column} <> {column} COLLATE {collation}" for a code page has no {type}`,
+		},
+		{
+			name:     "a code page condition with no collation",
+			rounding: descriptor.Rounding{CodePage: "{column} <> CAST({column} AS {type})"},
+			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition "{column} <> CAST({column} AS {type})" for a code page has no {collation}`,
+		},
+		{
 			name:     "an array condition with no round trip",
 			rounding: descriptor.Rounding{Arrays: "cardinality({column}) > 0"},
 			want:     `invalid dialect descriptor: dialect "alpha": the rounding condition for an array needs a round trip to read its elements`,
@@ -232,6 +247,12 @@ func TestRounding_Validate_FailurePath(t *testing.T) {
 			Readings:  map[string]string{"float": "float4"}},
 			want: `invalid dialect descriptor: the rounding condition "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {held})" ` +
 				`for a round trip compares in {domain}, which with readings may be the type the change converts to; ` +
+				`a condition of an engine that states readings compares in {held}`},
+		{name: "a code page condition in the declared type's domain beside readings", rounding: descriptor.Rounding{
+			CodePage: "CAST({column} AS {domain}) <> CAST({column} COLLATE {collation} AS {type})",
+			Readings: map[string]string{"float": "float4"}},
+			want: `invalid dialect descriptor: the rounding condition "CAST({column} AS {domain}) <> CAST({column} COLLATE {collation} AS {type})" ` +
+				`for a code page compares in {domain}, which with readings may be the type the change converts to; ` +
 				`a condition of an engine that states readings compares in {held}`},
 		{name: "a reading named with parentheses", rounding: descriptor.Rounding{Decimal: "{column} <> CAST({column} AS {type})",
 			Readings: map[string]string{"timestamp(3)": "timestamp(3)"}},
