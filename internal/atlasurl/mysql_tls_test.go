@@ -202,24 +202,59 @@ func TestParseMySQLURL_CABundle_FailurePath(t *testing.T) {
 		{
 			name:    "a client certificate",
 			rawURL:  "mysql://app:Pa5wordX9@db:3306/shop?ssl-ca=/ca.pem&ssl-cert=/client.pem",
-			wantErr: `invalid mysql URL: the ssl-cert parameter is not supported; ssl-ca is the only ssl- parameter Ptah reads, and Ptah sends no client certificate, .*`,
+			wantErr: `invalid mysql URL: ssl-cert and ssl-key must be given together`,
 		},
 		{
 			name:    "a client key in the driver form",
 			rawURL:  "maria://app:Pa5wordX9@tcp(db:3306)/shop?ssl-key=/client-key.pem",
-			wantErr: `invalid maria URL: the ssl-key parameter is not supported; .*`,
+			wantErr: `invalid maria URL: ssl-cert and ssl-key must be given together`,
 		},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{
 			name:    "a MySQL client option with no counterpart",
 			rawURL:  "mysql://app:Pa5wordX9@db:3306/shop?ssl-mode=VERIFY_IDENTITY",
-			wantErr: `invalid mysql URL: the ssl-mode parameter is not supported; .*`,
+			wantErr: `invalid mysql URL: the ssl-mode parameter is not supported\. Ptah reads ssl-ca, ssl-cert and ssl-key`,
 		},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{
 			name:    "a client certificate spelled SSL_CERT",
 			rawURL:  "mysql://app:Pa5wordX9@db:3306/shop?ssl-ca=/ca.pem&SSL_CERT=/client.pem",
-			wantErr: `invalid mysql URL: the SSL_CERT parameter is not supported; .*`,
+			wantErr: `invalid mysql URL: ssl-cert and ssl-key must be given together`,
+		},
+		{
+			name:    "empty key",
+			rawURL:  "mysql://db/shop?ssl-cert=c&ssl-key=",
+			wantErr: `invalid mysql URL: the ssl-key parameter is empty.*`,
+		},
+		{
+			name:    "duplicate certificate across spellings",
+			rawURL:  "mysql://db/shop?ssl-cert=c&SSL_CERT=c&ssl-key=k",
+			wantErr: `invalid mysql URL: the ssl-cert parameter is given more than once.*`,
+		},
+		{
+			name:    "duplicate key",
+			rawURL:  "mysql://db/shop?ssl-cert=c&ssl-key=k&ssl_key=k",
+			wantErr: `invalid mysql URL: the ssl-key parameter is given more than once.*`,
+		},
+		{
+			name:    "bad percent escape in key",
+			rawURL:  "mysql://db/shop?ssl-cert=c&ssl-key=%xy",
+			wantErr: `invalid mysql URL: the ssl-key parameter cannot be read as written.*`,
+		},
+		{
+			name:    "cannot omit host verification for a client certificate",
+			rawURL:  "mysql://db/shop?ssl-cert=c&ssl-key=k&tls=skip-verify",
+			wantErr: `invalid mysql URL: .*tls=skip-verify does not verify the certificate.*`,
+		},
+		{
+			name:    "cannot fall back to plaintext",
+			rawURL:  "maria://tcp(db:3306)/shop?ssl-cert=c&ssl-key=k&allowFallbackToPlaintext=true",
+			wantErr: `invalid maria URL: .*allowFallbackToPlaintext=true continues unencrypted.*`,
+		},
+		{
+			name:    "socket has no verified host",
+			rawURL:  "mysql+unix:///var/run/mysql.sock?ssl-cert=c&ssl-key=k",
+			wantErr: `invalid mysql\+unix URL: .*socket address names no host.*`,
 		},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{

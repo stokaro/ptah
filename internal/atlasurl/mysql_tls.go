@@ -21,14 +21,16 @@ import (
 //
 // go-sql-driver never sees these parameters. It reads every parameter it does
 // not know as a system variable to SET, and a name with a hyphen is never a
-// valid one, so no URL that reaches a server through the driver today can
-// carry one. Ptah therefore reads every `ssl-` parameter: `ssl-ca` is applied,
-// and any other, such as the client certificate and key the Atlas
-// documentation also names, is refused rather than sent as a statement the
-// server rejects.
+// valid one. Ptah reads the CA bundle, client certificate and private key
+// itself. It refuses any other ssl- parameter before opening the connection.
 
 // mysqlCAParam names the CA bundle of a MySQL-family URL.
 const mysqlCAParam = "ssl-ca"
+
+const (
+	mysqlCertParam = "ssl-cert"
+	mysqlKeyParam  = "ssl-key"
+)
 
 // mysqlOwnedParamPrefix starts every parameter Ptah reads out of a
 // MySQL-family URL before the driver is handed the rest, compared as
@@ -47,12 +49,12 @@ func mysqlOwnedKey(key string) string {
 // mysqlOwnedParams is what a MySQL-family URL's query holds of Ptah's
 // parameters.
 type mysqlOwnedParams struct {
-	// caFiles is every value of ssl-ca, in order.
-	caFiles []string
+	// files keeps every spelling under its canonical name, including repeats.
+	files url.Values
 	// unsupported is the first ssl- parameter Ptah does not read.
 	unsupported string
-	// unreadable reports an ssl-ca value that is not valid query escaping.
-	unreadable bool
+	// unreadable names the first file with invalid query escaping.
+	unreadable string
 }
 
 // cutMySQLOwnedParams takes Ptah's parameters out of a raw query and returns
@@ -73,17 +75,21 @@ func cutMySQLOwnedParams(rawQuery string) (string, mysqlOwnedParams) {
 			kept = append(kept, pair)
 			continue
 		}
-		if mysqlOwnedKey(key) != mysqlCAParam {
+		param := mysqlOwnedKey(key)
+		if param != mysqlCAParam && param != mysqlCertParam && param != mysqlKeyParam {
 			if owned.unsupported == "" {
 				owned.unsupported = key
 			}
 			continue
 		}
 		value, err := url.QueryUnescape(rawValue)
-		if err != nil {
-			owned.unreadable = true
+		if err != nil && owned.unreadable == "" {
+			owned.unreadable = param
 		}
-		owned.caFiles = append(owned.caFiles, value)
+		if owned.files == nil {
+			owned.files = make(url.Values)
+		}
+		owned.files.Add(param, value)
 	}
 	return strings.Join(kept, "&"), owned
 }
@@ -158,39 +164,69 @@ func joinMySQLQuery(dsn, rawQuery string) string {
 // instead: nothing else is known to verify the server against the bundle.
 func NamesMySQLCABundle(rawURL string) bool {
 	_, owned, _ := readMySQLURL(rawURL)
-	return len(owned.caFiles) > 0
+	return owned.files.Has(mysqlCAParam)
+}
+
+// NamesMySQLClientCertificate reports either half of a client certificate
+// configuration, even if the pair is incomplete or the URL is malformed.
+func NamesMySQLClientCertificate(rawURL string) bool {
+	_, owned, _ := readMySQLURL(rawURL)
+	return owned.files.Has(mysqlCertParam) || owned.files.Has(mysqlKeyParam)
 }
 
 // errUnsupportedSSLParam is the reason for an ssl- parameter Ptah does not read.
-var errUnsupportedSSLParam = errors.New("is not supported; ssl-ca is the only ssl- parameter Ptah reads, " +
-	"and Ptah sends no client certificate, so ssl-cert and ssl-key are refused rather than ignored")
+var errUnsupportedSSLParam = errors.New("is not supported. Ptah reads ssl-ca, ssl-cert and ssl-key")
 
-// checkCA refuses a CA bundle the rest of the URL contradicts, before any
+// checkTLSFiles refuses a file setting the rest of the URL contradicts, before any
 // connection is attempted. Each refusal names parameters and never quotes the
 // URL, so the password cannot reach the message.
-func (u MySQLURL) checkCA(owned mysqlOwnedParams) error {
+func (u MySQLURL) checkTLSFiles(owned mysqlOwnedParams) error {
+	if err := checkMySQLFiles(owned); err != nil {
+		return err
+	}
+	if len(owned.files) == 0 {
+		return nil
+	}
+	param := mysqlCAParam
+	if !owned.files.Has(mysqlCAParam) {
+		param = mysqlCertParam
+	}
+	switch {
+	case u.config.Net != "tcp":
+		return fmt.Errorf("%s verifies the server's certificate against the host the URL connects to, "+
+			"and a socket address names no host; connect over TCP to use %s", param, param)
+	case u.verifiedHost() == "":
+		return fmt.Errorf("%s verifies the server's certificate against the host the URL connects to, "+
+			"and the URL names a port with no host; name the host the server's certificate is issued for, "+
+			"as in mysql://app@db.example.com:3306/shop?ssl-ca=/etc/mysql/ca.pem", param)
+	}
+	if contradiction := u.unverifiedTLS(); contradiction != "" {
+		return fmt.Errorf("%s asks for TLS with a verified server certificate, and %s; remove one of the two parameters",
+			param, contradiction)
+	}
+	return nil
+}
+
+func checkMySQLFiles(owned mysqlOwnedParams) error {
 	switch {
 	case owned.unsupported != "":
 		return fmt.Errorf("the %s parameter %w", owned.unsupported, errUnsupportedSSLParam)
-	case len(owned.caFiles) == 0:
-		return nil
-	case len(owned.caFiles) > 1:
+	case len(owned.files[mysqlCAParam]) > 1:
 		return errors.New("the ssl-ca parameter is given more than once; name one PEM file of CA certificates")
-	case owned.unreadable:
-		return errors.New("the ssl-ca parameter cannot be read as written; percent-encode a % in the path as %25")
-	case owned.caFiles[0] == "":
+	case owned.unreadable != "":
+		return fmt.Errorf("the %s parameter cannot be read as written; percent-encode a %% in the path as %%25", owned.unreadable)
+	case owned.files.Has(mysqlCAParam) && owned.files.Get(mysqlCAParam) == "":
 		return errors.New("the ssl-ca parameter is empty; name a PEM file of CA certificates, as in ?ssl-ca=/etc/mysql/ca.pem")
-	case u.config.Net != "tcp":
-		return errors.New("ssl-ca verifies the server's certificate against the host the URL connects to, " +
-			"and a socket address names no host; connect over TCP to use ssl-ca")
-	case u.verifiedHost() == "":
-		return errors.New("ssl-ca verifies the server's certificate against the host the URL connects to, " +
-			"and the URL names a port with no host; name the host the server's certificate is issued for, " +
-			"as in mysql://app@db.example.com:3306/shop?ssl-ca=/etc/mysql/ca.pem")
+	case owned.files.Has(mysqlCertParam) != owned.files.Has(mysqlKeyParam):
+		return errors.New("ssl-cert and ssl-key must be given together")
 	}
-	if contradiction := u.unverifiedTLS(); contradiction != "" {
-		return fmt.Errorf("ssl-ca asks for TLS with a verified server certificate, and %s; remove one of the two parameters",
-			contradiction)
+	for _, name := range []string{mysqlCertParam, mysqlKeyParam} {
+		if len(owned.files[name]) > 1 {
+			return fmt.Errorf("the %s parameter is given more than once. Name one PEM file", name)
+		}
+		if owned.files.Has(name) && owned.files.Get(name) == "" {
+			return fmt.Errorf("the %s parameter is empty. Name a PEM file", name)
+		}
 	}
 	return nil
 }
@@ -229,6 +265,12 @@ func (u MySQLURL) CAFile() string {
 	return u.caFile
 }
 
+// ClientCertificate returns the paths to the certificate chain and its
+// private key. Both paths are empty when the URL names no client identity.
+func (u MySQLURL) ClientCertificate() (certFile, keyFile string) {
+	return u.certFile, u.keyFile
+}
+
 // MySQLTLS is what a MySQL-family URL demands of the encryption of its
 // connection.
 type MySQLTLS int
@@ -252,7 +294,7 @@ const (
 // of the URL.
 func (u MySQLURL) TLS() MySQLTLS {
 	switch {
-	case u.caFile != "":
+	case u.caFile != "" || u.certFile != "":
 		return MySQLTLSVerified
 	case u.config.AllowFallbackToPlaintext:
 		return MySQLTLSOptional

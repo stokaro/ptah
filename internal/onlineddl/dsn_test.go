@@ -85,6 +85,11 @@ func TestParseDatabaseURL_FailurePath(t *testing.T) {
 		url     string
 		wantErr string
 	}{
+		{
+			name:    "a client certificate",
+			url:     "mysql://app@db:3306/shop?ssl-ca=ca.pem&ssl-cert=cert.pem&ssl-key=key.pem",
+			wantErr: ".*online-DDL tools.*client certificate.*",
+		},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{
 			name:    "missing database name",

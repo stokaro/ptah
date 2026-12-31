@@ -915,6 +915,12 @@ func TestStrictCEDatabaseDialectPolicy(t *testing.T) {
 // URL that relies on it, in every MySQL-family form. The default profile keeps
 // it, and a URL without it stays accepted.
 func TestStrictCERefusesTheCABundleParameter(t *testing.T) {
+	t.Run("a client identity without a private CA", func(t *testing.T) {
+		c := qt.New(t)
+		const raw = "maria://app@tcp(localhost:3306)/shop?SSL_CERT=cert.pem&ssl-key=key.pem"
+		c.Assert(atlascompatpolicy.StrictCE().ValidateURL(raw), qt.ErrorMatches, `.*does not support ssl-cert and ssl-key`)
+		c.Assert(atlascompatpolicy.Full().ValidateURL(raw), qt.IsNil)
+	})
 	for _, rawURL := range []string{
 		"mysql://app@localhost:3306/shop?ssl-ca=/etc/mysql/ca.pem",
 		" mariadb://app@localhost:3306/shop?tls=true&ssl-ca=ca.pem ",

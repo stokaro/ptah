@@ -127,6 +127,14 @@ func TestMySQLDump_CarriesTheTLSOfTheAddress(t *testing.T) {
 			want: []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", "/ca.pem"},
 		},
 		{
+			name: "client certificate, MySQL", version: mysqlVersion, query: "?ssl-ca=/ca.pem&ssl-cert=/c.pem&ssl-key=/a%20key.pem",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", "/ca.pem", "--ssl-cert", "/c.pem", "--ssl-key", "/a key.pem"},
+		},
+		{
+			name: "client certificate, MariaDB", version: mariadbVersion, query: "?ssl-ca=/ca.pem&SSL_CERT=/c.pem&ssl_key=/k.pem",
+			want: []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", "/ca.pem", "--ssl-cert", "/c.pem", "--ssl-key", "/k.pem"},
+		},
+		{
 			name: "encryption alone, MySQL", version: mysqlVersion, query: "?tls=skip-verify",
 			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED"},
 		},
@@ -161,6 +169,10 @@ func TestMySQLDump_RefusesATLSDemandItCannotCarry(t *testing.T) {
 		query   string
 		wantErr string
 	}{
+		{
+			name: "a client pair with system roots", version: mysqlVersion, query: "?ssl-cert=/c.pem&ssl-key=/k.pem",
+			wantErr: "the database URL verifies the server against the certificate authorities of the system, .*",
+		},
 		{
 			name: "the system's authorities, MySQL", version: mysqlVersion, query: "?tls=true",
 			wantErr: "the database URL verifies the server against the certificate authorities of the system, .*name the PEM file of the authorities with ssl-ca.*",

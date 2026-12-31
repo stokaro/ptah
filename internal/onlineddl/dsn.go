@@ -41,6 +41,9 @@ func ParseDatabaseURL(dbURL string) (DSN, error) {
 	if err != nil {
 		return DSN{}, fmt.Errorf("failed to parse database URL: %w", err)
 	}
+	if cert, _ := parsed.ClientCertificate(); cert != "" {
+		return DSN{}, errors.New("the online-DDL tools cannot use this client certificate through Ptah. Run the change with the built-in connector")
+	}
 	host, port, tcp := parsed.HostPort()
 	if !tcp {
 		return DSN{}, errors.New("database URL reaches the server through a Unix socket; online-DDL tools are given a TCP host and port")
