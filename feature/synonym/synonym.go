@@ -292,14 +292,14 @@ func TargetPartsFor(dialect, target string) [4]string {
 
 // DeclaredTargetFor is [DeclaredTarget] for a synonym of dialect, so that
 // [TargetPartsFor] gives the same parts back. On Oracle a part that keeps its
-// quotes is written as it is, and one holding a dot or a quoting character is
-// written in double quotes, which are Oracle's own.
+// quotes is written as it is, and one [needsQuotes] reports is written in
+// double quotes, which are Oracle's own.
 func DeclaredTargetFor(dialect string, parts [4]string) string {
 	if platform.NormalizeDialect(dialect) != platform.Oracle {
 		return DeclaredTarget(parts)
 	}
 	return declaredTarget(parts, func(value string) string {
-		if value != sqlident.UnquoteDoubleQuoted(value) || !strings.ContainsAny(value, quotingCharacters) {
+		if value != sqlident.UnquoteDoubleQuoted(value) || !needsQuotes(value) {
 			return value
 		}
 		return sqlident.Quote(platform.Oracle, value)
@@ -310,13 +310,22 @@ func DeclaredTargetFor(dialect string, parts [4]string) string {
 // dot between parts, and the characters that quote one.
 const quotingCharacters = ".[]\"`"
 
+// needsQuotes reports whether a target part reads back as another name when it
+// is written bare: it holds one of [quotingCharacters], or a space at its start
+// or its end, which [TargetParts] takes off a bare part. Oracle keeps `" ORDERS"`
+// and `ORDERS` apart, and SQL Server `[ orders]` and `[orders]`.
+func needsQuotes(value string) bool {
+	return strings.ContainsAny(value, quotingCharacters) || strings.TrimSpace(value) != value
+}
+
 // DeclaredTarget writes target parts as a declaration spells them: the parts
 // from the first one present to the object, joined by dots, with an empty
-// middle part kept empty. A part holding a dot or a bracket is bracket-quoted,
-// so that splitting the result gives the same parts back.
+// middle part kept empty. A part holding a dot, a bracket, a quote, or a space
+// at either end is bracket-quoted, so that splitting the result gives the same
+// parts back.
 func DeclaredTarget(parts [4]string) string {
 	return declaredTarget(parts, func(value string) string {
-		if strings.ContainsAny(value, quotingCharacters) {
+		if needsQuotes(value) {
 			return "[" + strings.ReplaceAll(value, "]", "]]") + "]"
 		}
 		return value

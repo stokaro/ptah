@@ -90,6 +90,28 @@ func TestApplySQLServerRenamesADeclaredDefaultNameE2E(t *testing.T) {
 	})
 }
 
+// A default takes the name of a synonym the schema leaves out. The synonym is
+// dropped first: sp_rename answers error 15335 while it holds the name.
+func TestApplySQLServerRenamesADefaultToADroppedSynonymsName_HappyPathE2E(t *testing.T) {
+	c := qt.New(t)
+	database, file := sqlServerDefaultNameDatabase(c, []string{
+		"CREATE TABLE dbo.t (id int NOT NULL, n int CONSTRAINT df_old DEFAULT 0)",
+		"INSERT INTO dbo.t (id) VALUES (1)",
+		"CREATE SYNONYM dbo.df_x FOR dbo.nothing",
+	}, "CREATE TABLE t (id int NOT NULL, n int CONSTRAINT df_x DEFAULT 0);\n")
+	args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}
+
+	applied := runPtahIn(c, args...)
+	again := runPtahIn(c, args...)
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Contains, "EXEC sp_rename N'[df_old]', N'df_x', N'OBJECT';")
+	c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+	c.Assert(again.Stdout, qt.Contains, "Schema is synced")
+	c.Assert(catalogReadBack(c, database, sqlServerDefaultNameReads), qt.DeepEquals, [][]string{{"df_x"}, {"1"}})
+	c.Assert(sqlServerSynonymTargets(c, database), qt.HasLen, 0)
+}
+
 // The control: a schema that names no default keeps the names the database
 // holds, so the comparison does not read every unnamed default as a rename.
 func TestApplySQLServerKeepsTheHeldDefaultNameE2E(t *testing.T) {

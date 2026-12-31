@@ -3,6 +3,7 @@ package oratypesource
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/objectidentity"
@@ -304,8 +305,43 @@ func domainDefault(text string) (literal, expression string) {
 	return "", text
 }
 
+// methodModifiers are the words that can stand in front of a method.
+var methodModifiers = []string{"NOT", "OVERRIDING", "FINAL", "INSTANTIABLE"}
+
+// methodOpenings gives each word that begins a method in the list of an object
+// type the words that can follow it there. A PRAGMA in the list is about a
+// method too.
+var methodOpenings = map[string][]string{
+	"MEMBER":      {"FUNCTION", "PROCEDURE"},
+	"STATIC":      {"FUNCTION", "PROCEDURE"},
+	"CONSTRUCTOR": {"FUNCTION"},
+	"MAP":         {"MEMBER"},
+	"ORDER":       {"MEMBER"},
+	"PRAGMA":      {"RESTRICT_REFERENCES"},
+}
+
+// method reports whether a method begins at the current token. An attribute may
+// have one of the opening words as its name, as `member NUMBER` does, so the
+// word behind it decides. A quoted name is an attribute's.
+func (t *tokens) method() bool {
+	rest := t.tokens[min(t.pos, len(t.tokens)):]
+	for len(rest) > 0 && slices.ContainsFunc(methodModifiers, rest[0].MatchIdentifierValue) {
+		rest = rest[1:]
+	}
+	if len(rest) < 2 {
+		return false
+	}
+	for word, following := range methodOpenings {
+		if rest[0].MatchIdentifierValue(word) {
+			return slices.ContainsFunc(following, rest[1].MatchIdentifierValue)
+		}
+	}
+	return false
+}
+
 // createObjectType reads CREATE [OR REPLACE] TYPE name AS [OBJECT] (attribute
-// type, ...).
+// type, ...). The model holds attributes and no methods, as the catalog reader's
+// does, so a method is refused.
 func (t *tokens) createObjectType() (sqlext.Value, error) {
 	if err := t.words("CREATE"); err != nil {
 		return sqlext.Value{}, err
@@ -333,6 +369,11 @@ func (t *tokens) createObjectType() (sqlext.Value, error) {
 	}
 	value := &oratype.DesiredObjectType{}
 	for {
+		if t.method() {
+			return sqlext.Value{}, ptaherr.At(t.position(), fmt.Errorf(
+				"the object type declares a method, and Ptah does not model the methods of an object type: "+
+					"declare the attributes alone, and keep a type with methods out of the schema file"))
+		}
 		name, err := t.name("object type attribute")
 		if err != nil {
 			return sqlext.Value{}, err

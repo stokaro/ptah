@@ -180,7 +180,7 @@ END`,
 		// Measured on SQL Server 2025 (17.0.5065.9): `CREATE UNIQUE CLUSTERED
 		// INDEX i ON dbo.v (a)` indexes a view created WITH SCHEMABINDING, and
 		// answers Msg 1939 for a view that is not schema bound.
-		Statements: descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
+		Statements: descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING", ForeignKeyBlocksDropColumn: true},
 		// A read lists every database role, whatever schemas it covers.
 		// Measured on 2025: DROP OWNED BY is refused with Msg 343 (unknown
 		// object type OWNED), and DROP ROLE IF EXISTS is accepted for an

@@ -65,6 +65,12 @@ func TestRead_DropView_HappyPath(t *testing.T) {
 		{name: "the default schema is the bare name", dialect: "postgres", sql: viewFixture + "DROP VIEW public.v;", wantViews: []string{"w"}},
 		{name: "IF EXISTS of a view nothing declares", dialect: "postgres", sql: viewFixture + "DROP VIEW IF EXISTS nope;", wantViews: []string{"v", "w"}},
 		{
+			name: "another view reads the view's namesake in another schema", dialect: "postgres",
+			sql: "CREATE SCHEMA a;\nCREATE SCHEMA b;\nCREATE VIEW a.w AS SELECT 1 AS id;\nCREATE VIEW b.w AS SELECT 1 AS id;\n" +
+				"CREATE VIEW v AS SELECT id FROM b.w;\nDROP VIEW a.w;",
+			wantViews: []string{"b.w", "v"},
+		},
+		{
 			name: "a view created again after the drop", dialect: "postgres",
 			sql:       viewFixture + "DROP VIEW v;\nCREATE VIEW v AS SELECT 1 AS id;",
 			wantViews: []string{"w", "v"},

@@ -193,3 +193,86 @@ func TestRebuildDoesNotResolveATableInAnotherSchema(t *testing.T) {
 	)
 	c.Assert(err, qt.ErrorMatches, `(?s).*requires its desired definition, and the diff carries none for it.*`)
 }
+
+// TestPlannerRebuildsATableOnceForEverySpelling_HappyPath plans a column change
+// and a removed constraint of one table. The column change names the table as
+// the declaration does and the constraint as the catalog does, so a rebuild
+// keyed by the text copies every row a second time.
+func TestPlannerRebuildsATableOnceForEverySpelling_HappyPath(t *testing.T) {
+	tests := []struct {
+		name            string
+		tableSchema     string
+		diffTable       string
+		constraintTable string
+	}{
+		{name: "one spelling", diffTable: "notes", constraintTable: "notes"},
+		{name: "another letter case", diffTable: "notes", constraintTable: "Notes"},
+		{name: "the constraint names the schema", diffTable: "notes", constraintTable: "main.notes"},
+		{name: "the table names the schema", tableSchema: "main", diffTable: "main.notes", constraintTable: "NOTES"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{
+				TablesModified: []difftypes.TableDiff{{
+					TableName: test.diffTable,
+					ColumnsModified: []difftypes.ColumnDiff{{
+						ColumnName: "body",
+						Changes:    map[string]string{"type": "TEXT -> BLOB"},
+					}},
+				}},
+				ConstraintsRemoved: []difftypes.ConstraintRemovalInfo{{
+					Name: "ck_notes_body", TableName: test.constraintTable, Type: "CHECK",
+				}},
+			}
+
+			statements, err := planner.GenerateSchemaDiffSQLStatements(
+				context.Background(), must.Must(builtin.New()),
+				withDeclaredTable(declaringTheOnlyTable(diff, identityRebuildSchema(test.tableSchema)), identityRebuildSchema(test.tableSchema)),
+				"sqlite",
+			)
+
+			c.Assert(err, qt.IsNil)
+			plan := strings.Join(statements, "\n")
+			c.Assert(strings.Count(plan, "INSERT INTO"), qt.Equals, 1, qt.Commentf("plan:\n%s", plan))
+			c.Assert(strings.Count(plan, "DROP TABLE"), qt.Equals, 1, qt.Commentf("plan:\n%s", plan))
+		})
+	}
+}
+
+// TestPlannerRebuildsEachTableOfAPlan_HappyPath holds the other direction: a
+// table a column change reaches and one only a constraint change reaches are
+// both rebuilt.
+func TestPlannerRebuildsEachTableOfAPlan_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	notes, tags := schemamodel.Table{Name: "notes", StructName: "Note"}, schemamodel.Table{Name: "tags", StructName: "Tag"}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{notes, tags},
+		Fields: []schemamodel.Field{
+			{Name: "id", Type: "INTEGER", StructName: "Note", Primary: true},
+			{Name: "body", Type: "BLOB", StructName: "Note", Nullable: true},
+			{Name: "id", Type: "INTEGER", StructName: "Tag", Primary: true},
+		},
+	}
+	diff := &difftypes.SchemaDiff{
+		TablesModified: []difftypes.TableDiff{{
+			TableName: "notes",
+			ColumnsModified: []difftypes.ColumnDiff{{
+				ColumnName: "body",
+				Changes:    map[string]string{"type": "TEXT -> BLOB"},
+			}},
+		}},
+		ConstraintsRemoved: []difftypes.ConstraintRemovalInfo{{Name: "ck_tags_id", TableName: "Tags", Type: "CHECK"}},
+	}
+
+	statements, err := planner.GenerateSchemaDiffSQLStatements(
+		context.Background(), must.Must(builtin.New()), withDeclaredTable(diff, desired), "sqlite",
+	)
+
+	c.Assert(err, qt.IsNil)
+	plan := strings.Join(statements, "\n")
+	c.Assert(strings.Count(plan, "INSERT INTO"), qt.Equals, 2, qt.Commentf("plan:\n%s", plan))
+	c.Assert(plan, qt.Contains, `DROP TABLE "notes"`)
+	c.Assert(plan, qt.Contains, `DROP TABLE "tags"`)
+}

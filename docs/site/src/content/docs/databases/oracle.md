@@ -603,6 +603,11 @@ Oracle folds bare names of domains, object types and attributes to uppercase.
 An object type can declare `"id"` beside `ID`. Declaring `id` beside `ID`
 repeats the same attribute and Ptah refuses it.
 
+Ptah models the attributes of an object type and not its methods. A SQL schema
+file whose attribute list holds a `MEMBER`, `STATIC`, `MAP`, `ORDER` or
+`CONSTRUCTOR` method is refused at the method. A database read reports a type
+with methods as one it cannot describe. An attribute may be named `member`.
+
 Ptah compares attributes in order, by their stored names and the types
 the catalog reports. So `NUMERIC(5,2)` and
 `DECIMAL(5,2)`, `VARCHAR(10)` and `VARCHAR2(10)`, or `TIMESTAMP` and
@@ -839,6 +844,12 @@ NOT NULL of its own beside the key gets it back. The rollback of a plan that
 made a nullable column the key drops the key, which makes the column nullable
 again, and writes no `MODIFY (id NULL)`, which answers `ORA-01451` once the
 key is gone.
+
+A primary key over several columns that has no name in the schema has one that
+Oracle chose. `schema inspect` writes it as `PRIMARY KEY (b, a)` with no name,
+and a rollback adds a dropped one back over the same columns, both in key
+order. The index behind the key begins with its first column, so the order
+decides which queries it serves.
 
 ## Constraints that defer their check
 

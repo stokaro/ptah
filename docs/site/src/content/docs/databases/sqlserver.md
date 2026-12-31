@@ -531,6 +531,12 @@ a literal path and a filegroup declared earlier in the script. Name the
 path explicitly when the SQL must read back. The reader refuses the
 dynamic batch that looks up a path on the server.
 
+`files`, `values` and `filegroups` are lists separated by commas, and a file
+is a name or `name=path`. A comma between two single quotes belongs to its
+entry. A name or a path that this syntax reads another way, such as the
+filegroup `[a,b]`, has no Go annotation, and `ptah introspect` refuses it by
+name. An HCL or SQL schema can declare it.
+
 The listing leaves out the statement that adds `fg_hot_1`. That file has no
 path, so an `EXEC sp_executesql` statement builds its path on the server (see
 below).
@@ -2865,7 +2871,11 @@ before it plans the cascade; an offline render cannot make that check.
   refused when the schema is read, because SQL Server scopes a predicate
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
-  the server how it stores the declaration. A policy on a table declared
+  the server how it stores the declaration, whatever else in the policy
+  changes, so a predicate that stays is not rated as a change of access. A
+  predicate is dropped and added in two statements, in one transaction, because
+  the database collation may have two spellings of its table as one table. A
+  policy on a table declared
   without a schema is compared in the default schema of the connection, where
   SQL Server creates it, and the statement that creates it binds the table SQL
   Server resolves the name to when the statement runs

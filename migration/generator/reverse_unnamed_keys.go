@@ -61,19 +61,13 @@ func reverseUnnamedPrimaryKeyLosses(
 }
 
 // heldPrimaryKeyColumns names the columns of table the pre-change read marked
-// as its primary key, in the order the table lists them.
+// as its primary key, in key order.
 func heldPrimaryKeyColumns(dbSchema *catalog.Database, table string, semantics identifier.Semantics) []string {
 	for _, held := range dbSchema.Tables {
 		if !objectlookup.Same(table, held.QualifiedName(), semantics) {
 			continue
 		}
-		var columns []string
-		for _, column := range held.Columns {
-			if column.IsPrimaryKey {
-				columns = append(columns, column.Name)
-			}
-		}
-		return columns
+		return held.FlaggedPrimaryKey()
 	}
 	return nil
 }

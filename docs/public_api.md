@@ -3675,7 +3675,8 @@ struct it was read from. Equality includes whether to resolve the
 table and policy schemas at execution time. A nil `Enabled` or `SchemaBinding` requests SQL
 Server's default, ON. Its `Normalized` predicates are the connected server's
 spelling of the declared ones, attached by a probe before a live comparison
-and never rendered. `ObservedSecurityPolicy` holds what
+and never rendered. `ServerPredicates` reads them where a probe attached them,
+and `UndecidedPredicates` names the predicates a probe has to ask about. `ObservedSecurityPolicy` holds what
 `sys.security_policies` and `sys.security_predicates` report, every value
 definite. Either may hold no predicate, as SQL Server allows.
 
@@ -3736,7 +3737,9 @@ skipped.
 - `mssqldiff.SecurityPolicy.Edit` is the statement plan the renderer writes
   and the planner sizes its transaction by. Schema binding and replication are
   changed by drop and create, a slot is altered where both sides spell it the
-  same, and the state is set around the predicate statements.
+  same, and the state is set around the predicate statements. A dropped and an
+  added predicate of one type and operation go in two statements, since the
+  database collation may have their tables as one.
 - `mssqlconvert`, `mssqlreverse` and `mssqlreport` convert, reverse and count
   policies.
 - `mssqlprobe` attaches the server's spelling of a declared policy whose

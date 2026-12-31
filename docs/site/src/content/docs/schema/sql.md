@@ -548,9 +548,13 @@ refuse:
 Dropping or renaming a column that an index, a constraint, a partition key,
 a view, a policy, a trigger or another table's foreign key still names can
 be refused with the name of the dependent object. Drop the object first or
-declare the column under its final name. Column grants follow the column
+declare the column under its final name. On MySQL, MariaDB and SQL Server a
+foreign key written on the column itself also blocks `DROP COLUMN`; drop the
+key first. Column grants follow the column
 through a rename and end when the column is dropped. A rename also keeps the
 generated name of the column's own unique key on PostgreSQL, MySQL and MariaDB.
+On MySQL and MariaDB the index the server built for a foreign key covers the
+renamed column and keeps its name.
 
 Line comments between index key parts, routine parameters and routine header
 clauses are ignored when the statement is rendered. Comments inside a stored

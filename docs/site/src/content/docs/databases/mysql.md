@@ -426,6 +426,9 @@ SQL:
   identifies a named constraint by its type as well as its table and name, so
   both survive the read, the desired model, and the comparison. MySQL also lets
   a `CHECK` share a name with a `UNIQUE`, where MariaDB answers `ERROR 1826`.
+- MySQL before 8.0.16 and MariaDB before 10.2 parse a `CHECK` and discard it.
+  A plan for such a server, or one made with such a dev server, writes a
+  `WARNING: CHECK constraint ... skipped` comment in place of the constraint.
 - `NOT ENFORCED` after a `CHECK` is kept on MySQL 8.0.16+ and read back from
   `information_schema.TABLE_CONSTRAINTS`; MariaDB has no such clause. A foreign
   key's `MATCH FULL` or `MATCH PARTIAL` is kept on MySQL, which records it in

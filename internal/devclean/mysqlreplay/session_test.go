@@ -3,9 +3,11 @@ package mysqlreplay_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/core/dataext"
 	"ptah.run/internal/devclean/replay"
@@ -76,6 +78,82 @@ func TestGuard_ValidateSession_HappyPath(t *testing.T) {
 				c.Assert(*asked, qt.Equals, 1)
 			})
 		}
+	}
+}
+
+// olderSession is a session of a server that cannot list the roles of the
+// account: it answers the question that asks for them with the server's own
+// error, and the next one with its client character set.
+type olderSession struct {
+	number  uint16
+	message string
+	charset string
+	asked   *[]string
+}
+
+func (s olderSession) QueryRowContext(_ context.Context, query string, _ ...any) dataext.Row {
+	*s.asked = append(*s.asked, query)
+	return map[bool]dataext.Row{
+		true:  sessionRow{err: &mysqldriver.MySQLError{Number: s.number, Message: s.message}},
+		false: charsetRow(s.charset),
+	}[strings.Contains(query, "APPLICABLE_ROLES")]
+}
+
+// charsetRow is a row that holds a client character set alone.
+type charsetRow string
+
+func (r charsetRow) Scan(dest ...any) error {
+	*dest[0].(*string) = string(r)
+	return nil
+}
+
+func (charsetRow) Err() error { return nil }
+
+// olderSessions are the errors the servers that cannot list the roles of an
+// account answer with.
+var olderSessions = []struct {
+	name, dialect string
+	number        uint16
+	message       string
+}{
+	{name: "MySQL 8.0.15", dialect: "mysql", number: 1109, message: "Unknown table 'APPLICABLE_ROLES' in information_schema"},
+	{name: "MariaDB 10.1.48", dialect: "mariadb", number: 1305, message: "FUNCTION app.JSON_ARRAYAGG does not exist"},
+}
+
+// A server that cannot list the roles of the account still replays a history.
+// The guard cannot tell an account a statement spells out from the session's,
+// so it refuses the statements that name one, and takes the rest.
+func TestGuard_ValidateSession_HappyPathServerWithoutRoleList(t *testing.T) {
+	for _, server := range olderSessions {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			session := olderSession{number: server.number, message: server.message, charset: "utf8mb4", asked: new([]string)}
+			scope := replay.Scope{Database: "ptah_dev", Server: true}
+
+			guard, err := sessionGuardFor(c, server.dialect).ValidateSession(c.Context(), session, scope)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(*session.asked, qt.HasLen, 2)
+			c.Assert(guard.Validate("CREATE TABLE t (id int)", scope), qt.IsNil)
+			c.Assert(guard.Validate("DROP USER 'dev'@'%'", scope), qt.ErrorMatches, `.*DROP USER whose accounts cannot be read.*`)
+			c.Assert(guard.Validate("DROP USER CURRENT_USER", scope), qt.ErrorMatches, `.*DROP USER that reaches the account the run connects as.*`)
+		})
+	}
+}
+
+// Such a server's session is held to the UTF-8 family as every other is.
+func TestGuard_ValidateSession_FailurePathServerWithoutRoleList(t *testing.T) {
+	for _, server := range olderSessions {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			session := olderSession{number: server.number, message: server.message, charset: "latin1", asked: new([]string)}
+
+			guard, err := sessionGuardFor(c, server.dialect).ValidateSession(c.Context(), session, replay.Scope{Database: "ptah_dev"})
+
+			var refusal *replay.SessionRefusal
+			c.Assert(err, qt.ErrorAs, &refusal)
+			c.Assert(guard, qt.IsNil)
+		})
 	}
 }
 

@@ -161,6 +161,107 @@ func TestRead_KeyIndexOutlivesItsKey(t *testing.T) {
 	}
 }
 
+// TestRead_KeyIndexFollowsARenamedColumn_HappyPath renames a column a key's
+// index covers. The index covers the new name and keeps its own. Measured on
+// MariaDB 10.11.20 and 12.3.3, and on MySQL 26.10.0 for a key written on the
+// table.
+func TestRead_KeyIndexFollowsARenamedColumn_HappyPath(t *testing.T) {
+	const columnKey = keyIndexParents + "CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));\n"
+	tests := []struct {
+		name    string
+		sql     string
+		want    []string
+		foreign string
+	}{
+		{name: "the key stays", sql: "ALTER TABLE c RENAME COLUMN a TO b;", want: []string{"a(b)"}, foreign: "b"},
+		{name: "a second rename", sql: "ALTER TABLE c RENAME COLUMN a TO b;\nALTER TABLE c RENAME COLUMN b TO d;", want: []string{"a(d)"}, foreign: "d"},
+		{name: "CHANGE", sql: "ALTER TABLE c CHANGE COLUMN a b int;", want: []string{"a(b)"}, foreign: "b"},
+		{name: "the key is dropped after the rename", sql: "ALTER TABLE c RENAME COLUMN a TO b;\nALTER TABLE c DROP FOREIGN KEY c_ibfk_1;", want: []string{"a(b)"}},
+		{name: "the key is dropped before the rename", sql: "ALTER TABLE c DROP FOREIGN KEY c_ibfk_1;\nALTER TABLE c RENAME COLUMN a TO b;", want: []string{"a(b)"}},
+		{
+			name: "an added index over the new name takes the place",
+			sql:  "ALTER TABLE c RENAME COLUMN a TO b;\nALTER TABLE c ADD KEY kb (b);", want: []string{"kb(b)"}, foreign: "b",
+		},
+		{name: "another column", sql: "ALTER TABLE c RENAME COLUMN id TO b;", foreign: "a"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(columnKey+test.sql), platform.MariaDB)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(keysOf(database, "c"), qt.DeepEquals, test.want)
+			c.Assert(columnWithForeignKey(database), qt.Equals, test.foreign)
+		})
+	}
+}
+
+// columnWithForeignKey is the name of the last column that carries a foreign
+// key of its own, or "".
+func columnWithForeignKey(database schemamodel.Database) string {
+	name := ""
+	for _, field := range database.Fields {
+		if field.Foreign != "" {
+			name = field.Name
+		}
+	}
+	return name
+}
+
+// TestRead_DropColumnWithItsOwnForeignKey_FailurePath refuses DROP COLUMN where
+// the server does. MariaDB 10.11.20 and 12.3.3 answer ERROR 1553, `Cannot drop
+// index 'a': needed in a foreign key constraint`, and SQL Server 2022 answers
+// Msg 5074, `The object 'fk' is dependent on column 'a'`.
+func TestRead_DropColumnWithItsOwnForeignKey_FailurePath(t *testing.T) {
+	tests := []struct {
+		dialect string
+		sql     string
+		wantErr string
+	}{
+		{
+			dialect: platform.MariaDB, sql: "CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));\nALTER TABLE c DROP COLUMN a;",
+			wantErr: `line 3, column 1: ALTER TABLE c DROP COLUMN a: foreign key constraint c_ibfk_1 still refers to the column`,
+		},
+		{
+			dialect: platform.SQLServer, sql: "CREATE TABLE c (id int PRIMARY KEY, a int CONSTRAINT fk REFERENCES p(id));\nALTER TABLE c DROP COLUMN a;",
+			wantErr: `line 3, column 1: ALTER TABLE c DROP COLUMN a: foreign key constraint fk still refers to the column`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte("CREATE TABLE p (id int PRIMARY KEY);\n"+test.sql), test.dialect)
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(database.Tables, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestRead_DropColumnWithItsOwnForeignKey_HappyPath drops the column where the
+// key goes with it, and where an earlier statement dropped the key.
+func TestRead_DropColumnWithItsOwnForeignKey_HappyPath(t *testing.T) {
+	const keyed = "CREATE TABLE p (id int PRIMARY KEY);\nCREATE TABLE c (id int PRIMARY KEY, a int CONSTRAINT fk REFERENCES p(id));\n"
+	tests := []struct{ dialect, sql string }{
+		{dialect: platform.Postgres, sql: "ALTER TABLE c DROP COLUMN a;"},
+		{dialect: platform.SQLite, sql: "ALTER TABLE c DROP COLUMN a;"},
+		{dialect: platform.SQLServer, sql: "ALTER TABLE c DROP CONSTRAINT fk;\nALTER TABLE c DROP COLUMN a;"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(keyed+test.sql), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(database.Fields, qt.HasLen, 2)
+			c.Assert(columnWithForeignKey(database), qt.Equals, "")
+		})
+	}
+}
+
 // TestRead_ForeignKeyClauseIndexIsTheKeys covers stokaro/ptah#3766. The index a
 // MySQL `FOREIGN KEY name (columns)` clause names is the one the server builds
 // for the key, so it follows the key's rule rather than a declaration's: it is

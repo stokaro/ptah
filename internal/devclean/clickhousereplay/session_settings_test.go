@@ -265,20 +265,20 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 		{
 			name: "a read a memory limit stops",
 			err:  &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 1.62 MiB"},
-			wantErr: `read the settings the dev session changes: code: 241, .*; max_memory_usage in the URL's query string ` +
-				`or in the settings profile of the connection's user stopped the read`,
+			wantErr: `read the settings the dev session changes: code: 241, .*; max_memory_usage in the URL's query string, ` +
+				`in the settings profile of the connection's user or in the server's default stopped the read`,
 		},
 		{
 			name: "a read a result limit stops",
 			err:  &clickhousedriver.Exception{Code: 396, Message: "Limit for result exceeded, max bytes: 1.00 B"},
-			wantErr: `read the settings the dev session changes: code: 396, .*; a limit in the URL's query string or in ` +
-				`the settings profile of the connection's user stopped the read`,
+			wantErr: `read the settings the dev session changes: code: 396, .*; a limit in the URL's query string, in ` +
+				`the settings profile of the connection's user or in the server's default stopped the read`,
 		},
 		{
 			name: "a read a time limit stops",
 			err:  &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 1.538 ms, maximum: 1 ms"},
-			wantErr: `read the settings the dev session changes: code: 159, .*; a time limit in the URL's query string or ` +
-				`in the settings profile of the connection's user stopped the read`,
+			wantErr: `read the settings the dev session changes: code: 159, .*; a time limit in the URL's query string, ` +
+				`in the settings profile of the connection's user or in the server's default stopped the read`,
 		},
 		{name: "filters that are not hex", text: "{}\n", wantErr: `read the settings the dev session changes: additional_table_filters: .*`},
 		{name: "a line without a value", text: "7B7D\nmax_threads", wantErr: `read the settings the dev session changes: the server listed "max_threads"`},

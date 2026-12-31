@@ -46,6 +46,7 @@ func constraintNamesOf(database schemamodel.Database) []string {
 // with the database it builds; read as though the drop were not there, the
 // comparison plans the table back (stokaro/ptah#3876).
 func TestRead_DropTable_HappyPath(t *testing.T) {
+	const namesakeTables = "CREATE SCHEMA a;\nCREATE SCHEMA b;\nCREATE TABLE a.t (id int);\nCREATE TABLE b.t (id int);\n"
 	tests := []struct {
 		name       string
 		dialect    string
@@ -92,6 +93,21 @@ func TestRead_DropTable_HappyPath(t *testing.T) {
 			name: "an engine a provider serves", dialect: providerEngine,
 			sql:        "CREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE c (id int PRIMARY KEY);\nDROP TABLE a;",
 			wantTables: []string{"c"}, wantFields: 1,
+		},
+		{
+			name: "a view reads the table's namesake in another schema", dialect: "postgres",
+			sql:        namesakeTables + "CREATE VIEW v AS SELECT id FROM b.t;\nDROP TABLE a.t;",
+			wantTables: []string{"b.t"}, wantFields: 1,
+		},
+		{
+			name: "a materialized view reads the table's namesake in another schema", dialect: "postgres",
+			sql:        namesakeTables + "CREATE MATERIALIZED VIEW v AS SELECT b.t.id FROM b.t;\nDROP TABLE a.t;",
+			wantTables: []string{"b.t"}, wantFields: 1,
+		},
+		{
+			name: "a view reads another schema's namesake of a table without a schema", dialect: "postgres",
+			sql:        "CREATE SCHEMA b;\nCREATE TABLE t (id int);\nCREATE TABLE b.t (id int);\nCREATE VIEW v AS SELECT id FROM b.t;\nDROP TABLE t;",
+			wantTables: []string{"b.t"}, wantFields: 1,
 		},
 	}
 	for _, test := range tests {
@@ -354,6 +370,23 @@ func TestRead_DropTable_FailurePath(t *testing.T) {
 			name: "PostgreSQL, a table a view reads", dialect: "postgres",
 			sql:     "CREATE TABLE a (id int PRIMARY KEY);\nCREATE VIEW v AS SELECT id FROM a;\nDROP TABLE a;",
 			wantErr: `line 3, column 1: DROP TABLE a: view v still refers to the table`,
+		},
+		{
+			name: "PostgreSQL, a view names the table with its schema", dialect: "postgres",
+			sql:     "CREATE SCHEMA a;\nCREATE TABLE a.t (id int);\nCREATE VIEW v AS SELECT id FROM a.t;\nDROP TABLE a.t;",
+			wantErr: `line 4, column 1: DROP TABLE a.t: view v still refers to the table`,
+		},
+		{
+			name: "PostgreSQL, a view names a table of the default schema with it", dialect: "postgres",
+			sql:     "CREATE TABLE t (id int);\nCREATE VIEW v AS SELECT id FROM public.t;\nDROP TABLE t;",
+			wantErr: `line 3, column 1: DROP TABLE t: view v still refers to the table`,
+		},
+		{
+			// The session's search path decides which t the body names, and the
+			// file does not state one.
+			name: "PostgreSQL, a view writes the name without a schema", dialect: "postgres",
+			sql:     "CREATE SCHEMA a;\nCREATE TABLE a.t (id int);\nCREATE TABLE t (id int);\nCREATE VIEW v AS SELECT id FROM t;\nDROP TABLE a.t;",
+			wantErr: `line 5, column 1: DROP TABLE a.t: view v still refers to the table`,
 		},
 		{
 			// Cannot drop TABLE a on which there are dependent views: v, on the

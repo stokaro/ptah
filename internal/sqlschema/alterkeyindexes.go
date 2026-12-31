@@ -170,11 +170,53 @@ func (t alterTarget) removeForeignKey(name string) bool {
 // an index the database the file built holds (stokaro/ptah#3763).
 func (t alterTarget) keepKeyIndexes(name string) {
 	for _, orphan := range t.keys.disown(t.qualified, name) {
-		t.databases[0].Indexes = append(t.databases[0].Indexes, schemamodel.Index{
-			StructName: t.structName,
-			Name:       orphan.name,
-			Fields:     orphan.columns,
-			TableName:  t.qualified,
-		})
+		t.declareKeyIndex(orphan)
+	}
+}
+
+// declareKeyIndex declares in the model an index the server built for a key.
+func (t alterTarget) declareKeyIndex(built keyIndex) {
+	t.databases[0].Indexes = append(t.databases[0].Indexes, schemamodel.Index{
+		StructName: t.structName,
+		Name:       built.name,
+		Fields:     built.columns,
+		TableName:  t.qualified,
+	})
+}
+
+// renameInKeyIndexes gives a renamed column's new name to the indexes the
+// server built for the table's foreign keys, and declares in the model each
+// one that was not declared there.
+//
+// Such an index follows the column and keeps its own name. Measured on MariaDB
+// 10.11.20 and 12.3.3, `a INT REFERENCES p(id)` followed by `RENAME COLUMN a TO
+// b` leaves the key's index as `a (b)`. Left out of the model, that name is
+// lost: the comparison expects an index named after the column, and replaces
+// the one the server holds.
+func (t alterTarget) renameInKeyIndexes(oldName, newName string) {
+	for i := range t.keys.entries {
+		entry := &t.keys.entries[i]
+		if entry.table != t.qualified || !slices.Contains(entry.columns, oldName) {
+			continue
+		}
+		columns := slices.Clone(entry.columns)
+		for at, column := range columns {
+			if column == oldName {
+				columns[at] = newName
+			}
+		}
+		entry.columns = columns
+		if !entry.declared {
+			entry.declared = true
+			t.declareKeyIndex(*entry)
+			continue
+		}
+		for _, database := range t.databases {
+			for at := range database.Indexes {
+				if index := &database.Indexes[at]; t.ownsIndex(*index) && strings.EqualFold(index.Name, entry.name) {
+					index.Fields = slices.Clone(columns)
+				}
+			}
+		}
 	}
 }

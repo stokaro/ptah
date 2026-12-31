@@ -891,7 +891,26 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 			withoutOverlaps: constraint.WithoutOverlaps,
 		}
 	}
+	if described, _ := platform.Lookup(dialect); described.Comparison.GeneratedKeyIsColumnFlag {
+		addFlaggedPrimaryKeys(result, dbSchema.Tables)
+	}
 	return result
+}
+
+// addFlaggedPrimaryKeys adds the key of each table that the read leaves to the
+// flags of several columns, as the Oracle reader leaves a key Oracle named
+// itself. Written from the flags, a column at a time, the table gets one inline
+// PRIMARY KEY for each, which Oracle refuses with ORA-02260, and nothing says
+// in which order the key holds them.
+func addFlaggedPrimaryKeys(keys map[string]tablePrimaryKey, tables []catalog.Table) {
+	for _, table := range tables {
+		if _, described := keys[table.QualifiedName()]; described {
+			continue
+		}
+		if columns := table.FlaggedPrimaryKey(); len(columns) > 1 {
+			keys[table.QualifiedName()] = tablePrimaryKey{columns: columns}
+		}
+	}
 }
 
 // keptPrimaryKeyName is the name a description gives the primary key

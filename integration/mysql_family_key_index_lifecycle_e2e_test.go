@@ -154,6 +154,24 @@ CREATE TABLE c (id int PRIMARY KEY, a int, b int, FOREIGN KEY idx (a) REFERENCES
 		wantIdx: "a(a,b)",
 	},
 	{
+		name:    "a column key's index keeps its name when the column is renamed",
+		engines: []dbtarget.Engine{dbtarget.MariaDBAdmin},
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));
+ALTER TABLE c RENAME COLUMN a TO b;
+ALTER TABLE c RENAME COLUMN b TO d;`,
+		wantIdx: "a(d)",
+	},
+	{
+		name:    "the index a dropped key left follows a renamed column",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));
+CREATE TABLE c (id int PRIMARY KEY, a int, b int, CONSTRAINT fk FOREIGN KEY (a, b) REFERENCES p(x, y));
+ALTER TABLE c DROP FOREIGN KEY fk;
+ALTER TABLE c RENAME COLUMN a TO d;`,
+		wantIdx: "fk(d,b)",
+	},
+	{
 		name:    "a clause's index outlives its key on MySQL",
 		engines: []dbtarget.Engine{dbtarget.MySQLAdmin},
 		schema: `CREATE TABLE p (id int PRIMARY KEY);

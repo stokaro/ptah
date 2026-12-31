@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -465,7 +466,10 @@ func refuseMySQLColumnCheckReference(field schemamodel.Field, columns []string, 
 // refuses a column another table's foreign key references. A schema file that
 // keeps those objects declared would render them over a column it no longer
 // has, so a column something still refers to is refused, and the message names
-// the object to drop first. A sequence the column owns goes with it, measured
+// the object to drop first. PostgreSQL also drops the foreign key the column
+// itself carries, and another server keeps the column for it; see
+// [descriptor.Statements.ForeignKeyBlocksDropColumn]. A sequence the column
+// owns goes with it, measured
 // on PostgreSQL 16.16, 17.11 and 18.6; kept, it is planned back with an owner
 // the table no longer has.
 func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) error {
@@ -491,7 +495,11 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s: the column is in the primary key",
 			target.written, operation.ColumnName)
 	}
-	if reference := columnReference(target, field.Name); reference != "" {
+	reference := columnReference(target, field.Name, nil)
+	if reference == "" && field.Foreign != "" && factsOf(target.sourcePlatform).statements.ForeignKeyBlocksDropColumn {
+		reference = "foreign key constraint " + cmp.Or(field.ForeignKeyName, "(unnamed)")
+	}
+	if reference != "" {
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s: %s still refers to the column",
 			target.written, operation.ColumnName, reference)
 	}
@@ -531,7 +539,9 @@ func (t alterTarget) ownsSequence(sequence schemamodel.Sequence, column *schemam
 // Anything else that names the column -- an index, a constraint, an expression,
 // another table's foreign key -- refuses the rename. PostgreSQL follows the
 // rename in each of them; a schema file keeps their text, which would then name
-// a column that no longer exists. A sequence's owner is a name the model holds,
+// a column that no longer exists. An index the server built for a foreign key
+// has no text in the file, so it follows the rename; see
+// [alterTarget.renameInKeyIndexes]. A sequence's owner is a name the model holds,
 // not text, so it follows the rename as the server's does, measured on
 // PostgreSQL 16.16, 17.11 and 18.6; left as it is, the plan gives the sequence
 // back to the column's old name, which the server refuses.
@@ -549,7 +559,9 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 	if expressionMentions(target, field.Check, field.Name) {
 		reference = fmt.Sprintf("check constraint on column %s", field.Name)
 	} else {
-		reference = columnReference(target, field.Name)
+		reference = columnReference(target, field.Name, func(index schemamodel.Index) bool {
+			return target.keys.isDeclaredKeyIndex(target.qualified, index.Name)
+		})
 	}
 	if reference != "" {
 		return fmt.Errorf(
@@ -565,6 +577,7 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 	}
 	target.updateColumnGrants(oldName, newName)
 	target.keepSerialSequence(field, newName)
+	target.renameInKeyIndexes(oldName, newName)
 	var owned []*schemamodel.Sequence
 	for _, database := range target.databases {
 		for i := range database.Sequences {
@@ -610,8 +623,9 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 // through, a statement SQLite refuses, and the render keeps a CHECK over a
 // column the document no longer declares.
 //
-// Expressions are searched for identifier tokens.
-func columnReference(target alterTarget, column string) string {
+// Expressions are searched for identifier tokens. An index follows accepts is
+// passed over, and a nil follows accepts none.
+func columnReference(target alterTarget, column string, follows func(schemamodel.Index) bool) string {
 	if reference := tableFacetColumnReference(target, column); reference != "" {
 		return reference
 	}
@@ -628,7 +642,7 @@ func columnReference(target alterTarget, column string) string {
 			}
 		}
 		for _, index := range database.Indexes {
-			if target.ownsIndex(index) && indexMentions(target, index, column) {
+			if target.ownsIndex(index) && (follows == nil || !follows(index)) && indexMentions(target, index, column) {
 				return fmt.Sprintf("index %s", index.Name)
 			}
 		}

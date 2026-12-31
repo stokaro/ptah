@@ -249,6 +249,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, fmt.Errorf("oracle: read not null constraints: %w", err)
 	}
 	markKeyColumns(schema, stated)
+	keepKeyOrder(schema, generatedKeys)
 	schema.Constraints = withoutGeneratedKeys(schema.Constraints, generatedKeys)
 	return schema, nil
 }
@@ -288,6 +289,25 @@ func carriedOnColumns(generated, kind, deferrable string) bool {
 	return kind == "U" || kind == "P" && deferrable != "DEFERRABLE"
 }
 
+// keepKeyOrder records the column order of each primary key Oracle named itself
+// on its table, where the flags markKeyColumns set read as another order. The
+// key's index begins with the key's first column, so a rollback or a
+// description that adds the key in the table's order serves other queries.
+func keepKeyOrder(schema *catalog.Database, generated map[string]bool) {
+	orders := make(map[string][]string)
+	for _, constraint := range schema.Constraints {
+		if constraint.Type == "PRIMARY KEY" && generated[constraint.Name] {
+			orders[constraint.TableName] = constraint.ColumnNames
+		}
+	}
+	for i := range schema.Tables {
+		table := &schema.Tables[i]
+		if order, generated := orders[table.Name]; generated && !slices.Equal(order, table.FlaggedPrimaryKey()) {
+			table.PrimaryKeyOrder = slices.Clone(order)
+		}
+	}
+}
+
 // withoutGeneratedKeys drops the PRIMARY KEY and UNIQUE constraints Oracle named
 // itself, after markKeyColumns has taken the fact off them.
 //
@@ -298,8 +318,9 @@ func carriedOnColumns(generated, kind, deferrable string) bool {
 // number, and the plan is non-empty again with a different name every time.
 //
 // The order matters. markKeyColumns runs first and copies IsPrimaryKey and
-// IsUnique onto the columns, which is the shape the declared side uses, so
-// nothing is lost by removing the row afterwards. A constraint the user named
+// IsUnique onto the columns, which is the shape the declared side uses, and
+// keepKeyOrder records the one fact the flags cannot say, so nothing is lost
+// by removing the row afterwards. A constraint the user named
 // arrives with generated = 'USER NAME' and is kept, because that one does have a
 // counterpart (stokaro/ptah#1890).
 func withoutGeneratedKeys(constraints []catalog.Constraint, desired map[string]bool) []catalog.Constraint {

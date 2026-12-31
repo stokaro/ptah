@@ -374,3 +374,22 @@ func TestSQLServerPlacementE2E(t *testing.T) {
 	c.Assert(sqlServerStrings(c, db, storagePlacement), qt.DeepEquals,
 		[]string{"placed_orders=fg_hot", "ix_placed_orders_amount=ps_orders(amount)"})
 }
+
+// TestIntrospectSQLServerStorageNamedWithAComma_E2E introspects a partition
+// scheme on a filegroup whose name holds a comma. The annotation keeps the
+// filegroups of a scheme as a list separated by commas, so the generated scheme
+// would map three filegroups instead of two. The command refuses it by name, and
+// the HCL description of the same database keeps it.
+func TestIntrospectSQLServerStorageNamedWithAComma_E2E(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id INT NOT NULL)", "ALTER DATABASE CURRENT ADD FILEGROUP [a,b]",
+		"CREATE PARTITION FUNCTION pf (int) AS RANGE LEFT FOR VALUES (10)", "CREATE PARTITION SCHEME ps AS PARTITION pf TO ([a,b], [PRIMARY])")
+
+	refused := runPtahIn(c, "introspect", "--db-url", database, "--out", filepath.Join(c.TempDir(), "models"))
+	described := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "hcl")
+
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+	c.Assert(refused.Stderr, qt.Contains, `a Go annotation cannot declare partition scheme "ps" on filegroups ["a,b" "PRIMARY"]`)
+	c.Assert(described.ExitCode, qt.Equals, 0, historyComment(described))
+	c.Assert(described.Stdout, qt.Contains, `filegroups = ["a,b", "PRIMARY"]`)
+}
