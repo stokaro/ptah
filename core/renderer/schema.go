@@ -18,7 +18,10 @@ import (
 // and its nested values are read-only. The service owns target preparation and
 // dependency ordering; it must not inspect a server or load source documents.
 type SchemaRequest struct {
-	Target       string
+	Target string
+	// Capabilities describes the concrete target server. Built-in targets use
+	// the dialect preset when it is empty. External providers receive the set
+	// unchanged, so missing facts never select a built-in preset.
 	Capabilities capability.Capabilities
 	Identifiers  identifier.Semantics
 	Schema       *schemamodel.Database

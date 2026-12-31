@@ -220,7 +220,7 @@ func (renderingService) Render(ctx context.Context, request renderer.Request) (r
 	if err := ctx.Err(); err != nil {
 		return renderer.Result{}, err
 	}
-	visitor, err := NewRendererWithCapabilities(request.Target, request.Capabilities)
+	visitor, err := NewRendererWithCapabilities(request.Target, requestedCapabilities(request.Target, request.Capabilities))
 	if err != nil {
 		return renderer.Result{}, err
 	}
