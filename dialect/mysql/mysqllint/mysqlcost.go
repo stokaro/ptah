@@ -63,7 +63,8 @@ import (
 //	CONVERT TO ..., utf8mb3 -> utf8mb4
 //	  VARCHAR(63) or CHAR                          MySQL refused, MariaDB ok
 //	                                                         ok        ok
-//	  VARCHAR(64) (192 to 256 bytes) or TEXT       refused   refused
+//	  VARCHAR(64) (192 to 256 bytes), or TEXT,
+//	  which becomes a MEDIUMTEXT                   refused   refused
 //	  ENUM or SET                                  MySQL: in place
 //	                                               MariaDB: refused refused
 //	  VARCHAR with an index                        MySQL: refused refused
@@ -114,7 +115,11 @@ import (
 //	CONVERT TO, VARCHAR, no key            INPLACE, LOCK=NONE       INSTANT
 //	CONVERT TO, CHAR, no key               INPLACE, LOCK=SHARED     INSTANT
 //	CONVERT TO, TEXT, no key, collation    INPLACE, LOCK=SHARED     INSTANT
-//	CONVERT TO, TEXT, utf8mb3 -> utf8mb4   copy                     copy
+//	CONVERT TO, utf8mb3 -> utf8mb4:
+//	  LONGTEXT, no key                     INPLACE, LOCK=SHARED     INSTANT
+//	  any other TEXT                       copy                     copy
+//	utf8mb3 -> utf8mb4, CHAR(64) to
+//	  CHAR(85), no key                     copy                     INSTANT
 //	VARCHAR or CHAR, a secondary key       copy                     NOCOPY, LOCK=NONE
 //	  a FULLTEXT key                       copy                     NOCOPY, LOCK=SHARED
 //	  the clustered key, whole             copy                     copy
@@ -126,6 +131,32 @@ import (
 // over NOT NULL columns. utf8mb3 to utf8mb4 under the collation of the same name,
 // utf8mb3_bin to utf8mb4_bin, leaves a whole key as it is: MariaDB answers INSTANT
 // for every key but a prefix one, for which it copies.
+//
+// Every answer in place above is for a plain InnoDB table. The rest of the table
+// decides too. These shapes were measured on the same four servers, and none of
+// them gets a claim of a change in place:
+//
+//	                                       MySQL                    MariaDB
+//	ENGINE = MyISAM, MEMORY, Aria          copy                     copy
+//	CONVERT TO beside
+//	  a key over an expression of text     copy                     cannot declare
+//	  a STORED column computed from text   INPLACE, LOCK=NONE       copy
+//	  a VIRTUAL one, with a key            copy                     copy
+//	a new collation of the column the
+//	  table is partitioned by              copy                     INSTANT
+//	any change, a UNIQUE key USING HASH    has none                 copy
+//	a rebuild of the table beside
+//	  a FULLTEXT key                       copy                     INPLACE, LOCK=SHARED
+//	  a SPATIAL key                        INPLACE, LOCK=SHARED     INPLACE, LOCK=SHARED
+//	  a STORED column, or a VIRTUAL one
+//	  with a key                           INPLACE, LOCK=NONE       copy
+//
+// Row formats, CHECK constraints, foreign keys, a FULLTEXT or SPATIAL key over
+// another column and a VIRTUAL column with no key change no answer for a type. A
+// server that takes no change of a column, one of a foreign key among them,
+// refuses it on the dev database as well, so no finding is about it. The baseline
+// does not say what a generated column or an expression reads, so a CONVERT TO is
+// said to be in place only for a table that has neither.
 //
 // The type comparison reads the column's current spelling, character set and
 // collation, and the keys on it, from the schema state the version starts
@@ -172,7 +203,7 @@ func keyCoverageOf(state lintkit.State, table, column string) keyCoverage {
 			}
 			coverage.covered = true
 			coverage.prefix = coverage.prefix || part.Prefix > 0
-			coverage.fullText = coverage.fullText || idx.FullText
+			coverage.fullText = coverage.fullText || strings.EqualFold(idx.Method, "FULLTEXT")
 		}
 	}
 	clustering := clusteringKeys(state, table)
@@ -206,6 +237,53 @@ func clusteringKeys(state lintkit.State, table string) []lintext.BaselineIndex {
 			return part.Prefix > 0 || !known || !column.NotNull
 		})
 	})
+}
+
+// tableShape is what decides, beside the keys on the changed column, whether the
+// server applies a change in place. The zero value is a table nothing is known of.
+type tableShape struct {
+	// innodb reports an InnoDB table whose keys are all of a kind the measurement
+	// covers.
+	innodb bool
+	// partitioned reports a PARTITION BY clause.
+	partitioned bool
+	// computed reports a generated column, or a key part that is an expression or
+	// that the reader could not name.
+	computed bool
+	// special reports a key that is no B-tree, such as a FULLTEXT or SPATIAL one.
+	special bool
+}
+
+// tableShapeOf reads the shape of one table, by the linter's normalized name.
+func tableShapeOf(state lintkit.State, table string) tableShape {
+	columns := state.TableColumns(table)
+	if len(columns) == 0 {
+		return tableShape{}
+	}
+	shape := tableShape{
+		innodb:      strings.EqualFold(columns[0].TableEngine, "InnoDB"),
+		partitioned: columns[0].TablePartitioned,
+		computed:    slices.ContainsFunc(columns, func(column lintext.BaselineColumn) bool { return column.Generated }),
+	}
+	for _, idx := range state.TableIndexes(table) {
+		switch strings.ToUpper(idx.Method) {
+		case "BTREE":
+		case "FULLTEXT", "SPATIAL", "VECTOR":
+			shape.special = true
+		default:
+			// MariaDB copies a table with a UNIQUE key USING HASH for every change.
+			shape.innodb = false
+		}
+		shape.computed = shape.computed || idx.Incomplete ||
+			slices.ContainsFunc(idx.Parts, func(part lintext.BaselineIndexPart) bool { return part.Column == "" })
+	}
+	return shape
+}
+
+// rebuildsOnline reports a table both servers rebuild in place with writes
+// allowed.
+func (s tableShape) rebuildsOnline() bool {
+	return s.innodb && !s.computed && !s.special
 }
 
 // lengthPrefixClass is 1 or 2, the bytes the row format spends on a
@@ -285,6 +363,7 @@ type columnChange struct {
 	// the changes the two engines and the key shapes treat differently.
 	dialect string
 	keys    keyCoverage
+	table   tableShape
 	// convert reports that a CONVERT TO makes the change rather than a MODIFY or
 	// CHANGE of the column. MySQL rebuilds the table for a CHAR or a TEXT of a
 	// CONVERT TO and holds writes back meanwhile.
@@ -306,6 +385,25 @@ func decisive(verdicts ...typeTransition) typeTransition {
 		}
 	}
 	return decided
+}
+
+// whereMeasured is verdict for a table of a shape the measurement covers. For any
+// other, a change in place is typeUnknown, so no rule says that writes go on. A
+// copy stands: nothing about the table takes one away.
+func (c columnChange) whereMeasured(verdict typeTransition) typeTransition {
+	if verdict.outcome != typeInPlace && verdict.outcome != typeInPlaceLocked {
+		return verdict
+	}
+	recoded := c.old.Charset != c.updated.Charset || c.old.Collate != c.updated.Collate
+	switch {
+	case !c.table.innodb,
+		recoded && c.table.partitioned,
+		c.convert && c.table.computed,
+		verdict.algorithm == onlineRebuild && !c.table.rebuildsOnline():
+		return typeTransition{outcome: typeUnknown}
+	default:
+		return verdict
+	}
 }
 
 // compareTypes decides the outcome of a MODIFY or CHANGE for one column.
@@ -444,10 +542,11 @@ func compareLengths(old, updated mytype.Type) typeTransition {
 
 // compareCharsets judges the character-set half of a change on a character
 // column. The only pair either engine converts in place is utf8mb3 to
-// utf8mb4, and only for a shape whose bytes do not move: a TEXT of a CONVERT TO,
-// which becomes a longer type, a VARCHAR whose longest encoding crosses 255
-// bytes, and on MariaDB an ENUM or SET are copied like any other conversion. A key
-// over the column decides for the rest.
+// utf8mb4, and only for a shape whose bytes do not move. A TINYTEXT, TEXT or
+// MEDIUMTEXT of a CONVERT TO becomes the next longer type and is copied like any
+// other conversion. So is a VARCHAR whose longest encoding crosses 255 bytes, on
+// MySQL a CHAR that does, and on MariaDB an ENUM or SET. A key over the column
+// decides for the rest.
 func (c columnChange) compareCharsets() typeTransition {
 	old, updated := c.old, c.updated
 	if !mytype.CharacterBases[old.Base] || old.Charset == "" || updated.Charset == "" || old.Charset == updated.Charset {
@@ -458,17 +557,19 @@ func (c columnChange) compareCharsets() typeTransition {
 			"changes the character set of %s from %s to %s, which re-encodes every stored value",
 			old.Spell(), old.Charset, updated.Charset)}
 	}
+	crosses := lengthPrefixClass(old.VarcharBytes()) != lengthPrefixClass(updated.VarcharBytes())
 	compatible := fmt.Sprintf("converts %s from utf8mb3 to utf8mb4, a conversion both servers apply in place for a short VARCHAR or a CHAR", old.Spell())
 	switch {
-	case mysqlTextBases[old.Base] && c.convert:
+	case mysqlTextBases[old.Base] && c.convert && old.Base != "longtext":
 		return typeTransition{outcome: typeCopy, why: compatible + " but not for a TEXT column"}
 	case mysqlTextBases[old.Base] && c.keys.covered:
 		return typeTransition{outcome: typeCopy, why: compatible + " but not for a TEXT column a key covers"}
-	case old.Base == "varchar" && len(old.Params) == 1 && len(updated.Params) == 1 &&
-		lengthPrefixClass(old.VarcharBytes()) != lengthPrefixClass(updated.VarcharBytes()):
+	case old.Base == "varchar" && crosses:
 		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(
 			"%s but not for one whose longest encoding crosses 255 bytes (%d to %d here)",
 			compatible, old.VarcharBytes(), updated.VarcharBytes())}
+	case old.Base == "char" && crosses && c.dialect != "mariadb":
+		return c.compareLongChar(compatible)
 	case old.Members.Kind != 0:
 		return c.compareMembersCharset(compatible)
 	case !c.keys.covered:
@@ -476,6 +577,18 @@ func (c columnChange) compareCharsets() typeTransition {
 	default:
 		return c.compareKeyedConversion(compatible)
 	}
+}
+
+// compareLongChar judges the utf8mb3 to utf8mb4 conversion of a CHAR whose longest
+// encoding crosses 255 bytes, on another engine than MariaDB: MySQL copies the
+// table for it as for a VARCHAR.
+func (c columnChange) compareLongChar(compatible string) typeTransition {
+	if c.dialect != "mysql" {
+		return typeTransition{outcome: typeUnknown}
+	}
+	return typeTransition{outcome: typeCopy, engine: "MySQL", why: fmt.Sprintf(
+		"%s but not, on MySQL, for one whose longest encoding crosses 255 bytes (%d to %d here)",
+		compatible, c.old.VarcharBytes(), c.updated.VarcharBytes())}
 }
 
 // compareMembersCharset judges the utf8mb3 to utf8mb4 conversion of an ENUM or
@@ -553,7 +666,7 @@ func columnChangeStatements(file *lintkit.File) []int {
 // resolvedColumnChange is a site joined to the column's current type.
 type resolvedColumnChange struct {
 	site       mytype.ChangeSite
-	old        mytype.Type
+	change     columnChange
 	updated    mytype.Type
 	transition typeTransition
 }
@@ -581,8 +694,10 @@ func resolveColumnChanges(file *lintkit.File) []resolvedColumnChange {
 		old.Collate = mytype.NormalizeCollation(column.Collation)
 		updated.Collate = resolvedCollation(updated, column, tableCharset)
 		change := columnChange{old: old, updated: updated, dialect: file.Target.Name,
-			keys: keyCoverageOf(file.Baseline, site.Table.Normalized, lintkit.NormalizeIdent(site.OldName))}
-		resolved = append(resolved, resolvedColumnChange{site: site, old: old, updated: updated, transition: change.compareTypes()})
+			keys:  keyCoverageOf(file.Baseline, site.Table.Normalized, lintkit.NormalizeIdent(site.OldName)),
+			table: tableShapeOf(file.Baseline, site.Table.Normalized)}
+		resolved = append(resolved, resolvedColumnChange{site: site, change: change, updated: updated,
+			transition: change.whereMeasured(change.compareTypes())})
 	}
 	return resolved
 }
@@ -741,18 +856,23 @@ func resolveCharsetConversions(file *lintkit.File) []resolvedCharsetConversion {
 		if len(columns) == 0 {
 			continue
 		}
-		conversion := resolvedCharsetConversion{site: site}
+		conversion := resolvedCharsetConversion{site: site, table: tableShapeOf(file.Baseline, site.table.Normalized)}
 		for _, column := range columns {
 			old, ok := mytype.ParseSpelling(column.ColumnType, column.Charset)
-			if !ok || !mytype.CharacterBases[old.Base] || old.Charset == "" {
+			if !ok && column.Charset != "" || ok && mytype.CharacterBases[old.Base] && old.Charset == "" {
+				conversion.columns = append(conversion.columns, convertedColumn{name: column.Name, transition: typeTransition{outcome: typeUnknown}})
+				continue
+			}
+			if !ok || !mytype.CharacterBases[old.Base] {
 				continue
 			}
 			old.Collate = mytype.NormalizeCollation(column.Collation)
 			updated := old
 			updated.Charset, updated.Collate = site.target, site.collation
-			change := columnChange{old: old, updated: updated, dialect: file.Target.Name, convert: true,
+			change := columnChange{old: old, updated: updated, dialect: file.Target.Name, convert: true, table: conversion.table,
 				keys: keyCoverageOf(file.Baseline, site.table.Normalized, lintkit.NormalizeIdent(column.Name))}
-			conversion.columns = append(conversion.columns, convertedColumn{name: column.Name, transition: change.compareText()})
+			conversion.columns = append(conversion.columns, convertedColumn{name: column.Name,
+				transition: change.whereMeasured(change.compareText())})
 		}
 		resolved = append(resolved, conversion)
 	}
@@ -761,6 +881,7 @@ func resolveCharsetConversions(file *lintkit.File) []resolvedCharsetConversion {
 
 type resolvedCharsetConversion struct {
 	site    charsetConversionSite
+	table   tableShape
 	columns []convertedColumn
 }
 

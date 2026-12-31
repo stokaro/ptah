@@ -28,7 +28,7 @@ func costKey(name string, columns ...string) lintext.BaselineIndex {
 	for _, column := range columns {
 		parts = append(parts, lintext.BaselineIndexPart{Column: column})
 	}
-	return lintext.BaselineIndex{Version: 2, Table: "orders", Name: name, Parts: parts}
+	return lintext.BaselineIndex{Version: 2, Table: "orders", Name: name, Parts: parts, Method: "BTREE"}
 }
 
 // costPrimaryKey is the primary key of orders over whole columns.
@@ -39,7 +39,7 @@ func costPrimaryKey(columns ...string) lintext.BaselineIndex {
 }
 
 func costPrefixKey(name, column string, prefix int) lintext.BaselineIndex {
-	return lintext.BaselineIndex{Version: 2, Table: "orders", Name: name, Parts: []lintext.BaselineIndexPart{{Column: column, Prefix: prefix}}}
+	return lintext.BaselineIndex{Version: 2, Table: "orders", Name: name, Parts: []lintext.BaselineIndexPart{{Column: column, Prefix: prefix}}, Method: "BTREE"}
 }
 
 func analyzeCostState(c *qt.C, dialect, alter string, columns []lintext.BaselineColumn, indexes []lintext.BaselineIndex) lint.Analysis {

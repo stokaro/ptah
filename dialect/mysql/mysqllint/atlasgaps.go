@@ -497,9 +497,14 @@ func atlasGapMySQLRules() []lintkit.Rule {
 				}
 				var findings []lintext.Violation
 				for _, site := range atlasGapNullabilityTransitions(file) {
-					findings = append(findings, lintext.Violation{Statement: site.Statement, Message: "making " + site.OldName + " NOT NULL rebuilds the table: measured on " +
-						"MySQL 8.4.11 and MariaDB 11.8.9, ALGORITHM=INSTANT is refused while INPLACE and " +
-						"LOCK=NONE are accepted, so writes continue but every row is read and rewritten; " +
+					writes := ": measured on MySQL 8.4.11 and MariaDB 11.8.9, ALGORITHM=INSTANT is refused while INPLACE and " +
+						"LOCK=NONE are accepted, so writes continue but every row is read and rewritten"
+					if !notNullOnline(file, site) {
+						writes = ", and writes can wait for that: both servers let them continue for an InnoDB table with no " +
+							"generated column and no FULLTEXT, SPATIAL or hash key, and MariaDB not for a TIMESTAMP; the schema " +
+							"state the version starts from does not show such a table"
+					}
+					findings = append(findings, lintext.Violation{Statement: site.Statement, Message: "making " + site.OldName + " NOT NULL rebuilds the table" + writes + "; " +
 						"whether an existing NULL fails the statement is a separate question, and data-dependent/set-not-null " +
 						"answers it from the baseline", Subjects: []lintext.Subject{{Kind: lintext.SubjectColumn, Name: site.OldName}}})
 				}

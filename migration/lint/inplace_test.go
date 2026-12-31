@@ -135,7 +135,7 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 			dialect: "mariadb",
 			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
 			columns: []lintext.BaselineColumn{nullableTotal()},
-			want:    []string{"re-encodes no column, so both servers apply it as a metadata change (ALGORITHM=INSTANT)"},
+			want:    []string{"re-encodes no column, so nothing is copied and writes are allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB)"},
 		},
 	}
 
@@ -159,7 +159,7 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 // kind, a keyed conversion, an engine-dependent answer with no engine, and
 // no state.
 func TestInPlaceRule_StaysQuietWhereTheStatementIsNotJudged(t *testing.T) {
-	fullTextKey := lintext.BaselineIndex{Version: 2, Table: "orders", Name: "k", Parts: []lintext.BaselineIndexPart{{Column: "note"}}, FullText: true}
+	fullTextKey := lintext.BaselineIndex{Version: 2, Table: "orders", Name: "k", Parts: []lintext.BaselineIndexPart{{Column: "note"}}, Method: "FULLTEXT"}
 	autoTotal := notNullTotal()
 	autoTotal.AutoIncrement = true
 	generatedTotal := nullableTotal()
