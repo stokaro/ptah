@@ -91,8 +91,9 @@ func labelOf(statement routineext.Statement) string {
 
 // Parameters counts the parameters of a routine's parameter list, written
 // without its surrounding parentheses, read with dialect's lexer: the commas
-// outside any parentheses, plus one for a list that is not empty. A comma in
-// a type modifier, a default or a quoted name does not separate parameters.
+// outside any parentheses and brackets, plus one for a list that is not empty. A
+// comma in a type modifier, a default such as ARRAY[1, 2] or a quoted name does
+// not separate parameters.
 func Parameters(list, dialect string) int {
 	lex := lexer.NewLexerWithOptions(list, dialectlexer.Options(dialect))
 	depth, count, seen := 0, 0, false
@@ -108,9 +109,9 @@ func Parameters(list, dialect string) int {
 			continue
 		case lexer.TokenOperator:
 			switch token.Value {
-			case "(":
+			case "(", "[":
 				depth++
-			case ")":
+			case ")", "]":
 				depth--
 			case ",":
 				if depth == 0 {
