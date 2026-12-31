@@ -33,7 +33,7 @@ return a non-zero status when a case fails.
 | `--dir` | Yes | Yes | `./tests` |
 | `--migrations-dir` | Yes | No | `./migrations` |
 | `--migrations-schema` | Schema of the migration tracking table | No | Connection default schema |
-| `--root-dir` | Go annotation directory used by `apply_schema` | Desired-schema source: a SQL, YAML, HCL, or DBML file, a Go annotation directory, or a live database URL | `./models` |
+| `--root-dir` | Go annotation directory used by `apply_schema` | Go annotation directory that declares the desired schema | `./models` |
 | `--schema-file` | No | Repeatable desired-schema file: `.sql`, `.yaml`, `.yml`, `.hcl` or `.dbml` | No default |
 | `--source-db-url` | No | Database whose live schema is the desired schema | No default |
 | `--plain-http` | No | Allows an unencrypted connection to a trusted local OCI registry | Off |
@@ -209,9 +209,8 @@ selection then names the source's schema, and the object lands in the schema
 directory of Go annotations, `--schema-file` for a `.sql`, `.yaml`, `.yml`,
 `.hcl`, or `.dbml` file, and `--source-db-url` for a database whose live schema
 is introspected. Naming two is refused before the throwaway database is
-provisioned. `--root-dir` also accepts a file or a database URL, which is what
-it did before the other two selectors existed; such a run reports on standard
-error which selector names that source exactly. HCL files also accept repeatable
+provisioned. So is a `--root-dir` that names a file or a database URL, and the
+error names the selector to use. HCL files also accept repeatable
 `--var name=value` values. The same values reach a `.test.hcl` document's own
 `variable` blocks: a supplied value wins over a `default` and satisfies a block
 that has none, and a block with neither is refused by name.

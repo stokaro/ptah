@@ -142,9 +142,16 @@ type copyEndpoint struct {
 // import from one are the same operation as a registry-to-registry copy, and
 // making them a separate verb would give an air-gapped environment a second
 // code path to trust.
+//
+// A layout is opened for reading only, so a source that is not there stays
+// absent instead of becoming an empty layout.
 func (c *Client) copySource(ctx context.Context, raw string) (copyEndpoint, error) {
 	if IsLayoutRef(raw) {
-		return openLayoutEndpoint(raw)
+		layout, tag, err := OpenLayoutForRead(ctx, raw)
+		if err != nil {
+			return copyEndpoint{}, err
+		}
+		return layoutEndpoint(raw, layout, tag), nil
 	}
 	if artifactstore.IsReference(raw) {
 		return openObjectSource(ctx, raw)
@@ -171,7 +178,11 @@ func (c *Client) copySource(ctx context.Context, raw string) (copyEndpoint, erro
 // create at that address.
 func (c *Client) copyDestination(ctx context.Context, raw string) (copyEndpoint, error) {
 	if IsLayoutRef(raw) {
-		return openLayoutEndpoint(raw)
+		layout, tag, err := OpenLayout(raw)
+		if err != nil {
+			return copyEndpoint{}, err
+		}
+		return layoutEndpoint(raw, layout, tag), nil
 	}
 	if artifactstore.IsReference(raw) {
 		return openObjectDestination(ctx, raw)
@@ -195,17 +206,14 @@ func (c *Client) copyDestination(ctx context.Context, raw string) (copyEndpoint,
 	}, nil
 }
 
-func openLayoutEndpoint(raw string) (copyEndpoint, error) {
-	target, tag, err := OpenLayout(raw)
-	if err != nil {
-		return copyEndpoint{}, err
-	}
+// layoutEndpoint is the side of a copy that an opened layout stands for.
+func layoutEndpoint(raw string, target oras.Target, tag string) copyEndpoint {
 	return copyEndpoint{
 		target:    target,
 		selector:  tag,
 		display:   strings.TrimSpace(raw),
 		reference: layoutReference(raw, tag),
-	}, nil
+	}
 }
 
 // CopyArtifact copies one artifact between repositories, preserving its digest.

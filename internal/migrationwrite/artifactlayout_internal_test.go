@@ -389,6 +389,44 @@ func TestFlywaySidecarStaysOutOfTheIntegritySet(t *testing.T) {
 	c.Assert(names, qt.Not(qt.Contains), "V20240102030405__widgets.sql.conf")
 }
 
+// A plan split into several files keeps the caller's name in each of them. The
+// suffix of a part stands alone when there is no name.
+func TestComposeMigrationArtifacts_NamesThePartsOfASplitPlan(t *testing.T) {
+	parts := []MigrationFileContent{
+		{SQL: "SELECT 1;", Statements: sqlStatements("SELECT 1"), NameSuffix: "_transactional"},
+		{SQL: "SELECT 2;", Statements: sqlStatements("SELECT 2"), NameSuffix: "_concurrent_indexes"},
+	}
+	tests := []struct {
+		name   string
+		format atlasmigrateimport.Format
+		given  string
+		want   []string
+	}{
+		{name: "atlas", format: atlasmigrateimport.FormatAtlas, given: " Add-Users ",
+			want: []string{"1_Add-Users_transactional.sql", "2_Add-Users_concurrent_indexes.sql"}},
+		{name: "atlas without a name", format: atlasmigrateimport.FormatAtlas,
+			want: []string{"1_transactional.sql", "2_concurrent_indexes.sql"}},
+		{name: "goose", format: atlasmigrateimport.FormatGoose, given: "Add-Users",
+			want: []string{"1_Add-Users_transactional.sql", "2_Add-Users_concurrent_indexes.sql"}},
+		{name: "goose without a name", format: atlasmigrateimport.FormatGoose,
+			want: []string{"1_transactional.sql", "2_concurrent_indexes.sql"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			artifacts, err := ComposeMigrationArtifacts(tt.format, tt.given, []string{"1", "2"}, parts)
+
+			c.Assert(err, qt.IsNil)
+			var names []string
+			for _, artifact := range artifacts {
+				names = append(names, artifact.Name)
+			}
+			c.Assert(names, qt.DeepEquals, tt.want)
+		})
+	}
+}
+
 // TestComposeMigrationArtifactsKeepsTheAtlasLayoutUnchanged is the control on
 // the whole file: the native layout's file name and bytes are what they were
 // before any of this existed.
@@ -415,9 +453,9 @@ func TestComposeMigrationArtifactsKeepsTheAtlasLayoutUnchanged(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(artifacts, qt.DeepEquals, []PublicationArtifact{
-		{Name: "20240102030405_add_col_transactional.sql", Contents: []byte("SELECT 1;")},
+		{Name: "20240102030405_add col_transactional.sql", Contents: []byte("SELECT 1;")},
 		{
-			Name:     "20240102030406_add_col_concurrent_indexes.sql",
+			Name:     "20240102030406_add col_concurrent_indexes.sql",
 			Contents: []byte("-- atlas:txmode none\n\nSELECT 2;"),
 		},
 	})

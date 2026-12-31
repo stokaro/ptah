@@ -330,6 +330,42 @@ func TestFetch_FailurePath(t *testing.T) {
 	}
 }
 
+// expandsForLong is a tar.gz of a few megabytes whose one entry takes about a
+// second to expand. Its gzip stream repeats one compressed MiB of zeros.
+func expandsForLong(c *qt.C) []byte {
+	const members = 1000
+	zeros := make([]byte, 1<<20)
+	var object, repeated bytes.Buffer
+	header := gzip.NewWriter(&object)
+	c.Assert(tar.NewWriter(header).WriteHeader(&tar.Header{
+		Name: "padding.bin", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(members * len(zeros)),
+	}), qt.IsNil)
+	c.Assert(header.Close(), qt.IsNil)
+	member := gzip.NewWriter(&repeated)
+	_, err := member.Write(zeros)
+	c.Assert(err, qt.IsNil)
+	c.Assert(member.Close(), qt.IsNil)
+	return append(object.Bytes(), bytes.Repeat(repeated.Bytes(), members)...)
+}
+
+// The archive takes longer to expand than the deadline allows, so a read that
+// ignores the deadline answers that the selected path is missing.
+func TestFetch_ADeadlineEndsTheReadOfAnArchive(t *testing.T) {
+	c := qt.New(t)
+	archive := expandsForLong(c)
+	s := newServer(c, serves(archive))
+	o := options(c, s, s.URL+"/orders.tar.gz", archive)
+	o.Archive = sourcearchive.Options{Format: sourcearchive.FormatTarGzip, Path: "db/migrations", Kind: sourcearchive.Directory}
+	ctx, cancel := context.WithTimeout(c.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	result, err := httpsource.Fetch(ctx, o)
+
+	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+	c.Assert(result, qt.DeepEquals, httpsource.Result{})
+	c.Assert(leftBehind(c, o), qt.HasLen, 0, qt.Commentf("the download is deleted"))
+}
+
 // A server of private files answers with a redirect to a presigned URL, whose
 // query or user info is the credential. When the second request fails, the
 // error says where it went and not with what.

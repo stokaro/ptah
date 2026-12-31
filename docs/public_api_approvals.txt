@@ -1257,3 +1257,9 @@ v0.47.2 ptah.run/core/platform/descriptor 49791957c4b7994cd5efe42a2b694b4d7c209b
 # one caller from replacing the MySQL renderer for the process
 # (stokaro/ptah#9404). These breaks are intentional before v1.
 v0.47.2 ptah.run/dialect/mysql/mysqlrender 10713e0edcf909bdfcf24bc5d117446645dafe52452eedbac286a4721269a601
+
+# AtlasDownNotImplementedError claimed that a derived rollback is missing.
+# `migrations down --plan` derives one, and the error only says that the file
+# has no down section. It is AtlasDownMissingError (stokaro/ptah#8180). The
+# break is intentional before v1.
+v0.47.2 ptah.run/migration/migrator 2e9199f64324c0b4a8554f96abb70b9beb4cb3137ff551a9a4577493fac80fc8

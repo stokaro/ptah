@@ -1,6 +1,7 @@
 package migrationwrite
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -13,8 +14,9 @@ import (
 // planned migrations of one run, the FILES they become in each directory
 // convention the verb can be pointed at.
 //
-// It is deliberately the naming [atlasmigrateimport.SkeletonFiles] already
-// emits for `migrate new`, and for the same reason that file states: a name
+// The names come from the functions `migrate new` uses,
+// [atlasmigrateimport.AtlasFileName] and [atlasmigrateimport.ExternalFileNames],
+// and for the same reason that file states: a name
 // this composes has to be a name [atlasmigrateimport.SumFileNames] covers and
 // the loader accepts, or the run would hand the operator a directory its own
 // `migrate hash` does not cover and its own `migrate apply` cannot read.
@@ -108,7 +110,14 @@ const (
 // run into the files a directory read as format consists of, in creation order.
 //
 // versions holds the version of each planned migration, as its file name spells
-// it.
+// it. name goes into each file name without its surrounding white space and
+// otherwise unchanged, followed by the suffix of a migration that is one part of
+// a plan split into several files. A name that the layout cannot carry is
+// refused; see [atlasmigrateimport.ValidateAtlasName] and
+// [atlasmigrateimport.ExternalFileNames].
+//
+// Without a name, a native Atlas file has the version alone, as the community
+// binary writes it. An external layout gets [unnamedMigration] instead.
 //
 // The forward file is emitted before the rollback file of the same migration.
 // The order is the caller's, not the layout's: staging writes them in this
@@ -123,13 +132,13 @@ func ComposeMigrationArtifacts(
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("migration SQL is empty")
 	}
+	name = strings.TrimSpace(name)
 	artifacts := make([]PublicationArtifact, 0, 2*len(contents))
 	for i, content := range contents {
 		if err := validateForeignTransactionMode(format, content); err != nil {
 			return nil, err
 		}
-		slug := migrationSlug(name + content.NameSuffix)
-		composed, err := composeMigrationArtifact(format, slug, versions[i], content)
+		composed, err := composeMigrationArtifact(format, name, versions[i], content)
 		if err != nil {
 			return nil, err
 		}
@@ -138,29 +147,56 @@ func ComposeMigrationArtifacts(
 	return artifacts, nil
 }
 
+// unnamedMigration stands in for an omitted name in an external layout.
+//
+// The community binary writes the version alone there, `<version>.up.sql`, and
+// the source tool need not run that file: golang-migrate and Goose read a
+// version only in front of an underscore. `migrate new` refuses for the same
+// reason; see [atlasmigrateimport.ErrSkeletonNameRequired]. A plan that is
+// already computed is worth more than that refusal.
+const unnamedMigration = "migration"
+
+// partName is the name of one file of a plan: name and the suffix of its part,
+// which stands alone when there is no name.
+func partName(name, suffix string) string {
+	if name == "" {
+		return strings.TrimPrefix(suffix, "_")
+	}
+	return name + suffix
+}
+
 func composeMigrationArtifact(
 	format atlasmigrateimport.Format,
-	slug, version string,
+	name, version string,
 	content MigrationFileContent,
 ) ([]PublicationArtifact, error) {
-	switch format {
-	case atlasmigrateimport.FormatAtlas, "":
+	part := partName(name, content.NameSuffix)
+	if format == "" || ReadsNativeAtlasDir(format) {
+		// The name is checked without the suffix, so whether it is refused does
+		// not depend on how many files the plan takes.
+		if err := atlasmigrateimport.ValidateAtlasName(name); err != nil {
+			return nil, err
+		}
 		return []PublicationArtifact{{
-			Name:     version + "_" + slug + ".sql",
+			Name:     atlasmigrateimport.AtlasFileName(version, part),
 			Contents: []byte(content.SQL),
 		}}, nil
+	}
+	up, down, err := atlasmigrateimport.ExternalFileNames(format, version, cmp.Or(part, unnamedMigration))
+	if err != nil {
+		return nil, err
+	}
+	switch format {
 	case atlasmigrateimport.FormatGolangMigrate:
-		stem := version + "_" + slug
-		return pairedArtifacts(stem+".up.sql", stem+".down.sql", content), nil
+		return pairedArtifacts(up, down, content), nil
 	case atlasmigrateimport.FormatFlyway:
-		stem := version + "__" + slug
-		return flywayArtifacts("V"+stem+".sql", "U"+stem+".sql", content), nil
+		return flywayArtifacts(up, down, content), nil
 	case atlasmigrateimport.FormatGoose:
-		return gooseArtifact(version+"_"+slug+".sql", content), nil
+		return gooseArtifact(up, content), nil
 	case atlasmigrateimport.FormatDBMate:
-		return dbmateArtifact(version+"_"+slug+".sql", content), nil
+		return dbmateArtifact(up, content), nil
 	case atlasmigrateimport.FormatLiquibase:
-		return composeLiquibaseArtifact(version+"_"+slug+".sql", version, content), nil
+		return composeLiquibaseArtifact(up, version, content), nil
 	default:
 		return nil, fmt.Errorf("unknown migration import format %q", format)
 	}

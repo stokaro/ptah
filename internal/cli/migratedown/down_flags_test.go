@@ -319,6 +319,35 @@ func TestMigrateDownWithoutPlanCannotRevertAMissingDownBody(t *testing.T) {
 	c.Assert(tableCensus(c, dbPath), qt.Contains, "orphan")
 }
 
+// The refusal names the run that reverts the same directory, with the flags of
+// the command that was typed. It comes from the target and from the shadow
+// database, so both say it.
+func TestMigrateDownWithoutPlan_FailurePath_NamesTheDerivedRollback(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "on the target", want: `error running down migrations: .*`},
+		{name: "on the shadow database", args: []string{"--shadow-db", "sqlite://?mode=memory"},
+			want: `rollback verification failed: .*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, dbPath := noDownBodyDir(c)
+
+			_, err := runDown(append([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", dir,
+				"--target", "1", "--confirm"}, test.args...)...)
+
+			c.Assert(err, qt.ErrorMatches, test.want+`migration 2 has no Atlas down migration; `+
+				`add a down\.sql section to its file in the txtar form; `+
+				`to derive the rollback from the schema difference instead, pass --plan with --shadow-db`)
+			c.Assert(tableCensus(c, dbPath), qt.Contains, "orphan")
+		})
+	}
+}
+
 // TestMigrateDownPlanRevertsAMissingDownBody is the flag, measured against the
 // control above: same directory, one flag apart.
 func TestMigrateDownPlanRevertsAMissingDownBody(t *testing.T) {

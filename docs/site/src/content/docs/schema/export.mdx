@@ -93,7 +93,7 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 
 | Flag | Applies to | Meaning |
 | --- | --- | --- |
-| `--to` | all | `hcl`, `openapi-v3`, `graphql`, [`protobuf`](../protobuf/), [`markdown`](../document/), [`html`](../document/), or [`dbml`](../dbml/). `atlas-hcl` is accepted as an alias for `hcl`. |
+| `--to` | all | `hcl`, `openapi-v3`, `graphql`, [`protobuf`](../protobuf/), [`markdown`](../document/), [`html`](../document/), or [`dbml`](../dbml/). |
 | `--from` | all | Format of the `--schema-file` value: `go` (default), `yaml`, `hcl`, `sql`, or `dbml`. |
 | `--root-dir` | all | Directory scanned for Go annotations. |
 | `--schema-file` | every target except `hcl` | YAML, HCL, SQL, or DBML schema file to export instead of Go annotations. Repeatable. |

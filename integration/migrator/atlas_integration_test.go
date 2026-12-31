@@ -718,8 +718,8 @@ func runAtlasFormatIntegration(t *testing.T, dbURL string) {
 	c.Assert(status.HasPendingChanges, qt.IsFalse)
 
 	err = mig.MigrateDownTo(ctx, 20220318104615)
-	c.Assert(err, qt.ErrorMatches, `.*migration 20220318104616 has no Atlas down migration; dynamic Atlas-style down migrations are not implemented yet.*`)
-	var noDown *migrator.AtlasDownNotImplementedError
+	c.Assert(err, qt.ErrorMatches, `.*migration 20220318104616 has no Atlas down migration; add a down.sql section to its file in the txtar form`)
+	var noDown *migrator.AtlasDownMissingError
 	c.Assert(err, qt.ErrorAs, &noDown)
 	c.Assert(noDown.Version, qt.Equals, int64(20220318104616))
 }

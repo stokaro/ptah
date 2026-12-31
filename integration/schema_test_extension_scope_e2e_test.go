@@ -61,7 +61,7 @@ table "users" {
 	output := runLivePtahCommand(c, ctx,
 		"schema", "test",
 		"--dir", testDir,
-		"--root-dir", schemaFile,
+		"--schema-file", schemaFile,
 		"--schema", "app",
 		"--db-url", devURL,
 	)

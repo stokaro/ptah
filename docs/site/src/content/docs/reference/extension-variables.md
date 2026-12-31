@@ -501,8 +501,11 @@ the root's help. Set it to `1` and `ptah-compat security scan` runs the
 and repeats, `--env` reads the `url` of an `atlas.hcl` environment, and
 `--format '{{ json . }}'` prints the JSON report. The scan's other options are
 read from the native command's variables, such as `PTAH_FAIL_ON` and
-`PTAH_ADVISORIES`. The community CLI has no security command, so strict mode
-refuses the enabled value and its command tree has no `security` group.
+`PTAH_ADVISORIES`. A database that a provider serves needs that provider
+installed, or named by the manifest in
+[`PTAH_PROVIDER_CONFIG`](../../extend/executable-providers/#use-a-provider-from-ptah-compat).
+The community CLI has no security command, so strict mode refuses the enabled
+value and its command tree has no `security` group.
 
 ## `PTAH_ATLAS_MIGRATE_DRIFT`
 

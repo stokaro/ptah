@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/errorkind"
 	"ptah.run/migration/migrator"
 )
 
@@ -119,10 +120,15 @@ func runVerify(cmd *cobra.Command, opts *options) error {
 
 	report, err := migrator.VerifyChecks(cmd.Context(), conn, checksOf(sourced))
 	if err != nil {
-		return err
+		if len(report.Results) == 0 {
+			return err
+		}
+		// What the run had found is written beside the error that ended it. A
+		// requirement that does not hold is a finding whatever happened later.
+		return errors.Join(err, writeReport(cmd.OutOrStdout(), opts.format, sourced, report, err))
 	}
 
-	if err := writeReport(cmd.OutOrStdout(), opts.format, sourced, report); err != nil {
+	if err := writeReport(cmd.OutOrStdout(), opts.format, sourced, report, nil); err != nil {
 		return err
 	}
 	return verdictError(report)
@@ -185,30 +191,38 @@ type jsonResult struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// jsonReport is the machine-readable report. Assertions counts the ones the run
+// was given; an incomplete run has fewer results, and Error says why it stopped.
 type jsonReport struct {
-	Verdict    string       `json:"verdict"`
-	Verified   int          `json:"verified"`
-	Failed     int          `json:"failed"`
-	Errored    int          `json:"errored"`
-	Assertions int          `json:"assertions"`
-	Results    []jsonResult `json:"results"`
+	Verdict    string            `json:"verdict"`
+	Verified   int               `json:"verified"`
+	Failed     int               `json:"failed"`
+	Errored    int               `json:"errored"`
+	Assertions int               `json:"assertions"`
+	Results    []jsonResult      `json:"results"`
+	Error      *errorkind.Report `json:"error,omitempty"`
 }
 
-func writeReport(out io.Writer, format string, sourced []sourcedCheck, report migrator.VerifyReport) error {
+// writeReport writes what the run established. stopped is the error that ended
+// it early, and nil for a run that evaluated every assertion.
+func writeReport(
+	out io.Writer, format string, sourced []sourcedCheck, report migrator.VerifyReport, stopped error,
+) error {
 	if format == formatJSON {
-		return writeJSONReport(out, sourced, report)
+		return writeJSONReport(out, sourced, report, stopped)
 	}
 	return writeTextReport(out, sourced, report)
 }
 
-func writeJSONReport(out io.Writer, sourced []sourcedCheck, report migrator.VerifyReport) error {
+func writeJSONReport(out io.Writer, sourced []sourcedCheck, report migrator.VerifyReport, stopped error) error {
 	payload := jsonReport{
 		Verdict:    string(report.Verdict()),
 		Verified:   report.Count(migrator.VerifyStatusVerified),
 		Failed:     report.Count(migrator.VerifyStatusFailed),
 		Errored:    report.Count(migrator.VerifyStatusErrored),
-		Assertions: len(report.Results),
+		Assertions: len(sourced),
 		Results:    make([]jsonResult, 0, len(report.Results)),
+		Error:      errorkind.NewReport(stopped),
 	}
 	for index, result := range report.Results {
 		entry := jsonResult{
@@ -271,7 +285,7 @@ func writeTextReport(out io.Writer, sourced []sourcedCheck, report migrator.Veri
 		report.Count(migrator.VerifyStatusVerified),
 		report.Count(migrator.VerifyStatusFailed),
 		report.Count(migrator.VerifyStatusErrored),
-		len(report.Results))
+		len(sourced))
 	return err
 }
 

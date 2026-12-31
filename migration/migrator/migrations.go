@@ -643,10 +643,11 @@ type atlasSQLMigrationFile struct {
 	hasDown bool
 }
 
-// AtlasDownNotImplementedError reports an Atlas migration that lacks an
-// embedded down.sql section. Ptah does not yet synthesize Atlas dynamic down
-// plans from the current database state and a dev database.
-type AtlasDownNotImplementedError struct {
+// AtlasDownMissingError reports a rollback of an Atlas migration whose file has
+// no down.sql section. The migrator runs the rollback a file states and derives
+// none. A caller that has a dev database can derive one from the difference
+// between two schemas, as `migrations down --plan` does.
+type AtlasDownMissingError struct {
 	Version int64
 	// revisionVersion is the version the message names, and empty where the
 	// message names the number. The refusal before a rollback runs sets it
@@ -655,13 +656,13 @@ type AtlasDownNotImplementedError struct {
 	Description     string
 }
 
-func (e *AtlasDownNotImplementedError) Error() string {
+func (e *AtlasDownMissingError) Error() string {
 	version := e.revisionVersion
 	if version == "" {
 		version = strconv.FormatInt(e.Version, 10)
 	}
 	return fmt.Sprintf(
-		"migration %s has no Atlas down migration; dynamic Atlas-style down migrations are not implemented yet; add an atlas txtar down.sql section or migrate down manually",
+		"migration %s has no Atlas down migration; add a down.sql section to its file in the txtar form",
 		version,
 	)
 }

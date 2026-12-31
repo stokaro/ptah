@@ -85,7 +85,7 @@ func runSchemaTestAgainstADatabaseSource(c *qt.C, report string) (stdout, stderr
 	stdout, stderr, runErr := runPtahSplitStreams(ctx, []string{
 		"schema", "test",
 		"--dir", writeSchemaTestDatabaseSourceCases(c),
-		"--root-dir", sourceURL,
+		"--source-db-url", sourceURL,
 		"--db-url", devURL,
 		"--report", report,
 	})

@@ -417,6 +417,10 @@ func CaptureImport(opts Options) (*CapturedImport, error) {
 // captured bytes, never the source directory again.
 // A missing or canceled context is refused before conversion starts; cancellation
 // during conversion is checked again before creating the target directory.
+//
+// A failed import takes back every file it wrote. A partial directory has no
+// atlas.sum, the next import refuses it, and a sum computed over it would make
+// an incomplete history pass verification.
 func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 	if ctx == nil {
 		return nil, errors.New("migration import requires a context")
@@ -440,23 +444,9 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 
-	files := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		target := filepath.Join(c.ToDir, entry.Name)
-		// Migration files are committed and shared, so 0644 matches generated
-		// migration/sum files elsewhere in Ptah.
-		if err := os.WriteFile(target, entry.Data, 0o644); err != nil { // #nosec G306 -- migration files are intended to be shared.
-			return nil, fmt.Errorf("write imported migration %s: %w", target, err)
-		}
-		files = append(files, target)
-	}
-	sum, err := atlascompat.WriteSum(c.ToDir, migrationfile.DirFormatAtlas)
+	files, sumFile, err := writeImported(c.ToDir, entries)
 	if err != nil {
 		return nil, err
-	}
-	sumFile := filepath.Join(c.ToDir, atlascompat.AtlasSumFileName)
-	if len(sum.Entries) != len(entries) {
-		return nil, fmt.Errorf("atlas.sum contains %d entries, want %d", len(sum.Entries), len(entries))
 	}
 	return &Result{
 		Files:              files,
@@ -466,6 +456,60 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 		SkippedChangesets:  loaded.Skipped,
 		RenumberedVersions: loaded.RenumberedVersions,
 	}, nil
+}
+
+// writeImported writes entries and their atlas.sum into dir, which
+// [preflightTarget] has accepted. When a step fails it removes what it wrote,
+// and nothing else: a path that was there before is not opened.
+func writeImported(dir string, entries []Entry) (files []string, sumFile string, err error) {
+	var written []string
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, name := range written {
+			if removeErr := os.Remove(name); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("take back the failed import: %w", removeErr))
+			}
+		}
+	}()
+	for _, entry := range entries {
+		target := filepath.Join(dir, entry.Name)
+		created, err := writeNewFile(target, entry.Data)
+		if created {
+			written = append(written, target)
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("write imported migration %s: %w", target, err)
+		}
+	}
+	files = slices.Clone(written)
+	sumFile = filepath.Join(dir, atlascompat.AtlasSumFileName)
+	if _, err := os.Lstat(sumFile); errors.Is(err, fs.ErrNotExist) {
+		written = append(written, sumFile)
+	}
+	sum, err := atlascompat.WriteSum(dir, migrationfile.DirFormatAtlas)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(sum.Entries) != len(entries) {
+		return nil, "", fmt.Errorf("atlas.sum contains %d entries, want %d", len(sum.Entries), len(entries))
+	}
+	return files, sumFile, nil
+}
+
+// writeNewFile creates the file name with data, and reports whether the file is
+// this call's, which it is also when the write after the creation fails.
+func writeNewFile(name string, data []byte) (created bool, err error) {
+	// Migration files are committed and shared, so 0644 matches generated
+	// migration/sum files elsewhere in Ptah.
+	// #nosec G302 G304 -- migration files are intended to be shared, in the directory the operator named.
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return false, err
+	}
+	_, err = file.Write(data)
+	return true, errors.Join(err, file.Close())
 }
 
 // droppedRollbackFiles names the source files carrying a rollback the Atlas

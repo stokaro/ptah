@@ -34,6 +34,7 @@ package planapproval
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -196,6 +197,9 @@ func Verify(ctx context.Context, opts VerifyOptions) (Approval, error) {
 			return Approval{}, err
 		}
 	} else if err := runVerify(ctx, opts.AllowedSigners, signer, signaturePath, plan); err != nil {
+		if refused, ok := errors.AsType[*refusedError](err); ok {
+			return Approval{}, fmt.Errorf("approval does not verify for %q: %w", signer, refused)
+		}
 		return Approval{}, err
 	}
 	return Approval{Signer: signer, Digest: Digest(plan)}, nil
@@ -205,16 +209,12 @@ func Verify(ctx context.Context, opts VerifyOptions) (Approval, error) {
 // A plain key can match a pattern or several names. Recording any of them
 // by guesswork would put the wrong identity in an approval record.
 func principalFor(ctx context.Context, opts VerifyOptions, plan []byte, signaturePath string) (string, error) {
-	cmd := exec.CommandContext(ctx, "ssh-keygen", "-Y", "find-principals", "-s", signaturePath, "-f", opts.AllowedSigners)
-	out, err := cmd.Output()
+	out, err := keygen(ctx, nil, "find-principals", "-s", signaturePath, "-f", opts.AllowedSigners)
 	if err != nil {
-		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
-			return "", fmt.Errorf("ssh-keygen find-principals: %w", err)
-		}
-		return "", unverified(opts.AllowedSigners)
+		return "", unverified(opts.AllowedSigners, err)
 	}
 	var signer string
-	for line := range strings.SplitSeq(string(out), "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		principal := strings.TrimSuffix(line, "\r")
 		if principal == "" || principal == signer {
 			continue
@@ -224,8 +224,11 @@ func principalFor(ctx context.Context, opts VerifyOptions, plan []byte, signatur
 		}
 		signer = principal
 	}
-	if signer == "" || runVerify(ctx, opts.AllowedSigners, signer, signaturePath, plan) != nil {
-		return "", unverified(opts.AllowedSigners)
+	if signer == "" {
+		return "", unverified(opts.AllowedSigners, &refusedError{output: "no principal matched"})
+	}
+	if err := runVerify(ctx, opts.AllowedSigners, signer, signaturePath, plan); err != nil {
+		return "", unverified(opts.AllowedSigners, err)
 	}
 	return signer, nil
 }
@@ -234,27 +237,64 @@ func concretePrincipal(s string) bool {
 	return strings.TrimSpace(s) != "" && !strings.HasPrefix(s, "!") && !strings.ContainsAny(s, "*?,\r\n")
 }
 
-func unverified(path string) error {
+// unverified adds the possible causes to a refusal by ssh-keygen, which does
+// not tell them apart. Any other error is returned as it is: a program that
+// gave no answer says nothing about the plan or the key.
+func unverified(path string, err error) error {
+	refused, ok := errors.AsType[*refusedError](err)
+	if !ok {
+		return err
+	}
 	return fmt.Errorf(
 		"approval does not verify against %s: either the plan changed after it was approved, "+
-			"or it was signed by a key that file does not list", path)
+			"or it was signed by a key that file does not list (ssh-keygen: %w)", path, refused)
 }
 
 func runVerify(ctx context.Context, allowedSigners, signer, signaturePath string, plan []byte) error {
-	cmd := exec.CommandContext(ctx, "ssh-keygen",
-		"-Y", "verify",
+	_, err := keygen(ctx, plan, "verify",
 		"-f", allowedSigners,
 		"-I", signer,
 		"-n", Namespace,
 		"-s", signaturePath)
+	return err
+}
+
+// refusedError reports that ssh-keygen ran and refused. Its text is what the
+// program printed.
+type refusedError struct{ output string }
+
+func (e *refusedError) Error() string { return e.output }
+
+// keygen runs one `ssh-keygen -Y` operation over plan and returns its standard
+// output.
+//
+// An exit status is the program's own answer, so it comes back as a
+// [refusedError]. A program that did not start, was canceled or was ended by a
+// signal gave no answer, and its error says which of these happened.
+func keygen(ctx context.Context, plan []byte, operation string, args ...string) (string, error) {
+	// #nosec G204 -- the program is fixed, and the arguments are passed as argv.
+	cmd := exec.CommandContext(ctx, "ssh-keygen", append([]string{"-Y", operation}, args...)...)
 	cmd.Stdin = bytes.NewReader(plan)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("approval does not verify for %q: %s",
-			signer, strings.TrimSpace(stderr.String()))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if err == nil {
+		return stdout.String(), nil
 	}
-	return nil
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fmt.Errorf("ssh-keygen %s: %w", operation, ctxErr)
+	}
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || !exit.Exited() {
+		return "", fmt.Errorf("ssh-keygen %s: %w", operation, err)
+	}
+	return "", &refusedError{output: cmp.Or(oneLine(stderr.String()), oneLine(stdout.String()), exit.String())}
+}
+
+// oneLine joins the lines a program printed, so an error that quotes them stays
+// on one line.
+func oneLine(output string) string {
+	return strings.Join(strings.FieldsFunc(output, func(r rune) bool { return r == '\n' || r == '\r' }), "; ")
 }
 
 // DefaultAllowedSigners is where a repository keeps its approver list.

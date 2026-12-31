@@ -807,10 +807,55 @@ func checkPatternDepth(raw string, scope depthScope) error {
 	if scope.schema != "" {
 		effective = scope.schema + "." + raw
 	}
-	if strings.Count(effective, ".")+1 <= maxPatternParts {
+	if patternParts(effective) <= maxPatternParts {
 		return nil
 	}
 	return fmt.Errorf("too many parts in pattern %q: %s", raw, patternDepthGuidance(raw, scope))
+}
+
+// patternParts counts the parts of pattern, which a dot separates.
+//
+// A part in double quotes is one part whatever it holds, as in
+// `public."a.b".y`, and that is how a name with a dot in it is written. The
+// quotes have to enclose the whole part, up to the next dot, the selector behind
+// it or the end, and a quote inside them is doubled: the community binary reads
+// a pattern as CSV separated by dots and refuses any other use of a quote. Such
+// a quote encloses nothing here, so the dots after it are counted.
+func patternParts(pattern string) int {
+	parts := 1
+	for _, rest, more := cutPattern(pattern); more; _, rest, more = cutPattern(rest) {
+		parts++
+	}
+	return parts
+}
+
+// cutPattern splits pattern behind its first part, as [patternParts] counts
+// them.
+func cutPattern(pattern string) (part, rest string, more bool) {
+	quoted := quotedPart(pattern)
+	part, rest, more = strings.Cut(pattern[quoted:], ".")
+	return pattern[:quoted] + part, rest, more
+}
+
+// quotedPart is the length of the double-quoted part text begins with, the
+// quotes included, or 0 when it begins with none.
+func quotedPart(text string) int {
+	if !strings.HasPrefix(text, `"`) {
+		return 0
+	}
+	for i := 1; i < len(text); i++ {
+		switch {
+		case text[i] != '"':
+			continue
+		case i+1 < len(text) && text[i+1] == '"':
+			i++
+			continue
+		case i+1 == len(text) || text[i+1] == '.' || text[i+1] == '[':
+			return i + 1
+		}
+		return 0
+	}
+	return 0
 }
 
 // patternDepthGuidance says what the scope can address, and names the pattern
@@ -835,7 +880,7 @@ func patternDepthGuidance(raw string, scope depthScope) string {
 		"this connection is bound to schema %q, so a pattern names object or object.child", scope.schema)
 	prefix := scope.schema + "."
 	if remainder, bound := strings.CutPrefix(raw, prefix); bound &&
-		remainder != "" && strings.Count(remainder, ".")+1 <= maxPatternParts-1 {
+		remainder != "" && patternParts(remainder) <= maxPatternParts-1 {
 		return guidance + fmt.Sprintf("; write %q", remainder)
 	}
 	return guidance
@@ -1123,7 +1168,7 @@ func (p resourcePattern) globMatch(resourceType, name string) bool {
 		return ok
 	}
 	for {
-		part, rest, more := strings.Cut(pattern, ".")
+		part, rest, more := cutPattern(pattern)
 		component, tail, next := cutCandidate(name)
 		if ok, _ := path.Match(part, component); !ok || more != next {
 			return false
@@ -3077,28 +3122,38 @@ func keep[T any](values []T, keepValue func(T) bool) []T {
 }
 
 func tableChildNameCandidates(schema, table, child string) []string {
-	table = strings.TrimSpace(table)
 	child = strings.TrimSpace(child)
-	if table == "" || child == "" {
+	if child == "" {
 		return nil
 	}
-	qualifiedTable := catalog.QualifyTableName(schema, table)
-	if qualifiedTable == table {
-		return []string{table + "." + child}
+	children := []string{child}
+	if quoted := catalog.QualifyTableName("", child); quoted != child {
+		children = append(children, quoted)
 	}
-	return []string{table + "." + child, qualifiedTable + "." + child}
+	var names []string
+	for _, relation := range qualifiedNameCandidates(schema, table) {
+		for _, child := range children {
+			names = append(names, relation+"."+child)
+		}
+	}
+	return names
 }
 
+// qualifiedNameCandidates returns the spellings a pattern can name an object
+// by: the bare name, the name in double quotes when it holds a dot or a quote,
+// and the schema-qualified name.
 func qualifiedNameCandidates(schema, name string) []string {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil
 	}
-	qualified := catalog.QualifyTableName(schema, name)
-	if qualified == name {
-		return []string{name}
+	names := []string{name}
+	for _, spelling := range []string{catalog.QualifyTableName("", name), catalog.QualifyTableName(schema, name)} {
+		if !slices.Contains(names, spelling) {
+			names = append(names, spelling)
+		}
 	}
-	return []string{name, qualified}
+	return names
 }
 
 // storedSpelling is the name a catalog stores for a name part a generated

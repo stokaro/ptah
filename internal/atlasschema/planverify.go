@@ -344,6 +344,11 @@ func VerifyAppliedPlanState(
 // already there, which [VerifyPlanTarget] or [ReadPlanStatements] read from
 // the plan's statements, so that [PlanFile.Execute] reads each again before
 // the first statement.
+//
+// The format records no declaration that the statements leave out either, so the
+// plan comes back with the ones this comparison leaves out in
+// [PlanFile.Omissions]. A comparison whose changes cannot be planned names none,
+// and does not refuse the plan for it.
 func ReviewPlanRoundings(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -393,6 +398,7 @@ func ReviewPlanRoundings(
 		return PlanFile{}, err
 	}
 	plan.Roundings = slices.Concat(plan.Roundings, unread)
+	plan.Omissions = computation.omissions
 	return plan, nil
 }
 

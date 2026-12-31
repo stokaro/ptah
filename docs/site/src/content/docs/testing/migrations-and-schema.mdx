@@ -159,7 +159,8 @@ One selector names the desired schema, and each says what it takes:
 | `--schema-file` | a `.sql`, `.yaml`, `.yml`, `.hcl`, or `.dbml` file, or an OCI artifact (repeatable) |
 | `--source-db-url` | a database URL whose live schema is introspected |
 
-Naming two of them is refused before the throwaway database is provisioned.
+Naming two of them is refused before the throwaway database is provisioned, and
+so is a `--root-dir` that names a file or a database URL.
 `--source-db-url` is separate from `--db-url` because that one names the
 throwaway database the cases run against; a database source must share its
 dialect. `--schema` narrows the desired schema to the named schemas. A MySQL

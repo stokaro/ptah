@@ -47,7 +47,9 @@ ORAS or a raw registry call.
 several are refused with their digests printed, so a pipeline that would have
 silently taken "the latest" fails while its author is watching. Narrow with
 `--type`, or name one exactly with `--digest`. The same rule governs the files
-inside the chosen referrer: one is written, several require `--file`.
+inside the chosen referrer: one is written, several require `--file`. `referrers`
+and `fetch` read an `oci-layout://` directory by the same rules, so a report that
+travels with its artifact is readable without a registry.
 
 `resolve` prints the pinned reference a tag currently names, which is the first
 half of the operation that makes a deployment reproducible — record the digest
@@ -191,7 +193,9 @@ The digest is preserved across the gap, so what arrives is the artifact that was
 reviewed rather than one equal to it. The directory doubles as a release bundle,
 a registry backup, and a deterministic fixture for a test that must not depend
 on a server being up. A layout with no tag in the reference uses `latest`, and a
-destination directory that does not exist is created.
+destination directory that does not exist is created. A command that reads a
+layout never creates one: a directory that is missing, or that holds no image
+layout, is an error that names it. Check that the transfer medium is mounted.
 
 ## Repairing referrer discovery
 

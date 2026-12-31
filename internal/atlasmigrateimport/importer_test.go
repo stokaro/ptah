@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -485,6 +486,64 @@ func TestImportRejectsExistingTargetFiles(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `target migration directory already contains SQL file: .*1_initial\.sql`)
 	c.Assert(readFile(c, target, "1_initial.sql"), qt.Equals, "SELECT 1;\n")
+}
+
+// The second changeset cannot be written, either because its file name is longer
+// than a file system takes or because something else is at the path. The first
+// file must not stay: the next import refuses a directory that has one, and
+// `migrate hash` over it makes an incomplete history valid.
+func TestImport_FailurePath_LeavesNothingItWrote(t *testing.T) {
+	tests := []struct {
+		name string
+		// author names the second changeset, in the way that fails.
+		author string
+		// blocked is a directory of the target that is there before the import.
+		blocked string
+		want    string
+	}{
+		{name: "a migration that cannot be written", author: strings.Repeat("x", 260), blocked: "docs",
+			want: `(?s)write imported migration .*2_bob_x+\.sql: .*`},
+		{name: "a directory at the path of a migration", author: "two", blocked: "02_bob_two.sql",
+			want: `(?s)write imported migration .*2_bob_two\.sql: .*`},
+		{name: "a directory at the path of atlas.sum", author: "two", blocked: "atlas.sum",
+			want: `(?s).*atlas\.sum.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			source, target := c.TempDir(), c.TempDir()
+			changelog := func(second string) string {
+				return "--liquibase formatted sql\n\n--changeset bob:one\nCREATE TABLE a (id int);\n\n" +
+					"--changeset bob:" + second + "\nCREATE TABLE b (id int);\n"
+			}
+			writeFile(c, source, "init.sql", changelog(test.author))
+			writeFile(c, target, "README.md", "notes\n")
+			c.Assert(os.Mkdir(filepath.Join(target, test.blocked), 0o755), qt.IsNil)
+			options := atlasmigrateimport.Options{
+				FromURL: "file://" + source + "?format=liquibase", ToURL: "file://" + target,
+			}
+
+			result, err := atlasmigrateimport.Import(c.Context(), options)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(result, qt.IsNil)
+			entries, err := os.ReadDir(target)
+			c.Assert(err, qt.IsNil)
+			var names []string
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			c.Assert(names, qt.ContentEquals, []string{"README.md", test.blocked})
+
+			// Without the cause, the same command succeeds.
+			writeFile(c, source, "init.sql", changelog("two"))
+			c.Assert(os.Remove(filepath.Join(target, test.blocked)), qt.IsNil)
+			result, err = atlasmigrateimport.Import(c.Context(), options)
+			c.Assert(err, qt.IsNil)
+			c.Assert(baseNames(result.Files), qt.DeepEquals, []string{"01_bob_one.sql", "02_bob_two.sql"})
+			assertAtlasSumOK(c, target, result.SumFile)
+		})
+	}
 }
 
 func TestImportRejectsDuplicateFlywayVersions(t *testing.T) {

@@ -1611,6 +1611,13 @@ Created migration file: .../migrations/20260721120001_add_users.sql
 Updated migration checksum: .../migrations/atlas.sum
 ```
 
+The name goes into the file name as you wrote it, without white space around it,
+in every directory layout. When a plan takes several files, each file adds its
+own suffix, such as `_concurrent_indexes`. Without a name, an Atlas-layout file
+has the version alone, `20260721120001.sql`, and a file of another layout is
+named `migration`. Some names are refused; see
+[A migration name cannot contain a path separator](#a-migration-name-cannot-contain-a-path-separator).
+
 Use a live database as the desired schema:
 
 ```bash
@@ -3295,9 +3302,10 @@ ptah-compat migrate new "sub/dir_name" --dir file://migrations
 
 The community CLI refuses the same input, with the raw `open …: no such file or
 directory` of the write it did not expect to fail; Ptah names the rule instead,
-in the same words the foreign-layout path has always used. Nothing else about a
-name is refused on an Atlas-layout directory: a space, a backslash and `..` are
-all accepted, because they are accepted there.
+in the same words the foreign-layout path has always used. A space, a backslash
+and `..` are accepted on an Atlas-layout directory, because they are accepted
+there. Ptah also refuses the names it could not read back: one that ends in
+`.down`, and one with a control character, which `atlas.sum` cannot record.
 
 The refusal lands where the file would be written, which matters on
 `migrate diff`: a diff that finds no changes writes nothing and never reaches
