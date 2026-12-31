@@ -426,7 +426,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "DROP INDEX without CONCURRENTLY blocks writes while the index is removed",
 	},
 	"design/column-alignment": {
-		Summary: "the declared column order can waste tuple padding",
+		Summary: "the columns of a new table take more bytes in each row in the declared order than with the widest alignment first",
 	},
 	"rewrite/volatile-default": {
 		Summary: "volatile defaults such as nextval(), serial and identity columns fill existing rows. Stable defaults such as now() do not require a rewrite",

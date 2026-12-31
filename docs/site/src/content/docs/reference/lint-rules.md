@@ -811,7 +811,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
 | `coverage/unassessed-extension` | an install the advisory data cannot call clean on the dev database's server: no data covers it, the data is stale or unreadable, the server is a vendor build or outside the data, or lint cannot read the statement | native only | — |
-| `design/column-alignment` | the declared column order can waste tuple padding | both | `PG110` |
+| `design/column-alignment` | the columns of a new table take more bytes in each row in the declared order than with the widest alignment first | both | `PG110` |
 | `design/disable-autovacuum` | disabling autovacuum leaves dead rows for nothing to reclaim; the statement is cheap and the cost is paid later | both | `PG320` |
 | `locking/add-exclusion-constraint` | adding an EXCLUDE constraint holds an ACCESS EXCLUSIVE lock while it builds the index and validates every row | both | `PG109` |
 | `locking/add-primary-key` | adding a primary key takes an ACCESS EXCLUSIVE lock and can scan existing rows | both | `PG104` |
