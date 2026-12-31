@@ -27,12 +27,13 @@ func inPlaceRefused(c *qt.C, target, alter string) bool {
 // TestConvertCharsetLint_ReportsTheCollationChangesTheServerCopiesForLive
 // converts a table to the character set it has and to another collation. The
 // linter reports the statement where the server refuses to run it in place, and
-// says nothing where the server accepts that.
+// says nothing where the server accepts that. It takes the administrative
+// account, because cleaning the dev database needs global privileges.
 func TestConvertCharsetLint_ReportsTheCollationChangesTheServerCopiesForLive(t *testing.T) {
 	servers := []struct {
 		engine  dbtarget.Engine
 		mariadb bool
-	}{{engine: dbtarget.MySQL}, {engine: dbtarget.MariaDB, mariadb: true}}
+	}{{engine: dbtarget.MySQLAdmin}, {engine: dbtarget.MariaDBAdmin, mariadb: true}}
 	tests := []struct {
 		name, column, key string
 		// mysql and mariadb say whether the engine copies the table.
