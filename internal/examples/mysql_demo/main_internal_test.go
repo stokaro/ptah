@@ -21,4 +21,6 @@ func TestRun(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(out.String(), qt.Contains, "Successfully parsed 1 SQL statement(s):")
 	c.Assert(out.String(), qt.Contains, "- AUTO_INCREMENT columns")
+	// Sorted: a map gives another order from run to run.
+	c.Assert(out.String(), qt.Matches, `(?s).*Table Options:\n    CHARSET = [^\n]+\n    COLLATE = [^\n]+\n    ENGINE = .*`)
 }
