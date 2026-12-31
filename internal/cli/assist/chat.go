@@ -60,6 +60,9 @@ func registerChatFlags(cmd *cobra.Command, opts *chatOptions) {
 
 // runChat holds a conversation until the person leaves.
 func runChat(cmd *cobra.Command, opts *chatOptions) error {
+	if err := validateMaxToolCalls(cmd, opts.maxToolCalls); err != nil {
+		return err
+	}
 	provider, err := resolveProvider(cmd, opts.profile, opts.model)
 	if err != nil {
 		return err

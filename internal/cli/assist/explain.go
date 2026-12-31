@@ -116,6 +116,9 @@ func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error
 	if err := validateConversationFormat(cmd, opts.format); err != nil {
 		return err
 	}
+	if err := validateMaxToolCalls(cmd, opts.maxToolCalls); err != nil {
+		return err
+	}
 	provider, err := resolveProvider(cmd, opts.profile, opts.model)
 	if err != nil {
 		return err

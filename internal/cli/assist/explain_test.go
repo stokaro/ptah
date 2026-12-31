@@ -252,6 +252,26 @@ func TestExplain_FailurePath(t *testing.T) {
 			wantErr: `--format: unknown format "yaml"; want text, json or jsonl`,
 		},
 		{
+			name:    "no tool calls",
+			args:    []string{"explain", "--max-tool-calls", "0", "hello"},
+			wantErr: `--max-tool-calls must be positive, got 0: .*`,
+		},
+		{
+			name:    "a negative number of tool calls",
+			args:    []string{"explain", "--max-tool-calls", "-5", "hello"},
+			wantErr: `--max-tool-calls must be positive, got -5: .*`,
+		},
+		{
+			name:    "a conversation without tool calls",
+			args:    []string{"--max-tool-calls", "0"},
+			wantErr: `--max-tool-calls must be positive, got 0: .*`,
+		},
+		{
+			name:    "a conversation with a negative number of tool calls",
+			args:    []string{"--max-tool-calls", "-5"},
+			wantErr: `--max-tool-calls must be positive, got -5: .*`,
+		},
+		{
 			name:    "a profile that does not exist",
 			args:    []string{"explain", "--provider-profile", "nope", "hello"},
 			wantErr: `unknown provider profile "nope".*`,
@@ -279,6 +299,7 @@ func TestExplain_FailurePath(t *testing.T) {
 			_, err := execute(c, home, test.args...)
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(stub.requests, qt.HasLen, 0, qt.Commentf("a refused run sends nothing"))
 		})
 	}
 }

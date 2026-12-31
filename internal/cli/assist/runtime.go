@@ -40,6 +40,21 @@ type writer = io.Writer
 // then refuses rather than proceeding.
 type approvalHandler func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
 
+// validateMaxToolCalls refuses a limit that leaves the model without tools.
+//
+// The loop reads zero and below as a limit nobody set and takes its default. The
+// flag has a default of its own, so such a value here is one the operator wrote,
+// and running tools anyway would send the provider what the operator meant to
+// keep back.
+func validateMaxToolCalls(cmd *cobra.Command, limit int) error {
+	if limit > 0 {
+		return nil
+	}
+	return cmdutil.Fail(cmd, fmt.Errorf(
+		"--%s must be positive, got %d: without a tool call Ptah checks nothing the model says",
+		maxToolCallsFlag, limit))
+}
+
 func providerOptionsFor(cmd *cobra.Command) assistconfig.Options {
 	return assistconfig.Options{OnRetry: func(delay time.Duration) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: retrying the model provider in %s\n", delay)
