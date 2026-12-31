@@ -3304,8 +3304,10 @@ The community CLI refuses the same input, with the raw `open …: no such file o
 directory` of the write it did not expect to fail; Ptah names the rule instead,
 in the same words the foreign-layout path has always used. A space, a backslash
 and `..` are accepted on an Atlas-layout directory, because they are accepted
-there. Ptah also refuses the names it could not read back: one that ends in
-`.down`, and one with a control character, which `atlas.sum` cannot record.
+there. Ptah also refuses a name that ends in `.down`, which it could not read
+back as a new migration, and a name with a control character, such as a tab. A
+listing of the directory does not show that character as it is, and a line break
+also makes the directory fail its own checksum.
 
 The refusal lands where the file would be written, which matters on
 `migrate diff`: a diff that finds no changes writes nothing and never reaches

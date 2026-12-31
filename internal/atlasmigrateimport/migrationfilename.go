@@ -36,17 +36,20 @@ func AtlasFileName(version, name string) string {
 // rather than a list of suffixes, so a change to that grammar cannot reopen the
 // hole silently.
 //
-// A control character is refused for the same reason: atlas.sum holds one file
-// on each line, so a line break in a name makes the directory fail its own
-// checksum.
+// A control character is refused as in an external layout: a listing of the
+// directory does not show it as it is, so a reader cannot tell the name from
+// another one. A line break breaks the directory too. atlas.sum holds one file
+// on each line, and the directory fails its own checksum. A byte that is not
+// text is shown no better, and some file systems refuse it.
 //
-// This refusal is stricter than the pinned community binary, which writes
-// `<version>_x.down.sql` at exit 0 and reads it back as a pending migration at
-// exit 0. It does not change how Ptah reads a directory that binary wrote.
+// The refusal of `<version>_x.down.sql` is stricter than the pinned community
+// binary, which writes that file at exit 0 and reads it back as a pending
+// migration at exit 0. It does not change how Ptah reads a directory that binary
+// wrote.
 func ValidateAtlasName(name string) error {
 	if !printable(name) {
 		return fmt.Errorf("migration name %q holds a control character or a byte that is not text, "+
-			"which atlas.sum cannot record", name)
+			"which a listing of the directory does not show as it is", name)
 	}
 	// The version is a stand-in: the grammar this probes keys on the name's
 	// suffix, not on the digits in front of it, and the message quotes the shape

@@ -116,17 +116,24 @@ func TestCompatCommand_MigrateDiffWithoutAName(t *testing.T) {
 	}
 }
 
-// A name whose file Ptah would not read back as a new migration is refused by
-// both verbs, and neither leaves a file.
-func TestCompatCommand_MigrationNameThatDoesNotReadBack_FailurePath(t *testing.T) {
+// A name whose file Ptah would not read back as a new migration, or that a
+// reader of the directory would not see as it is, is refused by both verbs, and
+// neither leaves a file.
+func TestCompatCommand_MigrationNameNotWritten_FailurePath(t *testing.T) {
 	tests := []struct {
 		name, given, format, want string
 	}{
 		{name: "the down half of a pair", given: "x.down", format: "atlas",
 			want: `migration name "x.down" composes the file name <version>_x.down.sql, which this tool does not read back as a new migration`},
 		{name: "a line break", given: "a\nb", format: "atlas",
-			want: `migration name "a\nb" holds a control character or a byte that is not text, which atlas.sum cannot record`},
+			want: `migration name "a\nb" holds a control character or a byte that is not text, ` +
+				`which a listing of the directory does not show as it is`},
+		{name: "a tab", given: "a\tb", format: "atlas",
+			want: `migration name "a\tb" holds a control character or a byte that is not text, ` +
+				`which a listing of the directory does not show as it is`},
 		{name: "a line break in an external layout", given: "a\nb", format: "goose",
+			want: `migration name must be a single file name element, without a path separator or control character`},
+		{name: "a tab in an external layout", given: "a\tb", format: "goose",
 			want: `migration name must be a single file name element, without a path separator or control character`},
 	}
 	for _, test := range tests {
