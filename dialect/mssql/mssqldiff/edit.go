@@ -22,11 +22,13 @@ import (
 //     whose operation changes is a drop and an addition;
 //   - one statement may not drop and add one slot: SQL Server refuses it with
 //     Msg 33262 however the table is spelled, while drops of other slots
-//     apply before the additions. A drop that frees a slot an addition takes
-//     under another spelling of its table therefore goes into a statement of
-//     its own, first. The two work as separate batches, which is how the
-//     migrator runs statements; sent as one batch, the addition is refused
-//     before the drop runs;
+//     apply before the additions. Which spellings are one table is the
+//     database collation's answer, and it can ignore more than letter case, as
+//     Latin1_General_CI_AI ignores accents. So the drops go into a statement of
+//     their own, first, whenever an addition has the type and the operation of
+//     one of them, whatever the two tables are called. The two work as separate
+//     batches, which is how the migrator runs statements; sent as one batch,
+//     the addition is refused before the drop runs;
 //   - the state is set by its own ALTER: before the predicates when it
 //     disables the policy, after them when it enables it, so the policy never
 //     enforces a predicate set it holds only halfway.
@@ -58,7 +60,8 @@ func (e Edit) Statements() int {
 // by its table under the database collation, which an offline reading does not
 // know, so a slot spelled differently on the two sides is dropped and added
 // rather than altered. A paired predicate is altered unless its invocation is
-// the same by [mssqlschema.CompareInvocation].
+// the same by [mssqlschema.CompareInvocation], read in the server's spelling
+// where the declaration carries it.
 func (v *SecurityPolicy) Edit() Edit {
 	switch {
 	case v.Before == nil:
@@ -78,7 +81,7 @@ func (v *SecurityPolicy) Edit() Edit {
 		switch {
 		case index < 0:
 			edit.Drops = append(edit.Drops, old)
-		case mssqlschema.CompareInvocation(semantics, after[index], old) != mssqlschema.Agree:
+		case !v.unchanged(semantics, old):
 			edit.Alters = append(edit.Alters, after[index])
 		}
 	}
@@ -89,7 +92,7 @@ func (v *SecurityPolicy) Edit() Edit {
 	}
 	for _, dropped := range edit.Drops {
 		edit.SeparateDrops = edit.SeparateDrops || slices.ContainsFunc(edit.Adds, func(added mssqlschema.Predicate) bool {
-			return sameConflictSlot(dropped, added)
+			return dropped.Type == added.Type && dropped.Operation == added.Operation
 		})
 	}
 	return edit
@@ -99,8 +102,12 @@ func sameSpelledSlot(a, b mssqlschema.Predicate) bool {
 	return a.Type == b.Type && a.Operation == b.Operation && a.Table == b.Table
 }
 
-func sameConflictSlot(a, b mssqlschema.Predicate) bool {
-	return a.Type == b.Type && a.Operation == b.Operation && a.Table.ConflictKey() == b.Table.ConflictKey()
+// unchanged reports whether the declaration invokes in old's slot what the
+// database holds there.
+func (v *SecurityPolicy) unchanged(semantics identifier.Semantics, old mssqlschema.Predicate) bool {
+	return slices.ContainsFunc(v.After.ServerPredicates(), func(declared mssqlschema.Predicate) bool {
+		return sameSpelledSlot(old, declared) && mssqlschema.CompareInvocation(semantics, declared, old) == mssqlschema.Agree
+	})
 }
 
 func count(flags ...bool) int {

@@ -21,7 +21,11 @@ import (
 //   - a slot that loses its predicate widens access, and a slot that gains one
 //     narrows it;
 //   - a slot whose function or arguments may change has an unknown effect,
-//     since what a function admits is not known without running it;
+//     since what a function admits is not known without running it. SQL Server
+//     stores arguments in its own spelling, so a declaration that carries the
+//     server's spelling ([mssqlschema.DesiredSecurityPolicy.Normalized]) is
+//     read by it, and without it an argument the catalog spells differently
+//     may be unchanged;
 //   - leaving replication agents out widens access for their writes, and
 //     taking them back in narrows it;
 //   - schema binding decides what may alter the functions, not which rows are
@@ -42,11 +46,16 @@ func Assess(semantics identifier.Semantics, before *mssqlschema.ObservedSecurity
 	}
 	var unknown, widens, narrows string
 	for _, old := range before.Predicates {
-		replacement, found := find(semantics, after.Predicates, old)
-		switch {
-		case !found:
+		replacement, found := find(semantics, after.ServerPredicates(), old)
+		if !found {
 			widens = first(widens, fmt.Sprintf("the %s predicate on %s is removed", describe(old), old.Table))
-		case mssqlschema.CompareInvocation(semantics, replacement, old) != mssqlschema.Agree:
+			continue
+		}
+		switch agreement := mssqlschema.CompareInvocation(semantics, replacement, old); {
+		case agreement == mssqlschema.Undecided && after.Normalized == nil:
+			unknown = first(unknown, fmt.Sprintf("the %s predicate on %s is stored with arguments spelled another way than declared, "+
+				"and Ptah could not tell whether they changed: only the server can compare the two spellings", describe(old), old.Table))
+		case agreement != mssqlschema.Agree:
 			unknown = first(unknown, fmt.Sprintf("the %s predicate on %s invokes another function or other arguments, "+
 				"and what a function admits is not known without running it", describe(old), old.Table))
 		}

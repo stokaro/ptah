@@ -474,7 +474,7 @@ func TestSecurityPolicyPlanFeatures(t *testing.T) {
 		after           *mssqlschema.DesiredSecurityPolicy
 		wantTransaction plangraph.Transaction
 	}{
-		{name: "an argument changed in place", wantTransaction: plangraph.TransactionAllowed,
+		{name: "a predicate moved to another table", wantTransaction: plangraph.TransactionRequired,
 			after: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyInvoices, "owner_id")}}},
 		{name: "schema binding turned off", wantTransaction: plangraph.TransactionRequired,
 			after: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyInvoices, "owner_id")}, SchemaBinding: new(false)}},
@@ -504,4 +504,21 @@ func TestSecurityPolicyPlanFeatures(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestSecurityPolicyPlanFeatures_AnArgumentChangedInPlace is one statement, an
+// ALTER of the held predicate, so it needs no transaction of the plan.
+func TestSecurityPolicyPlanFeatures_AnArgumentChangedInPlace(t *testing.T) {
+	c := qt.New(t)
+	before := &mssqlschema.ObservedSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyOrders, "[tenant_id]")}, Enabled: true, SchemaBinding: true}
+	after := &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyOrders, "owner_id")}}
+
+	result, err := must.Must(builtin.New()).PlanFeatures(context.Background(), featureplan.Request{Target: "sqlserver", Identifiers: sqlServerNames,
+		Changes: []schemaext.ChangeRecord{{Subject: mssqlschema.SecurityPolicyRef("rls", "tenancy"), Value: &mssqldiff.SecurityPolicy{Before: before, After: after,
+			Access: mssqldiff.Assess(sqlServerNames, before, after)}}}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Contributions, qt.HasLen, 1)
+	c.Assert(result.Contributions[0].Steps, qt.HasLen, 1)
+	c.Assert(result.Contributions[0].Steps[0].Transaction, qt.Equals, plangraph.TransactionAllowed)
 }

@@ -2865,7 +2865,11 @@ before it plans the cascade; an offline render cannot make that check.
   refused when the schema is read, because SQL Server scopes a predicate
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
-  the server how it stores the declaration. A policy on a table declared
+  the server how it stores the declaration, whatever else in the policy
+  changes, so a predicate that stays is not rated as a change of access. A
+  predicate is dropped and added in two statements, in one transaction, because
+  the database collation may have two spellings of its table as one table. A
+  policy on a table declared
   without a schema is compared in the default schema of the connection, where
   SQL Server creates it, and the statement that creates it binds the table SQL
   Server resolves the name to when the statement runs
