@@ -8,6 +8,7 @@ package schemavalidate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -163,6 +164,26 @@ func CollectTargetColumnReferenceProblems(resolver schemaext.TargetResolver, dat
 	return CollectColumnReferenceProblems(scoped, selected.Name()), nil
 }
 
+// RefuseColumnReferences returns the first problem
+// [CollectTargetColumnReferenceProblems] finds in database, as an error a
+// command stops on before it writes a statement. database is the merged schema:
+// one source can add a key or an index to a table another source declares, so no
+// source can be asked alone.
+//
+// The common planner and renderer write a primary key of one column on that
+// column. A key over a name no column has would leave the table without a key
+// and say nothing.
+func RefuseColumnReferences(resolver schemaext.TargetResolver, database *schemamodel.Database, dialect string) error {
+	problems, err := CollectTargetColumnReferenceProblems(resolver, database, dialect)
+	if err != nil {
+		return err
+	}
+	if len(problems) != 0 {
+		return errors.New(problems[0].String())
+	}
+	return nil
+}
+
 // CollectTargetForeignKeyReferenceProblems reports, in declaration order, every
 // foreign key of database whose referenced columns the target resolver selects
 // for dialect does not accept as a key under caps. It applies the rule the
@@ -287,7 +308,8 @@ func missingKeyColumns(names, columns []string, key Problem, owner string) []Pro
 }
 
 func hasColumn(columns []string, name string) bool {
-	return slices.ContainsFunc(columns, func(column string) bool { return strings.EqualFold(column, name) })
+	_, found := sqlident.DeclaredName(columns, name)
+	return found
 }
 
 // tableNames lists the name of every table, as the model spells it.

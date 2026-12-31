@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
@@ -16,6 +17,7 @@ import (
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/unmodelednote"
 )
@@ -25,6 +27,10 @@ import (
 // leaves out only what the dialect's reader leaves out by default, and
 // selects everything.
 type Request struct {
+	// Targets resolves the engine the desired schema is scoped to for the check
+	// of the columns its keys and indexes name. It is required; see
+	// [schemavalidate.RefuseColumnReferences].
+	Targets schemaext.TargetResolver
 	// Selections is the selector vocabulary of the run's owners, which the
 	// feature objects of a history table leave by; see
 	// [atlasfilter.NewHistoryTables].
@@ -102,6 +108,11 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	}
 	desired, err = schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(info))
 	if err != nil {
+		return States{}, err
+	}
+	// Checked on the placed schema and ahead of the selection, as `schema apply`
+	// checks it; see [schemavalidate.CollectTargetColumnReferenceProblems].
+	if err := schemavalidate.RefuseColumnReferences(request.Targets, desired, info.Dialect); err != nil {
 		return States{}, err
 	}
 	exclusion := request.Exclusion

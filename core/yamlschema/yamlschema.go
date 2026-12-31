@@ -595,14 +595,13 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 
 	enums := d.addEnums(db)
 	var indexEntries []string
-	var keys keyLists
-	if err := d.addTables(db, owners, data, enums, &indexEntries, &keys); err != nil {
+	if err := d.addTables(db, owners, data, enums, &indexEntries); err != nil {
 		return nil, err
 	}
 	if err := d.addIndexes(db, owners, &indexEntries); err != nil {
 		return nil, err
 	}
-	if err := d.addConstraints(db, &keys); err != nil {
+	if err := d.addConstraints(db); err != nil {
 		return nil, err
 	}
 	if err := d.addFunctions(db, owners); err != nil {
@@ -630,9 +629,7 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 		return nil, err
 	}
 	// Once every owner has said which tables take their columns from another.
-	if err := keys.resolve(db); err != nil {
-		return nil, err
-	}
+	nameKeyColumnsAsDeclared(db)
 	// Once every owner has declared what it reads, each narrows the claim
 	// by what the document declares of its models.
 	ownerCoverage, err := owners.Cover(db.FeatureCoverage, db.FeatureObjects)
@@ -674,7 +671,7 @@ func (d document) addEnums(db *schemamodel.Database) enumDeclarations {
 	return declared
 }
 
-func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data []byte, enums enumDeclarations, indexEntries *[]string, keys *keyLists) error {
+func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data []byte, enums enumDeclarations, indexEntries *[]string) error {
 	// The selected owners claim what a YAML document can declare of their
 	// models, such as CockroachDB row-level TTL in a table's cockroachdb
 	// platform group, so a table without one requests none.
@@ -738,7 +735,6 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 			return err
 		}
 		db.Tables = append(db.Tables, declared)
-		keys.tables = append(keys.tables, table.PrimaryKey)
 		owned := yamlext.Table{Key: tableKey, Schema: schema, Name: tableName, Struct: structName}
 		if err := addTableSections(db, owners, data, owned, sections); err != nil {
 			return err
@@ -750,7 +746,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 		if err := addTableIndexes(db, owners, structName, tableKey, table.Indexes, indexEntries); err != nil {
 			return err
 		}
-		if err := addTableConstraints(db, structName, tableName, table.Constraints, keys); err != nil {
+		if err := addTableConstraints(db, structName, tableName, table.Constraints); err != nil {
 			return err
 		}
 	}
@@ -1063,26 +1059,24 @@ func buildIndex(owners yamlext.Set, key, structName string, spec indexSpec) (sch
 	}, nil
 }
 
-func addTableConstraints(db *schemamodel.Database, structName, tableName string, constraints orderedMap[constraintSpec], keys *keyLists) error {
+func addTableConstraints(db *schemamodel.Database, structName, tableName string, constraints orderedMap[constraintSpec]) error {
 	for _, constraint := range constraints {
 		value, err := buildConstraint(constraint.Name, structName, tableName, constraint.Value)
 		if err != nil {
 			return err
 		}
 		db.Constraints = append(db.Constraints, value)
-		keys.constraints = append(keys.constraints, constraint.Value.Columns)
 	}
 	return nil
 }
 
-func (d document) addConstraints(db *schemamodel.Database, keys *keyLists) error {
+func (d document) addConstraints(db *schemamodel.Database) error {
 	for _, key := range sortedKeys(d.Constraints) {
 		constraint, err := buildConstraint(key, "", "", d.Constraints[key])
 		if err != nil {
 			return err
 		}
 		db.Constraints = append(db.Constraints, constraint)
-		keys.constraints = append(keys.constraints, d.Constraints[key].Columns)
 	}
 	return nil
 }

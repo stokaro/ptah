@@ -64,11 +64,14 @@ the partition indexes. The final check follows the parent's name across
 a rename and skips a dropped index.
 The script then joins the merge as one source.
 
-Sources are merged and finalized together. At source boundaries, Ptah checks
-every named object by its database identity: schema-qualified names where the
-object supports schemas, table-qualified names for columns, indexes,
-constraints, triggers, and row-level security (RLS) policies, and global names
-for extensions and roles. Identical definitions are
+Sources are merged and finalized together. A YAML file can add an index, a
+key or a foreign key to a table that another source declares, and Ptah looks
+for the columns it names in the merged table.
+
+At source boundaries, Ptah checks every named object by its database identity:
+schema-qualified names where the object supports schemas, table-qualified names
+for columns, indexes, constraints, triggers, and row-level security (RLS)
+policies, and global names for extensions and roles. Identical definitions are
 deduplicated even when their parser-only Go names differ.
 
 If the same identity has different desired properties, Ptah stops before

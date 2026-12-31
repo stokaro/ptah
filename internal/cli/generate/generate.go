@@ -187,7 +187,7 @@ func generateCommand(cmd *cobra.Command, opts *options) error {
 		if err != nil {
 			return fmt.Errorf("error rendering %s schema: %w", d, err)
 		}
-		if err := checkIndexColumns(runtime, result, renderDialect); err != nil {
+		if err := schemavalidate.RefuseColumnReferences(runtime, result, renderDialect); err != nil {
 			return fmt.Errorf("error rendering %s schema: %w", d, err)
 		}
 		schemaSQL, err := renderer.RenderSchema(cmd.Context(), runtime, renderer.SchemaRequest{
@@ -316,22 +316,4 @@ func renderCapabilities(dialect string, target servertarget.Target) capability.C
 		return capability.ForDialect(dialect)
 	}
 	return target.Capabilities
-}
-
-// SQLite can accept a quoted, undeclared column as a constant expression.
-// Validate the scoped keys before rendering any statements.
-func checkIndexColumns(runtime schemaext.TargetResolver, db *schemamodel.Database, dialect string) error {
-	if len(db.Indexes) == 0 {
-		return nil
-	}
-	problems, err := schemavalidate.CollectTargetColumnReferenceProblems(runtime, db, dialect)
-	if err != nil {
-		return err
-	}
-	for _, problem := range problems {
-		if problem.Kind == "index" {
-			return fmt.Errorf("%s", problem)
-		}
-	}
-	return nil
 }
