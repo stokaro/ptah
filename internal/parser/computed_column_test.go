@@ -67,6 +67,32 @@ func TestParse_ComputedColumn_HappyPath(t *testing.T) {
 	}
 }
 
+// An EPHEMERAL without an expression ends an ALTER TABLE as the end of the text,
+// a semicolon or a comma does. ClickHouse 24.10 and 26.12 read each form.
+func TestParse_BareEphemeralEndsAnAddedColumn(t *testing.T) {
+	for _, sql := range []string{
+		"ALTER TABLE t ADD COLUMN x UInt8 EPHEMERAL",
+		"ALTER TABLE t ADD COLUMN x UInt8 EPHEMERAL;",
+		"ALTER TABLE t ADD COLUMN x UInt8 EPHEMERAL ;\nALTER TABLE t ADD COLUMN y UInt8;",
+		"ALTER TABLE t ADD COLUMN x UInt8 EPHEMERAL, ADD COLUMN y UInt8;",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(sql, parser.WithDialect(platform.ClickHouse), parser.WithSQL(builtintest.Runtime().SQL())).Parse()
+
+			c.Assert(err, qt.IsNil)
+			alter, ok := statements.Statements[0].(*ast.AlterTableNode)
+			c.Assert(ok, qt.IsTrue)
+			added, ok := alter.Operations[0].(*ast.AddColumnOperation)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(added.Column.Name, qt.Equals, "x")
+			c.Assert(added.Column.GeneratedKind, qt.Equals, "EPHEMERAL")
+			c.Assert(added.Column.GeneratedExpression, qt.Equals, "")
+		})
+	}
+}
+
 // TestParse_ComputedColumn_FailurePath refuses a computed clause the engine
 // refuses, a column that carries two values, and the words on an engine whose
 // grammar states no computed kinds. A word written right after the kind is the
