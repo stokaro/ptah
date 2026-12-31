@@ -220,14 +220,18 @@ func tableReference(target alterTarget, dropped func(structName string) bool) st
 	if !viewsBlockDrop(target.sourcePlatform) {
 		return ""
 	}
+	// A body that writes the name with another schema reads a namesake of the
+	// table. A name without a schema may be in any schema of the session's
+	// search path, which a file does not state, so it blocks the drop.
+	semantics := identifier.ForDialect(target.sourcePlatform)
 	for _, database := range target.databases {
 		for _, view := range database.Views {
-			if deporder.ReferencesIdentifier(view.Body, target.table.Name) {
+			if deporder.ReferencesRelation(view.Body, target.qualified, semantics) {
 				return fmt.Sprintf("view %s", view.Name)
 			}
 		}
 		for _, view := range database.MaterializedViews {
-			if deporder.ReferencesIdentifier(view.Body, target.table.Name) {
+			if deporder.ReferencesRelation(view.Body, target.qualified, semantics) {
 				return fmt.Sprintf("materialized view %s", view.Name)
 			}
 		}
