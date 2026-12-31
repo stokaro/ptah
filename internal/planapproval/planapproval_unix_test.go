@@ -23,6 +23,7 @@ func TestVerifyReportsADeadline_FailurePath(t *testing.T) {
 	planPath, keyPath, allowedSigners := approvalFixture(c, "alice@example.com")
 	c.Assert(planapproval.Sign(c.Context(), planPath, keyPath), qt.IsNil)
 	bin := c.TempDir()
+	// #nosec G306 -- the stand-in has to be executable, in the test's own directory
 	c.Assert(os.WriteFile(filepath.Join(bin, "ssh-keygen"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o700), qt.IsNil)
 	c.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ctx, cancel := context.WithTimeout(c.Context(), 300*time.Millisecond)

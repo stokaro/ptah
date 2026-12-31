@@ -27,6 +27,7 @@ func standInOpener(c *qt.C) string {
 		"sleep 0.3\n" +
 		": > '" + dir + "/opened'\n"
 	for _, name := range []string{"open", "xdg-open"} {
+		// #nosec G306 -- the stand-in has to be executable, in the test's own directory
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700), qt.IsNil)
 	}
 	c.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

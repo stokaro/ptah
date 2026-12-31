@@ -75,11 +75,12 @@ type SkeletonFile struct {
 // bug rather than an unsupported combination.
 //
 // name is taken without its surrounding white space. It is required and must be
-// a single, plain path element. Both refusals are narrower than the community binary, which writes `20260806071553.up.sql` for
-// an omitted name and reports `open .../20260806071901_add/col.up.sql: no such
-// file or directory` for a name holding a separator; see
-// [ErrSkeletonNameRequired] and [ErrSkeletonNameNotAnElement] for the measured
-// reason each one is drawn here instead.
+// a single, plain path element. Both refusals are narrower than the community
+// binary, which writes `20260806071553.up.sql` for an omitted name and reports
+// `open .../20260806071901_add/col.up.sql: no such file or directory` for a name
+// holding a separator; see [ErrSkeletonNameRequired] and
+// [ErrSkeletonNameNotAnElement] for the measured reason each one is drawn here
+// instead.
 func SkeletonFiles(format Format, version, name string) ([]SkeletonFile, error) {
 	if err := validateExternalFormat(format); err != nil {
 		return nil, err

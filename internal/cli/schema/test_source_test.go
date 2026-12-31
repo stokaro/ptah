@@ -161,6 +161,7 @@ func TestSchemaTestCommand_RootDir_FailurePath_NamesTheFlagOfTheKind(t *testing.
 		name, source, want string
 	}{
 		{name: "a schema file", source: schemaPath, want: `is a file; pass it with --schema-file`},
+		// #nosec G101 -- a made-up password, to see that the refusal does not repeat it
 		{name: "a database URL", source: "postgres://app:secret@127.0.0.1:1/app",
 			want: `is a database URL; pass it with --source-db-url`},
 	}

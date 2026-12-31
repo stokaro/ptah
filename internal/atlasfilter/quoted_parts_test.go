@@ -45,7 +45,7 @@ func liveColumns(database *catalog.Database) []string {
 }
 
 func declaredColumns(database *schemamodel.Database) []string {
-	tables := map[string]string{}
+	tables := make(map[string]string)
 	for _, table := range database.Tables {
 		tables[table.StructName] = table.Schema + "/" + table.Name + "/"
 	}
