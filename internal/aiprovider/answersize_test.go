@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -71,6 +72,9 @@ func TestAnAnswerWithoutEnd_IsRefusedAtALimit(t *testing.T) {
 			base, sent := flood(c, http.StatusOK, test.head, test.filler)
 			cfg := openAIConfig(base)
 			cfg.MaxRetries = 2
+			// The limit is under test, so the clock must not end the answer
+			// first. A race-enabled run needs far longer than the default here.
+			cfg.Timeout = 2 * time.Minute
 
 			_, err := adapters[test.adapter](cfg).Chat(t.Context(), test.request)
 

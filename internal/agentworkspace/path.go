@@ -204,8 +204,12 @@ func (s *Scope) refuseUnportableName(clean string) error {
 	if at < 0 {
 		return nil
 	}
-	entries, err := fs.ReadDir(s.dir.FS(), path.Dir(clean))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	directory := path.Dir(clean)
+	entries, err := fs.ReadDir(s.dir.FS(), directory)
+	// Windows answers for a directory with such a name with an error of its own
+	// rather than with "does not exist". It can hold no file there.
+	unlisted := errors.Is(err, fs.ErrNotExist) || strings.ContainsAny(directory, windowsReservedCharacters)
+	if err != nil && !unlisted {
 		return err
 	}
 	if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool { return entry.Name() == path.Base(clean) }) {
