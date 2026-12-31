@@ -308,10 +308,12 @@ string is refused rather than split, because splitting it is how an argument
 vector silently becomes a command line.
 
 The step passes when the program exits zero and whichever expectation it carries
-holds: `output` compares the combined output after surrounding whitespace is
+holds: `output` compares the standard output after surrounding whitespace is
 removed, and `match` tests it against an unanchored regular expression. Writing
 both is refused. A step with neither only asserts a successful exit, which is
-what a fixture whose job is a side effect wants.
+what a fixture whose job is a side effect wants. Standard error is not compared,
+so a warning or a progress line does not fail the check. When the step fails,
+its message shows what the program wrote there.
 
 The combined standard output and standard error must fit in 1 MiB. A larger
 result fails the step even if its final lines match. A timeout or cancellation

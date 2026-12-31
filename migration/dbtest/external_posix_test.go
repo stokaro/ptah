@@ -183,12 +183,100 @@ func TestRunTest_AnExternalStepRunsInItsWorkingDirectory(t *testing.T) {
 		qt.Commentf("detail: %s", report.Cases[0].Steps[0].Detail))
 }
 
+// TestRunTest_AnExternalStepComparesStandardOutput gives the program a warning
+// on standard error beside the result it prints. The warning is no part of the
+// result, so neither expectation sees it.
+func TestRunTest_AnExternalStepComparesStandardOutput(t *testing.T) {
+	const program = "echo warn >&2; echo ok"
+	tests := []struct {
+		name       string
+		step       dbtest.ExternalStep
+		wantDetail string
+	}{
+		{
+			name:       "output",
+			step:       dbtest.ExternalStep{Program: []string{"sh", "-c", program}, Output: new("ok")},
+			wantDetail: `external output "ok"`,
+		},
+		{
+			name:       "match",
+			step:       dbtest.ExternalStep{Program: []string{"sh", "-c", program}, Match: "^ok$"},
+			wantDetail: `external output matches "^ok$"`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{Runtime: selectedRuntime(c),
+				AllowExternalCommands: true,
+				Cases: []dbtest.Case{{
+					Name:  test.name,
+					Steps: []dbtest.Step{{External: &test.step}},
+				}},
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Cases[0].Steps[0].Detail, qt.Equals, test.wantDetail)
+			c.Assert(report.Failed(), qt.IsFalse)
+		})
+	}
+}
+
+// TestRunTest_AnExternalStepReportsStandardError_FailurePath keeps the
+// diagnostics in the report, where they explain why the step failed. A program
+// that explains itself on standard output is shown as well.
+func TestRunTest_AnExternalStepReportsStandardError_FailurePath(t *testing.T) {
+	tests := []struct {
+		name       string
+		step       dbtest.ExternalStep
+		wantDetail string
+	}{
+		{
+			name:       "a match found only in a diagnostic",
+			step:       dbtest.ExternalStep{Program: []string{"sh", "-c", "echo needle >&2; echo ok"}, Match: "needle"},
+			wantDetail: `expected external output "ok" to match "needle"; standard error: "needle"`,
+		},
+		{
+			name:       "an output that differs",
+			step:       dbtest.ExternalStep{Program: []string{"sh", "-c", "echo warn >&2; echo ada"}, Output: new("grace")},
+			wantDetail: `expected external output "grace", got "ada"; standard error: "warn"`,
+		},
+		{
+			name:       "a program that exits with an error",
+			step:       dbtest.ExternalStep{Program: []string{"sh", "-c", "echo broken >&2; echo half; exit 3"}},
+			wantDetail: "external [sh -c echo broken >&2; echo half; exit 3] failed: exit status 3: half\nbroken",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{Runtime: selectedRuntime(c),
+				AllowExternalCommands: true,
+				Cases: []dbtest.Case{{
+					Name:  test.name,
+					Steps: []dbtest.Step{{External: &test.step}},
+				}},
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsTrue)
+			c.Assert(report.Cases[0].Steps[0].Detail, qt.Equals, test.wantDetail)
+		})
+	}
+}
+
 func TestRunTest_ExternalBoundsChildProcessesAndOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name, program, reason string
 		timeout               time.Duration
 	}{
 		{"child holds output", "sleep 20 & echo started; wait", "context deadline exceeded", 300 * time.Millisecond},
+		{"large standard output", "head -c 1100000 /dev/zero", "combined output exceeds", 5 * time.Second},
+		{"large standard error", "echo ok; head -c 1100000 /dev/zero >&2", "combined output exceeds", 5 * time.Second},
 		{"large combined output", "head -c 700000 /dev/zero; head -c 700000 /dev/zero >&2", "combined output exceeds", 5 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
