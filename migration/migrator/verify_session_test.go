@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -77,18 +78,26 @@ func lossyConnection(c *qt.C, failFrom int) *dbschema.DatabaseConnection {
 
 // A run that cannot end a session stops with an error, and keeps what it had
 // found: an assertion that did not hold is a finding whatever happened to a
-// later one. The report says that it is not a complete one.
-func TestVerifyChecks_FailurePath_KeepsTheResultsBeforeALostSession(t *testing.T) {
+// later one, or to its own session. The report says that it is not a complete
+// one.
+func TestVerifyChecks_FailurePath_KeepsTheResultsOfALostSession(t *testing.T) {
 	const missing = "SELECT COUNT(*) = 0 FROM nowhere"
 	tests := []struct {
-		name string
-		last migrator.Check
-		want string
+		name   string
+		last   migrator.Check
+		status migrator.VerifyStatus
+		reason string
+		want   string
 	}{
 		{name: "after an assertion error", last: migrator.Check{Name: "second", Assert: missing},
+			status: migrator.VerifyStatusErrored, reason: `(?s).*no such table: nowhere.*`,
 			want: `check second could not run: (?s).*no such table: nowhere.* \(assert: SELECT COUNT\(\*\) = 0 FROM nowhere\); ` +
 				`its session could not be ended: roll back transaction: .*connection reset`},
-		{name: "after a finished assertion", last: migrator.Check{Name: "second", Assert: "SELECT 1"},
+		{name: "after an assertion that held", last: migrator.Check{Name: "second", Assert: "SELECT 1"},
+			status: migrator.VerifyStatusVerified, reason: "<nil>",
+			want: `(?s)the session of check second could not be ended: roll back transaction: .*connection reset`},
+		{name: "after an assertion that did not hold", last: migrator.Check{Name: "second", Assert: "SELECT 1 = 2"},
+			status: migrator.VerifyStatusFailed, reason: "<nil>",
 			want: `(?s)the session of check second could not be ended: roll back transaction: .*connection reset`},
 	}
 	for _, test := range tests {
@@ -102,9 +111,12 @@ func TestVerifyChecks_FailurePath_KeepsTheResultsBeforeALostSession(t *testing.T
 
 			c.Assert(err, qt.ErrorIs, errSessionGone)
 			c.Assert(err, qt.ErrorMatches, test.want)
-			c.Assert(report.Results, qt.DeepEquals, []migrator.VerifyResult{
-				{Name: "first", Assert: "SELECT 1 = 2", Status: migrator.VerifyStatusFailed},
-			})
+			c.Assert(report.Results, qt.HasLen, 2)
+			c.Assert(report.Results[0], qt.Equals,
+				migrator.VerifyResult{Name: "first", Assert: "SELECT 1 = 2", Status: migrator.VerifyStatusFailed})
+			c.Assert(report.Results[1].Name, qt.Equals, "second")
+			c.Assert(report.Results[1].Status, qt.Equals, test.status)
+			c.Assert(fmt.Sprint(report.Results[1].Err), qt.Matches, test.reason)
 			c.Assert(report.Incomplete, qt.IsTrue)
 			c.Assert(report.Verdict(), qt.Equals, migrator.VerifyVerdictIncomplete)
 			c.Assert(report.Verified(), qt.IsFalse)

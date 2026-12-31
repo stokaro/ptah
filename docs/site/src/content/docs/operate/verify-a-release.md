@@ -92,10 +92,11 @@ are the only violations.
 
 A run can also stop early, for example because the server ends the connection
 while an assertion runs. The command then exits `2` and names that assertion and
-the server's reason on standard error. It still prints the assertions that had
-finished, with the verdict `incomplete`. The JSON report has fewer `results`
-than `assertions` then, and `error.message` says why the run stopped. A run that
-stops at its first assertion has no report to print.
+the server's reason on standard error. It still prints the assertions that have
+an outcome, with the verdict `incomplete`. An assertion counts too when only the
+cleanup of its session failed. In the JSON report, `results` can hold fewer
+entries than `assertions` counts, and `error.message` says why the run stopped.
+A run that stops before any assertion has an outcome prints no report.
 
 ## What this verb does not do
 
