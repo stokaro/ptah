@@ -3,6 +3,7 @@ package dataset_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -46,6 +47,26 @@ func TestOpen_HappyPath(t *testing.T) {
 	c.Assert(opened.Seed(), qt.Equals, int64(42))
 	c.Assert(opened.Path(), qt.Equals, path)
 	c.Assert(opened.TableNames(), qt.DeepEquals, []string{"customers", "events"})
+}
+
+// TestOpen_AcceptsTheMostFieldsALineMayHold reads a file with 4096 columns, the
+// first of which holds many more commas in quotes.
+func TestOpen_AcceptsTheMostFieldsALineMayHold(t *testing.T) {
+	c := qt.New(t)
+	var header strings.Builder
+	header.WriteString("c0")
+	for i := range 4095 {
+		fmt.Fprintf(&header, ",c%d", i+1)
+	}
+	record := `"` + strings.Repeat(",", 10_000) + `"` + strings.Repeat(",", 4095)
+
+	opened, err := dataset.Open(writeDataset(c, map[string]string{
+		"manifest.yaml": "tables:\n  - {table: t, csv: t.csv}\n",
+		"t.csv":         header.String() + "\n" + record + "\n" + record + "\n",
+	}))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(opened.TableNames(), qt.DeepEquals, []string{"t"})
 }
 
 // TestOpen_AcceptsASaltOfItsOwn reads salts a user can choose: 16 random
@@ -140,6 +161,16 @@ func TestOpen_FailurePath(t *testing.T) {
 			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
 			files:    map[string]string{"t.csv": "note\na\n\nb\n"},
 			wantErr:  `.*csv t.csv: line 3: .*empty line.*`,
+		}, {
+			name:     "a header of more fields than a line may hold",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "a" + strings.Repeat(",a", 4096) + "\n"},
+			wantErr:  `.*: table t: csv t.csv: line 1: more than 4096 fields`,
+		}, {
+			name:     "a record of more fields than a line may hold",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "a\n\"1\n\"" + strings.Repeat(",", 1<<20) + "\n"},
+			wantErr:  `.*: table t: csv t.csv: line 3: more than 4096 fields`,
 		}, {
 			name:     "a file over its row limit",
 			manifest: "limits: {max_rows: 1}\ntables:\n  - {table: t, csv: t.csv}\n",
@@ -360,6 +391,26 @@ func TestOpen_FailurePath(t *testing.T) {
 			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, normal: {mean: 3}}]}}\n",
 			wantErr:  `.*: table t: column k: normal needs a finite mean and a stddev above 0`,
 		},
+		{
+			name:     "a normal generator without a mean",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, normal: {mean: .nan, stddev: 1}}]}}\n",
+			wantErr:  `.*: table t: column k: normal needs a finite mean and a stddev above 0`,
+		},
+		{
+			name:     "a normal generator around infinity",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, normal: {mean: -.inf, stddev: 1}}]}}\n",
+			wantErr:  `.*: table t: column k: normal needs a finite mean and a stddev above 0`,
+		},
+		{
+			name:     "a normal generator whose spread is no number",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, normal: {mean: 1, stddev: .nan}}]}}\n",
+			wantErr:  `.*: table t: column k: normal needs a finite mean and a stddev above 0`,
+		},
+		{
+			name:     "a normal generator with an infinite spread",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, normal: {mean: 1, stddev: .inf}}]}}\n",
+			wantErr:  `.*: table t: column k: normal.stddev must be finite`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -376,6 +427,83 @@ func TestOpen_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err.Error(), qt.Not(qt.Contains), "@example.com")
+			c.Assert(opened, qt.IsNil)
+		})
+	}
+}
+
+// sequenceManifest generates rows rows of table t, whose column id is a
+// sequence with the parameters given.
+func sequenceManifest(rows int, parameters string) string {
+	return fmt.Sprintf("tables:\n  - {table: t, generate: {rows: %d, columns: [{column: id, sequence: {%s}}]}}\n", rows, parameters)
+}
+
+// TestOpen_SequenceAtTheEdgeOfItsRange_HappyPath reads sequences whose last
+// value is the largest or the smallest a 64-bit integer holds.
+func TestOpen_SequenceAtTheEdgeOfItsRange_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, parameters string
+		rows             int
+	}{
+		{"the largest value alone", "start: 9223372036854775807, step: 9223372036854775807", 1},
+		{"the smallest value alone", "start: -9223372036854775808, step: -9223372036854775808", 1},
+		{"up to the largest", "start: 9223372036854775805", 3},
+		{"down to the smallest", "start: -9223372036854775806, step: -1", 3},
+		{"from the smallest to the largest", "start: -9223372036854775807, step: 9223372036854775807", 3},
+		{"many small steps", "start: 9223372036853775808", 1_000_000},
+		{"a start and a step written as floats", "start: 1e3, step: -2.0", 1_000_000},
+		{"a start and a step left empty", "start: , step: ~", 3},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			opened, err := dataset.Open(writeDataset(c, map[string]string{"manifest.yaml": sequenceManifest(test.rows, test.parameters)}))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(opened.TableNames(), qt.DeepEquals, []string{"t"})
+		})
+	}
+}
+
+// TestOpen_SequenceAtTheEdgeOfItsRange_FailurePath reads sequences one of whose
+// values a 64-bit integer does not hold, and a start or a step that is no
+// integer the manifest could mean.
+func TestOpen_SequenceAtTheEdgeOfItsRange_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, parameters string
+		rows             int
+		wantErr          string
+	}{
+		{"one past the largest", "start: 9223372036854775806", 3, `.*: table t: column id: a sequence of 3 rows from ` +
+			`9223372036854775806 by 1 ends at 9223372036854775808, outside the range of a 64-bit integer`},
+		{"one past the smallest", "start: -9223372036854775807, step: -1", 3, `.*: a sequence of 3 rows from ` +
+			`-9223372036854775807 by -1 ends at -9223372036854775809, outside the range of a 64-bit integer`},
+		{"a step past the range from the start", "start: -9223372036854775808, step: 9223372036854775807", 4,
+			`.* ends at 18446744073709551613, outside the range of a 64-bit integer`},
+		{"a wrap back into the range", "start: 0, step: 4611686018427387904", 5,
+			`.* ends at 18446744073709551616, outside the range of a 64-bit integer`},
+		{"a downward wrap back into the range", "start: 0, step: -9223372036854775808", 3,
+			`.* ends at -18446744073709551616, outside the range of a 64-bit integer`},
+		{"text with a number past the largest", "start: 9223372036854775807, prefix: u", 2,
+			`.* ends at 9223372036854775808, outside the range of a 64-bit integer`},
+		{"many small steps", "start: 9223372036853775809", 1_000_000, `.* ends at 9223372036854775808, .*`},
+		{"no step", "step: 0", 1, `.*: sequence.step must not be 0`},
+		{"a start past the largest", "start: 9223372036854775808", 1, `(?s).*: parse the manifest: .*line 2: cannot unmarshal !!int .* into int64`},
+		{"a start past the smallest", "start: -9223372036854775809", 1,
+			`(?s).*: parse the manifest: line 2: -9223372036854775809 is not a whole number of 64 bits`},
+		{"a start past the smallest as a float", "start: -1e30", 1, `(?s).*: parse the manifest: .*-1e30 is not a whole number of 64 bits`},
+		{"an infinite start", "start: -.inf", 1, `(?s).*: parse the manifest: .*-.inf is not a whole number of 64 bits`},
+		{"a fraction", "step: 1.5", 1, `(?s).*: parse the manifest: .*1.5 is not a whole number of 64 bits`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			opened, err := dataset.Open(writeDataset(c, map[string]string{"manifest.yaml": sequenceManifest(test.rows, test.parameters)}))
+
+			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(opened, qt.IsNil)
 		})
 	}

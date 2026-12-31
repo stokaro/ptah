@@ -259,7 +259,9 @@ The step loads every table in one transaction, parents before children. After
 the last row it checks the deferred constraints, so a deferred constraint
 trigger refuses a row before the commit. A step that fails leaves no row
 behind, and the report says whether the dataset was refused or the server
-refused a row. The step needs a PostgreSQL `--db-url`: the loader reads keys
+refused a row. The step counts the rows the server stored in the table, and
+says how many it did not, as when a `BEFORE` trigger returns `NULL`. The step
+needs a PostgreSQL `--db-url`: the loader reads keys
 and types from the catalog. Without `--db-url`, or with another engine, the run
 is refused before the first case.
 
@@ -382,9 +384,10 @@ column numbered by an `integer` sequence, is refused before the first row is
 written. The refusal names the sequence and its type.
 
 **Bounded input.** A manifest is refused above 1 MiB. A file is refused above
-64 MiB or 1,000,000 rows, and a manifest whose tables read or generate more
-than 2,000,000 rows together is refused. Every file is checksummed as it is
-read; a `sha256` pin that does not match is refused.
+64 MiB, 1,000,000 rows or 4,096 fields in a line, and a manifest whose tables
+read or generate more than 2,000,000 rows together is refused. So is one whose
+tables read more than 128 MiB of uncompressed files together. Every file is
+checksummed as it is read; a `sha256` pin that does not match is refused.
 
 Before the first case the run reads every manifest and file a `dataset` step
 names, checks them, keeps their digests and lets the rows go. Each step reads
@@ -462,9 +465,9 @@ on a nullable column. A column left out takes its default.
 
 | Generator | Writes | Column types |
 | --- | --- | --- |
-| `sequence` | `start`, then every `step`; `prefix` makes text | Integer, text |
+| `sequence` | `start`, then every `step`, all within 64 bits; `prefix` makes text | Integer, text |
 | `uniform` | A value between `min` and `max`, both within ±2^53, and for an integer, date or timestamp fewer than 2^53 values apart | Integer, numeric, date, timestamp |
-| `normal` | A value around `mean` with deviation `stddev` | Integer, numeric |
+| `normal` | A value around `mean` with deviation `stddev`; one outside 64 bits is refused for an integer column | Integer, numeric |
 | `choice` | One of `values`, by `weights` when set | Integer, numeric, text, boolean, date, timestamp, UUID |
 | `text` | Random letters, `length` characters | Text |
 | `uuid` | A random version 4 UUID | UUID |
@@ -489,8 +492,8 @@ Every refusal comes before the first row is written, except a refused drawn
 value, which is known only once its parent is written; the transaction rolls
 back either way. No message quotes a value from a file. A profiled run records the step in its preparation: the
 manifest's SHA-256 digest, the seed, and for each table the source, the file
-digest, the rows read, dropped and loaded, the sample rule and the masks. The
-record carries no value and no salt.
+digest, the rows read, dropped, loaded and not stored, the sample rule and the
+masks. The record carries no value and no salt.
 
 ## Profiling
 

@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -47,9 +48,10 @@ func zipfWeights(n int, s float64) []float64 {
 // drawing from stream, and is nil for a reference column, which the load
 // fills.
 type generatedColumn struct {
+	name     string
 	stream   *rand.Rand
 	nullRate float64
-	value    func(int) string
+	value    func(int) (string, error)
 }
 
 // generate builds the rows of a generated table, except reference values.
@@ -79,7 +81,9 @@ func (t *plannedTable) generate(seed int64) error {
 		if err != nil {
 			return fmt.Errorf("column %s: %w", columnSpec.Column, err)
 		}
-		generators = append(generators, generatedColumn{stream: stream, nullRate: columnSpec.NullRate, value: value})
+		generators = append(generators, generatedColumn{
+			name: columnSpec.Column, stream: stream, nullRate: columnSpec.NullRate, value: value,
+		})
 	}
 	t.rows = make([]row, 0, spec.Rows)
 	values := make([]sql.NullString, len(generators))
@@ -89,53 +93,71 @@ func (t *plannedTable) generate(seed int64) error {
 			if generator.value == nil || generator.nullRate > 0 && generator.stream.Float64() < generator.nullRate {
 				continue
 			}
-			values[index] = sql.NullString{String: generator.value(i), Valid: true}
+			value, err := generator.value(i)
+			if err != nil {
+				return fmt.Errorf("column %s: generated row %d: %w", generator.name, i+1, err)
+			}
+			values[index] = sql.NullString{String: value, Valid: true}
 		}
 		t.rows = append(t.rows, packRow(values))
 	}
 	return nil
 }
 
-// valueGenerator returns the function that writes row i of a column.
-func valueGenerator(spec columnSpec, column Column, stream *rand.Rand) (func(int) string, error) {
+// valueGenerator returns the function that writes row i of a column, or
+// refuses a drawn value the column's kind does not hold.
+func valueGenerator(spec columnSpec, column Column, stream *rand.Rand) (func(int) (string, error), error) {
 	switch {
 	case spec.Sequence != nil:
-		start, step := int64(1), int64(1)
-		if spec.Sequence.Start != nil {
-			start = *spec.Sequence.Start
-		}
-		if spec.Sequence.Step != nil {
-			step = *spec.Sequence.Step
-		}
-		return func(i int) string { return spec.Sequence.Prefix + strconv.FormatInt(start+int64(i)*step, 10) }, nil
+		start, step := spec.Sequence.bounds()
+		return func(i int) (string, error) {
+			return spec.Sequence.Prefix + strconv.FormatInt(start+int64(i)*step, 10), nil
+		}, nil
 	case spec.Uniform != nil:
 		low, high, err := uniformBounds(spec.Uniform, column.Kind)
 		if err != nil {
 			return nil, err
 		}
-		return func(int) string { return uniformValue(stream, low, high, column) }, nil
+		return func(int) (string, error) { return uniformValue(stream, low, high, column), nil }, nil
 	case spec.Normal != nil:
-		return func(int) string {
-			value := spec.Normal.Mean + spec.Normal.Stddev*stream.NormFloat64()
-			if column.Kind == KindInteger {
-				return strconv.FormatInt(int64(math.Round(value)), 10)
-			}
-			return formatNumeric(value, column)
+		return func(int) (string, error) {
+			return normalValue(spec.Normal.Mean+spec.Normal.Stddev*stream.NormFloat64(), column)
 		}, nil
 	case spec.Choice != nil:
-		return func(int) string { return spec.Choice.pick(stream) }, nil
+		return func(int) (string, error) { return spec.Choice.pick(stream), nil }, nil
 	case spec.Text != nil:
 		const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-		return func(int) string {
+		return func(int) (string, error) {
 			text := make([]byte, spec.Text.Length)
 			for i := range text {
 				text[i] = alphabet[stream.IntN(len(alphabet))]
 			}
-			return string(text)
+			return string(text), nil
 		}, nil
 	default:
-		return func(int) string { return uuidValue(stream) }, nil
+		return func(int) (string, error) { return uuidValue(stream), nil }, nil
 	}
+}
+
+// normalValue writes a value drawn from a normal distribution. It refuses one
+// past the range of the column's kind: Go leaves the conversion of such a
+// float64 to an int64 to the implementation, and formats one past the range of
+// the column's float type as an infinity.
+func normalValue(value float64, column Column) (string, error) {
+	if column.Kind == KindInteger {
+		// 2^63 is a float64 and the largest int64 is not, so the upper bound is
+		// open.
+		rounded := math.Round(value)
+		if !(rounded >= math.MinInt64 && rounded < -math.MinInt64) {
+			return "", refusef("normal drew a value outside the range of a 64-bit integer")
+		}
+		return strconv.FormatInt(int64(rounded), 10), nil
+	}
+	text := formatNumeric(value, column)
+	if strings.HasSuffix(text, "Inf") {
+		return "", refusef("normal drew a value outside the range of a floating-point number")
+	}
+	return text, nil
 }
 
 // formatNumeric writes a generated number as the column stores it: with the

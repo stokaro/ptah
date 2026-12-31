@@ -20,8 +20,9 @@
 // each privilege that differs. What it cannot return is named rather than
 // hidden: an object the record holds and the later read does not
 // ([Missing]), which no statement can create again, and a setting no
-// statement restores, such as a column's type or an index's definition
-// ([Changed]).
+// statement restores, such as a column's type or an index's definition, or
+// one the server refuses to restore, such as a view the run gave another
+// column ([Changed]).
 //
 // Row data is not part of the record: a reset returns the schema, not the
 // rows a migration inserted into a table the starting point held.
@@ -165,7 +166,14 @@ type Setting struct {
 	// Restore is the statement that sets the property to Value, and empty
 	// where a reset cannot: a column's type, an index's definition, a
 	// policy's expressions. [Changed] names such a property when it differs.
+	// The server can refuse the statement for what the run changed: CREATE OR
+	// REPLACE takes no column from a view and no default from a parameter.
 	Restore string
+}
+
+// label names the setting in a message, as [Changed] does.
+func (s Setting) label() string {
+	return s.Name + " " + s.Aspect
 }
 
 type settingKey struct {
@@ -855,11 +863,19 @@ func changedSettings(start, current Snapshot, aspect string) []string {
 			continue
 		}
 		if have, ok := held[want.key()]; ok && have.Value != want.Value {
-			changed = append(changed, want.Name+" "+want.Aspect)
+			changed = append(changed, want.label())
 		}
 	}
 	slices.Sort(changed)
 	return changed
+}
+
+// Statement is one statement of a [Plan].
+type Statement struct {
+	SQL string
+	// Restores names the setting the statement restores, as [Changed] names
+	// it, and is empty for a drop and for a privilege.
+	Restores string
 }
 
 // Plan returns the statements that return current to start, in the order they
@@ -872,15 +888,21 @@ func changedSettings(start, current Snapshot, aspect string) []string {
 //     that a reset can restore: routine and view definitions first, then
 //     column defaults and nullability, row security, trigger states, owners
 //     and comments;
-//   - for each privilege list both hold that differs, a REVOKE ALL and a GRANT
-//     of what start holds, for each grantee whose privileges differ;
+//   - for each privilege list both hold that differs, a REVOKE of each
+//     privilege and grant option start does not hold and a GRANT of each one
+//     current lacks, for each grantee whose privileges differ;
 //   - the statements that return the default privileges start records to what
 //     they were.
 //
 // A column of a table start does not hold goes with its table. What start
 // holds and current does not is [Missing]'s, and a setting no statement can
 // restore is [Changed]'s; Plan leaves both.
-func Plan(start, current Snapshot) []string {
+//
+// The plan reads the state before its first statement, and two statements can
+// meet: restoring an owner moves the privileges the other owner held, and a
+// REVOKE on a table takes the same privilege from the table's columns. A plan
+// from a read taken after the statements ran is empty, or holds what is left.
+func Plan(start, current Snapshot) []Statement {
 	inStart := make(map[objectKey]bool, len(start.Objects))
 	for _, object := range start.Objects {
 		inStart[object.key()] = true
@@ -906,20 +928,20 @@ func Plan(start, current Snapshot) []string {
 	})
 	slices.SortFunc(addedColumns, func(a, b Column) int { return strings.Compare(a.Name, b.Name) })
 
-	var statements []string
+	var statements []Statement
 	columnsDone := false
 	for _, object := range added {
 		if !columnsDone && object.Order > 20 {
 			for _, column := range addedColumns {
-				statements = append(statements, column.Drop)
+				statements = append(statements, Statement{SQL: column.Drop})
 			}
 			columnsDone = true
 		}
-		statements = append(statements, object.Drop)
+		statements = append(statements, Statement{SQL: object.Drop})
 	}
 	if !columnsDone {
 		for _, column := range addedColumns {
-			statements = append(statements, column.Drop)
+			statements = append(statements, Statement{SQL: column.Drop})
 		}
 	}
 	statements = append(statements, restoreStatements(start, current)...)
@@ -933,7 +955,7 @@ func Plan(start, current Snapshot) []string {
 		}
 	}
 	for _, statement := range pgdefaultacl.Reconcile(start.DefaultPrivileges, kept) {
-		statements = append(statements, statement.Statement)
+		statements = append(statements, Statement{SQL: statement.Statement})
 	}
 	return statements
 }
@@ -953,7 +975,7 @@ var restoreRank = map[string]int{
 
 // restoreStatements returns the statement that restores each setting current
 // holds with a value other than start's, where one exists.
-func restoreStatements(start, current Snapshot) []string {
+func restoreStatements(start, current Snapshot) []Statement {
 	held := make(map[settingKey]Setting, len(current.Settings))
 	for _, setting := range current.Settings {
 		held[setting.key()] = setting
@@ -971,9 +993,9 @@ func restoreStatements(start, current Snapshot) []string {
 			strings.Compare(a.Name, b.Name),
 		)
 	})
-	statements := make([]string, 0, len(restore))
+	statements := make([]Statement, 0, len(restore))
 	for _, setting := range restore {
-		statements = append(statements, setting.Restore)
+		statements = append(statements, Statement{SQL: setting.Restore, Restores: setting.label()})
 	}
 	return statements
 }
@@ -987,12 +1009,12 @@ func catalogRank(catalog string) int {
 
 // privilegeStatements returns the REVOKE and GRANT statements that return
 // each privilege list current holds to the one start holds.
-func privilegeStatements(start, current Snapshot) []string {
+func privilegeStatements(start, current Snapshot) []Statement {
 	held := make(map[privilegesKey]Privileges, len(current.Privileges))
 	for _, privileges := range current.Privileges {
 		held[privileges.key()] = privileges
 	}
-	var statements []string
+	var statements []Statement
 	for _, want := range start.Privileges {
 		have, ok := held[want.key()]
 		if !ok {
@@ -1021,46 +1043,54 @@ func granted(items []aclitem.Item) map[string]map[string]bool {
 }
 
 // reconcileList returns the statements that take one privilege list from have
-// to want, grantee by grantee, touching only the grantees that differ.
-func reconcileList(target Privileges, want, have map[string]map[string]bool) []string {
-	grantees := slices.Sorted(maps.Keys(union(want, have)))
-	var statements []string
-	for _, grantee := range grantees {
-		if maps.Equal(want[grantee], have[grantee]) {
-			continue
+// to want, grantee by grantee. They touch only what differs: a privilege both
+// hold stays, and so do the grants its holder made from it, which the server
+// refuses to leave behind when the privilege itself is revoked.
+//
+// A REVOKE cascades. What it takes back, a privilege or its grant option, is
+// one start does not hold, so every grant made from it is the run's too.
+func reconcileList(target Privileges, want, have map[string]map[string]bool) []Statement {
+	columns := ""
+	if target.ColumnName != "" {
+		columns = " (" + target.ColumnName + ")"
+	}
+	var statements []Statement
+	add := func(verb string, names []string, object, tail string) {
+		if len(names) > 0 {
+			statements = append(statements, Statement{SQL: verb + privilegeList(names, columns) + " ON " + target.Target + object + tail})
 		}
-		on := target.Target
-		columns := ""
-		if target.ColumnName != "" {
-			columns = " (" + target.ColumnName + ")"
-		}
-		to := pgdefaultacl.Public
+	}
+	for _, grantee := range slices.Sorted(maps.Keys(union(want, have))) {
+		role := pgdefaultacl.Public
 		if grantee != "" {
-			to = quoteIdent(grantee)
+			role = quoteIdent(grantee)
 		}
-		if len(have[grantee]) > 0 {
-			statements = append(statements, "REVOKE ALL PRIVILEGES"+columns+" ON "+on+" FROM "+to)
-		}
-		var plain, grantable []string
-		for _, name := range slices.Sorted(maps.Keys(want[grantee])) {
-			if want[grantee][name] {
+		var extra, extraOptions, plain, grantable []string
+		for _, name := range slices.Sorted(maps.Keys(union(want[grantee], have[grantee]))) {
+			wantOption, wanted := want[grantee][name]
+			haveOption, held := have[grantee][name]
+			switch {
+			case !wanted:
+				extra = append(extra, name)
+			case held && haveOption == wantOption:
+			case held && haveOption:
+				extraOptions = append(extraOptions, name)
+			case wantOption:
 				grantable = append(grantable, name)
-			} else {
+			default:
 				plain = append(plain, name)
 			}
 		}
-		if len(plain) > 0 {
-			statements = append(statements, "GRANT "+privilegeList(plain, columns)+" ON "+on+" TO "+to)
-		}
-		if len(grantable) > 0 {
-			statements = append(statements, "GRANT "+privilegeList(grantable, columns)+" ON "+on+" TO "+to+" WITH GRANT OPTION")
-		}
+		add("REVOKE ", extra, " FROM "+role, " CASCADE")
+		add("REVOKE GRANT OPTION FOR ", extraOptions, " FROM "+role, " CASCADE")
+		add("GRANT ", plain, " TO "+role, "")
+		add("GRANT ", grantable, " TO "+role, " WITH GRANT OPTION")
 	}
 	return statements
 }
 
-// privilegeList spells privileges for a GRANT, each followed by columns when
-// the list is a column's.
+// privilegeList spells privileges for a GRANT or a REVOKE, each followed by
+// columns when the list is a column's.
 func privilegeList(names []string, columns string) string {
 	spelled := make([]string, len(names))
 	for i, name := range names {

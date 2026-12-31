@@ -1858,18 +1858,29 @@ func tryDropCleanupObject(
 	tx *sql.Tx,
 	object postgresCleanupObject,
 ) (dropErr, controlErr error) {
+	dropErr, controlErr = execInSavepoint(ctx, tx, object.Statement)
+	if dropErr != nil {
+		dropErr = fmt.Errorf("SQL execution failed: %w\nSQL: %s", dropErr, object.Statement)
+	}
+	return dropErr, controlErr
+}
+
+// execInSavepoint runs statement, which the cleanup assembled from the catalog,
+// between a savepoint and its release, in one round trip. A refused statement
+// is statementErr and rolls back to the savepoint, so the transaction goes on
+// unless controlErr reports that the rollback failed.
+func execInSavepoint(ctx context.Context, tx *sql.Tx, statement string) (statementErr, controlErr error) {
 	const savepoint = "ptah_cleanup_object"
 
-	// #nosec G202 -- object.Statement is a DROP the catalog query or buildCleanupStatement assembled from quoted identifiers, and the savepoint name is a constant.
-	attempt := "SAVEPOINT " + savepoint + ";\n" + object.Statement + ";\nRELEASE SAVEPOINT " + savepoint
+	// #nosec G202 -- statement is a DROP or a restore the catalog queries assembled from quoted identifiers and definitions, and the savepoint name is a constant.
+	attempt := "SAVEPOINT " + savepoint + ";\n" + statement + ";\nRELEASE SAVEPOINT " + savepoint
 	if _, err := tx.ExecContext(ctx, attempt); err != nil {
-		dropErr = fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, object.Statement)
 		if _, rollbackErr := tx.ExecContext(ctx,
 			"ROLLBACK TO SAVEPOINT "+savepoint+";\nRELEASE SAVEPOINT "+savepoint,
 		); rollbackErr != nil {
 			controlErr = fmt.Errorf("failed to roll back cleanup savepoint: %w", rollbackErr)
 		}
-		return dropErr, controlErr
+		return err, controlErr
 	}
 	return nil, nil
 }

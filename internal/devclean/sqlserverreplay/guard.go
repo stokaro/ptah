@@ -370,6 +370,10 @@ func validateSQLServerExecute(tokens []lexer.Token) error {
 // which goes with the object, or a schema's MS_Description, which goes with the
 // schema, or with the cleanup where the schema is the one it keeps. A property on
 // the database, or another property on a schema, outlives the cleanup.
+//
+// An argument written as the unquoted word NULL or DEFAULT is one left out:
+// measured on SQL Server 2022, a call with either as @level1type sets the
+// property on the schema, and one with N'NULL' or [NULL] is an error.
 func sqlServerConfinedExtendedProperty(tokens []lexer.Token) bool {
 	index := 1
 	dot := replay.TokenAt(tokens, index+1)
@@ -390,6 +394,9 @@ func sqlServerConfinedExtendedProperty(tokens []lexer.Token) bool {
 		value := replay.TokenAt(tokens, index+3)
 		if value.MatchIdentifierValue("N") {
 			value = replay.TokenAt(tokens, index+4)
+		}
+		if value.MatchIdentifierValue("NULL") || value.MatchIdentifierValue("DEFAULT") {
+			continue
 		}
 		arguments[name] = replay.NormalizedIdentifier(value)
 	}
