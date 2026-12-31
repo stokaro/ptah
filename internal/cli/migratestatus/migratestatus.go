@@ -419,6 +419,7 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 			return err
 		}
 	} else if err := outputHuman(emit, status, conn, humanStatusSource{
+		dbURL:    dbURL,
 		migrator: mig,
 		// The flags a recovery command needs to read what this command read:
 		// the inputs the migrator above was built from.
@@ -506,10 +507,11 @@ func outputJSON(w io.Writer, status *migrator.MigrationStatus) error {
 	return encoder.Encode(status)
 }
 
-// humanStatusSource is the migrator a status was read with, and how it was
-// built, which the commands the status names repeat to read the same directory
-// and revision table.
+// humanStatusSource is the address a status was read from, the migrator it was
+// read with, and how that was built, which the commands the status names repeat
+// to read the same directory and revision table.
 type humanStatusSource struct {
+	dbURL    string
 	migrator *migrator.Migrator
 	reading  dirtyhint.Reading
 }
@@ -518,7 +520,7 @@ type humanStatusSource struct {
 func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *dbschema.DatabaseConnection, source humanStatusSource, verbose bool) error { //revive:disable-line:flag-parameter output mode is caller-owned command state
 	mig := source.migrator
 	emit.Println("=== MIGRATION STATUS ===")
-	emit.Printf("Database: %s\n", dburldisplay.Format("***"))
+	emit.Printf("Database: %s\n", dburldisplay.Format(source.dbURL))
 	emit.Printf("Dialect: %s\n", conn.Info().Dialect)
 	// The schema the history is read from, which on SQL Server is dbo or the
 	// URL's schema parameter whatever schema the account works in.

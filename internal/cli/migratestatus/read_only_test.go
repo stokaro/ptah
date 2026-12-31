@@ -53,3 +53,16 @@ func TestMigrateStatus_ReadsWithoutWriting(t *testing.T) {
 		c.Assert(out, qt.Not(qt.Contains), "DRY RUN")
 	})
 }
+
+// The header names the database the status was read from, so the reports of two
+// targets can be told apart.
+func TestMigrateStatus_NamesTheDatabase(t *testing.T) {
+	c := qt.New(t)
+	dir := writeStatusMigrations(c)
+	t.Chdir(t.TempDir())
+
+	out, err := runStatus(c, "--db-url", "sqlite://app.db", "--migrations-dir", dir)
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "=== MIGRATION STATUS ===\nDatabase: sqlite://app.db\nDialect: sqlite\n")
+}
