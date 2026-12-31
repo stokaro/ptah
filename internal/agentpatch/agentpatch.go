@@ -216,12 +216,15 @@ func (p *Plan) Files() []FileChange { return slices.Clone(p.files) }
 // the patch in front of a person: an approval that cannot be used costs their
 // attention and teaches them to approve without reading.
 func (p *Plan) Applicable() error {
+	if p.blocked != nil {
+		return p.blocked
+	}
 	if p.patch.ExpectedDigest == "" {
 		return fmt.Errorf(
 			"%w: apply requires the artifact digest the patch was composed against",
 			ErrInvalidPatch)
 	}
-	return p.blocked
+	return nil
 }
 
 // Preview renders the plan for review.

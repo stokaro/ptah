@@ -978,6 +978,36 @@
     "output_schema": {
       "additionalProperties": false,
       "properties": {
+        "apply_refusal": {
+          "additionalProperties": false,
+          "properties": {
+            "actor": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "actor",
+            "retryable",
+            "message"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
         "artifact": {
           "type": "string"
         },

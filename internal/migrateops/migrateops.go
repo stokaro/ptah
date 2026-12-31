@@ -209,16 +209,24 @@ func Rehash(dir string, format migrationfile.DirFormat) (*Result, error) {
 	return rehash(dir, format, nil)
 }
 
-// CheckRehash returns the error [Rehash] would refuse a directory with, and
-// writes nothing. It reads fsys, so a caller can ask about files that are not on
-// disk yet, such as those of a planned change. An error names the directory dir.
-func CheckRehash(fsys fs.FS, dir string, format migrationfile.DirFormat) error {
-	format, err := resolveFormatIn(fsys, dir, format)
+// ComputeRehash returns the name and the content of the integrity file [Rehash]
+// would write, or the error it would refuse the directory with, and writes
+// nothing. It reads fsys, so a caller can ask about files that are not on disk
+// yet, such as those of a planned change. An error names the directory dir.
+func ComputeRehash(fsys fs.FS, dir string, format migrationfile.DirFormat) (name string, contents []byte, err error) {
+	format, err = resolveFormatIn(fsys, dir, format)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	_, err = migratesum.ComputeWithFormat(fsys, format)
-	return err
+	sum, err := migratesum.ComputeWithFormat(fsys, format)
+	if err != nil {
+		return "", nil, err
+	}
+	name, err = migratesum.FileNameForFormat(format)
+	if err != nil {
+		return "", nil, err
+	}
+	return name, sum.Bytes(), nil
 }
 
 // resolveFormat turns an "auto" (or empty) format into the concrete ptah/atlas

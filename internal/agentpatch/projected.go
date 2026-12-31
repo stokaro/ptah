@@ -10,10 +10,13 @@ import (
 	"strings"
 	"testing/fstest"
 
+	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
 	"ptah.run/internal/migrateops"
+	"ptah.run/internal/migrationversion"
 	"ptah.run/migration/migrationfile"
+	"ptah.run/migration/migrator"
 )
 
 // projectedFS is an artifact directory with the changes of a plan made: what the
@@ -74,33 +77,89 @@ func (p projectedFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return entries, nil
 }
 
-// checkMigrationNames refuses the changes of a migration patch that leave a
-// directory Ptah does not read: a name no migration format has, or a second file
-// for a version and direction the directory already has.
+// directoryReading is what reading a migration directory whole answers.
+type directoryReading struct {
+	// unhashable is why Ptah can write no checksum file for the directory. No
+	// patch of it can be applied.
+	unhashable error
+	// unusable is a name or a pair of names that every run of the directory
+	// refuses, although its files can be hashed.
+	unusable error
+}
+
+// problem is the first reason the reading gives, nil when there is none.
+func (r directoryReading) problem() error {
+	if r.unhashable != nil {
+		return r.unhashable
+	}
+	return r.unusable
+}
+
+// readDirectory reads the names of a migration directory as an apply does: the
+// checksum refresh first, then the gate that loads the refreshed directory. dir
+// is what an error calls it.
 //
-// It is the check the checksum refresh of an apply makes, made while nobody has
-// approved anything. The first result refuses the patch, and the second is why
-// an apply cannot succeed although the patch is not to blame: the directory was
-// unreadable before it. Such a patch keeps its preview, because a person can
-// still review it, and because the next patch may be the one that repairs the
-// directory.
+// The gate finds more than names, such as SQL it cannot read and a missing down
+// file. Those are findings about the content of a migration, which an apply
+// reports with the rest of its verification, so they are no problem here.
+func readDirectory(view projectedFS, dir string) directoryReading {
+	name, sum, err := migrateops.ComputeRehash(view, dir, migrationfile.DirFormatAuto)
+	if err != nil {
+		return directoryReading{unhashable: err}
+	}
+	// The checksum file decides which grammar reads the directory.
+	view.written[name] = &fstest.MapFile{Data: sum, Mode: createdFileMode}
+
+	reading := migrationfile.Reading{AnyMigrationFormat: true}
+	files, err := reading.Discover(view)
+	if err != nil {
+		return directoryReading{unusable: err}
+	}
+	if _, err := reading.DiscoverRepeatables(view); err != nil {
+		return directoryReading{unusable: err}
+	}
+	if len(files) == 0 || files[0].Format != migrationfile.DirFormatAtlas {
+		return directoryReading{}
+	}
+	// Discovery refuses two Ptah files of one version. The revision an Atlas
+	// file belongs to is known only once the directory is loaded.
+	_, err = migrator.NewFSMigrationProvider(view, migrator.WithRepeatableMigrations(), migrator.WithAnyMigrationFormat())
+	if duplicate, is := errors.AsType[*migrationfile.DuplicateFileError](err); is {
+		return directoryReading{unusable: duplicate}
+	}
+	if spelling, is := errors.AsType[*migrationversion.SpellingError](err); is {
+		return directoryReading{unusable: spelling}
+	}
+	return directoryReading{}
+}
+
+// checkMigrationNames refuses a migration patch that leaves a directory Ptah
+// does not read: a name its format has no place for, or a second file for a
+// version and direction the directory already has.
+//
+// It answers what an apply would, while nobody has approved anything. A problem
+// the directory has without the patch is not the patch's: where the directory
+// can still be hashed, the gates leave such a problem alone too, and the patch
+// goes through. Where it cannot, no patch can be applied, and blocked says so.
+// The plan keeps its preview then, because a person can still review it.
 func checkMigrationNames(scope *agentworkspace.Scope, files []FileChange) (refused, blocked error) {
 	if scope.Class() != agentpolicy.ClassMigrations {
 		return nil, nil
 	}
 	base := os.DirFS(scope.Path())
-	err := migrateops.CheckRehash(projected(base, files), scope.Path(), migrationfile.DirFormatAuto)
-	if err == nil {
+	after := readDirectory(projected(base, files), scope.Path())
+	if after.problem() == nil {
 		return nil, nil
 	}
-	if _, unreadable := errors.AsType[*fs.PathError](err); unreadable {
-		return fmt.Errorf("read the migration directory: %w", err), nil
+	before := readDirectory(projected(base, nil), scope.Path())
+	if before.problem() == nil || before.problem().Error() != after.problem().Error() {
+		return fmt.Errorf("%w: %w", ErrInvalidPatch, after.problem()), nil
 	}
-	err = fmt.Errorf("%w: %w", ErrInvalidPatch, err)
-	if migrateops.CheckRehash(base, scope.Path(), migrationfile.DirFormatAuto) != nil {
-		return nil, err
+	if after.unhashable == nil {
+		return nil, nil
 	}
-	return err, nil
+	return nil, agentdiag.Errorf(agentdiag.CodeVerificationUnavailable,
+		"Ptah cannot read the migration directory, with this patch or without it: %w", after.unhashable)
 }
 
 // refuseNewDirectory refuses a file in a directory that is not there. A patch

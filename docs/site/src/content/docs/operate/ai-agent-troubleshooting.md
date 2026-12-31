@@ -47,7 +47,7 @@ not the rest of the sentence.
 | `gate_failed` | The patch introduced an error and was undone. | Use the returned gate diagnostics to repair the patch. |
 | `artifact_too_large` | The file exceeds 1 MiB, the patch is too large, or the directory exceeds 10,000 files. | List the class to see file sizes. Read or edit a large file outside the agent. Split a large patch. |
 | `not_regular_file` | The path names a directory, symlink, or device. | Use a regular file inside the artifact directory. |
-| `verification_unavailable` | Verification could not run; nothing was written. | Restore the required verifier or configuration, then preview again. |
+| `verification_unavailable` | Verification could not run, or Ptah cannot read the directory; nothing was written. | Repair what the message names, then preview again. |
 | `write_failed` | The filesystem write failed and was undone. | Inspect filesystem permissions and available space. |
 | `rollback_failed` | Ptah could not finish undoing a write. | Inspect the artifact and checksum file before retrying. |
 | `internal` | Ptah violated its own contract. | Preserve the diagnostic and report a Ptah defect. |

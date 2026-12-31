@@ -590,6 +590,10 @@ type PreviewPatchResponse struct {
 	// RequiresApproval reports that applying this will ask a human, so a caller
 	// can say so before the prompt appears rather than after.
 	RequiresApproval bool `json:"requires_approval"`
+	// ApplyRefusal is why apply_patch refuses this preview whatever the gates
+	// say, absent when it does not. The preview is for reading only then, and the
+	// refusal says who can change that.
+	ApplyRefusal *agentdiag.Diagnostic `json:"apply_refusal,omitempty"`
 	// IntegrityRefresh reports that applying will also rewrite the artifact's
 	// checksum file, which is why the applied digest differs from the one
 	// predicted here.
@@ -643,8 +647,13 @@ func (s *Session) PreviewPatch(
 	if err != nil {
 		return nil, err
 	}
+	var refusal *agentdiag.Diagnostic
+	if err := plan.Applicable(); err != nil {
+		refusal = new(agentdiag.Of(err))
+	}
 	return &PreviewPatchResponse{
 		Preview:          plan.Preview(),
+		ApplyRefusal:     refusal,
 		PreviewToken:     token,
 		ExpiresAt:        expires,
 		RequiresApproval: s.requiresApproval(plan),

@@ -90,6 +90,25 @@ A patch that could not be applied is refused here, before anyone is asked:
 - a new name that Windows does not allow, such as one with a `:` or a `?`, on
   every platform.
 
+These rules hold for the Ptah and the Atlas directory format. They ask about the
+names the patch adds. A directory that Ptah could not read before the patch, for
+example because of a stray `hello.sql`, still gives a preview, and
+`apply_refusal` in the answer says why `apply_patch` refuses it and who has to
+act:
+
+```json
+{
+  "apply_refusal": {
+    "code": "verification_unavailable",
+    "actor": "operator",
+    "retryable": false,
+    "message": "Ptah cannot read the migration directory, with this patch or without it: …"
+  }
+}
+```
+
+A preview without `expected_digest` has an `apply_refusal` too.
+
 Review-only work stops here. Let the token expire. A session keeps the last 32
 previews, and one more takes the place of the oldest.
 

@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agentpatch"
 	"ptah.run/internal/agentpolicy"
 )
@@ -55,4 +56,20 @@ func TestPlanPatch_HappyPath_AFileWithAnUnportableNameCanBeTakenAway(t *testing.
 	_, err = agentpatch.Apply(t.Context(), plan, passing())
 	c.Assert(err, qt.IsNil)
 	c.Assert(readBack(c, scope, "0001_a_b.sql"), qt.Equals, "SELECT 1;\n")
+}
+
+// A link that leads nowhere makes a directory nobody can hash. The patch beside
+// it can still be read, and the apply says who has to act.
+func TestPlanPatch_ADirectoryWithADanglingLink(t *testing.T) {
+	c := qt.New(t)
+	scope := migrationScope(c)
+	c.Assert(os.Symlink("nowhere.sql", filepath.Join(scope.Path(), "1700000300_d.up.sql")), qt.IsNil)
+
+	plan, err := planOne(c, scope, agentpatch.Change{Path: "1700000100_b.up.sql", Operation: agentpatch.Create, Content: "SELECT 1;\n"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Preview().Files[0].Diff, qt.Contains, "+SELECT 1;")
+	err = plan.Applicable()
+	c.Assert(err, qt.ErrorMatches, `Ptah cannot read the migration directory, with this patch or without it: .*1700000300_d\.up\.sql.*`)
+	c.Assert(agentdiag.Of(err).Code, qt.Equals, agentdiag.CodeVerificationUnavailable)
 }

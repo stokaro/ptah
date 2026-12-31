@@ -97,6 +97,25 @@ func Check(version int64, format migrationfile.DirFormat) error {
 	return nil
 }
 
+// SpellingError is the refusal of two Atlas files that spell one version two
+// ways, such as 1_a.sql beside 001_b.sql. The revision table records the
+// spelling and migrations run in numeric order, so the pair has no order.
+type SpellingError struct {
+	// Version is the number both files carry.
+	Version int64
+	// Files are the two files, and Spellings what each of them writes.
+	Files, Spellings [2]string
+}
+
+// Error names both files and both spellings.
+func (e *SpellingError) Error() string {
+	return fmt.Sprintf(
+		"Atlas migration files %s and %s spell version %d two ways, %q and %q: "+
+			"the revision table records the spelling and migrations run in numeric order, "+
+			"so one version needs one spelling",
+		e.Files[0], e.Files[1], e.Version, e.Spellings[0], e.Spellings[1])
+}
+
 // StampLayout is the Go reference layout every Atlas-format version this binary
 // stamps is rendered in.
 const StampLayout = "20060102150405"

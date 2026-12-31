@@ -99,7 +99,7 @@ completed.
 | `digest_mismatch` | caller | no | The artifact changed between the preview and the apply. |
 | `invalid_patch` | caller | no | The patch is not one this contract accepts. |
 | `gate_failed` | caller | no | The patch was written, failed verification, and was undone. |
-| `verification_unavailable` | operator | no | Verification could not run, so nothing was written. |
+| `verification_unavailable` | operator | no | Verification could not run or the directory cannot be read as it is, so nothing was written. |
 | `write_failed` | environment | yes | A filesystem write did not complete; what was written was undone. |
 | `rollback_failed` | environment | no | Rollback failed. Inspect the artifact before retrying. |
 | `internal` | ptah | no | A failure with no better code, which is a defect rather than a decision. |

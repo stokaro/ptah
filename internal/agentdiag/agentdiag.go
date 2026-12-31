@@ -125,8 +125,9 @@ const (
 	// CodeGateFailed is a patch that was written, failed Ptah's verification,
 	// and was undone. The response carries what the gates said.
 	CodeGateFailed Code = "gate_failed"
-	// CodeVerificationUnavailable is verification that could not run at all, so
-	// nothing was written. It is not CodeGateFailed: no gate reached a verdict.
+	// CodeVerificationUnavailable is verification that could not run at all, or a
+	// migration directory that nobody can hash as it is, so nothing was written.
+	// It is not CodeGateFailed: no gate reached a verdict.
 	CodeVerificationUnavailable Code = "verification_unavailable"
 	// CodeWriteFailed is a filesystem write that did not complete. What the
 	// operation managed to write is undone before the error is returned.
@@ -231,7 +232,7 @@ var meaning = map[Code]struct {
 	CodeDigestMismatch:             {ActorCaller, false, "The artifact changed between the preview and the apply."},
 	CodeInvalidPatch:               {ActorCaller, false, "The patch is not one this contract accepts."},
 	CodeGateFailed:                 {ActorCaller, false, "The patch was written, failed verification, and was undone."},
-	CodeVerificationUnavailable:    {ActorOperator, false, "Verification could not run, so nothing was written."},
+	CodeVerificationUnavailable:    {ActorOperator, false, "Verification could not run or the directory cannot be read as it is, so nothing was written."},
 	CodeWriteFailed:                {ActorEnvironment, true, "A filesystem write did not complete; what was written was undone."},
 	CodeRollbackFailed:             {ActorEnvironment, false, "Rollback failed. Inspect the artifact before retrying."},
 	CodeInternal:                   {ActorPtah, false, "A failure with no better code, which is a defect rather than a decision."},

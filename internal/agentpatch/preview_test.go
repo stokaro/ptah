@@ -1,6 +1,7 @@
 package agentpatch_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"ptah.run/internal/agentpatch"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
+	"ptah.run/internal/migrateops"
+	"ptah.run/migration/migrationfile"
 )
 
 // planOne plans one change against the scope as it is.
@@ -148,6 +151,93 @@ func TestPlanPatch_FailurePath_ASchemaFileInANewDirectory(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*"billing/b.go" is in the directory "billing", which does not exist, .*`)
 }
 
+// The integrity files an Atlas-format directory can have: none, or its own.
+var (
+	unhashed []migrationfile.DirFormat
+	hashed   = []migrationfile.DirFormat{migrationfile.DirFormatAtlas}
+)
+
+// atlasScope is a migration directory in the Atlas format with the integrity
+// files sums names.
+func atlasScope(c *qt.C, sums []migrationfile.DirFormat, extra ...string) *agentworkspace.Scope {
+	c.Helper()
+	scope := migrationScope(c)
+	for _, name := range []string{"ptah.sum", "1700000000_init.up.sql", "1700000000_init.down.sql"} {
+		c.Assert(os.Remove(filepath.Join(scope.Path(), name)), qt.IsNil)
+	}
+	for _, name := range append([]string{"1_a.sql", "2_b.sql"}, extra...) {
+		writeMigration(c, scope, name)
+	}
+	for _, format := range sums {
+		_, err := migrateops.Rehash(scope.Path(), format)
+		c.Assert(err, qt.IsNil)
+	}
+	return scope
+}
+
+// A directory in the Atlas format has rules of its own for a name and for the
+// version it carries. The refusal is the one a run of the directory gives.
+func TestPlanPatch_FailurePath_ANameAnAtlasDirectoryCannotHold(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		sums []migrationfile.DirFormat
+		want string
+	}{
+		{name: "a version the directory has", path: "2_c.sql", want: `invalid patch: duplicate Atlas up migration for version 2: 2_b.sql and 2_c.sql`},
+		{name: "a version a hashed directory has", path: "2_c.sql", sums: hashed, want: `invalid patch: duplicate Atlas up migration for version 2: 2_b.sql and 2_c.sql`},
+		{name: "a version spelled another way", path: "02_c.sql", sums: hashed, want: `invalid patch: Atlas migration files .* spell version 2 two ways, .*`},
+		{name: "a name in the Ptah format", path: "0000000005_x.up.sql", want: `invalid patch: migration files the Ptah format does not read: 1_a.sql, 2_b.sql\. .*`},
+		{name: "a name in the Ptah format in a hashed directory", path: "0000000005_x.up.sql", sums: hashed,
+			want: `invalid patch: migration files the selected format does not read: 1_a.sql, 2_b.sql\. .*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan, err := planOne(c, atlasScope(c, test.sums), agentpatch.Change{Path: test.path, Operation: agentpatch.Create, Content: "SELECT 1;\n"})
+
+			c.Assert(plan, qt.IsNil)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err, qt.ErrorIs, agentpatch.ErrInvalidPatch)
+		})
+	}
+}
+
+// The controls for an Atlas directory: a free version, a version the same patch
+// frees, and a duplicate that was there before, which the gates leave alone.
+func TestPlanPatch_HappyPath_ANameAnAtlasDirectoryHolds(t *testing.T) {
+	create := func(path string) agentpatch.Change {
+		return agentpatch.Change{Path: path, Operation: agentpatch.Create, Content: "CREATE TABLE t (id BIGINT PRIMARY KEY);\n"}
+	}
+	tests := []struct {
+		name    string
+		extra   []string
+		changes []agentpatch.Change
+	}{
+		{name: "a free version", changes: []agentpatch.Change{create("3_c.sql")}},
+		{name: "a version the patch frees", changes: []agentpatch.Change{create("2_c.sql"), {Path: "2_b.sql", Operation: agentpatch.Delete}}},
+		{name: "beside an old duplicate", extra: []string{"2_z.sql"}, changes: []agentpatch.Change{create("3_c.sql")}},
+	}
+	for _, test := range tests {
+		for _, sums := range [][]migrationfile.DirFormat{unhashed, hashed} {
+			t.Run(fmt.Sprintf("%s, %d integrity files", test.name, len(sums)), func(t *testing.T) {
+				c := qt.New(t)
+				scope := atlasScope(c, sums, test.extra...)
+				plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+					Class: agentpolicy.ClassMigrations, ExpectedDigest: digestOf(c, scope), Changes: test.changes,
+				})
+				c.Assert(err, qt.IsNil)
+
+				result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(result.RolledBack, qt.IsFalse)
+			})
+		}
+	}
+}
+
 // The check reads the directory as the patch leaves it: a version one change
 // frees is free for another.
 func TestPlanPatch_HappyPath_AVersionThePatchFrees(t *testing.T) {
@@ -186,9 +276,14 @@ func TestPlanPatch_ADirectoryThatWasUnreadableBefore(t *testing.T) {
 	result, err := agentpatch.Apply(t.Context(), plan, verifier)
 
 	c.Assert(result, qt.IsNil)
-	c.Assert(err, qt.ErrorMatches, `(?s)invalid patch: migration file the Ptah format does not read: hello\.sql\. .*`)
+	c.Assert(err, qt.ErrorMatches, `(?s)Ptah cannot read the migration directory, with this patch or without it: migration file the Ptah format does not read: hello\.sql\. .*`)
+	c.Assert(agentdiag.Of(err).Code, qt.Equals, agentdiag.CodeVerificationUnavailable)
+	c.Assert(agentdiag.Of(err).Actor, qt.Equals, agentdiag.ActorOperator)
 	c.Assert(verifier.calls, qt.Equals, 0)
 	c.Assert(digestOf(c, scope), qt.Equals, before)
+
+	_, err = planOne(c, scope, agentpatch.Change{Path: "other.sql", Operation: agentpatch.Create, Content: "SELECT 1;\n"})
+	c.Assert(err, qt.ErrorIs, agentpatch.ErrInvalidPatch, qt.Commentf("a problem the patch adds is the patch's"))
 
 	repair, err := planOne(c, scope, agentpatch.Change{Path: "hello.sql", Operation: agentpatch.Delete})
 	c.Assert(err, qt.IsNil)

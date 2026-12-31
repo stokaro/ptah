@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/agentapi"
+	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agentgate"
 	"ptah.run/internal/agentpatch"
 	"ptah.run/internal/agentpolicy"
@@ -106,6 +107,9 @@ func TestApplyPatch_AsksNobodyAboutAPatchWithoutADigest(t *testing.T) {
 	preview, err := createFiles(c, session, "", "1700000200_n.up.sql", "1700000200_n.down.sql")
 	c.Assert(err, qt.IsNil)
 	c.Assert(preview.RequiresApproval, qt.IsFalse)
+	c.Assert(preview.ApplyRefusal, qt.IsNotNil)
+	c.Assert(preview.ApplyRefusal.Code, qt.Equals, agentdiag.CodeInvalidPatch)
+	c.Assert(preview.ApplyRefusal.Message, qt.Contains, "apply requires the artifact digest")
 
 	for range 2 {
 		err = applyPreview(c, session, preview)
@@ -117,8 +121,35 @@ func TestApplyPatch_AsksNobodyAboutAPatchWithoutADigest(t *testing.T) {
 	complete, err := createFiles(c, session, preview.BaseDigest, "1700000200_n.up.sql", "1700000200_n.down.sql")
 	c.Assert(err, qt.IsNil)
 	c.Assert(complete.RequiresApproval, qt.IsTrue)
+	c.Assert(complete.ApplyRefusal, qt.IsNil)
 	c.Assert(applyPreview(c, session, complete), qt.IsNil)
 	c.Assert(approver.requests, qt.HasLen, 1)
+}
+
+// A directory nobody can read is not the agent's to blame and not the agent's to
+// wait for. The preview says so beside the diff, and the apply says the same.
+func TestPreviewPatch_NamesADirectoryThatTakesNoPatch(t *testing.T) {
+	c := qt.New(t)
+	approver := &answering{grant: agentpolicy.Grant{Granted: true}}
+	session := migrationSession(c, approver)
+	described, err := session.DescribeSession(c.Context(), agentapi.DescribeSessionRequest{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(described.Workspace.Root, "migrations", "hello.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+	read, err := session.ReadArtifact(c.Context(), agentapi.ReadArtifactRequest{Artifact: agentpolicy.ClassMigrations})
+	c.Assert(err, qt.IsNil)
+
+	preview, err := createFiles(c, session, read.Digest, "1700000200_n.up.sql", "1700000200_n.down.sql")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(preview.Files, qt.HasLen, 2)
+	c.Assert(preview.RequiresApproval, qt.IsFalse)
+	c.Assert(preview.ApplyRefusal, qt.IsNotNil)
+	c.Assert(preview.ApplyRefusal.Actor, qt.Equals, agentdiag.ActorOperator)
+	c.Assert(preview.ApplyRefusal.Retryable, qt.IsFalse)
+	c.Assert(preview.ApplyRefusal.Message, qt.Contains, "hello.sql")
+	err = applyPreview(c, session, preview)
+	c.Assert(agentdiag.Of(err), qt.Equals, *preview.ApplyRefusal)
+	c.Assert(approver.requests, qt.HasLen, 0)
 }
 
 // What preview_patch accepts, apply_patch can write. A name the directory cannot

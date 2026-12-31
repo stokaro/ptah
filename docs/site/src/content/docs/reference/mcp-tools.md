@@ -136,6 +136,9 @@ needs a directory that exists, a name Windows allows and, for `migrations`, a na
 Ptah reads and a version the directory does not have yet. Other names are refused
 with `invalid_patch` or `unsafe_path`.
 
+If `apply_patch` would refuse the preview whatever the gates say, the answer has
+an `apply_refusal` with the code, the actor and the message of that refusal.
+
 `apply_patch` accepts:
 
 | Argument | Type | Requirement |

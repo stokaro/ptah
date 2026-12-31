@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlashash"
+	"ptah.run/internal/migrationversion"
 	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrationfile"
@@ -764,12 +765,11 @@ func recordAtlasSpelling(spellings map[int64]migrationfile.File, file migrationf
 	if previous.RevisionVersion() == file.RevisionVersion() {
 		return nil
 	}
-	return fmt.Errorf(
-		"Atlas migration files %s and %s spell version %d two ways, %q and %q: "+
-			"the revision table records the spelling and migrations run in numeric order, "+
-			"so one version needs one spelling",
-		previous.Path, file.Path, file.Version, previous.RevisionVersion(), file.RevisionVersion(),
-	)
+	return &migrationversion.SpellingError{
+		Version:   file.Version,
+		Files:     [2]string{previous.Path, file.Path},
+		Spellings: [2]string{previous.RevisionVersion(), file.RevisionVersion()},
+	}
 }
 
 // recordAtlasHashes attaches the two checksums a converted migration can carry,
