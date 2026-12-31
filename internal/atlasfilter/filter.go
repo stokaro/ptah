@@ -272,7 +272,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	removedConstraints = append(removedConstraints, s.removedHiddenKeys(schema)...)
 	filtered.Indexes = s.filterIndexes(filtered.Indexes, removedConstraints, excludedObjects(schema.FeatureObjects, filtered.FeatureObjects))
 	filtered.Indexes = s.withoutForeignKeyBackingIndexes(filtered.Indexes, schema, removedConstraints, target)
-	clearRemovedKeyColumns(filtered.Tables, filtered.Constraints, removedConstraints)
+	clearRemovedKeyColumns(filtered.Tables, filtered.Constraints, append(removedConstraints, s.removedFlaggedKeys(schema)...))
 	filtered.FeatureObjects, filtered.FeatureCoverage, err = s.filterExtensionFeatures(filtered.FeatureObjects, filtered.FeatureCoverage)
 	if err != nil {
 		return nil, err
@@ -1702,6 +1702,31 @@ func (s *exclusionState) removedHiddenKeys(schema *catalog.Database) []catalog.C
 		hidden.Schema, hidden.TableName, hidden.Name, hidden.ColumnNames = index.Schema, index.TableName, index.Name, index.Columns
 		if !s.keepConstraint(hidden) {
 			removed = append(removed, hidden)
+		}
+	}
+	return removed
+}
+
+// removedFlaggedKeys returns the primary keys that lose a column to the
+// exclusion among those a read reports through the flags of their columns alone,
+// as it reports a key Oracle named itself. The columns that stay make no shorter
+// key: a plan would drop the server's key to reach a declaration without the
+// column, and a description would build another key. The desired side has the
+// same rule; see [exclusionState.excludeGeneratedPrimaryKeys].
+func (s *exclusionState) removedFlaggedKeys(schema *catalog.Database) []catalog.Constraint {
+	described := make(map[string]bool)
+	for _, constraint := range schema.Constraints {
+		if indexbacking.KindOf(constraint.Type) == indexbacking.PrimaryKey {
+			described[constraint.QualifiedTableName()] = true
+		}
+	}
+	var removed []catalog.Constraint
+	for _, table := range schema.Tables {
+		columns := table.FlaggedPrimaryKey()
+		if !described[table.QualifiedName()] && s.anyColumnExcluded(table.Schema, table.Name, columns) {
+			removed = append(removed, catalog.Constraint{
+				Type: "PRIMARY KEY", Schema: table.Schema, TableName: table.Name, ColumnNames: columns,
+			})
 		}
 	}
 	return removed

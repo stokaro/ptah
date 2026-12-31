@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/catalogspelling"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
@@ -274,6 +275,11 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := concurrentindex.RequireCapabilities(dialect, caps, forwardCreateRefs, forwardDropRefs); err != nil {
 		return nil, err
 	}
+	// The rollback writes the names it takes from the read into statements, so
+	// they are spelled as SQL: the stored name b of a column created as "b" is
+	// B to Oracle without its quotes.
+	held := catalogspelling.Spell(*opts.CurrentSchema, dialect)
+	opts.CurrentSchema = &held
 	prior, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, opts.CurrentSchema, dialect, opts.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("capture rollback target: %w", err)
