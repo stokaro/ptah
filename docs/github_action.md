@@ -61,50 +61,13 @@ sticky pull request comments. On forked pull requests without write-scoped
 tokens, the action skips the comment or check-run write and still completes the
 local Ptah validation path.
 
-## Inputs
+## Inputs and outputs
 
-| Input | Default | Description |
-| --- | --- | --- |
-| `version` | `latest` | Ptah release tag to download. |
-| `binary-path` | empty | Existing Ptah binary path. Skips release download. |
-| `setup-go` | `true` | Set up the Go toolchain before running Ptah. |
-| `go-version` | empty | Go version passed to `actions/setup-go`. Empty reads the toolchain from `go-version-file` instead. |
-| `go-version-file` | `go.mod` | Go module file the toolchain is read from, relative to the calling repository. |
-| `dir` | empty | Root directory scanned for Go schema entities, repeatable one per line. Empty selects no Go source unless nothing else is selected, in which case it falls back to the current directory. |
-| `db-url` | required | Target database URL used to read the current schema. |
-| `dialect` | empty | Dialect passed to `ptah migrations lint`. |
-| `migration-dir` | `migrations` | Migration directory passed to lint. |
-| `schemas` | empty | Comma-separated database schemas to inspect. |
-| `comment` | `true` | Whether to write a sticky PR comment. |
-| `lint` | `true` | Whether to run `ptah migrations lint`. |
-| `lint-fail-on` | `error` | Lint failure threshold: `error`, `any`, or `none`. |
-| `lint-git-base` | empty | Base Git ref for lint, passed through as `--git-base`: only the migrations the pull request adds are linted. Needs `fetch-depth: 0`. Empty lints the whole directory. |
-| `lint-latest` | empty | Lint only the newest N migrations, passed through as `--latest`. Ignored when `lint-git-base` is set. |
-| `allow-destructive` | `false` | Allows destructive plans after review. |
-| `generate` | `false` | Write migrations into `migration-dir`. |
-| `generate-name` | empty | Name to pass to `ptah migrations generate`. |
-| `output-dir` | temporary | Directory for generated reports. |
-
-## Outputs
-
-| Output | Description |
-| --- | --- |
-| `plan-path` | Text migration plan report. |
-| `safety-path` | JSON safety report. |
-| `safety-error-path` | Text stderr captured from the safety report command. |
-| `lint-path` | JSON lint report. |
-| `lint-error-path` | Text stderr captured from the lint command. |
-| `generate-path` | Path to the combined output of `ptah migrations generate`, or empty when disabled. |
-| `generate-exit-code` | Exit code of `ptah migrations generate`, or `0` when disabled. |
-| `generated-list-path` | File listing the migration files written by this run. |
-| `generated-count` | Number of migration files written by this run. |
-| `destructive` | `true`, `false`, or `unknown`. |
+The Action's [README](../.github/actions/ptah/README.md#inputs) lists every input
+with its default and every [output](../.github/actions/ptah/README.md#outputs).
+It ships with the published Action, so it describes the version a workflow runs.
 
 ## Behavior
-
-With `generate: "true"`, the pull request comment includes the generation
-exit code. If generation fails, the comment includes the command output,
-the check run reports failure, and the action fails after reporting the error.
 
 The action sets up Go by default, downloads the selected Ptah release unless
 `binary-path` is provided, and then runs:
@@ -114,6 +77,14 @@ ptah migrations plan --report text
 ptah migrations plan --report json --check-destructive
 ptah migrations lint --format json
 ```
+
+With `generate: "true"` it also runs `ptah migrations generate` before lint and
+writes the missing migration files into `migration-dir`. It does not commit them;
+the README's
+[Generating the migration](../.github/actions/ptah/README.md#generating-the-migration)
+has the step that does. The pull request comment includes the generation exit
+code. If generation fails, the comment includes the command output, the check
+run reports failure, and the action fails after reporting the error.
 
 The text plan is always generated without `--check-destructive` so the pull
 request comment still contains the SQL reviewers need to inspect. The separate
