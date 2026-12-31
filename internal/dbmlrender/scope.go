@@ -3,26 +3,25 @@ package dbmlrender
 import (
 	"slices"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaexport"
+	"ptah.run/internal/tablelookup"
+	"ptah.run/internal/tableref"
 )
 
-// tableScope answers which declared tables the include and exclude lists leave
-// out of the document.
+// tableScope answers which declared table a reference names, and which declared
+// tables the include and exclude lists leave out of the document.
 type tableScope struct {
-	tables   []schemamodel.Table
-	declared map[string]struct{}
-	leftOut  map[string]bool
+	db      *schemamodel.Database
+	dialect string
+	leftOut map[string]bool
 }
 
 func newTableScope(db *schemamodel.Database, opts Options) tableScope {
-	scope := tableScope{
-		tables:   db.Tables,
-		declared: make(map[string]struct{}, len(db.Tables)),
-		leftOut:  make(map[string]bool),
-	}
+	scope := tableScope{db: db, dialect: opts.Target, leftOut: make(map[string]bool)}
 	for _, table := range db.Tables {
-		scope.declared[table.QualifiedName()] = struct{}{}
 		scope.leftOut[table.QualifiedName()] = true
 	}
 	for _, table := range schemaexport.SelectTables(db, schemaexport.Options{
@@ -33,14 +32,49 @@ func newTableScope(db *schemamodel.Database, opts Options) tableScope {
 	return scope
 }
 
-// leavesOut reports whether name, as current refers to it, is a declared table
-// that is not in the document. A name no table has is not the filter's doing,
-// and a view, which owns triggers and grants too, is never left out.
-func (s tableScope) leavesOut(current schemamodel.Table, name string) bool {
-	if len(s.leftOut) == 0 {
+// declared returns the declared table that name means where current refers to
+// it, and false when it means none. The dialect decides: public.a is a table
+// PostgreSQL has without a schema in the source, and SQLite reads Users as users.
+func (s tableScope) declared(current schemamodel.Table, name string) (schemamodel.Table, bool) {
+	resolved := tablelookup.ResolveReference(s.db.Tables, current, name, s.names(name))
+	position := slices.IndexFunc(s.db.Tables, func(table schemamodel.Table) bool { return table.QualifiedName() == resolved })
+	if position < 0 {
+		return schemamodel.Table{}, false
+	}
+	return s.db.Tables[position], true
+}
+
+// names is how the target reads name. A source read for no dialect may still
+// write the default schema of one, so a schema that is the default of some
+// dialect is taken as the one its tables without a schema are in.
+func (s tableScope) names(name string) tablelookup.Scope {
+	if s.dialect != "" {
+		return tablelookup.ScopeOf(s.dialect, "")
+	}
+	ref, ok := tableref.Parse(name)
+	if !ok || !slices.ContainsFunc(platform.Dialects().Dialects(), func(dialect descriptor.Dialect) bool {
+		return dialect.DefaultSchema != "" && dialect.DefaultSchema == ref.Schema
+	}) {
+		return tablelookup.Scope{}
+	}
+	return tablelookup.Scope{DefaultSchema: ref.Schema}
+}
+
+// leavesOut reports whether name is the table of an object, such as a trigger
+// or a grant, that is not in the document. A name no table has is not the
+// filter's doing, and a view, which owns triggers and grants too, is never left
+// out.
+func (s tableScope) leavesOut(schema, name string) bool {
+	if len(s.leftOut) == 0 || s.isView(name) {
 		return false
 	}
-	return s.leftOut[schemaexport.ResolveReferenceTable(s.tables, s.declared, current, name)]
+	table, found := s.declared(schemamodel.Table{Schema: schema}, name)
+	return found && s.leftOut[table.QualifiedName()]
+}
+
+func (s tableScope) isView(name string) bool {
+	return slices.ContainsFunc(s.db.Views, func(view schemamodel.View) bool { return view.Name == name }) ||
+		slices.ContainsFunc(s.db.MaterializedViews, func(view schemamodel.MaterializedView) bool { return view.Name == name })
 }
 
 // families returns a copy of db without the triggers, policies, grants and
@@ -50,14 +84,11 @@ func (s tableScope) families(db *schemamodel.Database) *schemamodel.Database {
 	if len(s.leftOut) == 0 {
 		return db
 	}
-	unscoped := schemamodel.Table{}
-	grant := func(grant schemamodel.Grant) bool { return s.leavesOut(unscoped, grant.OnTable) }
+	grant := func(grant schemamodel.Grant) bool { return s.leavesOut("", grant.OnTable) }
 	kept := *db
-	kept.Triggers = without(db.Triggers, func(trigger schemamodel.Trigger) bool { return s.leavesOut(unscoped, trigger.Table) })
-	kept.RLSPolicies = without(db.RLSPolicies, func(policy schemamodel.RLSPolicy) bool { return s.leavesOut(unscoped, policy.Table) })
-	kept.ManagedData = without(db.ManagedData, func(rows schemamodel.ManagedData) bool {
-		return s.leavesOut(schemamodel.Table{Schema: rows.Schema}, rows.Table)
-	})
+	kept.Triggers = without(db.Triggers, func(trigger schemamodel.Trigger) bool { return s.leavesOut("", trigger.Table) })
+	kept.RLSPolicies = without(db.RLSPolicies, func(policy schemamodel.RLSPolicy) bool { return s.leavesOut("", policy.Table) })
+	kept.ManagedData = without(db.ManagedData, func(rows schemamodel.ManagedData) bool { return s.leavesOut(rows.Schema, rows.Table) })
 	kept.Grants = without(db.Grants, grant)
 	kept.RevokedGrants = without(db.RevokedGrants, grant)
 	kept.DeniedGrants = without(db.DeniedGrants, grant)
