@@ -204,7 +204,7 @@ func parsePtah(data []byte, filename, envName string, source ptahConfigSource, s
 	// parse error, and passed on it reads as a bare `EOF` about a file that is
 	// valid YAML.
 	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
-		return Config{}, translatePtahYAMLError(err, filename, source)
+		return Config{}, translatePtahYAMLError(err, data, filename, source)
 	}
 	if err := refuseLaterDocuments(decoder, filename, source); err != nil {
 		return Config{}, err
@@ -243,7 +243,7 @@ func refuseLaterDocuments(decoder *yaml.Decoder, filename string, source ptahCon
 			return nil
 		}
 		if err != nil {
-			return translatePtahYAMLError(err, filename, source)
+			return translatePtahYAMLError(err, nil, filename, source)
 		}
 		if line, sets := documentSettings(&next); sets {
 			return fmt.Errorf(
