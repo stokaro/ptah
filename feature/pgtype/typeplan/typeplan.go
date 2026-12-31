@@ -51,9 +51,10 @@ import (
 // reaches the declaration with. Everything else, a range type's every
 // difference among it, is a drop and a creation, because PostgreSQL has no
 // in-place form for it. The drop is not CASCADE, so it fails while a column
-// uses the type rather than taking the column with it. A type that names a
-// rebuilt one is rebuilt too, whatever its own change, because the drop would
-// fail while it still names the type (stokaro/ptah#1717).
+// uses the type rather than taking the column with it. A changed type that names
+// a rebuilt one is rebuilt too, whatever its own change, because the drop would
+// fail while it still names the type (stokaro/ptah#1717). An unchanged type that
+// names a rebuilt one stays in place, and the server then refuses the drop.
 //
 // A dropped type goes with CASCADE and a warning note. The comment of a type
 // that survives unchanged joins [featureplan.PhaseDependent], after every

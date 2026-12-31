@@ -1,11 +1,11 @@
 ---
 title: Query builder
-description: Build parameterized, dialect-aware SELECT statements with the core/query package.
+description: Build parameterized, dialect-aware SELECT, INSERT, UPDATE, DELETE and UPSERT statements with the core/query package.
 type: reference
 audience:
   - "go-developer"
-readerQuestion: "How do I build parameterized, dialect-aware SELECT statements in Go?"
-goal: "Build parameterized, dialect-aware SELECT statements in Go."
+readerQuestion: "How do I build parameterized, dialect-aware queries and writes in Go?"
+goal: "Build parameterized, dialect-aware queries and writes in Go."
 sourceOfTruth:
   - "core/query"
 generated: false
@@ -15,9 +15,10 @@ owns:
   - gopkg-core-query
 ---
 
-Ptah's `core/query` package is a fluent builder for parameterized `SELECT`
-statements. It is the DML counterpart to the DDL AST: a builder produces an
-`*query.SelectStatement`, and `query.RenderSelect` turns that into a SQL string
+Ptah's `core/query` package is a fluent builder for parameterized `SELECT`,
+`INSERT`, `UPDATE`, `DELETE` and `UPSERT` statements. It is the DML counterpart
+to the DDL AST: a builder produces a statement such as `*query.SelectStatement`,
+and a render function such as `query.RenderSelect` turns that into a SQL string
 plus its arguments for every dialect Ptah renders, and for an engine whose
 executable provider declares a query dialect, such as YDB. See
 [Dialect coverage](#dialect-coverage) for how each dialect is written and for

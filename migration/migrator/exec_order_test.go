@@ -21,7 +21,7 @@ func TestMigrationIdentitySetOnlyRequiresExactMatchForMappedIdentities(t *testin
 	revisions := []MigrationRevision{{
 		Version:         1,
 		AtlasVersion:    "00001",
-		State:           migrationStateApplied,
+		State:           RevisionStateApplied,
 		hasAtlasVersion: true,
 	}}
 	applied := newMigrationIdentitySet([]int64{1}, revisions)

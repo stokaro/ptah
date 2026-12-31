@@ -113,7 +113,7 @@ func (m *Migrator) providerHistoryRevision(record dbschema.HistoryRecord) (Migra
 	if err := validateRevisionProgress(revision, "read revision metadata"); err != nil {
 		return MigrationRevision{}, err
 	}
-	revision.Dirty = revision.State != migrationStateApplied
+	revision.Dirty = revision.State != RevisionStateApplied
 	return revision, nil
 }
 func (m *Migrator) providerRevisionByVersion(ctx context.Context, version any) (*MigrationRevision, error) {
@@ -167,7 +167,7 @@ func (m *Migrator) bindProviderRevisionIdentity(record dbschema.HistoryRecord, r
 		return fmt.Errorf("provider history contains a non-canonical numeric revision identity")
 	}
 	revision.Version = version
-	if revision.State == migrationStateApplied && revision.Direction != MigrationDirectionUp {
+	if revision.State == RevisionStateApplied && revision.Direction != MigrationDirectionUp {
 		return fmt.Errorf("provider native history has an applied rollback record")
 	}
 	revision.fileSpelling = m.atlasVersionSpelling(version)

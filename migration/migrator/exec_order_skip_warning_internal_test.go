@@ -43,8 +43,8 @@ func TestMigrationsToApplyLinearSkipWarningNamesSourceVersions(t *testing.T) {
 			versions: []int64{1, 3},
 			applied:  []int64{1, 7},
 			revisions: []MigrationRevision{
-				{Version: 1, AtlasVersion: "1", State: migrationStateApplied},
-				{Version: 7, AtlasVersion: "2", State: migrationStateApplied},
+				{Version: 1, AtlasVersion: "1", State: RevisionStateApplied},
+				{Version: 7, AtlasVersion: "2", State: RevisionStateApplied},
 			},
 			sourceVersions: map[int64]string{1: "1", 3: "1.5"},
 			want: []string{

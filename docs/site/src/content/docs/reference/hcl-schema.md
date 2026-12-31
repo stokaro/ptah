@@ -197,7 +197,7 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `range` | PostgreSQL `subtype`, `subtype_opclass`, `collation`, `canonical`, `subtype_diff`, and `multirange_type_name`. Writing one of the optional attributes as `""` says the range has none; omitting it says nothing about it, so a range that already carries one keeps it. |
 | `hypertable` | TimescaleDB partitioning of the table the label names: `column`, and optionally `chunk_interval`, `if_not_exists` and the `schema` holding the table. The table may sit in another file of the schema directory; without a schema, the label names the one table of that name. |
 | `continuous_aggregate` | TimescaleDB continuous aggregate: `as` for the `SELECT` it materializes, and optionally `materialized_only`, a comment and the `schema` holding it. |
-| `synonym` | SQL Server alias: `target`, plus the `schema` the alias lives in and a comment. |
+| `synonym` | SQL Server or Oracle alias: `target`, plus the `schema` the alias lives in and a comment. |
 | `extended_property` | SQL Server named value: `value`, and the object it is attached to as `schema`, `table` and `column`. |
 | `coordination_node` | A block the [YDB provider](../../extend/providers/ydb/) claims: a YDB coordination node, with `schema` and the settings of the [`//ptah:schema:coordinationnode`](../../extend/providers/ydb/declarations/#ptahschemacoordinationnode) annotation as strings. Ptah reads it only when a command selects the provider. |
 | `data` | A table reference with inline `rows` or a YAML `file` relative to the HCL file. Omit `keys` to use the table's primary key. See [row comparison modes](../../versioned/reference-data/#row-comparison-modes). |

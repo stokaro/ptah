@@ -1643,10 +1643,11 @@ func (n *DropTableNode) SetComment(comment string) *DropTableNode {
 // Accept implements the Node interface for DropTableNode.
 func (n *DropTableNode) Accept(visitor Visitor) error { return visitor.VisitNode(n) }
 
-// CreateTypeNode represents a CREATE TYPE statement with various type definitions.
+// CreateTypeNode represents a CREATE TYPE statement for an enum, in TypeDef, or
+// for a SQL Server alias or table type, in Defined.
 //
-// This node supports different type definitions including enums, composite types,
-// domains, and ranges. The specific type definition is determined by the TypeDef field.
+// Domains, composite types and range types belong to their feature owners, whose
+// operations render their own statements.
 type CreateTypeNode struct {
 	// Defined holds an alias or table type instead of an enum definition.
 	Defined *schemaext.SQLServerType `json:",omitempty"`
@@ -1824,8 +1825,9 @@ type CreateViewNode struct {
 	// view that carries one. Empty writes no clause, and the account that runs
 	// the statement becomes the definer.
 	Definer string
-	// Comment is an optional comment emitted as a SQL comment above the
-	// statement.
+	// Comment is the view's own comment. The PostgreSQL family stores it with
+	// COMMENT ON VIEW after the CREATE. Every other target writes it as a SQL
+	// comment above the statement and stores nothing.
 	Comment string
 	// Attributes carries the view's own WITH clause on the targets that have
 	// one -- SQL Server's SCHEMABINDING and VIEW_METADATA. It is separate from
@@ -1971,8 +1973,8 @@ type CreateMaterializedViewNode struct {
 // NewCreateMaterializedView starts a CREATE MATERIALIZED VIEW for a named view.
 //
 // It is a separate node from [CreateViewNode] rather than a flag on it: a
-// materialized view is stored, so it carries facts a view does not -- WITH
-// DATA, a storage target, and the dependency list a refresh order needs.
+// materialized view stores its rows, so it carries facts a view does not, such
+// as WITH NO DATA, storage parameters and the indexes a swap builds first.
 func NewCreateMaterializedView(name string) *CreateMaterializedViewNode {
 	return &CreateMaterializedViewNode{Name: name}
 }
@@ -2029,8 +2031,8 @@ type RefreshMaterializedViewNode struct {
 // NewRefreshMaterializedView starts a REFRESH MATERIALIZED VIEW for a named
 // view.
 //
-// Refreshing is not a schema change and appears in a plan for the data it
-// rebuilds. CONCURRENTLY is a setter rather than a parameter because it needs a
+// Refreshing is not a schema change, and no planner produces this node. It is for
+// a caller that refreshes a view itself. CONCURRENTLY is a setter rather than a parameter because it needs a
 // unique index on the view, which the node cannot check.
 func NewRefreshMaterializedView(name string) *RefreshMaterializedViewNode {
 	return &RefreshMaterializedViewNode{Name: name}
@@ -2217,8 +2219,9 @@ type CreateTriggerNode struct {
 	// on a target that keeps one with the trigger, as MySQL and MariaDB do.
 	// Nil creates it under the session's mode.
 	SQLMode *string
-	// Comment is an optional comment emitted as a SQL comment above the
-	// statement.
+	// Comment is the trigger's own comment. The PostgreSQL family stores it
+	// with COMMENT ON TRIGGER after the CREATE. Every other target writes it as
+	// a SQL comment above the statement and stores nothing.
 	Comment string
 }
 
@@ -3842,13 +3845,12 @@ type StatementList struct {
 }
 
 // RawSQLNode wraps a literal SQL fragment that should be emitted verbatim
-// during rendering, including its trailing semicolon if any. It exists for
-// the rare case where the renderer's structured nodes can't express what we
-// need — currently the postgres planner uses it to wrap a DO block that
-// dynamically resolves and drops a constraint by name.
+// during rendering, including its trailing semicolon if any. The planners use it
+// for statements no structured node expresses, such as a guard block, a table
+// copy, or a lock around a trigger change.
 //
-// Use sparingly: dialect-agnostic structured nodes are still preferred when
-// they exist.
+// Prefer a structured node where one exists: the renderer quotes and checks it
+// for the target, and a raw statement reaches every target as written.
 type RawSQLNode struct {
 	// SQL is the literal SQL text to emit. The renderer writes it as a single
 	// line; if multi-line output is needed include the newlines yourself.

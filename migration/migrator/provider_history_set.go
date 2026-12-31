@@ -84,7 +84,7 @@ func (m *Migrator) providerSetRecord(migration *Migration, before *dbschema.Hist
 		after = m.providerBaselineRecord(migration)
 	}
 	if !m.revisionTableFormat.isAtlas() {
-		after.State, after.Direction = migrationStateApplied, string(MigrationDirectionUp)
+		after.State, after.Direction = RevisionStateApplied, string(MigrationDirectionUp)
 		after.Applied, after.Checksum = after.Total, migrationRevisionHash(migration)
 		return after, nil
 	}

@@ -18,7 +18,8 @@ import (
 //   - Auto-increment behavior
 //   - Default values (literal and expressions)
 //   - Check constraints
-//   - MySQL-compatible character sets and collations
+//   - Generated expressions
+//   - Collations
 //   - Comments
 //   - Foreign key references
 //

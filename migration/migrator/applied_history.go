@@ -158,7 +158,7 @@ func (m *Migrator) AppliedHistory(ctx context.Context) (AppliedHistory, error) {
 
 func (m *Migrator) appliedHistory(revisions []MigrationRevision) (AppliedHistory, error) {
 	for _, revision := range revisions {
-		if revision.Dirty || revision.State != migrationStateApplied || revision.Direction == MigrationDirectionDown {
+		if revision.Dirty || revision.State != RevisionStateApplied || revision.Direction == MigrationDirectionDown {
 			return AppliedHistory{}, &UnreplayableHistoryError{
 				Reason: UnreplayableDirty, Version: revision.Version, VersionKey: revision.RevisionVersion(),
 				Detail: fmt.Sprintf("the revision is %s, not cleanly applied", revisionStateWords(revision)),

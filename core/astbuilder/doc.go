@@ -18,7 +18,7 @@
 // reachable by building it directly.
 //
 // What consumes the result is unchanged either way. ptah/engine/builtin turns the
-// nodes into SQL for every dialect renderer.SupportedDialects names;
+// nodes into SQL for every dialect builtin.SupportedDialects names;
 // ptah/migration/planner emits the same nodes when it plans a change.
 //
 // This package covers DDL. ptah/core/query is the DML counterpart, building
@@ -75,8 +75,9 @@
 //
 // Columns carry the constraints and attributes core/ast models for them:
 // primary key, nullability, uniqueness, auto-increment, literal and expression
-// defaults, check expressions, generated expressions, MySQL and MariaDB ON
-// UPDATE expressions, character set, collation, and comments. Tables carry
+// defaults, check expressions, generated expressions, collation, and comments. A
+// MySQL or MariaDB ON UPDATE expression and a character set have no method; set
+// them on the core/ast node. Tables carry
 // composite primary keys, named unique constraints, table-level foreign keys, a
 // storage engine, and arbitrary key/value table options. Indexes carry
 // uniqueness, IF NOT EXISTS, an index type, and a comment.
@@ -91,7 +92,7 @@
 // that is not in the schema, or a default that does not parse is built into the
 // AST and reported later: by ptah/engine/builtin when the SQL is generated, or by
 // the database when it is executed. Rendering a whole schema through
-// renderer.GetOrderedCreateStatements is what checks foreign key ordering and
+// builtin.GetOrderedCreateStatements is what checks foreign key ordering and
 // capability support.
 //
 // They are not safe for concurrent use. One builder chain belongs to one

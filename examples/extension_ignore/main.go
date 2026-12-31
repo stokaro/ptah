@@ -5,8 +5,13 @@
 //
 // Example of integrating extension ignore functionality into a real application:
 //
+//	runtime, err := builtin.New()
+//	if err != nil {
+//		log.Fatalf("Failed to build the runtime: %v", err)
+//	}
+//
 //	// Parse your Go entities
-//	generated, err := goschema.ParseDir("./models")
+//	generated, err := goschema.ParseDir(runtime.Annotations(), "./models")
 //	if err != nil {
 //		log.Fatalf("Failed to parse Go entities: %v", err)
 //	}
@@ -39,8 +44,6 @@
 //	}
 //
 //	// Compare schemas with environment-specific configuration
-//	runtime, err := builtin.New()
-//	if err != nil { return err }
 //	diff, err := schemadiff.CompareWithDatabase(ctx, conn, generated, database, opts, runtime)
 //	if err != nil { return err }
 //
