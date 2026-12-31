@@ -149,7 +149,7 @@ function selftest() {
     },
     {
       label: 'top-level contributor Markdown',
-      paths: ['PARSER_IMPLEMENTATION.md'],
+      paths: ['TESTING.md'],
       groups: ['style'],
     },
     {

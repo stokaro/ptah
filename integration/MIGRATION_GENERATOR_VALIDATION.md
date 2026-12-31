@@ -77,11 +77,8 @@ POSTGRES_URL="postgres://..." go run ./cmd/integration-test --scenarios=migratio
 
 ### Run The Tagged Integration Contour
 
-```bash
-go run ./internal/cmd/testcontour \
-  --tags integration \
-  --timeout 45m
-```
+See [the integration README](README.md) for the command, the services it needs
+and its time limit.
 
 ## Test Architecture
 
