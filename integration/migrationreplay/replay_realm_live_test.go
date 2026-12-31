@@ -196,6 +196,37 @@ WHERE is_ms_shipped = 0
 	c.Assert(escapedCount, qt.Equals, 0)
 }
 
+// A call that names the level below the schema and gives it NULL or DEFAULT
+// sets its property on the schema. The cleanup keeps dbo, so the property would
+// stay there and every later run would refuse the dev database; the replay
+// refuses the call before the server sees it.
+func TestWithReplayedSnapshot_SQLServerRefusesAPropertyOnASchema(t *testing.T) {
+	for _, level := range []string{"NULL", "DEFAULT"} {
+		t.Run(level, func(t *testing.T) {
+			c := qt.New(t)
+			_, realm := openSQLServerReplayRealm(t)
+			snapshot := fstest.MapFS{
+				"1_property.sql": {
+					Data: []byte("CREATE TABLE dbo.kept (id INT PRIMARY KEY);\n" +
+						"EXEC sp_addextendedproperty @name = N'owner', @value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+						"@level1type = N'TABLE', @level1name = N'kept', @level2type = " + level + ";\n" +
+						"EXEC sp_addextendedproperty @name = N'owner', @value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+						"@level1type = " + level + ", @level1name = " + level + ";\n"),
+				},
+			}
+
+			err := migrationreplay.WithReplayedSnapshot(t.Context(), realm, snapshot, migrationfile.DirFormatAtlas,
+				func(*dbschema.DatabaseConnection, devclean.Baseline) error { return nil })
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*sqlserver migration replay rejects EXEC/EXECUTE sublanguage because its effects `+
+				`cannot be confined to the disposable database realm.*`)
+			var left int
+			c.Assert(realm.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sys.extended_properties").Scan(&left), qt.IsNil)
+			c.Assert(left, qt.Equals, 0)
+		})
+	}
+}
+
 func openClickHouseReplayRealm(
 	t *testing.T,
 ) (adminConnection, realmConnection *dbschema.DatabaseConnection, databaseName string) {
