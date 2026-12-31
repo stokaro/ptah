@@ -60,6 +60,18 @@ func TestBody_TakesTheTextAfterTheHeader(t *testing.T) {
 			want: "n NUMBER;\nBEGIN\n  SELECT 1 AS ok INTO n FROM dual;\n  RETURN n;\nEND;",
 		},
 		{
+			// ı takes two bytes and its capital I one, so an offset found in an
+			// upper-cased copy of the header misses IS.
+			name:   "a name whose capital form is shorter",
+			source: "FUNCTION fiyatı RETURN NUMBER IS\nBEGIN\n  RETURN 1;\nEND;\n",
+			want:   "BEGIN\n  RETURN 1;\nEND;",
+		},
+		{
+			name:   "a parameter and a comment whose capital forms are shorter",
+			source: "FUNCTION f(satır IN NUMBER DEFAULT 1) /* sonuç dışarı */ RETURN NUMBER IS\nBEGIN\n  RETURN 1;\nEND;\n",
+			want:   "BEGIN\n  RETURN 1;\nEND;",
+		},
+		{
 			name:   "a parameter default mentioning the word IS inside a literal",
 			source: "FUNCTION fn_lit(p IN VARCHAR2 DEFAULT 'is not') RETURN VARCHAR2 IS\nBEGIN\n  RETURN p;\nEND;\n",
 			want:   "BEGIN\n  RETURN p;\nEND;",
