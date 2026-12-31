@@ -1646,7 +1646,7 @@
               "type": "string"
             },
             "fields": {
-              "description": "Comma-separated Go field or column names.",
+              "description": "Comma-separated column names. A Go field name is not translated to its column.",
               "type": "string"
             },
             "filter_length_max": {

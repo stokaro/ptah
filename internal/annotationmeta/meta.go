@@ -476,7 +476,7 @@ var directives = []Directive{
 		AllowPlatform: true,
 		Attributes: []Attribute{
 			attr("name", "Index name.", valueString, false, false),
-			attr("fields", "Comma-separated Go field or column names.", valueList, false, false),
+			attr("fields", "Comma-separated column names. A Go field name is not translated to its column.", valueList, false, false),
 			alias("columns", "fields", "Legacy synonym for fields.", valueList, false),
 			attr(
 				"include",

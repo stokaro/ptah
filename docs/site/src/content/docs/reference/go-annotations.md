@@ -486,7 +486,7 @@ properties; a selected provider validates their values.
 | `columns` | No | Synonym for `fields`. |
 | `comment` | No | Index comment. |
 | `condition` | No | Partial index condition. |
-| `fields` | No | Comma-separated Go field or column names. |
+| `fields` | No | Comma-separated column names. A Go field name is not translated to its column. |
 | `key_block_size` | No | MySQL-family index block-size hint. Zero uses the engine default. See [MySQL and MariaDB](../../databases/mysql/) for retention and range limits. |
 | `include` | No | Comma-separated INCLUDE columns for PostgreSQL, YugabyteDB, CockroachDB or Spanner, and `COVER` columns on YDB. Order is preserved, and a changed list rebuilds the index. |
 | `invisible` | No | Hides the index from the optimizer: `INVISIBLE` on MySQL, `IGNORED` on MariaDB, `NOT VISIBLE` on CockroachDB. Exactly `true` or `false`; bare form allowed. A target whose capability set does not carry `invisible_indexes` refuses it at render time rather than building a visible index. |
