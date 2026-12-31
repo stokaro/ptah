@@ -24,7 +24,7 @@ func costFS(alter string) map[string]string {
 
 // costColumn is one baseline column of orders, spelled the way the
 // dev-database read reports it: COLUMN_TYPE, the column's character set, and
-// the table's default.
+// the table's default set and storage engine.
 func costColumn(name, columnType, charset, tableCharset string) lintext.BaselineColumn {
 	return lintext.BaselineColumn{
 		Version:      2,
@@ -33,6 +33,7 @@ func costColumn(name, columnType, charset, tableCharset string) lintext.Baseline
 		ColumnType:   columnType,
 		Charset:      charset,
 		TableCharset: tableCharset,
+		TableEngine:  "InnoDB",
 	}
 }
 

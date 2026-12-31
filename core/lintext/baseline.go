@@ -281,11 +281,19 @@ type BaselineColumn struct {
 	// collation for, a column that names none keeps the collation it has.
 	OwnCollation bool `json:"own_collation,omitempty"`
 	// TablePartitioned reports that the owning table is a PostgreSQL
-	// declaratively partitioned table (relkind 'p'): a parent, or a partition
-	// that is partitioned itself. Nothing in the migration text that indexes it
-	// can say so, and the answer decides which index builds PostgreSQL
-	// accepts: it refuses CREATE INDEX CONCURRENTLY on one.
+	// declaratively partitioned table (relkind 'p'), a parent or a partition
+	// that is partitioned itself, or a MySQL or MariaDB table with a PARTITION
+	// BY clause. Nothing in the migration text that alters it can say so.
+	// PostgreSQL refuses CREATE INDEX CONCURRENTLY on one, and MySQL copies one
+	// for a new collation of the column it is partitioned by.
 	TablePartitioned bool `json:"table_partitioned,omitempty"`
+	// TableEngine is the storage engine of the owning MySQL or MariaDB table, as
+	// the server spells it, such as InnoDB. It decides whether the server can
+	// apply an ALTER TABLE without a copy. Empty where the host does not know
+	// it, and for a MariaDB system-versioned table, whose changes the server
+	// judges by rules of their own. A rule that says a change is applied in
+	// place needs it.
+	TableEngine string `json:"table_engine,omitempty"`
 	// NotNull reports whether the column rejects NULL.
 	NotNull bool `json:"not_null,omitempty"`
 	// HasDefault reports whether the column carries a DEFAULT expression.
@@ -365,9 +373,10 @@ type BaselineIndex struct {
 	// key, which is unique as well.
 	Unique  bool `json:"unique,omitempty"`
 	Primary bool `json:"primary,omitempty"`
-	// FullText reports a MySQL or MariaDB FULLTEXT index. A change that builds
-	// one again blocks writes where the same change under another key does not.
-	FullText bool `json:"full_text,omitempty"`
+	// Method is the access method as the server spells it, such as btree or gin
+	// on PostgreSQL and BTREE, FULLTEXT or SPATIAL on MySQL and MariaDB. Empty
+	// where the host does not know it.
+	Method string `json:"method,omitempty"`
 	// Partial reports an index with a WHERE clause, which covers some rows
 	// and so proves nothing about the others.
 	Partial bool `json:"partial,omitempty"`

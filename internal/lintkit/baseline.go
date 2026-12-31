@@ -335,9 +335,10 @@ func (b State) Hypertable(tableRef string) bool {
 	return false
 }
 
-// Partitioned reports whether tableRef names a PostgreSQL partitioned table in
-// this state. The table is placed through [State.TableColumns], so it
-// fails closed on the same ambiguity every other lookup does.
+// Partitioned reports whether tableRef names a partitioned table in this state
+// ([lintext.BaselineColumn.TablePartitioned]). The table is placed through
+// [State.TableColumns], so it fails closed on the same ambiguity every other
+// lookup does.
 func (b State) Partitioned(tableRef string) bool {
 	columns := b.TableColumns(tableRef)
 	return len(columns) > 0 && columns[0].TablePartitioned

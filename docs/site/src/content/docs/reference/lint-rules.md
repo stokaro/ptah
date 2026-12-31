@@ -800,7 +800,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `online/unproven` | the statement is outside the set measured to take no lock that conflicts with reads and writes: on PostgreSQL it is unmeasured, and on MySQL and MariaDB it does not ask the server to apply it without blocking writes, so the server was never given the chance to refuse | both | — |
 | `rewrite/add-stored-generated-column` | adding a STORED generated column computes and stores a value for every row; on MySQL and MariaDB it copies the table and blocks writes | both | `MY140`, `PG309` |
 | `rewrite/alter-column-type` | a column type change the engine cannot apply in place rewrites the table: PostgreSQL rewrites it and its indexes when it cannot prove the change safe, and InnoDB copies it and blocks writes | both | `MY130`, `PG301` |
-| `rewrite/in-place-column-change` | the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. Excludes column moves and the loss of AUTO_INCREMENT or a generated expression | both | — |
+| `rewrite/in-place-column-change` | the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. Excludes a table whose keys, generated columns or partitioning can force a copy, and the loss of AUTO_INCREMENT or a generated expression | both | — |
 
 </div>
 
@@ -877,7 +877,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `rewrite/set-not-null` | declaring a column NOT NULL rebuilds the table: SQLite cannot enforce it on existing nullable data without a rebuild, and MySQL and MariaDB rebuild in place; whether an existing NULL fails the statement is the question data-dependent/set-not-null answers | both | `MY147`, `LT101` |
+| `rewrite/set-not-null` | declaring a column NOT NULL rebuilds the table: SQLite cannot enforce it on existing nullable data without a rebuild, and MySQL and MariaDB rebuild in place, or copy the table where its engine, a key or a generated column forces it; whether an existing NULL fails the statement is the question data-dependent/set-not-null answers | both | `MY147`, `LT101` |
 
 </div>
 
