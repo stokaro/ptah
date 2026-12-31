@@ -46,6 +46,8 @@
 //     CompareWithDatabaseReportingUndecidedAdditions: the same comparisons,
 //     also naming the desired objects the current state's coverage record left
 //     undecidable
+//   - CompareReportingUndecidedAdditionsFor: the first of these for a target
+//     whose capabilities the caller states without a connection
 //
 // # Comparison Categories
 //
@@ -80,11 +82,13 @@
 //   - IndexesAdded/IndexesRemoved: Index changes
 //
 // Index names are not globally unique in every supported database.
-// SchemaDiff.IndexesAdded and SchemaDiff.IndexesRemoved therefore contain
-// canonical IndexRef values with the raw index name and required owning table.
-// IndexAdditions and IndexRemovals return copies for consumers that must mutate
-// or retain the slices independently. Comparator output and setter input are
-// sorted deterministically.
+// SchemaDiff therefore identifies an index by an IndexRef, which holds the raw
+// index name and the required owning table. SchemaDiff.IndexesRemoved is a
+// slice of those references. SchemaDiff.IndexesAdded is an IndexChanges, whose
+// entries carry the index to create as well. IndexAdditions and IndexRemovals
+// return the references of each as copies, for consumers that must mutate or
+// retain them independently. Comparator output and setter input are sorted
+// deterministically.
 //
 // # Table Modifications
 //
@@ -124,10 +128,11 @@
 //
 // This package integrates with other Ptah components:
 //
-//   - ptah/core/goschema: Consumes generated schema from Go entities
-//   - ptah/catalog: Consumes database schema from introspection
-//   - ptah/migration/planner: Provides difference data for migration planning
-//   - ptah/migration/generator: Used in migration file generation
+//   - ptah.run/core/schemamodel: the desired schema, whichever source it was
+//     read from
+//   - ptah.run/catalog: the database schema introspection reads
+//   - ptah.run/migration/planner: plans the differences as statements
+//   - ptah.run/migration/generator: writes the plan to migration files
 //
 // # Error Handling
 //
