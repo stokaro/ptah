@@ -273,7 +273,7 @@ func mariaDB() descriptor.Dialect {
 		// before REFERENCES alone and before nothing in a MODIFY
 		// (stokaro/ptah#3745, #3759). It spells a hidden index IGNORED, and
 		// takes IF [NOT] EXISTS on a column (stokaro/ptah#3877).
-		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
+		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true, ForeignKeyBlocksDropColumn: true},
 		Grammar: descriptor.Grammar{
 			AlterTableIfExists: true,
 			Columns: descriptor.ColumnGrammar{

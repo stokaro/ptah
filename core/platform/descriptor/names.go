@@ -348,6 +348,10 @@ type Statements struct {
 	// ViewsBlockDropTable reports that a plain DROP TABLE is refused while a
 	// view or a materialized view reads the table.
 	ViewsBlockDropTable bool `json:"views_block_drop_table,omitempty"`
+	// ForeignKeyBlocksDropColumn reports that a plain DROP COLUMN is refused
+	// while the column carries a foreign key of its own, written on the column.
+	// Without it the key goes with the column, as on PostgreSQL.
+	ForeignKeyBlocksDropColumn bool `json:"foreign_key_blocks_drop_column,omitempty"`
 	// DropTableReachesViews reports that DROP TABLE also removes a view or a
 	// materialized view holding the name.
 	DropTableReachesViews bool `json:"drop_table_reaches_views,omitempty"`
