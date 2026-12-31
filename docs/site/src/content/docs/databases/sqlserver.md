@@ -531,6 +531,12 @@ a literal path and a filegroup declared earlier in the script. Name the
 path explicitly when the SQL must read back. The reader refuses the
 dynamic batch that looks up a path on the server.
 
+`files`, `values` and `filegroups` are lists separated by commas, and a file
+is a name or `name=path`. A comma between two single quotes belongs to its
+entry. A name or a path that this syntax reads another way, such as the
+filegroup `[a,b]`, has no Go annotation, and `ptah introspect` refuses it by
+name. An HCL or SQL schema can declare it.
+
 The listing leaves out the statement that adds `fg_hot_1`. That file has no
 path, so an `EXEC sp_executesql` statement builds its path on the server (see
 below).

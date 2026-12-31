@@ -177,7 +177,8 @@ type annotationEncoder struct{}
 
 // EncodeAnnotations writes one directive per object, in the objects' order.
 // Coverage the directives cannot express, and a target scope other than SQL
-// Server, are refused before writing any object.
+// Server, are refused before writing any object, and so is an object whose
+// directive reads back as another one ([readsBack]).
 func (annotationEncoder) EncodeAnnotations(ctx context.Context, request annotation.EncodeRequest) (annotation.EncodeResult, error) {
 	for _, record := range request.Coverage.KindRecords() {
 		if record.Knowledge.Unscoped().State != schemaext.Complete {
@@ -212,9 +213,82 @@ func (annotationEncoder) EncodeAnnotations(ctx context.Context, request annotati
 		if err != nil {
 			return annotation.EncodeResult{}, err
 		}
+		if err := readsBack(directive, object.Value); err != nil {
+			return annotation.EncodeResult{}, err
+		}
 		result.Directives = append(result.Directives, directive)
 	}
 	return result, nil
+}
+
+// readsBack refuses a directive that [decode] does not read as value.
+//
+// The files of a filegroup, the boundary values of a partition function and
+// the filegroups of a partition scheme are lists in one attribute: entries
+// separated by commas, a file's name and path by an equals sign, and a comma
+// between two single quotes part of its entry. SQL Server takes each of these
+// characters in a name and in a path, so a filegroup [a,b] would be written as
+// two filegroups, and the file [a=b] as the file a with a path. The decoder is
+// asked rather than the characters looked for, so the two cannot disagree on
+// what a list holds.
+func readsBack(directive annotation.EncodedDirective, value schemaext.Value) error {
+	attributes := make(map[string]string, len(directive.Attributes))
+	for _, attribute := range directive.Attributes {
+		attributes[attribute.Name] = attribute.Value
+	}
+	contributions, err := decode(annotation.Declaration{Directive: directive.Directive, Attributes: attributes})
+	if err == nil && len(contributions) == 1 && contributions[0].Object.Value.Equal(asRead(value)) {
+		return nil
+	}
+	refusal := fmt.Errorf("%w: a Go annotation cannot declare %s: its list reads back as another one, "+
+		"because a comma, an equals sign or a single quote in a name or a path is read as part of the list; an HCL schema can declare it",
+		ptaherr.ErrUnsupportedFeature, describedValue(value))
+	if err != nil {
+		return fmt.Errorf("%w (%w)", refusal, err)
+	}
+	return refusal
+}
+
+// asRead is value as [decode] answers for the directive that declares it: a
+// scheme in its canonical form, and the entries of a list without the spaces at
+// their ends. SQL Server compares names without those, so `a` declares the file
+// it stores as `a `.
+func asRead(value schemaext.Value) schemaext.Value {
+	trimmed := func(entry string) string { return strings.TrimRight(entry, " ") }
+	switch typed := value.(type) {
+	case *DesiredFilegroup:
+		read := Filegroup(*typed).clone()
+		for i, file := range read.Files {
+			read.Files[i] = File{Name: trimmed(file.Name), Path: trimmed(file.Path)}
+		}
+		return new(DesiredFilegroup(read))
+	case *DesiredScheme:
+		read := PartitionScheme(*typed).Canonical()
+		for i, name := range read.Filegroups {
+			read.Filegroups[i] = trimmed(name)
+		}
+		return new(DesiredScheme(read))
+	default:
+		return value
+	}
+}
+
+// describedValue names a declaration and what its list holds.
+func describedValue(value schemaext.Value) string {
+	switch typed := value.(type) {
+	case *DesiredFilegroup:
+		files := make([]string, 0, len(typed.Files))
+		for _, file := range typed.Files {
+			files = append(files, strings.TrimSpace(fmt.Sprintf("%q %s", file.Name, file.Path)))
+		}
+		return fmt.Sprintf("filegroup %q with files %s", typed.Name, strings.Join(files, "; "))
+	case *DesiredFunction:
+		return fmt.Sprintf("partition function %q with values %q", typed.Name, typed.Values)
+	case *DesiredScheme:
+		return fmt.Sprintf("partition scheme %q on filegroups %q", typed.Name, typed.Filegroups)
+	default:
+		return fmt.Sprintf("a value of type %T", value)
+	}
 }
 
 func encodedDirective(value schemaext.Value) (annotation.EncodedDirective, error) {
