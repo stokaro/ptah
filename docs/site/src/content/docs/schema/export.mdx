@@ -101,7 +101,19 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | `--include-tables` | every target except `hcl` | Comma-separated allowlist of tables. |
 | `--exclude-tables` | every target except `hcl` | Comma-separated denylist, applied after the allowlist. |
 | `--title` | `openapi-v3`, `markdown`, `html` | Value for `info.title` (default `Ptah Exported Schema`), or the heading of a [Markdown or HTML document](../document/) (default `Schema reference`). |
+| `--api-field-policy` | `openapi-v3`, `graphql`, `protobuf` | What an undeclared column means: `all` (default) or `allowlist`. See [Field-level exposure](#field-level-exposure). |
 | `--graphql-operations` | `graphql` | Comma-separated operation shapes: `none` (default), `list`, `by-id`, `create-input`, `update-input`. |
+| `--open` | `html` | Open the document in the browser after writing it. |
+
+A flag that shapes the file is refused for a target that does not use it, so a
+field policy cannot be lost without notice:
+
+```text
+error: --api-field-policy is only supported with --to openapi-v3, graphql, or protobuf
+```
+
+`--title` and `--open` say nothing about what the file holds. A target that does
+not use one of them ignores it with a warning.
 
 Pass `--dialect sqlserver` for a SQL Server source. Its `BIT` becomes
 `boolean` in OpenAPI, `Boolean` in GraphQL and `bool` in Protobuf.

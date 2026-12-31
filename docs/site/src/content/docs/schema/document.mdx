@@ -388,11 +388,11 @@ See [Exit codes](../../reference/exit-codes/) for the codes
 
 :::caution[Field-level exposure controls do not reach these targets]
 Both documents show every column of every selected table.
-`api_expose="none"` on a field and `--api-field-policy allowlist` change what
-the [API targets](../export/#field-level-exposure) emit; passing either one
-here changes nothing and reports nothing. Do not rely on them to keep a column
-out of a document you publish. Filter whole tables with `--exclude-tables`, or
-document a schema source that does not declare the column.
+`api_expose="none"` on a field changes what the
+[API targets](../export/#field-level-exposure) emit. Here it changes nothing and
+reports nothing, and `--api-field-policy` is refused. To keep a column out of a
+document you publish, filter the whole table with `--exclude-tables`, or document
+a schema source that does not declare the column.
 :::
 
 ## Next steps
