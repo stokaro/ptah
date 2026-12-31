@@ -490,8 +490,8 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 	}
 	omissionnote.Report(cmd.Context(), cmd.ErrOrStderr(), rendered.Omissions)
 
+	// The header holds no time, so two plans of one difference are equal.
 	fmt.Fprintln(out, "-- Migration generated from schema differences")
-	fmt.Fprintf(out, "-- Generated on: %s\n", "now") // You could add actual timestamp
 	fmt.Fprintf(out, "%s\n", sqlutil.LineComment("Source: "+rootsDisplay))
 	fmt.Fprintf(out, "%s\n", sqlutil.LineComment("Target: "+dburldisplay.Format(dbURL)))
 	fmt.Fprintln(out)
