@@ -18,7 +18,7 @@
 // would drop, and it empties the database again on its way out, so the same
 // URL serves the next run.
 //
-// # The four questions
+// # The entry points
 //
 //   - [VerifyMigration] replays the prior history plus a candidate migration,
 //     compares the result with the desired schema, then rolls the candidate back
@@ -33,6 +33,9 @@
 //   - [PlanDynamicRollback] builds the target version's schema on a dev database
 //     and derives the statements that take the live database back to it, without
 //     reading a down file at all.
+//   - [VerifyApplied] replays the migrations a target records as applied and
+//     compares the schema they produce with the target. The differences are its
+//     result, not an error.
 //
 // # How a history replays
 //
@@ -59,7 +62,7 @@
 //
 // # Failures are structured
 //
-// A [VerifyMigration] or [VerifyBaseline] failure carries a
+// A [VerifyMigration], [VerifyBaseline] or [VerifyApplied] failure carries a
 // [VerificationError]: a stage naming where the verification stopped and a
 // deterministic list of [Mismatch] values naming what differed, object by
 // object. Callers that render text use the error message; callers that report

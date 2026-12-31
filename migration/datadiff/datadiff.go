@@ -3,11 +3,10 @@
 // a database table.
 //
 // It is a pure computation layer with no database or filesystem dependencies. A
-// caller in a later phase composes the full pipeline: load desired rows with
-// manageddata.LoadRows, read the live rows with dbschema.ReadTableRows, and
-// hand both to [Compute]. Rendering the resulting diff into DML and wiring it
-// into the migrate/apply commands are separate, later phases; this package only
-// reports what changed.
+// caller loads the desired rows with manageddata.LoadRows, reads the live rows
+// with dbschema.ReadTableRows, and hands both to [Compute]. [Render] and
+// [RenderStatements] write the resulting diff as DML. Running those statements
+// is the caller's work.
 //
 // # Value comparison
 //
