@@ -44,22 +44,22 @@ func fmtPathArgs(args []string) []string {
 
 func runSchemaFmtWrite(cmd *cobra.Command, paths []string) error {
 	changed, err := atlashclfmt.FormatPaths(paths)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
 	for _, file := range changed {
 		fmt.Fprintln(cmd.OutOrStdout(), file)
+	}
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	return nil
 }
 
 func runSchemaFmtCheck(cmd *cobra.Command, paths []string) error {
 	unformatted, err := atlashclfmt.CheckPaths(paths)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
 	for _, file := range unformatted {
 		fmt.Fprintln(cmd.OutOrStdout(), file)
+	}
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	if len(unformatted) > 0 {
 		return cmdutil.Fail(cmd, fmt.Errorf(
