@@ -107,11 +107,11 @@ same digest bytes in the URL-safe alphabet and are always usable:
     --name-format 'plan_{{ slice .ToHashSafe 0 12 }}'
 
 
-Three local sub-verbs are implemented: ` + "`new`" + ` creates a plan file for the
-transition, ` + "`validate`" + ` checks an existing plan file against it, and
-` + "`lint`" + ` checks it and then reports what the migration lint rules find in
-its SQL. The registry sub-verbs (approve, list, pull, push, rm) and the
-` + "`test`" + ` sub-verb remain unimplemented.`,
+The local sub-verbs work on plan files: ` + "`new`" + ` creates one for the
+transition, ` + "`validate`" + ` checks an existing one against it, ` + "`lint`" + `
+checks it and then reports what the migration lint rules find in its SQL, and
+` + "`test`" + ` runs the test "plan" cases of .test.hcl files. The registry sub-verbs (approve, list,
+pull, push, rm) are not implemented.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAtlasSchemaPlan(cmd, opts)
 		},

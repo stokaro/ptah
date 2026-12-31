@@ -64,8 +64,8 @@ Run --dry-run first. It connects, lists the objects that would be dropped,
 and changes nothing.
 
 Without --dry-run the command asks for two confirmations before it proceeds.
---auto-approve skips both, and it is the one flag here with no PTAH_* variable,
-so no environment can turn the prompts off by accident.`,
+--auto-approve skips both, and it has no PTAH_* variable, so no environment can
+turn the prompts off by accident.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return dropAllCommand(cmd, &opts)
 		},

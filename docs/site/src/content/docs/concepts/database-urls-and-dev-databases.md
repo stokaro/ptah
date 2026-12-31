@@ -650,7 +650,9 @@ proven to stay inside the disposable realm:
   Nor can it inside a `MERGE`, which ends only at the semicolon the server
   requires: a statement word before that semicolon is refused, except the
   `DELETE`, `INSERT`, `SET` and `UPDATE` of its `WHEN` clauses.
-- ClickHouse remote, distributed, replicated, and unknown table engines,
+- ClickHouse remote, distributed, and unknown table engines, a replicated engine
+  whose replica path is not known to be new
+  ([Replicated tables in a replayed history](../../databases/clickhouse/#replicated-tables-in-a-replayed-history)),
   external dictionary sources, table functions that read outside the server
   such as `url`, `s3`, `file` and `remote`, `FREEZE`/`UNFREEZE`, and `SYSTEM` statements but
   `SYSTEM STOP MERGES` and `SYSTEM START MERGES` of one table in the dev

@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -417,11 +418,9 @@ func sortedAttrNames(attrs hclsyntax.Attributes) []string {
 // anything else -- including an arity complaint -- means present. The negative
 // control `nosuchfnxyz` came back absent, so the probe discriminates.
 //
-// Four names measured PRESENT on that binary are deliberately not here:
-// `yamldecode` and `yamlencode` would add a module dependency for a spelling no
-// schema needs, and `uuid` and `print` are a nondeterministic generator and a
-// debug tap, neither of which belongs in a schema that has to diff stably. A
-// file using one of those four is refused here and planned there.
+// The set also has names that binary lacks, from [valueFunctions] and
+// [schemaCollectionFunctions]. [WriteFunctionNames] prints the whole set for the
+// reference page.
 func schemaFunctions(printLine func(string)) map[string]function.Function {
 	fns := map[string]function.Function{
 		"abs":         stdlib.AbsoluteFunc,
@@ -479,24 +478,27 @@ func schemaFunctions(printLine func(string)) map[string]function.Function {
 	return fns
 }
 
-// schemaMeasuredExtraFunctions holds the three names stokaro/ptah#1627 found
-// present in the pinned community binary v1.3.0 and unimplemented here.
+// WriteFunctionNames prints the functions an HCL schema file can call, sorted and
+// quoted as code. The schema reference carries the list as a generated block.
+func WriteFunctionNames(w io.Writer) error {
+	names := slices.Sorted(maps.Keys(schemaFunctions(func(string) {})))
+	for i, name := range names {
+		names[i] = "`" + name + "`"
+	}
+	_, err := fmt.Fprintln(w, strings.Join(names, ", "))
+	return err
+}
+
+// schemaMeasuredExtraFunctions holds the YAML pair and print, which the pinned
+// community binary v1.3.0 has too (stokaro/ptah#1627).
 //
-// The reasons recorded against them were "would add a module dependency" for
-// the YAML pair and "a debug tap" for print. The first is answered by using the
-// library that produces the same bytes rather than a hand-rolled encoder -- the
-// quoting is the tell, since `yamlencode({a = 1})` renders `"a": 1` on that
-// binary with the key quoted, which is go-cty-yaml's style and not what a
-// marshal of a Go map produces. The second is not an argument against
-// implementing a function that an operator debugging a schema file reaches for
-// and finds missing.
+// The YAML pair uses the library that produces the same bytes as that binary:
+// `yamlencode({a = 1})` renders `"a": 1` there with the key quoted, which is
+// go-cty-yaml's style and not what a marshal of a Go map produces.
 //
-// `uuid` is deliberately absent, and it is not a divergence. It was recorded as
-// measured-present because calling `uuid()` on that binary does not answer with
-// the absent-marker; measured again for #1627, the answer is `Type "uuid" does
-// not accept attributes`, and `type = uuid` renders a `uuid` column at exit 0.
-// It is a type keyword, which Ptah already accepts, and never was a function --
-// the original probe read one non-absent answer as presence.
+// `uuid` is absent because it is a type and not a function. `uuid()` on that
+// binary answers `Type "uuid" does not accept attributes`, and `type = uuid`
+// renders a `uuid` column on both.
 func schemaMeasuredExtraFunctions(printLine func(string)) map[string]function.Function {
 	return map[string]function.Function{
 		"yamldecode": ctyyaml.YAMLDecodeFunc,

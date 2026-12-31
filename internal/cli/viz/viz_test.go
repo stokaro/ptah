@@ -41,6 +41,23 @@ func TestCommandWritesMermaid(t *testing.T) {
 	c.Assert(stdout.String(), qt.Contains, `  users ||--o{ posts : "fk_posts_author"`)
 }
 
+func TestCommandNamesEveryFormatItAccepts(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	writeModel(c, dir)
+
+	cmd := viz.NewCommand()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--root-dir", dir, "--format", "bogus"})
+
+	err := cmd.Execute()
+
+	c.Assert(err, qt.ErrorMatches, `unsupported visualization format "bogus": expected dot, mermaid, or svg`)
+	c.Assert(stdout.String(), qt.Equals, "")
+}
+
 func TestCommandDoesNotDuplicateJSONEmbeddedColumns(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

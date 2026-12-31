@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ sending the reader to a separate report:
 		"Directory to scan for annotated Go entities (repeatable; defaults to ./ when no source is given)")
 	flags.StringArrayVar(&opts.schemaFiles, schemaFileFlag, nil,
 		"SQL, YAML, HCL, DBML, or OCI desired-schema source (repeatable; combines with --root-dir)")
-	flags.StringVar(&opts.format, formatFlag, schemaviz.FormatMermaid, "Output format: dot, mermaid, or svg")
+	flags.StringVar(&opts.format, formatFlag, schemaviz.FormatMermaid, "Output format: dot, mermaid, or svg, which needs the Graphviz dot program")
 	envbinding.BindAs(flags.Lookup(formatFlag), "visualization-format")
 	flags.BoolVar(&opts.includeColumns, includeColumnsFlag, false, "Include table columns in the diagram")
 	flags.StringVar(&opts.excludeTables, excludeTablesFlag, "", "Comma-separated table names to omit from the diagram")
@@ -104,6 +105,13 @@ sending the reader to a separate report:
 }
 
 func run(cmd *cobra.Command, opts options) error {
+	// Checked here because the renderer knows only the text formats: it draws an
+	// SVG from DOT, and its own refusal leaves svg out.
+	format := strings.ToLower(strings.TrimSpace(opts.format))
+	if !slices.Contains([]string{schemaviz.FormatDOT, schemaviz.FormatMermaid, formatSVG}, format) {
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(),
+			fmt.Errorf("unsupported visualization format %q: expected dot, mermaid, or svg", opts.format), formatFlag))
+	}
 	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -129,7 +137,6 @@ func run(cmd *cobra.Command, opts options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	format := strings.ToLower(strings.TrimSpace(opts.format))
 	renderFormat := format
 	if renderFormat == formatSVG {
 		renderFormat = schemaviz.FormatDOT
