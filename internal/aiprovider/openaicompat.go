@@ -47,22 +47,22 @@ func (p *OpenAICompatible) Model() string { return p.cfg.Model }
 // wants.
 //
 // Azure OpenAI takes the key in an `api-key` header and everything else takes a
-// bearer token. The operator selects Azure by configuring the header
-// explicitly; a configured Authorization or api-key header is left alone rather
-// than overwritten, so a gateway wanting something unusual is reachable without
-// a new adapter.
+// bearer token. A configured `Authorization` header is sent as it is, so a
+// gateway wanting something unusual is reachable without a new adapter. A
+// configured `api-key` header selects the Azure form: the credential goes into
+// it in place of the configured value.
+//
+// The request already carries the configured headers, and it is asked rather
+// than the configuration, because header names have no letter case.
 func (p *OpenAICompatible) authorize(request *http.Request) {
-	if p.cfg.APIKey == "" {
+	switch {
+	case p.cfg.APIKey == "", len(request.Header.Values("Authorization")) > 0:
 		return
-	}
-	if _, set := p.cfg.Headers["Authorization"]; set {
-		return
-	}
-	if _, set := p.cfg.Headers["api-key"]; set {
+	case len(request.Header.Values("api-key")) > 0:
 		request.Header.Set("api-key", p.cfg.APIKey)
-		return
+	default:
+		request.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 	}
-	request.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
 }
 
 // chatRequest is the wire shape sent to /chat/completions.
