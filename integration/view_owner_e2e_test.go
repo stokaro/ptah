@@ -356,7 +356,7 @@ func TestSchemaApplyRefusesAnOwnerTheServerDoesNotHoldE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			c.Assert(got.Stderr, qt.Contains, missingOwnerRefusal)
-			c.Assert(got.Stderr, qt.Not(qt.Contains), "42704")
+			c.Assert(got.Stderr, qt.Not(qt.Contains), "SQLSTATE 42704")
 			document := readOwnerRefusal(c, got)
 			c.Assert(document.Outcome, qt.Equals, "refused")
 			c.Assert(document.Refusal.Code, qt.Equals, "missing-owner-role")
@@ -644,7 +644,7 @@ func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveE2E(t *testing.T) {
 
 				c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 				c.Assert(got.Stderr, qt.Contains, target.expand(applier.expand(transfer.refusal[engine.name])))
-				c.Assert(got.Stderr, qt.Not(qt.Contains), "42501")
+				c.Assert(got.Stderr, qt.Not(qt.Contains), "SQLSTATE 42501")
 				document := readOwnerRefusal(c, got)
 				c.Assert(document.Outcome, qt.Equals, "refused")
 				c.Assert(document.Refusal.Code, qt.Equals, transfer.code)

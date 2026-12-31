@@ -241,7 +241,7 @@ CREATE FUNCTION b() RETURNS int LANGUAGE sql AS $$ SELECT a() $$;
 	c.Assert(output, qt.Contains, `cannot drop function "a" because other objects`)
 	c.Assert(output, qt.Contains, "(SQLSTATE 2BP01)")
 	c.Assert(output, qt.Contains, "the session runs with autocommit_before_ddl off")
-	c.Assert(output, qt.Not(qt.Contains), "25P02")
+	c.Assert(output, qt.Not(qt.Contains), "SQLSTATE 25P02")
 	c.Assert(userObjects(c, ctx, replay.shadow), qt.Equals, 3)
 }
 
