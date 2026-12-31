@@ -652,7 +652,7 @@ agree, even within a single file.
 | --- | --- | --- |
 | `comment` | No | Enum type comment. |
 | `name` | Yes | Enum type name. A bare dot separates a schema from the name, so `name="app.mood"` is `mood` in the schema `app`; a name that holds a dot is written as one quoted identifier, `name="\"mood.v\""`. |
-| `values` | Yes | Comma-separated enum values. |
+| `values` | Yes | Comma-separated enum values. An empty list declares a type whose values are added later. |
 
 `values`, and `enum` on a field, split at each comma, trim outer whitespace,
 and skip empty items. `ptah introspect` reports the enum and label when a

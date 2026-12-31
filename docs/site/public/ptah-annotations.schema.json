@@ -834,7 +834,7 @@
               "type": "string"
             },
             "values": {
-              "description": "Comma-separated enum values.",
+              "description": "Comma-separated enum values. An empty list declares a type whose values are added later.",
               "type": "string"
             }
           },

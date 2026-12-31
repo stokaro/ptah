@@ -63,7 +63,7 @@ func typeComments(ctx context.Context, reader *Reader) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	composites, err := reader.readCompositesForSchema(ctx, "public")
+	composites, _, err := reader.readCompositesForSchema(ctx, "public")
 	if err != nil {
 		return nil, err
 	}

@@ -2031,6 +2031,10 @@ ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
 ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
 ```
 
+An enum can be declared before its values are known. SQL writes it as
+`CREATE TYPE severity AS ENUM ()`, HCL as `values = []`, and a Go annotation as
+`values=""`. Its first value is added the same way.
+
 PostgreSQL has no statement that removes a value. For that change Ptah renames
 the type, creates it again as declared, converts every column that has it, and
 drops the old type at the end of the plan:
@@ -4065,6 +4069,9 @@ gate. Reconciliation is deliberately conservative:
   an extension too: a column of a `citext` installed in `extensions` is written
   `extensions.citext`. A declaration that names `citext` alone compares equal
   to it.
+- A composite type with no attributes, `CREATE TYPE point AS ()`, is not
+  described. A read names it in a warning, and a comparison reports a declared
+  type of that name as not decided and plans nothing for it.
 - Extension-owned enums, domains, composites and ranges are omitted from the schema.
   `CREATE EXTENSION` creates them. Declaring them independently causes a
   duplicate-object error. Ptah reads ownership from `pg_depend`; a similar name

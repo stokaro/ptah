@@ -345,6 +345,11 @@ func TestParseSchemaObjectAnnotations_RejectsInvalidAttributes(t *testing.T) {
 			want:       `missing required annotation attribute "table"`,
 		},
 		{
+			name:       "missing enum values",
+			annotation: `//ptah:schema:enum name="mood"`,
+			want:       `missing required annotation attribute "values"`,
+		},
+		{
 			name:       "missing schema name",
 			annotation: `//ptah:schema:schema comment="missing name"`,
 			want:       `missing required annotation attribute "name"`,
