@@ -205,6 +205,28 @@ func TestMigrationsTestCommand_RefusesMissingMigrationsDirectoryForCleanup(t *te
 	c.Assert(out, qt.Not(qt.Contains), "case ")
 }
 
+// A skipped case reads no directory, in its steps or in its cleanup.
+func TestMigrationsTestCommand_ASkippedCaseNeedsNoMigrationsDirectory(t *testing.T) {
+	c := qt.New(t)
+	testsDir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(testsDir, "cases.yaml"), []byte(
+		"cases:\n"+
+			"  - name: later\n"+
+			"    skip: true\n"+
+			"    steps:\n"+
+			"      - migrate_to: latest\n"+
+			"    cleanup:\n"+
+			"      - migrate_to: \"0\"\n"+
+			"  - name: now\n"+
+			"    steps:\n"+
+			"      - exec: SELECT 1\n"), 0o600), qt.IsNil)
+
+	out, err := runTestCommand("--dir", testsDir, "--migrations-dir", filepath.Join(t.TempDir(), "migrations"))
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "2 cases, 1 passed, 0 failed, 1 skipped")
+}
+
 // apply_schema and seed in the cleanup use --root-dir and --seed-dir although
 // no step of the body does.
 func TestMigrationsTestCommand_CleanupUsesTheRootAndSeedDirectories(t *testing.T) {
