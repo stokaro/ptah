@@ -247,9 +247,9 @@ tables:
 | `limits.max_rows` | Lowers the row ceiling of every table in this manifest; `0` keeps the fixed ceiling |
 | `limits.max_file_bytes` | Lowers the size ceiling of every file in this manifest; `0` keeps the fixed ceiling |
 | `table` | Table name, schema-qualified or found through the session's `search_path` |
-| `csv` | A CSV file with a header row, relative to the manifest's directory; a path that leaves the directory is refused, and a UTF-8 byte order mark before the header is skipped |
+| `csv` | A CSV file with a header row, relative to the manifest's directory, which the path cannot leave; a UTF-8 byte order mark before the header is skipped |
 | `sha256` | Optional digest the file must have |
-| `null` | Field text read as `NULL`; default the empty field, which also reads a quoted empty field `""` as `NULL`, so set a marker such as `\N` when the two differ |
+| `null` | Field text read as `NULL`; default the empty field, quoted `""` included, so set a marker such as `\N` when the two differ |
 | `sample` | `rows: N` keeps N rows, `fraction: F` keeps about F of them and `fraction: 1` every one; default every row |
 | `masks` | Masks applied to the columns of a file, described below |
 | `generate` | `rows` and a generator per column, described below; a table sets one of `csv` and `generate` |
@@ -257,12 +257,10 @@ tables:
 The step loads every table in one transaction, parents before children. After
 the last row it checks the deferred constraints, so a deferred constraint
 trigger refuses a row before the commit. A step that fails leaves no row
-behind, and the report says whether the dataset was refused or the server
-refused a row. The step counts the rows the server reports as inserted, and
-says how many it did not, as when a `BEFORE` trigger returns `NULL`. The step
-needs a PostgreSQL `--db-url`: the loader reads keys and types from the
-catalog. Without `--db-url`, or with another engine, the run is refused before
-the first case.
+behind, and the report says whether the dataset or a row was refused. The step
+counts the rows the server reports as inserted, and says how many it did not, as
+when a `BEFORE` trigger returns `NULL`. Without a PostgreSQL `--db-url` the run is
+refused before the first case.
 
 A value the server refuses is reported by its SQLSTATE, the table, column,
 constraint and type the server names, and its line or generated row. The

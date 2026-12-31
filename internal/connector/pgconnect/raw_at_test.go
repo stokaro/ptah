@@ -41,7 +41,7 @@ func TestOpen_PasswordsThatAreRead(t *testing.T) {
 
 			conn, err := dbschema.ConnectToDatabase(t.Context(), dbURL)
 
-			c.Assert(err, qt.ErrorMatches, `(?s).*127\.0\.0\.1.*dial.*`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*dial error.*`)
 			c.Assert(conn, qt.IsNil)
 		})
 	}

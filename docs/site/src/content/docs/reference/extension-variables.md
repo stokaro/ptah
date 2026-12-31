@@ -609,11 +609,10 @@ This is not a gap Ptah can close. Measured on PostgreSQL 17, the community CLI's
 own inspect of that database emits
 `default = sql("nextval('order_seq'::regclass)")` with no `sequence` block, and
 then cannot read its own output back: `pq: relation "order_seq" does not exist`.
-There is no faithful description of that database the CLI can read — not Ptah's
-and not its own. Ptah keeps the sequence, so the document is at least readable
+There is no faithful description of that database the CLI can read. Ptah keeps the sequence, so the document is at least readable
 by Ptah and true about the database, and says so on standard error. Dropping the
 column's default to make the file readable would describe a database you do not
-have, which is the one outcome worse than a refusal.
+have.
 
 So `ptah-compat schema inspect` is not a promise that every PostgreSQL database
 produces community-CLI-readable HCL. It is a promise that the output is always
