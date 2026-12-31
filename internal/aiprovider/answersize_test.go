@@ -88,7 +88,7 @@ func TestALongAnswer_IsReadWhole(t *testing.T) {
 	answer, err := aiprovider.NewOpenAICompatible(openAIConfig(serve(c, whole.handler()))).Chat(t.Context(), hello())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(answer.Message.Content == text, qt.IsTrue)
+	c.Assert(answer.Message.Content, qt.Equals, text)
 
 	events := strings.Repeat(`data: {"choices":[{"delta":{"content":"word "}}]}`+"\n\n", 1<<16) + "data: [DONE]\n\n"
 	base, _ := sseServer(c, events)
@@ -96,7 +96,7 @@ func TestALongAnswer_IsReadWhole(t *testing.T) {
 	answer, err = aiprovider.NewOpenAICompatible(openAIConfig(base)).Chat(t.Context(), streamRequest())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(answer.Message.Content == text[:5<<16], qt.IsTrue)
+	c.Assert(answer.Message.Content, qt.Equals, text[:5<<16])
 }
 
 func TestAnErrorBodyWithoutEnd_IsReadUpToAFewKiB(t *testing.T) {
