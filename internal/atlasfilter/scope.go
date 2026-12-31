@@ -276,14 +276,15 @@ func UnmatchedResourceExcludes(resources []Resource, scope Scope) ([]string, err
 	if !scope.Selections.Selected() {
 		return nil, selectext.ErrUnselected
 	}
-	patterns, err := parsePatterns(scope.Exclude, resolvedDepthScope(scope.patternScopeSchema()), vocabulary{selections: scope.Selections})
+	words := vocabulary{selections: scope.Selections}
+	patterns, err := parsePatterns(scope.Exclude, resolvedDepthScope(scope.patternScopeSchema()), words)
 	if err != nil {
 		return nil, err
 	}
 	foldPatterns(patterns, scope.NameFolding)
 	var unmatched []string
 	for _, pattern := range patterns {
-		named := len(pattern.wholeKinds()) != 0 || slices.ContainsFunc(resources, func(resource Resource) bool {
+		named := pattern.leavesOutAWholeKind(words) || slices.ContainsFunc(resources, func(resource Resource) bool {
 			return resourceExcluded([]resourcePattern{pattern}, resource, scope.DefaultSchema)
 		})
 		if !named {
