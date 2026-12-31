@@ -474,7 +474,7 @@ func TestSecurityPolicyPlanFeatures(t *testing.T) {
 		after           *mssqlschema.DesiredSecurityPolicy
 		wantTransaction plangraph.Transaction
 	}{
-		{name: "a predicate moved to another table", wantTransaction: plangraph.TransactionRequired,
+		{name: "a predicate moved to another table", wantTransaction: plangraph.TransactionAllowed,
 			after: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyInvoices, "owner_id")}}},
 		{name: "schema binding turned off", wantTransaction: plangraph.TransactionRequired,
 			after: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyInvoices, "owner_id")}, SchemaBinding: new(false)}},

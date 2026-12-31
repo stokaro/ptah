@@ -86,9 +86,18 @@ func TestEdit(t *testing.T) {
 			Before: observed(true, filter(mssqlschema.ObjectName{Schema: "app", Name: "Café"}, "[tenant_id]")), After: declared(filter(cafe, "owner_id"))},
 			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "app", Name: "Café"}, "[tenant_id]")},
 				Adds: []mssqlschema.Predicate{filter(cafe, "owner_id")}, SeparateDrops: true}},
-		{name: "a filter moved to another table", wantStatements: 2, change: mssqldiff.SecurityPolicy{
+		{name: "a filter moved to another table", wantStatements: 1, change: mssqldiff.SecurityPolicy{
 			Before: observed(true, filter(orders)), After: declared(filter(invoices))},
-			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(orders)}, Adds: []mssqlschema.Predicate{filter(invoices)}, SeparateDrops: true}},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(orders)}, Adds: []mssqlschema.Predicate{filter(invoices)}}},
+		{name: "a filter moved to a table of another schema", wantStatements: 1, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(cafe)), After: declared(filter(mssqlschema.ObjectName{Schema: "sales", Name: "Café"}))},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(cafe)},
+				Adds: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "sales", Name: "Café"})}}},
+		// One table under Finnish_Swedish_CI_AI.
+		{name: "a table spelled with w for v", wantStatements: 2, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(invoices)), After: declared(filter(mssqlschema.ObjectName{Schema: "app", Name: "inwoices"}))},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(invoices)},
+				Adds: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "app", Name: "inwoices"})}, SeparateDrops: true}},
 		{name: "a rewritten argument the server spelled", wantStatements: 1, change: mssqldiff.SecurityPolicy{
 			Before: observed(true, filter(orders, "CONVERT([int],[tenant])+(0)")), After: serverSpelled(
 				[]mssqlschema.Predicate{filter(orders, "CAST(tenant AS int) + 0"), filter(invoices)},

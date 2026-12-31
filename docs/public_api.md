@@ -3738,8 +3738,8 @@ skipped.
   and the planner sizes its transaction by. Schema binding and replication are
   changed by drop and create, a slot is altered where both sides spell it the
   same, and the state is set around the predicate statements. A dropped and an
-  added predicate of one type and operation go in two statements, since the
-  database collation may have their tables as one.
+  added predicate of one type and operation go in two statements where some
+  collation of SQL Server has the names of their tables as one.
 - `mssqlconvert`, `mssqlreverse` and `mssqlreport` convert, reverse and count
   policies.
 - `mssqlprobe` attaches the server's spelling of a declared policy whose
