@@ -1315,11 +1315,14 @@ formats into Ptah-native migrations instead, and reports what it wrote.
 `?format=` query or from `--dir-format` with the query winning, and the value is
 matched verbatim — `FLYWAY` and `" flyway "` are refused. An empty `?format=`
 selects the Atlas layout and outranks `--dir-format`, which makes the import a
-no-op that is refused rather than performed.
+no-op that is refused rather than performed. A `?format=` in `--to` must name a
+known layout too. The import always writes the Atlas layout, so any other known
+value there has no effect, and a warning on stderr says so.
 
 Refusals are answered in Atlas's order: the source scheme, then the layout
 value, then whether the source directory exists, then whether it is already in
-the Atlas layout, then the target scheme. A source directory that is not there
+the Atlas layout, then the target scheme, then the source checksum, then the
+target layout. A source directory that is not there
 is reported as missing rather than as a layout conflict.
 
 ### `ptah-compat migrate checkpoint [name]`
