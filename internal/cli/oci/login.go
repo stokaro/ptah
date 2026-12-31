@@ -224,11 +224,32 @@ func readCredential(cmd *cobra.Command, opts loginOptions) (auth.Credential, err
 
 func promptLine(out io.Writer, in io.Reader, label string) (string, error) {
 	fmt.Fprint(out, label)
-	var line string
-	if _, err := fmt.Fscanln(in, &line); err != nil {
+	line, err := readLine(in)
+	if err != nil {
 		return "", fmt.Errorf("read %s: %w", strings.TrimSuffix(strings.ToLower(label), ": "), err)
 	}
 	return line, nil
+}
+
+// readLine returns the next line of in without its line ending, and an empty
+// line at the end of the input.
+//
+// It reads one byte at a time, so it takes nothing past the line: the password
+// that follows a piped username is still in the pipe, and one typed ahead is
+// still in the terminal, where the read without echo expects it.
+func readLine(in io.Reader) (string, error) {
+	var line []byte
+	next := make([]byte, 1)
+	for {
+		_, err := io.ReadFull(in, next)
+		if errors.Is(err, io.EOF) || err == nil && next[0] == '\n' {
+			return strings.TrimRight(string(line), "\r"), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		line = append(line, next[0])
+	}
 }
 
 // promptPassword reads the secret without echoing it.
