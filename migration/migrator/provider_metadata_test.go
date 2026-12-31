@@ -337,6 +337,26 @@ func TestProviderMetadataReadClosesOnInvalidPages(t *testing.T) {
 	}
 }
 
+// The clock of the host stepped back between the two entries, so their times
+// say the outcome came first. The sequence number says otherwise.
+func TestProviderMetadataLogPairsEntriesBySequence(t *testing.T) {
+	c := qt.New(t)
+	record := dbschema.MigrationLogRecord{RunID: "run", Seq: 1, Operation: "up", Version: 1, State: "started", ActorSource: "unknown", At: time.Unix(100, 0)}
+	outcome := record
+	outcome.Seq, outcome.State, outcome.At = 2, "applied", time.Unix(98, 0)
+	reader := &metadataReader[dbschema.MigrationLogRecord]{pages: []dbschema.MigrationMetadataPage[dbschema.MigrationLogRecord]{
+		{Exists: true, Complete: true, Records: []dbschema.MigrationLogRecord{record, outcome}},
+	}}
+	_, runner := metadataMigrator(c, &metadataSession{log: metadataLog{reader: reader}})
+
+	attempts, err := runner.MigrationLog(c.Context(), 0)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(attempts, qt.HasLen, 1)
+	c.Assert(attempts[0].StartLost(), qt.IsFalse)
+	c.Assert(attempts[0].Undetermined(), qt.IsFalse)
+}
+
 func TestProviderMetadataReadRetainsCleanupFailure(t *testing.T) {
 	c := qt.New(t)
 	failure := errors.New("snapshot cleanup failed")
