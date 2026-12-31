@@ -29,6 +29,8 @@ func ownSettings(column *protocol.PlanningColumn) bool {
 
 // A parent assessment can replace a common operand without a native change.
 // This fixture deliberately supports only plain column additions.
+//
+//nolint:gocognit,gocyclo,nestif // The fixture pairs each common step with its replacement and dependencies in input order.
 func (p *owner) planColumnRewrites(request *protocol.PlanFeaturesRequest, table *protocol.PlanningTable) ([]*protocol.PlanningStep, []*protocol.PlanningRewrite, error) {
 	if added := addedNotNull(request, table); p.rebuilds && added != "" {
 		return p.planRebuild(request, table, added)

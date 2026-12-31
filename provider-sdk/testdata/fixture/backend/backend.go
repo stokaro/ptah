@@ -175,6 +175,11 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
+	return p.inspectCatalog(ctx, s, request)
+}
+
+// The caller holds the session lock throughout the catalog read.
+func (p *Provider) inspectCatalog(ctx context.Context, s *session, request *protocol.InspectRequest) (*protocol.Schema, error) {
 	for _, schema := range request.GetSchemas() {
 		if schema != "main" {
 			return nil, fmt.Errorf("fixture supports only the main schema")

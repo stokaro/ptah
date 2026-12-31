@@ -90,6 +90,7 @@ func (p *owner) PlanFeatures(ctx context.Context, request *protocol.PlanFeatures
 	return result, nil
 }
 
+//nolint:nestif // Only a drop in statement style mode checks the requested spelling.
 func (p *owner) planTableChange(change *protocol.PlanningChange, id string, style protocol.PlanningStatementStyle) (*protocol.PlanningStep, error) {
 	envelope := proto.CloneOf(change.GetValue().GetValue())
 	envelope.Kind = operationKind

@@ -52,6 +52,7 @@ func decodePayload(representation protocol.ValueInput_Representation, raw []byte
 	return value, value.fields(representation)
 }
 
+//nolint:gocyclo // Each payload representation has a different set of required and forbidden fields.
 func (p payload) fields(representation protocol.ValueInput_Representation) error {
 	valid := func(capacity *int64) bool { return capacity != nil && *capacity >= 0 }
 	switch representation {
@@ -502,6 +503,8 @@ func step(id *protocol.StepIdentity, planned *protocol.PlanningChange, op payloa
 // capacity and shape. Both ask for the dependent phase, and the drop runs
 // before the creation, so the creation never meets the collection it
 // replaces.
+//
+//nolint:nestif // A replacement emits a dependent drop and create pair for the same document.
 func (o *documentOwner) PlanFeatures(ctx context.Context, request *protocol.PlanFeaturesRequest) (*protocol.PlannedFeatures, error) {
 	contribution := &protocol.PlanningContribution{Owner: providerID}
 	result := &protocol.PlannedFeatures{Complete: true}

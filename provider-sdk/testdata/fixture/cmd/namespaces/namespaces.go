@@ -89,6 +89,8 @@ func storedTable(schema, name string) string {
 // Inspect reads the whole database and reports what lies in the request's
 // schemas: the tables, each under its schema, and to a host that lists
 // namespaces, the schemas themselves.
+//
+//nolint:gocognit,gocyclo // The fixture resolves selected namespaces and binds each stored table to its scope in one read.
 func (p *namespaces) Inspect(ctx context.Context, request *protocol.InspectRequest) (*protocol.Schema, error) {
 	whole := proto.CloneOf(request)
 	whole.Schemas = nil

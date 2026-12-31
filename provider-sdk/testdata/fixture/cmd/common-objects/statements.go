@@ -68,6 +68,8 @@ func (p *commonObjects) Render(ctx context.Context, request *protocol.RenderRequ
 // password, and the change of another. An engine with common table identity
 // has no schema.validate of its own: the host validates a declaration by
 // rendering it, so this refusal is the provider's judgment of the role.
+//
+//nolint:gocyclo // One case per protocol change keeps the fixture statement vocabulary in one place.
 func writeStatement(change *protocol.CommonObjectChange) (string, error) {
 	var written statement
 	switch operation := change.GetOperation().(type) {
@@ -299,47 +301,9 @@ func apply(ctx context.Context, access backend.Access, read statement) error {
 		held.setComment(stateComment{Kind: "materialized_view", Name: read.Name})
 		// A materialized view's grants go with it, as a view's do.
 		held.Grants = slices.DeleteFunc(held.Grants, func(grant stateGrant) bool { return grant.Kind == "table" && grant.Name == read.Name })
-	case "create_role":
-		if held.role(read.Name) >= 0 {
-			return fmt.Errorf("role %s exists", read.Name)
-		}
-		held.Roles = append(held.Roles, stateRole{Name: read.Name, Login: read.Login, Group: read.Kind == "group"})
-		held.setComment(stateComment{Kind: "role", Name: read.Name, Text: read.Text})
-	case "alter_role":
-		i := held.role(read.Name)
-		if i < 0 {
-			return fmt.Errorf("no role %s", read.Name)
-		}
-		held.Roles[i].Login = read.Login
-	case "drop_role":
-		if held.role(read.Name) < 0 {
-			return fmt.Errorf("no role %s", read.Name)
-		}
-		if slices.ContainsFunc(held.Grants, func(grant stateGrant) bool { return grant.Role == read.Name }) ||
-			slices.ContainsFunc(held.Roles, func(role stateRole) bool {
-				return slices.Contains(role.MemberOf, read.Name) || (role.Name == read.Name && len(role.MemberOf) != 0)
-			}) {
-			return fmt.Errorf("role %s still has grants or memberships", read.Name)
-		}
-		held.Roles = slices.DeleteFunc(held.Roles, func(role stateRole) bool { return role.Name == read.Name })
-		held.setComment(stateComment{Kind: "role", Name: read.Name})
-	case "add_member", "remove_member":
-		i := held.role(read.Member)
-		if i < 0 || held.role(read.Name) < 0 {
-			return fmt.Errorf("no role %s or group %s", read.Member, read.Name)
-		}
-		held.Roles[i].MemberOf = slices.DeleteFunc(held.Roles[i].MemberOf, func(group string) bool { return group == read.Name })
-		if read.Op == "add_member" {
-			held.Roles[i].MemberOf = append(held.Roles[i].MemberOf, read.Name)
-		}
 	case "grant", "revoke":
-		if read.Op == "grant" {
-			if held.role(read.Member) < 0 {
-				return fmt.Errorf("no role %s", read.Member)
-			}
-			if err := held.requireTarget(ctx, access.Querier, read); err != nil {
-				return err
-			}
+		if err := held.validateGrant(ctx, access.Querier, read); err != nil {
+			return err
 		}
 		applyGrant(&held, read)
 	case "comment":
@@ -348,9 +312,62 @@ func apply(ctx context.Context, access backend.Access, read statement) error {
 		}
 		held.setComment(stateComment{Kind: read.Kind, Table: read.Table, Name: read.Name, Text: read.Text})
 	default:
-		return fmt.Errorf("unknown fixture statement %s", read.Op)
+		if err := held.applyRole(read); err != nil {
+			return err
+		}
 	}
 	return saveState(access.Path, held)
+}
+
+func (s *state) validateGrant(ctx context.Context, db backend.Querier, read statement) error {
+	if read.Op == "revoke" {
+		return nil
+	}
+	if s.role(read.Member) < 0 {
+		return fmt.Errorf("no role %s", read.Member)
+	}
+	return s.requireTarget(ctx, db, read)
+}
+
+func (s *state) applyRole(read statement) error {
+	switch read.Op {
+	case "create_role":
+		if s.role(read.Name) >= 0 {
+			return fmt.Errorf("role %s exists", read.Name)
+		}
+		s.Roles = append(s.Roles, stateRole{Name: read.Name, Login: read.Login, Group: read.Kind == "group"})
+		s.setComment(stateComment{Kind: "role", Name: read.Name, Text: read.Text})
+	case "alter_role":
+		i := s.role(read.Name)
+		if i < 0 {
+			return fmt.Errorf("no role %s", read.Name)
+		}
+		s.Roles[i].Login = read.Login
+	case "drop_role":
+		if s.role(read.Name) < 0 {
+			return fmt.Errorf("no role %s", read.Name)
+		}
+		if slices.ContainsFunc(s.Grants, func(grant stateGrant) bool { return grant.Role == read.Name }) ||
+			slices.ContainsFunc(s.Roles, func(role stateRole) bool {
+				return slices.Contains(role.MemberOf, read.Name) || (role.Name == read.Name && len(role.MemberOf) != 0)
+			}) {
+			return fmt.Errorf("role %s still has grants or memberships", read.Name)
+		}
+		s.Roles = slices.DeleteFunc(s.Roles, func(role stateRole) bool { return role.Name == read.Name })
+		s.setComment(stateComment{Kind: "role", Name: read.Name})
+	case "add_member", "remove_member":
+		i := s.role(read.Member)
+		if i < 0 || s.role(read.Name) < 0 {
+			return fmt.Errorf("no role %s or group %s", read.Member, read.Name)
+		}
+		s.Roles[i].MemberOf = slices.DeleteFunc(s.Roles[i].MemberOf, func(group string) bool { return group == read.Name })
+		if read.Op == "add_member" {
+			s.Roles[i].MemberOf = append(s.Roles[i].MemberOf, read.Name)
+		}
+	default:
+		return fmt.Errorf("unknown fixture statement %s", read.Op)
+	}
+	return nil
 }
 
 // applyGrant adds or takes away each privilege of a statement on its object,

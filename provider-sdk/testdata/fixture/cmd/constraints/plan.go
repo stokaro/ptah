@@ -108,17 +108,10 @@ func (o *owner) planTable(request *protocol.PlanFeaturesRequest, table *protocol
 	if table.GetAction() != protocol.PlanningTable_ALTER || declared == nil || held == nil {
 		return nil, nil, "the constraints fixture plans only the tables a plan keeps"
 	}
-	for _, index := range declared.GetIndexes() {
-		for _, part := range keyParts(index) {
-			if nullsOrder(part) != "" {
-				return nil, nil, fmt.Sprintf("SQLite keeps no NULLS order in an index key, so the fixture cannot build index %s with NULLS %s", index.GetName(), nullsOrder(part))
-			}
-		}
+	if reason := unsupportedIndexOrder(declared); reason != "" {
+		return nil, nil, reason
 	}
-	// The host hands the fixture a table it keeps for a change of its
-	// constraints or of its indexes, which the host compared, so the fixture
-	// plans it without comparing them again: a plan shows what the host
-	// handed.
+	// The host supplies changed indexes. Check constraints separately to decide whether the table needs a rebuild.
 	wanted, err := declaredConstraints(declared)
 	if err != nil {
 		return nil, nil, err.Error()
@@ -372,11 +365,18 @@ func (c constraint) text() string {
 	return text
 }
 
-// declaredConstraints are the CHECKs and foreign keys a declaration states on
-// its columns, and the CHECKs, foreign keys and UNIQUE constraints it states
-// as constraints of the table, each named. A column's CHECK without a name
-// takes the name the host compares it under, <table>_<column>_check.
-func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error) {
+func unsupportedIndexOrder(declared *protocol.DeclaredTable) string {
+	for _, index := range declared.GetIndexes() {
+		for _, part := range keyParts(index) {
+			if nullsOrder(part) != "" {
+				return fmt.Sprintf("SQLite keeps no NULLS order in an index key, so the fixture cannot build index %s with NULLS %s", index.GetName(), nullsOrder(part))
+			}
+		}
+	}
+	return ""
+}
+
+func columnConstraints(declared *protocol.DeclaredTable) ([]constraint, error) {
 	var result []constraint
 	for _, column := range declared.GetColumns() {
 		if column.GetDefaultSet() || column.GetDefaultValue() != "" || column.GetDefaultExpression() != "" {
@@ -400,6 +400,18 @@ func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error)
 			result = append(result, constraint{name: column.GetForeignKeyName(), column: column.GetName(), table: table, referenced: referenced,
 				onDelete: strings.ToUpper(column.GetOnDelete())})
 		}
+	}
+	return result, nil
+}
+
+// declaredConstraints are the CHECKs and foreign keys a declaration states on
+// its columns, and the CHECKs, foreign keys and UNIQUE constraints it states
+// as constraints of the table, each named. A column's CHECK without a name
+// takes the name the host compares it under, <table>_<column>_check.
+func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error) {
+	result, err := columnConstraints(declared)
+	if err != nil {
+		return nil, err
 	}
 	for _, declaredConstraint := range declared.GetConstraints() {
 		switch strings.ToUpper(declaredConstraint.GetType()) {

@@ -83,6 +83,7 @@ var enumForms = map[string]*protocol.EnumColumns{
 	"refused": {Form: protocol.EnumColumns_REFUSED},
 }
 
+//nolint:gocyclo // The fixture chooses the published features and their handlers from the same test mode.
 func main() {
 	if path := os.Getenv("PTAH_FIXTURE_PID_FILE"); path != "" {
 		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { // #nosec G703 -- the host selects this fixture PID file in its private test directory

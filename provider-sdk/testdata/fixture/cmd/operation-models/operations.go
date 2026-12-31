@@ -79,6 +79,7 @@ func (col *addedColumn) validate() error {
 	}
 }
 
+//nolint:gocognit,gocyclo // The fixture checks the permitted fields of each operation before returning its canonical value.
 func normalize(input *protocol.ValueInput) (*protocol.NormalizedValue, error) {
 	if input.GetRepresentation() != protocol.ValueInput_OPERATION || input.GetValue().GetKind() != operationKind {
 		return nil, fmt.Errorf("unknown operation")
@@ -221,6 +222,8 @@ func (p *owner) NormalizeValues(ctx context.Context, r *protocol.NormalizeValues
 // statement the fixture's analyzer reads and its executor runs read back from
 // a file; an operation whose SQL is not such a statement, a rebuild or a
 // rename, refuses the batch.
+//
+//nolint:gocognit,gocyclo // Rendering checks the negotiated statement style and the fault selected for this invocation.
 func (p *owner) Render(ctx context.Context, r *protocol.RenderRequest) (*protocol.RenderResult, error) {
 	text := r.GetForm() == protocol.RenderRequest_TEXT
 	result := &protocol.RenderResult{Complete: true}
@@ -275,6 +278,7 @@ func (p *owner) Render(ctx context.Context, r *protocol.RenderRequest) (*protoco
 	return result, nil
 }
 
+//nolint:gocyclo // Each native operation has its own fixture SQL spelling.
 func renderNative(native *protocol.NativeOperation) (string, error) {
 	captured := native.GetValue()
 	value, err := normalize(&protocol.ValueInput{Id: captured.GetId(), Representation: protocol.ValueInput_OPERATION, Value: captured.GetValue()})
