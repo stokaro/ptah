@@ -66,7 +66,8 @@ credential: file:/run/secrets/token  # a file, read at the moment of use
 ```
 
 Two schemes: `env` and `file`. Either names *where* the value is, and the value
-is read at the moment of each request and not kept. What Ptah records — in the
+is read at the moment of each request and not kept. White space around it, such
+as the newline an editor adds, is trimmed in both. What Ptah records — in the
 plan, in the run's own tables, in published evidence, in what an agent can see —
 is the reference.
 
