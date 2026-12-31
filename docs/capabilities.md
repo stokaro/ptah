@@ -26,7 +26,7 @@ dialect capability key in `core/platform/capability`.
 - **Canonical desired schema** — schema publication emits exactly one lossless canonical `schema.hcl` and fails closed on managed data, lossy diagnostics, or unstable HCL round trips.
 - **Deployment reporting** — successful, non-dry-run OCI-backed `migrations up` runs that add committed revisions attach a best-effort, redacted deployment report unless `--skip-report` is set. No-op runs do not publish a report.
 - **OCI referrers** — deployment, lint, and plan reports attach to exact source digests. Native Referrers API discovery is preferred; Ptah merges the standard tag-schema fallback with per-attachment durable tags for concurrent Ptah writers. `ptah oci referrers` lists direct descriptor metadata with type and output-format filters; payload download and consumption are not implemented.
-- **Atlas boundary** — this is a native Ptah capability. It does not implement Atlas Cloud, `atlas://`, or the Atlas-compatible push stubs.
+- **Atlas boundary** — Ptah does not implement the Atlas Cloud API. `ptah-compat migrate push` and `schema push` publish to the repository you configure, and `atlas://` references resolve against `PTAH_ATLAS_REGISTRY` or a `repo` block.
 
 See [OCI Registry Artifacts](./oci_registry.md) for commands, authentication,
 pinning, integrity, security, GHCR CI, and the Atlas-to-OCI concept mapping.

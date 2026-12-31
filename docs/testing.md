@@ -21,7 +21,10 @@ what each `.test.hcl` may contain.
 
 Each `*.yaml` or `*.yml` file under `--dir` contains a top-level `cases` list.
 Files are loaded in lexical order. A case has a name and an ordered list of
-steps. Every step must set exactly one action:
+steps. It may also set `cleanup`, a list of steps that run after the case in
+reverse order, `skip: true`, and `parallel: true`. They behave as
+[the HCL attributes and blocks of the same name](#what-a-case-takes). Every step
+must set exactly one action:
 
 | Action | Behavior |
 | --- | --- |
@@ -31,6 +34,11 @@ steps. Every step must set exactly one action:
 | `exec` | Execute raw SQL. |
 | `dataset` | Load the rows a manifest names, from CSV files or generators, sampled and masked, in one transaction. Requires `manifest`. PostgreSQL only. |
 | `assert` | Execute a query and check one assertion. |
+| `log` | Write a message to the report. It reaches no database and cannot fail. |
+| `external` | Run a program. Requires `program`, a list of arguments; takes `working_dir` and one of `output` or `match`. See [When an `external` step is allowed to run](#when-an-external-step-is-allowed-to-run). |
+
+A step may also set `name`, a label for the report, and `profile: true`, which
+marks the change that `--profile` measures.
 
 Schema tests converge the desired schema before each ephemeral case, or once for
 a shared explicit database. An `apply_schema: true` step repeats the live
@@ -296,9 +304,10 @@ An `external` step runs a program on the machine executing the suite, which is a
 larger authority than the rest of a test file has. Ptah therefore refuses one by
 default and the refusal is a **load** failure: it happens before any database is
 provisioned, so a directory whose last case runs a program does not first create
-a database and apply a schema. Set `PTAH_ALLOW_EXTERNAL_TEST_COMMAND` to
-authorize it, and the refusal names that variable so an operator reading a
-report knows what the decision is.
+a database and apply a schema. Pass `--allow-config-exec` to authorize it. The
+refusal names that flag, the case, the step and the program. The variables
+`PTAH_ALLOW_CONFIG_EXEC` and `PTAH_ALLOW_EXTERNAL_TEST_COMMAND` grant the same
+permission.
 
 `program` is a list, and that is the security property rather than a spelling
 convention. Its elements become an argument vector, so the program is executed
@@ -420,7 +429,12 @@ An `assert` step requires `query` and exactly one condition:
 | --- | --- |
 | `row_count` | Count returned rows and compare with the non-negative integer value. |
 | `scalar` | Compare the first column of the first row as text. |
+| `match` | Search the first value with an unanchored regular expression, or the whole result when `result_layout` is set. |
+| `true` | Require one value that is true. `message` is added to the failure. |
+| `result_set` | Compare the whole result, in the layout `result_layout` names: `csv`, the default, or `table`. |
 | `error_contains` | Require the query to fail with an error containing the configured text. |
+| `error_matches` | Require the query to fail with an error the unanchored regular expression matches. |
+| `expect_any_error` | Require the query to fail, whatever the error says. |
 
 Scalar values are normalized deterministically. Text and byte values compare as
 strings, timestamps use RFC 3339, SQL `NULL` compares as `<nil>`, and other
@@ -444,8 +458,9 @@ ptah migrations test \
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--dir` | `./tests` | Directory containing test-case YAML files. |
+| `--dir` | `./tests` | Directory containing YAML and `.test.hcl` test cases. |
 | `--migrations-dir` | `./migrations` | Migration directory used by `migrate_to`. |
+| `--migrations-schema` | Empty | Schema of the migration tracking table. |
 | `--root-dir` | `./models` | Go annotation root used by `apply_schema`. |
 | `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--dir-format` | `ptah` | Migration format: `auto`, `ptah`, or `atlas`. |
@@ -453,6 +468,7 @@ ptah migrations test \
 | `--var` | Empty | Repeatable `name=value` override for `.test.hcl` variables. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
 | `--report` | `text` | Report format: `text`, `json`, or `html`. |
+| `--profile`, `--profile-*` | Off | Measure the marked steps and set limits on them. See [the profiling flags](site/src/content/docs/reference/test-cases.md#profiling-flags). |
 
 `--migrations-dir` is required only when a case uses `migrate_to`.
 `--root-dir` is required only when a case uses `apply_schema`. A seed step must
@@ -482,13 +498,18 @@ ptah schema test \
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--dir` | `./tests` | Directory containing test-case YAML files. |
-| `--root-dir` | `./models` | Go annotations, a SQL or HCL schema file, or a live database applied before test steps. |
+| `--dir` | `./tests` | Directory containing YAML and `.test.hcl` test cases. |
+| `--root-dir` | `./models` | Directory of Go annotations applied before test steps. |
+| `--schema-file` | Empty | Desired-schema file: SQL, YAML, HCL or DBML. Repeatable. |
+| `--source-db-url` | Empty | Database whose live schema is applied before test steps. |
+| `--schema` | All schemas | Keep only the objects of these schemas. Repeatable. |
+| `--plain-http` | Off | Allow an unencrypted connection to a trusted local OCI registry. |
 | `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for an HCL desired-schema file. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
 | `--report` | `text` | Report format: `text`, `json`, or `html`. |
+| `--profile`, `--profile-*` | Off | Measure the marked steps and set limits on them. See [the profiling flags](site/src/content/docs/reference/test-cases.md#profiling-flags). |
 
 A `migrate_to` step fails in a schema test because that surface has no migration
 history.

@@ -5,9 +5,9 @@ artifacts in a registry that accepts standard OCI manifests. The native Ptah
 commands use the Docker credential store and do not require a Ptah account,
 Atlas account, or Ptah-specific token.
 
-This is a native Ptah workflow. It does not implement the Atlas Cloud API or
-the `atlas://` scheme, and it does not change the Atlas-compatible command
-boundary of the `ptah-compat` binary.
+The native commands take `oci://` references. `ptah-compat` also resolves
+`atlas://` references against the registry you configure. Ptah does not implement
+the Atlas Cloud API.
 
 ## Supported Workflows
 

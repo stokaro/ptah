@@ -132,10 +132,10 @@ func readBodies(
 // isProcedural reports whether a routine takes the procedural path rather
 // than the single-SELECT one.
 //
-// A procedural body is resolved for its writes and not for its reads, and the
-// caller is told exactly that. Deriving the writes and staying silent about
-// the reads would let "nothing reads this column" be concluded from a routine
-// whose reads were never looked at.
+// A procedural body is resolved for its writes, and for the reads of the
+// statements that name one table. The caller is told that the reads can be
+// incomplete: staying silent would let "nothing reads this column" be concluded
+// from a routine with a statement that was not resolved.
 //
 // A procedure declaring plain SQL is how a MySQL or T-SQL routine reaches this
 // package: it has no LANGUAGE clause of its own, and the converter records it
@@ -199,9 +199,9 @@ func deriveRoutine(
 // says what about that routine is still unresolved.
 //
 // Every procedural routine carries an undecided entry, whether or not a
-// statement went unrecognized, because its reads are not derived at all. The
-// entry says which of the two it is: an incomplete write list and unresolved
-// reads, or a complete write list and unresolved reads.
+// statement went unrecognized. Its reads come from the statements that name one
+// table, and MySQL and MariaDB derive none, so the read list can be incomplete.
+// The entry says whether the write list is complete.
 func deriveProceduralRoutine(
 	routine schemamodel.Function, dialect, kind string, columns columnIndex, reading *routineext.Reading,
 ) RoutineResult {

@@ -23,8 +23,9 @@ ptah migrations test [flags]
 ptah schema test [flags]
 ```
 
-Both load `*.yaml` and `*.yml` files from `--dir`, execute cases in file order,
-render a report, and return a non-zero status when any case fails.
+Both load `*.yaml`, `*.yml` and Atlas-format `*.test.hcl` files from `--dir`,
+execute cases in file order, render a report, and return a non-zero status when
+any case fails.
 
 ## Command flags
 
@@ -32,7 +33,11 @@ render a report, and return a non-zero status when any case fails.
 | --- | --- | --- | --- |
 | `--dir` | Yes | Yes | `./tests` |
 | `--migrations-dir` | Yes | No | `./migrations` |
+| `--migrations-schema` | Schema of the migration tracking table | No | Connection default schema |
 | `--root-dir` | Go annotation directory used by `apply_schema` | Desired-schema source: a SQL, YAML, HCL, or DBML file, a Go annotation directory, or a live database URL | `./models` |
+| `--schema-file` | No | Repeatable desired-schema file: `.sql`, `.yaml`, `.yml`, `.hcl` or `.dbml` | No default |
+| `--source-db-url` | No | Database whose live schema is the desired schema | No default |
+| `--plain-http` | No | Allows an unencrypted connection to a trusted local OCI registry | Off |
 | `--seed-dir` | Default for seed steps | Default for seed steps | No default |
 | `--dir-format` | `auto`, `ptah`, or `atlas` | No | `ptah` |
 | `--db-url` | Optional explicit throwaway database | Optional explicit throwaway database | Ephemeral SQLite |
@@ -64,8 +69,17 @@ takes it.
 
 ## YAML model
 
-Each file contains `cases`, each case contains `name` and `steps`, and each step
-sets exactly one action:
+Each file contains `cases`. A case takes these keys:
+
+| Key | Value |
+| --- | --- |
+| `name` | Required, and unique across the files of a run |
+| `steps` | Required list of steps, run in order until one fails |
+| `cleanup` | List of steps that run after the case, in reverse order, whatever its result |
+| `skip` | `true` reports the case as skipped and runs none of its steps |
+| `parallel` | `true` lets the case run beside other parallel cases, each case of the run in a database of its own |
+
+Each step may have a `name` and sets exactly one action:
 
 | Action | Value | Scope |
 | --- | --- | --- |
@@ -75,20 +89,66 @@ sets exactly one action:
 | `exec` | SQL string | Both |
 | `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
+| `log` | Message for the report. It reaches no database and cannot fail | Both |
+| `external` | Mapping with `program`, a list of arguments; optional `working_dir`, and one of `output` or `match`. Refused without `--allow-config-exec` | Both |
 
-A case can also hold a `cleanup` list, which takes the same actions and runs
-after the steps in reverse order. A cleanup step uses `--migrations-dir`,
+A cleanup step takes the same actions. It uses `--migrations-dir`,
 `--root-dir` and `--seed-dir` as a step of the case does. A step that needs one
 of them is refused before the first case runs when the directory is missing.
 
-Assertion conditions are `row_count` (a non-negative integer), `scalar`, and
-`error_contains`. Unknown fields, unnamed cases, empty step lists, and steps
-with zero or multiple actions are errors.
+An assertion sets exactly one condition:
+
+| Condition | Passes when |
+| --- | --- |
+| `row_count` | The query returns this non-negative number of rows |
+| `scalar` | The first column of the first row equals this text |
+| `match` | This unanchored regular expression matches the first value, or the whole result when `result_layout` is set |
+| `true` | The query returns one value that is true. `message` is added to the failure |
+| `result_set` | The whole result equals this text, in the layout `result_layout` names: `csv`, the default, or `table` |
+| `error_contains` | The query fails with an error that contains this text |
+| `error_matches` | The query fails with an error this unanchored regular expression matches |
+| `expect_any_error` | The query fails |
+
+Unknown fields, unnamed cases, empty step lists, and steps with zero or multiple
+actions are errors.
 
 A step may also set `profile: true`, which marks the change `--profile`
 measures. Without `--profile` the marker changes nothing. A `log` step and a
 cleanup step cannot carry it. Every seed step must either set `dir`
 or receive a run-level `--seed-dir`.
+
+## HCL model
+
+A `*.test.hcl` file holds `test` blocks, each with a kind and a name. `ptah
+migrations test` runs `test "migrate"` cases and `ptah schema test` runs `test
+"schema"` cases:
+
+```hcl
+test "schema" "users_insert_select" {
+  exec {
+    sql = "INSERT INTO users (id, name) VALUES (1, 'ada')"
+  }
+  exec {
+    sql    = "SELECT name FROM users WHERE id = 1"
+    output = "ada"
+  }
+}
+```
+
+| Step block | Attributes | Behavior |
+| --- | --- | --- |
+| `exec` | `sql`; optional `output` or `match`, and `format` | Runs the statements and compares the result of the last one |
+| `catch` | `sql`; optional `error`, a regular expression | Expects the statement to fail |
+| `assert` | `sql`; optional `error_message` | Expects one true value |
+| `log` | `message` | Writes the message to the report |
+| `cleanup` | `sql` | Runs after the case, in reverse order |
+| `external` | `program`; optional `working_dir`, `output` or `match` | Runs a program. Refused without `--allow-config-exec` |
+| `migrate` | `to` | Migrates to that version, in `test "migrate"` cases |
+
+A `test` block also takes `for_each`, `skip` and `parallel`. `for_each` runs the
+case once per element, with `each.key` and `each.value`. A `variable` block takes
+its value from `--var` or from its `default`, and `file("payload.sql")` reads a
+file from the directory of the test.
 
 ## Isolation
 
@@ -442,9 +502,12 @@ record carries no value and no salt.
 
 ## Profiling
 
-`--profile` measures the steps marked `profile: true` on PostgreSQL 13 and
-later; a server older than 13 is refused before the first case, and the message
-names its version. The profiler is tested on PostgreSQL 13, 14, 15, 16, 17, 18
+`--profile` measures the steps marked `profile: true` on PostgreSQL, MySQL,
+MariaDB and SQL Server. Not every engine measures every metric, and a limit on a
+metric the engine does not measure fails the case; see
+[the coverage per engine](../../testing/profile-migrations/#engine-coverage). A
+PostgreSQL server older than 13 is refused before the first case, and the message
+names its version. The PostgreSQL collector is tested on 13, 14, 15, 16, 17, 18
 and 19. [Profile a migration](../../testing/profile-migrations/) walks through a
 run. These rules decide what a run does and what it reports:
 

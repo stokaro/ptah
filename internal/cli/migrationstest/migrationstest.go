@@ -1,5 +1,5 @@
 // Package migrationstest implements the "ptah migrations test" command, which
-// runs declarative YAML migration test cases against an ephemeral or throwaway
+// runs declarative migration test cases against an ephemeral or throwaway
 // database.
 package migrationstest
 
@@ -77,10 +77,11 @@ func NewMigrationsTestCommandWith(resetDevDatabase bool, paths testpaths.Mode) *
 		Use:          "test",
 		Short:        "Run declarative migration tests",
 		SilenceUsage: true,
-		Long: `Run declarative YAML migration test cases against a throwaway database.
+		Long: `Run declarative migration test cases against a throwaway database.
 
-Each test file is a YAML document with a top-level cases: list. A case is a
-named, ordered list of steps; each step performs exactly one action:
+--dir holds YAML files and Atlas .test.hcl files, whose test "migrate" blocks
+run. A YAML file has a top-level cases: list. A case is a named, ordered list of
+steps; each step performs exactly one action:
 
   - migrate_to: migrate to a target version (a non-negative integer, "latest",
                 or "0").
@@ -89,8 +90,12 @@ named, ordered list of steps; each step performs exactly one action:
   - exec:       run raw SQL.
   - dataset:    load the rows a manifest names, sampled, masked, or
                 generated, in one transaction (PostgreSQL only).
-  - assert:     run a query and check one of row_count, scalar, or
-                error_contains.
+  - assert:     run a query and check one condition, such as row_count,
+                scalar, match, result_set or error_contains.
+  - log:        write a message to the report.
+  - external:   run a program, when --allow-config-exec permits it.
+
+A case also takes cleanup steps, skip and parallel.
 
 Seed steps may specify their own dir. When omitted, --seed-dir supplies the
 default directory for the run.
@@ -99,8 +104,9 @@ When --db-url is omitted, an ephemeral SQLite database is provisioned in a
 temporary directory and removed afterwards. When --db-url is set it must point
 at a throwaway database, because tests mutate schema and data.
 
---profile measures the steps marked profile: true on PostgreSQL. Every case
-then runs in a database the run creates on the --db-url server and drops
+--profile measures the steps marked profile: true on PostgreSQL, MySQL, MariaDB
+and SQL Server. Not every engine measures every metric, and a limit on a metric
+the engine does not measure fails the case. Every case then runs in a database the run creates on the --db-url server and drops
 afterwards, and steps before the first marked step are recorded as data
 preparation. The report adds the lock samples, table rewrites and stored sizes
 of each marked step; --profile-max-blocking, --profile-fail-on-rewrite,
