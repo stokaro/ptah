@@ -245,6 +245,7 @@ linters:
         - example.com/ptah-fixture-provider/statements
         - ptah.run/dbschema
         - ptah.run/integration/dbschema/mysql
+        - ptah.run/integration/dbschema/postgres
         - ptah.run/internal/atlasscript
         - ptah.run/internal/connector
         - ptah.run/internal/dbexprprobe
