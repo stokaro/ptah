@@ -73,7 +73,7 @@ func KindsLeftOut(selections selectext.Set, exclude, include []string) []readsco
 // exclusion of every schema removes every object of each of them, because each
 // of them is in a schema.
 func (p resourcePattern) wholeKinds() []readscope.Kind {
-	if p.glob == "" || len(p.fields) > 0 || strings.Trim(p.glob, "*.") != "" {
+	if p.unquoted == "" || len(p.fields) > 0 || strings.Trim(p.unquoted, "*.") != "" {
 		return nil
 	}
 	everySchema := p.leavesEverySchemaOut()
@@ -134,7 +134,7 @@ func (p resourcePattern) wholeOwnerKinds(words vocabulary) []readscope.Kind {
 // them learned a new glob, and then a read would skip a model the filter
 // reports as unmatched, or the other way round.
 func (p resourcePattern) namesEveryOwned(selection selectext.Selection) bool {
-	if selection.Naming == selectext.SchemaWide || p.glob == "" || len(p.fields) > 0 || strings.Trim(p.glob, "*.") != "" {
+	if selection.Naming == selectext.SchemaWide || p.unquoted == "" || len(p.fields) > 0 || strings.Trim(p.unquoted, "*.") != "" {
 		return false
 	}
 	for _, selectorType := range selection.Types() {

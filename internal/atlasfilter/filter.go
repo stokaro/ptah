@@ -170,7 +170,8 @@ func excludeDatabase(
 // scoped and whether or not the read lists the kind.
 //
 // A pattern that may take a column does not count, typed or not: a column
-// holds the table's rows, which the drop would remove with it.
+// holds the table's rows, which the drop would remove with it. Nor does a star
+// in quotes, whose objects block the drop.
 func (p resourcePattern) leavesKindOut() bool {
 	if len(p.types) == 0 || len(p.fields) > 0 {
 		return false
@@ -187,7 +188,8 @@ func (p resourcePattern) leavesKindOut() bool {
 // is in one. An untyped `*` names each object itself.
 func (p resourcePattern) leavesEverySchemaOut() bool {
 	_, schemas := p.types["schema"]
-	return schemas && p.leavesKindOut() && strings.Trim(p.glob, "*") == ""
+	_, column := p.types["column"]
+	return schemas && !column && len(p.fields) == 0 && p.unquoted != "" && strings.Trim(p.unquoted, "*") == ""
 }
 
 // newDatabaseExclusion is the state that applies filters to a database read
@@ -670,9 +672,13 @@ type resourcePattern struct {
 	// raw is the selector exactly as the user wrote it, trimmed and already
 	// split on commas. Diagnostics quote it, so a report names the spelling
 	// the user typed rather than the glob left after the selector was cut off.
-	raw   string
-	glob  string
-	types map[string]struct{}
+	raw string
+	// glob is the selector without its type and fields, and with the quotes it
+	// was written with. unquoted is glob as [unquoteParts] reads it, and empty
+	// on an inclusion, which meets a name as the text spells it; see
+	// [resourcePattern.matchesUnquoted].
+	glob, unquoted string
+	types          map[string]struct{}
 	// fields names the object fields this pattern subtracts. Empty means the
 	// pattern names the object itself.
 	fields map[string]struct{}
@@ -681,6 +687,10 @@ type resourcePattern struct {
 	// by construction, so [checkPatternDepth] must not prefix the connection's
 	// schema onto it a second time.
 	schemaSegment bool
+	// quotedOnly records that the pattern has too many parts unless its quotes
+	// are read. As text such a pattern names nothing, and `*.*."*.*"`, which
+	// names columns, would meet the text of a table name, "s.t"."u.v".
+	quotedOnly bool
 	// folded records that glob is in lower case and meets a name in lower
 	// case too; see [foldPatterns].
 	folded bool
@@ -731,6 +741,14 @@ type depthScope struct {
 	resolved bool
 }
 
+// effective is pattern as its parts are counted, behind the schema of the scope.
+func (s depthScope) effective(pattern string) string {
+	if s.schema == "" {
+		return pattern
+	}
+	return s.schema + "." + pattern
+}
+
 func resolvedDepthScope(schema string) depthScope {
 	return depthScope{schema: schema, resolved: true}
 }
@@ -760,9 +778,11 @@ func parsePatterns(values []string, scope depthScope, words vocabulary) ([]resou
 			// instead would accept that spelling, and Ptah applies one depth
 			// rule to every scope, so it would exit 0 on the schema-bound URL
 			// where that binary exits 1.
-			if err := checkPatternDepth(strings.TrimSpace(part), counted); err != nil {
+			written := strings.TrimSpace(part)
+			if err := checkPatternDepth(written, counted); err != nil {
 				return nil, err
 			}
+			pattern.quotedOnly = strings.Count(counted.effective(written), ".")+1 > maxPatternParts
 			patterns = append(patterns, pattern)
 		}
 	}
@@ -803,59 +823,10 @@ const maxPatternParts = 3
 // this is not looser. See the retained-divergence entry there
 // (stokaro/ptah#1703).
 func checkPatternDepth(raw string, scope depthScope) error {
-	effective := raw
-	if scope.schema != "" {
-		effective = scope.schema + "." + raw
-	}
-	if patternParts(effective) <= maxPatternParts {
+	if patternParts(scope.effective(raw)) <= maxPatternParts {
 		return nil
 	}
 	return fmt.Errorf("too many parts in pattern %q: %s", raw, patternDepthGuidance(raw, scope))
-}
-
-// patternParts counts the parts of pattern, which a dot separates.
-//
-// A part in double quotes is one part whatever it holds, as in
-// `public."a.b".y`, and that is how a name with a dot in it is written. The
-// quotes have to enclose the whole part, up to the next dot, the selector behind
-// it or the end, and a quote inside them is doubled: the community binary reads
-// a pattern as CSV separated by dots and refuses any other use of a quote. Such
-// a quote encloses nothing here, so the dots after it are counted.
-func patternParts(pattern string) int {
-	parts := 1
-	for _, rest, more := cutPattern(pattern); more; _, rest, more = cutPattern(rest) {
-		parts++
-	}
-	return parts
-}
-
-// cutPattern splits pattern behind its first part, as [patternParts] counts
-// them.
-func cutPattern(pattern string) (part, rest string, more bool) {
-	quoted := quotedPart(pattern)
-	part, rest, more = strings.Cut(pattern[quoted:], ".")
-	return pattern[:quoted] + part, rest, more
-}
-
-// quotedPart is the length of the double-quoted part text begins with, the
-// quotes included, or 0 when it begins with none.
-func quotedPart(text string) int {
-	if !strings.HasPrefix(text, `"`) {
-		return 0
-	}
-	for i := 1; i < len(text); i++ {
-		switch {
-		case text[i] != '"':
-			continue
-		case i+1 < len(text) && text[i+1] == '"':
-			i++
-			continue
-		case i+1 == len(text) || text[i+1] == '.' || text[i+1] == '[':
-			return i + 1
-		}
-		return 0
-	}
-	return 0
 }
 
 // patternDepthGuidance says what the scope can address, and names the pattern
@@ -965,7 +936,11 @@ func parsePattern(value, kind string, words vocabulary) (resourcePattern, error)
 	if _, err := path.Match(glob, "ptah_match_probe"); err != nil {
 		return resourcePattern{}, fmt.Errorf("invalid Atlas %s glob %q: %w", kind, raw, err)
 	}
-	return resourcePattern{raw: raw, glob: glob, types: types, fields: fields, schemaSegment: schemaSegment}, nil
+	pattern := resourcePattern{raw: raw, glob: glob, types: types, fields: fields, schemaSegment: schemaSegment}
+	if kind == filterKindExclude {
+		pattern.unquoted = unquoteParts(glob)
+	}
+	return pattern, nil
 }
 
 // stripSchemaTypeSegment rewrites a leading `<glob>[type=schema].` segment into
@@ -1147,28 +1122,38 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 			return false
 		}
 	}
-	for _, name := range names {
-		if p.folded {
-			name = mysqlname.Lowered(name)
-		}
-		if p.globMatch(resourceType, name) {
-			return true
+	if p.folded {
+		names = slices.Clone(names)
+		for i, name := range names {
+			names[i] = mysqlname.Lowered(name)
 		}
 	}
-	return false
+	return !p.quotedOnly && slices.ContainsFunc(names, func(name string) bool { return p.globMatch(resourceType, name) }) ||
+		p.matchesUnquoted(resourceType, names)
+}
+
+// respelled is the pattern with its glob in the letters respell gives them.
+func (p resourcePattern) respelled(respell func(string) string) resourcePattern {
+	p.glob, p.unquoted = respell(p.glob), respell(p.unquoted)
+	return p
 }
 
 // A typed selector such as public.*[type=policy] reaches every table.
 // An untyped wildcard cannot cross from a table to a child. A table
 // itself can have dots in its stored name, as ClickHouse storage tables do.
+func (p resourcePattern) comparesWholeName(resourceType, glob string) bool {
+	return resourceType == "table" || len(p.types) > 0 || glob == "*" || !strings.ContainsAny(glob, "*?[")
+}
+
+// globMatch compares the glob with name as both are written, quotes included.
 func (p resourcePattern) globMatch(resourceType, name string) bool {
 	pattern := p.glob
-	if resourceType == "table" || len(p.types) > 0 || pattern == "*" || !strings.ContainsAny(pattern, "*?[") {
+	if p.comparesWholeName(resourceType, pattern) {
 		ok, _ := path.Match(pattern, name)
 		return ok
 	}
 	for {
-		part, rest, more := cutPattern(pattern)
+		part, rest, more := strings.Cut(pattern, ".")
 		component, tail, next := cutCandidate(name)
 		if ok, _ := path.Match(part, component); !ok || more != next {
 			return false
@@ -1222,12 +1207,12 @@ type exclusionState struct {
 	// perfectly well formed and still name nothing -- so it cannot be decided
 	// by reading the selector text, only by watching the match.
 	matched []bool
-	// storedGlobs[i] is the glob of patterns[i] with its letters in the case
-	// of the target's UnquotedFold, or empty where that is the glob itself
-	// or the target states no fold. storedMatched[i] records that it named
-	// an object, which [ExcludeReport.Stored] reports for a selector that
-	// named nothing as written.
-	storedGlobs          []string
+	// storedPatterns[i] is patterns[i] with its letters in the case of the
+	// target's UnquotedFold, or without a glob where that is the pattern
+	// itself. It is nil where the target states no fold. storedMatched[i]
+	// records that it named an object, which [ExcludeReport.Stored] reports
+	// for a selector that named nothing as written.
+	storedPatterns       []resourcePattern
 	storedMatched        []bool
 	excludedTables       map[tableIdentity]struct{}
 	excludedColumns      map[columnIdentity]struct{}
@@ -2011,7 +1996,7 @@ func (v vocabulary) objectGrantExcluded(excluded func(objectidentity.ID) bool, o
 
 func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool) []catalog.Grant {
 	return keep(grants, func(grant catalog.Grant) bool {
-		named := s.matches("grant", grant.QualifiedTarget(), grant.Role+"."+grant.QualifiedTarget())
+		named := s.matches("grant", grantNameCandidates(grant.Role, grant.QualifiedTarget())...)
 		if strings.EqualFold(grant.ObjectType, "TABLE") && s.tableExcluded(grant.Schema, grant.ObjectName) {
 			return false
 		}
@@ -2657,8 +2642,7 @@ func (s *exclusionState) matchesAnyField(resourceTypes []string, field string, n
 			}
 		}
 		if !s.matched[i] && s.storedSpelling(i) {
-			stored := pattern
-			stored.glob = s.storedGlobs[i]
+			stored := s.storedPatterns[i]
 			s.storedMatched[i] = slices.ContainsFunc(resourceTypes, func(resourceType string) bool {
 				return stored.matchesField(resourceType, field, names...)
 			})
@@ -2674,11 +2658,11 @@ func (s *exclusionState) foldSelectors(fold identifier.Fold) {
 	if fold == "" {
 		return
 	}
-	s.storedGlobs = make([]string, len(s.patterns))
+	s.storedPatterns = make([]resourcePattern, len(s.patterns))
 	s.storedMatched = make([]bool, len(s.patterns))
 	for i, pattern := range s.patterns {
-		if folded := fold.Apply(pattern.glob); folded != pattern.glob {
-			s.storedGlobs[i] = folded
+		if folded := pattern.respelled(fold.Apply); folded.glob != pattern.glob {
+			s.storedPatterns[i] = folded
 		}
 	}
 }
@@ -2686,7 +2670,7 @@ func (s *exclusionState) foldSelectors(fold identifier.Fold) {
 // storedSpelling reports whether patterns[i] has a stored spelling that has
 // not named an object yet.
 func (s *exclusionState) storedSpelling(i int) bool {
-	return s.storedGlobs != nil && s.storedGlobs[i] != "" && !s.storedMatched[i]
+	return s.storedPatterns != nil && s.storedPatterns[i].glob != "" && !s.storedMatched[i]
 }
 
 // storedSelectors maps each unmatched selector whose stored spelling named an
@@ -2756,8 +2740,7 @@ func (s *exclusionState) matchesWhere(counts func(resourcePattern) bool, resourc
 			}
 		}
 		if !s.matched[i] && s.storedSpelling(i) {
-			stored := pattern
-			stored.glob = s.storedGlobs[i]
+			stored := s.storedPatterns[i]
 			s.storedMatched[i] = slices.ContainsFunc(resourceTypes, func(resourceType string) bool {
 				return stored.matches(resourceType, names...)
 			})
@@ -3121,22 +3104,19 @@ func keep[T any](values []T, keepValue func(T) bool) []T {
 	return result
 }
 
+// tableChildNameCandidates returns the spellings a pattern can name a child of a
+// table by: the names as stored, and in double quotes where a name holds a dot
+// or a quote, without and with the schema.
 func tableChildNameCandidates(schema, table, child string) []string {
-	child = strings.TrimSpace(child)
-	if child == "" {
+	table, child = strings.TrimSpace(table), strings.TrimSpace(child)
+	if table == "" || child == "" {
 		return nil
 	}
-	children := []string{child}
-	if quoted := catalog.QualifyTableName("", child); quoted != child {
-		children = append(children, quoted)
-	}
-	var names []string
-	for _, relation := range qualifiedNameCandidates(schema, table) {
-		for _, child := range children {
-			names = append(names, relation+"."+child)
-		}
-	}
-	return names
+	quoted, qualified := catalog.QualifyTableName("", child), catalog.QualifyTableName(schema, table)
+	return distinctNames(
+		table+"."+child, catalog.QualifyTableName("", table)+"."+quoted,
+		qualified+"."+child, qualified+"."+quoted,
+	)
 }
 
 // qualifiedNameCandidates returns the spellings a pattern can name an object
@@ -3147,13 +3127,18 @@ func qualifiedNameCandidates(schema, name string) []string {
 	if name == "" {
 		return nil
 	}
-	names := []string{name}
-	for _, spelling := range []string{catalog.QualifyTableName("", name), catalog.QualifyTableName(schema, name)} {
-		if !slices.Contains(names, spelling) {
-			names = append(names, spelling)
+	return distinctNames(name, catalog.QualifyTableName("", name), catalog.QualifyTableName(schema, name))
+}
+
+// distinctNames is names without the repeated ones, in order.
+func distinctNames(names ...string) []string {
+	distinct := names[:0]
+	for _, name := range names {
+		if !slices.Contains(distinct, name) {
+			distinct = append(distinct, name)
 		}
 	}
-	return names
+	return distinct
 }
 
 // storedSpelling is the name a catalog stores for a name part a generated
@@ -3271,18 +3256,24 @@ func foreignReferenceColumns(reference string) []string {
 func generatedGrantTargets(grant schemamodel.Grant) []string {
 	switch {
 	case grant.OnSchema != "":
-		return []string{grant.OnSchema, grant.Role + "." + grant.OnSchema}
+		return grantNameCandidates(grant.Role, grant.OnSchema)
 	case grant.OnTable != "":
-		return []string{grant.OnTable, grant.Role + "." + grant.OnTable}
+		return grantNameCandidates(grant.Role, grant.OnTable)
 	case grant.OnSequence != "":
-		return []string{grant.OnSequence, grant.Role + "." + grant.OnSequence}
+		return grantNameCandidates(grant.Role, grant.OnSequence)
 	case grant.OnRoutine != "":
-		return []string{grant.OnRoutine, grant.Role + "." + grant.OnRoutine}
+		return grantNameCandidates(grant.Role, grant.OnRoutine)
 	case grant.OnObject != "":
-		return []string{grant.OnObject, grant.Role + "." + grant.OnObject}
+		return grantNameCandidates(grant.Role, grant.OnObject)
 	default:
 		return nil
 	}
+}
+
+// grantNameCandidates returns the spellings a selector can name a grant by: the
+// object it is on, and that object behind the role that holds it.
+func grantNameCandidates(role, target string) []string {
+	return distinctNames(target, role+"."+target, catalog.QualifyTableName("", role)+"."+target)
 }
 
 // tableIdentityKey reports the identity of a table, or that the caller did not

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/selectext"
@@ -111,7 +112,7 @@ func (s *exclusionState) ownerNameCandidates(selection selectext.Selection, ref 
 	case featureselect.OfTable(ref):
 		return s.childNameCandidates(schema, ref.Parent.Source, name)
 	case selection.ByNameAlone(schema):
-		return []string{name}
+		return distinctNames(name, catalog.QualifyTableName("", name))
 	default:
 		return s.nameCandidates(schema, name)
 	}

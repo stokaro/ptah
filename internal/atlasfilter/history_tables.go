@@ -247,7 +247,8 @@ func exactSelector(name, kind string) string {
 // own stand for themselves. [path.Match] takes a backslash or a class of one
 // character for most of them. A comma splits a list of selectors and a dot
 // counts a part of the name wherever they stand, so each becomes a range of
-// three characters around it: ".-/" and "+,-".
+// three characters around it: ".-/" and "+,-". A double quote around the whole
+// name would be taken off it, and a class keeps it.
 var selectorEscaper = strings.NewReplacer(
-	`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `[[]`, ` `, `[ ]`, `.`, `[\--/]`, `,`, `[+-\-]`,
+	`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `[[]`, ` `, `[ ]`, `"`, `["]`, `.`, `[\--/]`, `,`, `[+-\-]`,
 )
