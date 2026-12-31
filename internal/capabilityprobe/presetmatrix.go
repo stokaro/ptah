@@ -51,7 +51,7 @@ func WritePresetMarkdown(w io.Writer) {
 // It reads the descriptors the resolver reads, so a step added to a ladder is in
 // the table. A key gained is written plain and a key lost with a minus sign.
 func WriteLadderMarkdown(w io.Writer) {
-	presets := map[string]capability.Capabilities{}
+	presets := make(map[string]capability.Capabilities)
 	for _, preset := range capability.NamedPresets() {
 		presets[preset.Name] = preset.Capabilities
 	}

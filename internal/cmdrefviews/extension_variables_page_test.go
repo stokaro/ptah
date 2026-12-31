@@ -7,11 +7,10 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/envbool"
-
 	// The import registers the variables each package declares: the command
 	// trees reach every one of them.
 	_ "ptah.run/internal/cmdrefviews"
+	"ptah.run/internal/envbool"
 )
 
 // gatedVariables is every registered variable that adds behavior the Atlas
