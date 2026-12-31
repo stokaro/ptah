@@ -190,7 +190,7 @@ func (s Spec) validateChunking() error {
 }
 
 // splitOnRuneBoundaries cuts text into pieces of at most bound bytes, each
-// repeating overlap bytes of the one before it.
+// repeating the last overlap bytes of the one before it.
 //
 // Both ends land on a rune boundary: a chunk cut through a multi-byte rune
 // would be handed to the provider as invalid UTF-8, and the next chunk would
@@ -198,7 +198,10 @@ func (s Spec) validateChunking() error {
 // is what keeps every piece valid without the two adjustments fighting.
 //
 // The caller has already refused a bound below [MinimumChunkBytes] and an
-// overlap at or above it, so the step is positive and every rune fits.
+// overlap at or above the bound, so every rune fits. The step is still not
+// positive by itself: cutting back can leave a piece no longer than the overlap.
+// Such a piece is repeated without its first rune, which is the longest repeat
+// that still advances.
 func splitOnRuneBoundaries(text string, bound, overlap int) []string {
 	pieces := make([]string, 0, len(text)/(bound-overlap)+1)
 	for start := 0; start < len(text); {
@@ -211,15 +214,10 @@ func splitOnRuneBoundaries(text string, bound, overlap int) []string {
 			end--
 		}
 		pieces = append(pieces, text[start:end])
-		next := end - overlap
+		_, first := utf8.DecodeRuneInString(text[start:])
+		next := max(end-overlap, start+first)
 		for next < len(text) && !utf8.RuneStart(text[next]) {
 			next++
-		}
-		if next <= start {
-			// The overlap swallowed the step. It cannot happen for a validated
-			// specification, and if it ever does the answer is to stop making
-			// chunks rather than to make them forever.
-			next = end
 		}
 		start = next
 	}

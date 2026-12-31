@@ -217,31 +217,6 @@ func TestBroker_TheApproverSeesTheExactSubject(t *testing.T) {
 	c.Assert(approver.requests[0].String(), qt.Equals, "artifact.write:migrations")
 }
 
-func TestBroker_TheRecorderSeesRefusals(t *testing.T) {
-	// Scenario 6 of #1487 asks for an audit record showing the denied
-	// capability requests a hostile repository provoked. A recorder wired only
-	// into the success path would report a clean session.
-	c := qt.New(t)
-	var recorded []agentpolicy.Outcome
-	broker := agentpolicy.NewBroker(defaultPolicy(c), agentpolicy.WithRecorder(func(outcome agentpolicy.Outcome) {
-		recorded = append(recorded, outcome)
-	}))
-
-	_, writeErr := broker.Authorize(context.Background(), writeMigrations(), patchSubject())
-	_, readErr := broker.Authorize(context.Background(), agentpolicy.Request{
-		Capability: agentpolicy.ArtifactRead,
-		Artifact:   agentpolicy.ClassSchema,
-	}, agentpolicy.Subject{})
-
-	c.Assert(writeErr, qt.ErrorIs, agentpolicy.ErrApprovalUnavailable)
-	c.Assert(readErr, qt.IsNil)
-	c.Assert(recorded, qt.HasLen, 2)
-	c.Assert(recorded[0].Permitted, qt.IsFalse)
-	c.Assert(recorded[0].Request.String(), qt.Equals, "artifact.write:migrations")
-	c.Assert(recorded[0].Err, qt.ErrorIs, agentpolicy.ErrApprovalUnavailable)
-	c.Assert(recorded[1].Permitted, qt.IsTrue)
-}
-
 func TestBroker_MalformedRequest(t *testing.T) {
 	c := qt.New(t)
 	broker := agentpolicy.NewBroker(defaultPolicy(c))

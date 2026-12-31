@@ -31,6 +31,12 @@ const (
 	ExchangesFlag = "provider-exchanges"
 )
 
+// FlagNames lists the flags [Register] declares, for a command that asks about
+// all of them. A new provider flag joins this list and nothing else has to know.
+func FlagNames() []string {
+	return []string{ConfigFlag, EngineFlag, ExchangesFlag}
+}
+
 // Configure selects one explicitly trusted provider before the command runs.
 // fail owns the command's error presentation, including machine-readable output.
 // Help and argument errors start no processes. Unselected installations remain
@@ -71,7 +77,7 @@ func Register(command *cobra.Command) *Selection {
 	command.Flags().StringVar(&selection.engine, EngineFlag, "", "Engine required from an executable provider; never use a built-in implementation")
 	command.Flags().StringVar(&selection.exchanges, ExchangesFlag, "",
 		"New or empty directory to write each provider comparison request and its reply to, as contract JSON")
-	for _, name := range []string{ConfigFlag, EngineFlag, ExchangesFlag} {
+	for _, name := range FlagNames() {
 		if err := cmdflags.DisableEnvBinding(command.Flags(), name); err != nil {
 			panic(err)
 		}

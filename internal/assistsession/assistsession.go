@@ -133,8 +133,9 @@ type Summary struct {
 	Model     string    `json:"model"`
 	Requests  int       `json:"requests"`
 	ToolCalls int       `json:"tool_calls"`
-	// First is the opening request, truncated, because that is what a person
-	// recognizes a session by.
+	// First is the first line of the opening request, because that is what a
+	// person recognizes a session by. It is whole: a listing decides how much
+	// of it fits.
 	First string `json:"first_request"`
 }
 
@@ -504,14 +505,10 @@ func Messages(records []Record) []aiprovider.Message {
 	return messages
 }
 
-// firstLine renders a request for a listing.
+// firstLine is the first line of a request, without the space around it.
 func firstLine(text string) string {
-	const width = 72
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	if len(line) <= width {
-		return line
-	}
-	return line[:width] + "..."
+	return strings.TrimSpace(line)
 }
 
 // NewID mints a session identifier: a sortable stamp and a random tail.

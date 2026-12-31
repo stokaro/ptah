@@ -116,6 +116,9 @@ func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error
 	if err := validateConversationFormat(cmd, opts.format); err != nil {
 		return err
 	}
+	if err := validateMaxToolCalls(cmd, opts.maxToolCalls); err != nil {
+		return err
+	}
 	provider, err := resolveProvider(cmd, opts.profile, opts.model)
 	if err != nil {
 		return err
@@ -166,7 +169,7 @@ func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error
 	if recordErr := talk.saved(); recordErr != nil {
 		// A session that could not be written is worth saying out loud and is
 		// not worth losing the answer over.
-		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: the session was not saved: %v\n", recordErr)
+		fmt.Fprintln(cmd.ErrOrStderr(), unsavedNotice(recordErr))
 	}
 	if err := writeExplain(cmd, opts, result, talk); err != nil {
 		return err

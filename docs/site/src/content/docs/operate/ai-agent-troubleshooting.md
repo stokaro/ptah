@@ -34,7 +34,7 @@ not the rest of the sentence.
 | `capability_denied` | Policy refuses the operation. | Call `describe_session`; grant only the named capability if appropriate. |
 | `approval_unavailable` | Policy says `ask`, but the client cannot prompt. | Grant the specific capability outright or use a client that can ask. |
 | `approval_refused` | A person declined the operation. | Do not retry as a wider operation. |
-| `unsafe_path` | The path is absolute, outside scope, ambiguous, contains a scheme, or is one no class writes. | Choose a local path inside a configured root that the class [may write](../ai-agent-permissions/#choose-artifact-access). |
+| `unsafe_path` | The path is absolute, outside scope, ambiguous, contains a scheme, has a name Windows does not allow, or is one no class writes. | Choose a local path inside a configured root that the class [may write](../ai-agent-permissions/#choose-artifact-access). |
 | `schema_source_unreadable` | The source is absent or invalid. | Check the path and parse the source with the native schema tools. |
 | `render_failed` | The schema cannot render for the requested dialect. | Fix the declaration or choose the intended dialect/version. |
 | `database_unreachable` | The server did not answer. | Check the network and server, then retry. |
@@ -42,8 +42,8 @@ not the rest of the sentence.
 | `connection_failed` | Ptah could not classify the connection error. | Ask the operator to inspect the diagnostic before retrying. |
 | `database_read_failed` | The connection opened but catalog inspection failed. | Check read privileges and the engine-specific guide. |
 | `digest_mismatch` | The artifact changed after the agent read it. | Read again and compose a new patch against the new digest. |
-| `unknown_preview` | The token expired, was spent, or belongs to another patch. | Preview again. |
-| `invalid_patch` | The patch has an invalid operation, path, content, or duplicate target. | Correct the patch; never include `ptah.sum`. |
+| `unknown_preview` | The token expired, was spent, made room for a newer preview, or belongs to another patch. | Preview again. |
+| `invalid_patch` | The patch has an invalid operation, path, content, or duplicate target, names a migration the directory cannot hold, adds a file to a directory that does not exist, or carries no `expected_digest`. | Correct the patch; never include `ptah.sum`. |
 | `gate_failed` | The patch introduced an error and was undone. | Use the returned gate diagnostics to repair the patch. |
 | `artifact_too_large` | The file exceeds 1 MiB, the patch is too large, or the directory exceeds 10,000 files. | List the class to see file sizes. Read or edit a large file outside the agent. Split a large patch. |
 | `not_regular_file` | The path names a directory, symlink, or device. | Use a regular file inside the artifact directory. |

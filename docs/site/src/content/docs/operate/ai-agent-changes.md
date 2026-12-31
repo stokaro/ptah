@@ -44,8 +44,9 @@ digest. Local validation checks them, but the agent cannot read or change
 their contents.
 
 The agent must carry the artifact digest into `preview_patch` as
-`expected_digest`. Omitting it can produce a preview, but apply will refuse after
-spending that token.
+`expected_digest`. Omitting it can produce a preview, but `apply_patch` refuses
+that preview before it asks anyone for approval. Preview again with the
+`base_digest` from the answer.
 
 ## 2. Preview the patch
 
@@ -76,7 +77,21 @@ changes:
 whether approval is required, a patch ID, and a preview token. The token expires
 after fifteen minutes, is single-use, and belongs to that patch ID.
 
-Review-only work stops here. Let the token expire.
+The diff has the format `diff -u` prints. A changed final newline shows as a
+changed last line with `\ No newline at end of file`, and an empty file that a
+patch creates or deletes shows as the two header lines.
+
+A patch that could not be applied is refused here, before anyone is asked:
+
+- a migration name that Ptah does not read, or a second file for a version the
+  directory already has;
+- a file in a directory that does not exist. A patch creates no directories, so
+  create the directory first;
+- a new name that Windows does not allow, such as one with a `:` or a `?`, on
+  every platform.
+
+Review-only work stops here. Let the token expire. A session keeps the last 32
+previews, and one more takes the place of the oldest.
 
 ## 3. Apply the exact preview
 

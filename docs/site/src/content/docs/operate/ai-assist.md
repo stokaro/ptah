@@ -165,6 +165,9 @@ final answer carries `verified`, `stop_reason`, and any error. Exit `0` means th
 run finished, `1` means a provider or execution limit stopped it, and `2` means
 the configuration was invalid.
 
+One request may make 40 tool calls. Change the limit with `--max-tool-calls` or
+`PTAH_MAX_TOOL_CALLS`; the value must be positive.
+
 An incomplete reply has a stop reason of `output limit`, `filtered`, or
 `unknown`. A provider refusal counts as `filtered` even if the provider reports
 a normal stop. Ptah keeps the refusal text, skips calls from incomplete turns,

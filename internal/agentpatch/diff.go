@@ -3,6 +3,7 @@ package agentpatch
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -23,7 +24,9 @@ const maxDiffLines = 4000
 // already reads.
 //
 // A nil before is a creation and a nil after is a deletion, spelled as
-// /dev/null on the corresponding side, exactly as diff(1) does.
+// /dev/null on the corresponding side, exactly as diff(1) does. Creating or
+// deleting an empty file has no lines to show, and the two header lines name
+// the file.
 func unifiedDiff(name string, before, after []byte) string {
 	beforeLines := splitLines(before)
 	afterLines := splitLines(after)
@@ -32,7 +35,7 @@ func unifiedDiff(name string, before, after []byte) string {
 	}
 
 	hunks := hunksFor(beforeLines, afterLines)
-	if len(hunks) == 0 {
+	if len(hunks) == 0 && before != nil && after != nil {
 		return ""
 	}
 	out := &strings.Builder{}
@@ -64,25 +67,19 @@ func summaryDiff(name string, before, after []byte, beforeLines, afterLines []st
 		name, len(beforeLines), len(before), len(afterLines), len(after))
 }
 
-// splitLines splits content into lines without their terminators. A nil input
-// is no lines; content ending in a newline does not produce a trailing empty
-// line, so appending to a file shows as one added line rather than two.
+// splitLines splits content into lines that keep their terminators. A last line
+// without one differs from the same line with one, so a change to the final
+// newline is a changed line. Content that ends in a newline has no empty line
+// after it, so appending to a file shows as one added line rather than two.
 func splitLines(content []byte) []string {
-	if content == nil {
-		return nil
-	}
-	text := string(content)
-	if text == "" {
-		return make([]string, 0)
-	}
-	text = strings.TrimSuffix(text, "\n")
-	return strings.Split(text, "\n")
+	return slices.Collect(strings.Lines(string(content)))
 }
 
 // edit is one line's fate in the comparison.
 type edit struct {
 	// kind is ' ' for context, '-' for a removed line, '+' for an added one.
 	kind byte
+	// text is the line with its terminator, which the last line can lack.
 	text string
 }
 
@@ -95,17 +92,33 @@ type hunk struct {
 	edits       []edit
 }
 
-// render prints one hunk in unified format.
+// render prints one hunk in unified format, with the marker diff(1) prints
+// after a line that ends without a newline.
 func (h hunk) render() string {
 	out := &strings.Builder{}
-	fmt.Fprintf(out, "@@ -%d,%d +%d,%d @@\n",
-		h.beforeStart, h.beforeCount, h.afterStart, h.afterCount)
+	fmt.Fprintf(out, "@@ -%s +%s @@\n",
+		hunkRange(h.beforeStart, h.beforeCount), hunkRange(h.afterStart, h.afterCount))
 	for _, item := range h.edits {
 		out.WriteByte(item.kind)
 		out.WriteString(item.text)
-		out.WriteByte('\n')
+		if !strings.HasSuffix(item.text, "\n") {
+			out.WriteString("\n\\ No newline at end of file\n")
+		}
 	}
 	return out.String()
+}
+
+// hunkRange spells the lines a hunk covers on one side the way diff(1) does: a
+// count of one is left out, and a side without lines is numbered by the line
+// before it, which is 0 for an empty file.
+func hunkRange(start, count int) string {
+	switch count {
+	case 0:
+		return fmt.Sprintf("%d,0", start-1)
+	case 1:
+		return strconv.Itoa(start)
+	}
+	return fmt.Sprintf("%d,%d", start, count)
 }
 
 // hunksFor computes the edit script and groups it into hunks with context.

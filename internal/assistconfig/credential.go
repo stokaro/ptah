@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"ptah.run/internal/modelendpoint"
 )
 
 // Credential reference kinds.
@@ -62,14 +64,11 @@ func resolveCredential(raw string, opts Options) (string, error) {
 		if !set {
 			return "", fmt.Errorf("%w: %s is not set in this environment", ErrCredential, ref.value)
 		}
-		if value == "" {
-			// An exported empty value is a configuration error rather than a
-			// missing credential, for the reason internal/envbool gives about
-			// boolean variables: the four states are distinguishable and a
-			// typo in a CI environment file should not read as "unset".
-			return "", fmt.Errorf("%w: %s is set to an empty value", ErrCredential, ref.value)
-		}
-		return value, nil
+		// An exported empty value is a configuration error rather than a
+		// missing credential, for the reason internal/envbool gives about
+		// boolean variables: the four states are distinguishable and a
+		// typo in a CI environment file should not read as "unset".
+		return usableValue(value, ref.value, "is set to an empty value")
 	case CredentialFile:
 		return readCredentialFile(ref.value)
 	}
@@ -90,12 +89,19 @@ func readCredentialFile(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrCredential, err)
 	}
-	// A trailing newline is what every editor and every `echo` adds, and a
-	// credential sent with one is rejected by the provider as an invalid key --
-	// a failure whose message points at the key rather than at the newline.
-	value := strings.TrimRight(string(raw), "\r\n")
+	return usableValue(string(raw), path, "is empty")
+}
+
+// usableValue is the credential a source holds. A variable and a file give the
+// same result for the same bytes, and the errors name the source and never the
+// value.
+func usableValue(raw, source, empty string) (string, error) {
+	value, err := modelendpoint.Credential(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s %w", ErrCredential, source, err)
+	}
 	if value == "" {
-		return "", fmt.Errorf("%w: %s is empty", ErrCredential, path)
+		return "", fmt.Errorf("%w: %s %s", ErrCredential, source, empty)
 	}
 	return value, nil
 }

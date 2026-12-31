@@ -83,12 +83,18 @@ profiles:
 
 For `openai-compatible`, Ptah appends `/chat/completions` and `/models` to
 `base_url`, so the value normally ends at `/v1`. A scheme and host are required.
-`OLLAMA_HOST` is the sole exception that accepts bare `host:port`, matching
-Ollama's own convention.
+`OLLAMA_HOST` is the sole exception that accepts a bare host, matching Ollama's
+own convention. A host without a port means Ollama's port, 11434. A value with a
+scheme and no port keeps the default port of that scheme.
 
-Anthropic profiles may omit `base_url` to use the public API. Every profile also
-accepts `timeout_seconds` and `max_retries`; `headers` and `query` support
-organization gateways and Azure-style endpoints.
+Anthropic profiles may omit `base_url` to use the public API. `headers` and
+`query` support organization gateways and Azure-style endpoints. Every profile
+also accepts these limits:
+
+| Key | Meaning |
+| --- | --- |
+| `timeout_seconds` | How long one request may take, from sending it to the end of the answer. The default is 300, and `0` also selects it. A negative value is refused. |
+| `max_retries` | How many times a failed request is sent again. The default is 2. `0` turns retries off. |
 
 Named gateways are protocol examples, not a tested support matrix. The endpoint
 must support tool calling, and the provider test measures that behavior.
@@ -109,11 +115,20 @@ and the error does not repeat it.
 
 On Unix, the configuration and `file:` credential must not be readable by group
 or others; use mode `0600`. Windows permission bits do not represent ACL access,
-so Ptah cannot enforce the same check there. A trailing newline in a credential
-file is trimmed.
+so Ptah cannot enforce the same check there.
+
+A variable and a file give the same credential for the same bytes. White space
+around the value is trimmed, such as the newline at the end of a file. A value
+with a line break inside it cannot be sent and is refused before any request.
 
 The `headers` map is sent verbatim and is not inspected for inline secrets. If a
 gateway requires an authorization header, protect the configuration as a secret.
+In an `openai-compatible` profile, two header names decide where the credential
+goes, in any letter case:
+
+- `Authorization` replaces the bearer credential. Ptah sends the value you wrote.
+- `api-key` selects the Azure form. Ptah sends the credential in this header in
+  place of the value you wrote, so leave the value empty.
 
 ## Keep requests at the configured endpoint
 
@@ -156,10 +171,16 @@ report could be produced.
 | `auth` | Credential value or reference. |
 | `unknown_model` | Model identifier and base URL. |
 | `rate_limited` | Ptah reports waits on standard error and honors `Retry-After` up to one minute. A longer delay stops the request. |
-| `too_large` | Request and tool-result size. |
+| `too_large` | Request and tool-result size, or a conversation longer than the model's context window. |
+| `timeout` | `timeout_seconds`, which covers the whole answer. Raise it for a slow model or a long answer. |
+| `unavailable` | The provider's status. The endpoint answered and could not serve the request, for example because it is overloaded. |
 | `unreachable` | Endpoint URL and server availability. |
-| `provider_error` | The base URL: no scheme, or a redirect to another address. |
-| `malformed_response` | Whether the endpoint actually serves the declared protocol. |
+| `provider_error` | The provider's message, then the base URL: no scheme, or a redirect to another address. |
+| `malformed_response` | Whether the endpoint actually serves the declared protocol. An answer over 16 MiB also has this class. |
+
+An error that arrives inside a stream has the class of the matching HTTP status.
+A request you interrupt has no class: Ptah reports that it was canceled and does
+not send it again.
 
 Ptah preserves the provider's message. When the message quotes the credential, or
 a configured header or query parameter that holds one, Ptah prints `[redacted]`

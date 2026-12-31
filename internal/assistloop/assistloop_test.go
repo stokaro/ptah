@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -263,6 +265,41 @@ func TestRun_TruncatesALargeToolResultAndSaysSo(t *testing.T) {
 	c.Assert(result.Tools[0].Truncated, qt.IsTrue)
 	c.Assert(result.Tools[0].Result, qt.Contains, "Ptah truncated this result")
 	c.Assert(result.Tools[0].Result, qt.Contains, "rather than treating this as the whole answer")
+}
+
+// longAnswer is a tool whose answer has a character of two bytes across every
+// other byte offset.
+type longAnswer struct {
+	assistloop.ToolSession
+	text string
+}
+
+func (l longAnswer) CallTool(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: l.text}}}, nil
+}
+
+func TestRun_CutsALargeToolResultAtACharacter(t *testing.T) {
+	for _, text := range []string{strings.Repeat("я", 100), "a" + strings.Repeat("я", 100), strings.Repeat("😀", 100)} {
+		t.Run(text[:4], func(t *testing.T) {
+			c := qt.New(t)
+			provider := aiprovider.NewFake(
+				aiprovider.ToolTurn("t1", "read_artifact", make(map[string]any)), aiprovider.TextTurn("done"))
+			loop, err := assistloop.New(assistloop.Options{
+				Provider: provider, Tools: longAnswer{toolSession(c), text}, MaxToolOutputBytes: 65,
+			})
+			c.Assert(err, qt.IsNil)
+
+			result, err := loop.Run(t.Context(), "read it")
+
+			c.Assert(err, qt.IsNil)
+			kept, _, cut := strings.Cut(result.Tools[0].Result, "\n\n[Ptah truncated this result at 65 bytes.")
+			c.Assert(cut, qt.IsTrue)
+			c.Assert(strings.HasPrefix(text, kept), qt.IsTrue)
+			c.Assert(utf8.ValidString(kept), qt.IsTrue)
+			c.Assert(len(kept) > 65-utf8.UTFMax && len(kept) <= 65, qt.IsTrue, qt.Commentf("%d bytes", len(kept)))
+			c.Assert(provider.Prompts()[1].Messages[2].Content, qt.Equals, result.Tools[0].Result)
+		})
+	}
 }
 
 func TestRun_ReportsAProviderFailureRatherThanSwallowingIt(t *testing.T) {

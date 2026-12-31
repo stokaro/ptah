@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/assistconfig"
 	"ptah.run/internal/assistloop"
 	"ptah.run/internal/buildinfo"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/mcpserver"
 )
@@ -39,6 +40,21 @@ type writer = io.Writer
 // request. A nil one means this session cannot ask, and the capability broker
 // then refuses rather than proceeding.
 type approvalHandler func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
+
+// validateMaxToolCalls refuses a limit that leaves the model without tools.
+//
+// The loop reads zero and below as a limit nobody set and takes its default. The
+// flag has a default of its own, so such a value here is one the operator wrote,
+// and running tools anyway would send the provider what the operator meant to
+// keep back.
+func validateMaxToolCalls(cmd *cobra.Command, limit int) error {
+	if limit > 0 {
+		return nil
+	}
+	return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf(
+		"--%s must be positive, got %d: without a tool call Ptah checks nothing the model says",
+		maxToolCallsFlag, limit), maxToolCallsFlag))
+}
 
 func providerOptionsFor(cmd *cobra.Command) assistconfig.Options {
 	return assistconfig.Options{OnRetry: func(delay time.Duration) {

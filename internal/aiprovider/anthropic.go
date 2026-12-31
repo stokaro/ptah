@@ -3,11 +3,14 @@ package aiprovider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"ptah.run/internal/modelendpoint"
 )
 
 // anthropicVersion is the API version header the Messages API requires.
@@ -113,12 +116,14 @@ type anthropicTool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
-// messagesResponse is the wire shape read back.
+// messagesResponse is the wire shape read back. A gateway in front of the API
+// can report a failure in Error, inside an HTTP 200 response.
 type messagesResponse struct {
-	ID         string           `json:"id"`
-	Model      string           `json:"model"`
-	StopReason string           `json:"stop_reason"`
-	Content    []anthropicBlock `json:"content"`
+	Error      *modelendpoint.Reported `json:"error"`
+	ID         string                  `json:"id"`
+	Model      string                  `json:"model"`
+	StopReason string                  `json:"stop_reason"`
+	Content    []anthropicBlock        `json:"content"`
 	Usage      struct {
 		InputTokens              int `json:"input_tokens"`
 		OutputTokens             int `json:"output_tokens"`
@@ -147,7 +152,15 @@ func (p *Anthropic) Chat(ctx context.Context, req Request) (*Response, error) {
 	}
 
 	var answer messagesResponse
-	if err := p.cfg.call(ctx, http.MethodPost, "messages", wire, p.authorize, &answer); err != nil {
+	err := p.cfg.call(ctx, http.MethodPost, "messages", wire, p.authorize,
+		func(body *json.Decoder) error {
+			answer = messagesResponse{}
+			if err := body.Decode(&answer); err != nil {
+				return err
+			}
+			return p.cfg.reported(answer.Error)
+		})
+	if err != nil {
 		return nil, err
 	}
 
@@ -301,6 +314,9 @@ func (p *Anthropic) Probe(ctx context.Context) (Probe, error) {
 
 	answer, err := p.Chat(ctx, probeRequest())
 	probe.Latency = time.Since(started)
+	if errors.Is(err, context.Canceled) {
+		return probe, err
+	}
 	if err != nil {
 		switch KindOf(err) {
 		case KindUnreachable, KindTimeout:
@@ -362,10 +378,7 @@ type anthropicEvent struct {
 	} `json:"usage"`
 	// Error arrives with the error event, which the API sends in-band rather
 	// than as a status code once the stream has started.
-	Error *struct {
-		Type    string `json:"type"`
-		Message string `json:"message"`
-	} `json:"error"`
+	Error *modelendpoint.Reported `json:"error"`
 }
 
 // chatStream sends one streamed turn and assembles it into an ordinary answer.
@@ -376,9 +389,10 @@ func (p *Anthropic) chatStream(
 ) (*Response, error) {
 	wire.Stream = true
 
-	assembled := newAnthropicStreamState()
+	var assembled *anthropicStreamState
 	err := p.cfg.streamCall(ctx, http.MethodPost, "messages", wire, p.authorize,
 		func(body io.Reader) (bool, error) {
+			assembled = newAnthropicStreamState(p.cfg.reported)
 			readErr := readSSE(body, func(event sseEvent) error {
 				return assembled.consume(event, onText)
 			})
@@ -386,9 +400,6 @@ func (p *Anthropic) chatStream(
 		})
 	if err != nil {
 		return nil, err
-	}
-	if assembled.failure != "" {
-		return nil, p.cfg.wrap(KindProvider, 0, assembled.failure, nil)
 	}
 	if !assembled.done && assembled.stopReason == "" {
 		return nil, p.cfg.wrap(KindMalformedResponse, 0, "the stream ended without a stop reason or message_stop", nil)
@@ -398,6 +409,9 @@ func (p *Anthropic) chatStream(
 
 // anthropicStreamState accumulates a streamed answer.
 type anthropicStreamState struct {
+	// reported classifies an error the API sends inside the stream.
+	reported   func(*modelendpoint.Reported) error
+	kept       keptBytes
 	id         string
 	model      string
 	stopReason string
@@ -406,12 +420,11 @@ type anthropicStreamState struct {
 	order      []int
 	usage      Usage
 	delivered  bool
-	failure    string
 	done       bool
 }
 
-func newAnthropicStreamState() *anthropicStreamState {
-	return &anthropicStreamState{blocks: make(map[int]*anthropicBlock)}
+func newAnthropicStreamState(reported func(*modelendpoint.Reported) error) *anthropicStreamState {
+	return &anthropicStreamState{reported: reported, blocks: make(map[int]*anthropicBlock)}
 }
 
 // consume folds one event into the answer being assembled.
@@ -434,6 +447,9 @@ func (s *anthropicStreamState) consume(event sseEvent, onText func(string)) erro
 		}
 	case "content_block_start":
 		if parsed.ContentBlock != nil {
+			if err := s.kept.addCall(parsed.ContentBlock.ID, parsed.ContentBlock.Name, ""); err != nil {
+				return err
+			}
 			block := anthropicBlock{
 				Type: parsed.ContentBlock.Type,
 				ID:   parsed.ContentBlock.ID,
@@ -443,7 +459,7 @@ func (s *anthropicStreamState) consume(event sseEvent, onText func(string)) erro
 			s.order = append(s.order, parsed.Index)
 		}
 	case "content_block_delta":
-		s.foldDelta(parsed, onText)
+		return s.foldDelta(parsed, onText)
 	case "message_delta":
 		if parsed.Delta != nil && parsed.Delta.StopReason != "" {
 			s.stopReason = parsed.Delta.StopReason
@@ -452,10 +468,11 @@ func (s *anthropicStreamState) consume(event sseEvent, onText func(string)) erro
 			s.usage.OutputTokens = parsed.Usage.OutputTokens
 		}
 	case "error":
-		s.failure = "the endpoint reported an error without a message"
-		if parsed.Error != nil && parsed.Error.Message != "" {
-			s.failure = parsed.Error.Message
+		failure := modelendpoint.Reported{}
+		if parsed.Error != nil {
+			failure = *parsed.Error
 		}
+		return s.reported(&failure)
 	}
 	return nil
 }
@@ -465,16 +482,18 @@ func (s *anthropicStreamState) consume(event sseEvent, onText func(string)) erro
 // A tool call's arguments arrive as partial_json, which is not valid JSON until
 // the last fragment lands. It is accumulated as text and parsed once, because
 // there is no useful thing to do with half of it.
-func (s *anthropicStreamState) foldDelta(event anthropicEvent, onText func(string)) {
+func (s *anthropicStreamState) foldDelta(event anthropicEvent, onText func(string)) error {
 	if event.Delta == nil {
-		return
+		return nil
 	}
 	block, seen := s.blocks[event.Index]
 	if !seen {
-		return
+		return nil
+	}
+	if err := s.kept.add(len(event.Delta.Text) + len(event.Delta.PartialJSON)); err != nil {
+		return err
 	}
 	if event.Delta.Text != "" {
-		block.Text += event.Delta.Text
 		s.content.WriteString(event.Delta.Text)
 		s.delivered = true
 		onText(event.Delta.Text)
@@ -482,6 +501,7 @@ func (s *anthropicStreamState) foldDelta(event anthropicEvent, onText func(strin
 	if event.Delta.PartialJSON != "" {
 		block.Content += event.Delta.PartialJSON
 	}
+	return nil
 }
 
 // response is the assembled turn, in the shape an unstreamed one produces.

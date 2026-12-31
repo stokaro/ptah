@@ -73,6 +73,31 @@ func TestProbe_ACredentialThatNeverResolvedSaysNothingWasSent(t *testing.T) {
 	}
 }
 
+// A key with a line break in it cannot be sent, and the HTTP client says so
+// before it connects. That is a fault of the credential: the report makes no
+// claim about the endpoint, and does not repeat the value.
+func TestProbe_ACredentialAHeaderCannotCarrySaysNothingWasSent(t *testing.T) {
+	c := qt.New(t)
+	const value = "sk-first\nsk-second"
+	c.Setenv("PTAH_TEST_TOKEN", value)
+	path := filepath.Join(c.TempDir(), "token")
+	c.Assert(os.WriteFile(path, []byte(value), 0o600), qt.IsNil)
+
+	for _, credential := range []embedprovider.CredentialRef{
+		{Scheme: "env", Locator: "PTAH_TEST_TOKEN"}, {Scheme: "file", Locator: path},
+	} {
+		report := embedprovider.Probe(c.Context(), embedprovider.ProbeSubject{
+			Provider: providerWithCredential(c, credential), Dimension: 4,
+		})
+
+		c.Assert(namesOf(report.Checks), qt.DeepEquals, []embedprovider.CheckName{embedprovider.CheckAuthorized})
+		c.Assert(report.Checks[0].Detail, qt.Matches, `the credential from .* could not be used: `+
+			`embedding provider "local": (environment variable|credential file) .* holds a line break or another control character, which an HTTP header cannot carry`)
+		c.Assert(report.Checks[0].Detail, qt.Not(qt.Contains), "sk-")
+		c.Assert(report.Unmeasured[0], qt.Contains, "no request was sent")
+	}
+}
+
 // TestProbe_ACredentialThatDoesResolveReachesTheEndpointQuestion is the control
 // for the tests above, and the discrimination the fix is actually about.
 //

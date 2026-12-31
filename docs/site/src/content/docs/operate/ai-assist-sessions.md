@@ -50,6 +50,13 @@ Each record carries `schema_version`; tool records are appended when the tool
 answers, and a failed run still ends with an answer record carrying
 `stop_reason` and an error.
 
+When a record cannot be written, for example on a full disk, the conversation
+goes on. Ptah says so beside each answer that the file does not hold:
+
+```text
+ptah: the session was not saved: write the session record: no space left on device
+```
+
 ## Understand stored content
 
 A session contains the conversation and the project data Ptah read for the
@@ -79,6 +86,16 @@ ptah assist sessions prune
 
 `prune` removes sessions untouched for thirty days. There is no automatic
 retention policy: records disappear only through an explicit command.
+
+With `--format json`, both commands print the identifiers they removed:
+
+```json
+{
+  "removed": [
+    "20261225T094718-6d9aa84c"
+  ]
+}
+```
 
 ## Keep the audit record separate
 

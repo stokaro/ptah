@@ -115,7 +115,6 @@ type Outcome struct {
 type Broker struct {
 	policy   *Policy
 	approver Approver
-	recorder func(Outcome)
 
 	mu      sync.Mutex
 	granted map[grantKey]struct{}
@@ -128,16 +127,6 @@ type BrokerOption func(*Broker)
 // [ErrApprovalUnavailable].
 func WithApprover(approver Approver) BrokerOption {
 	return func(b *Broker) { b.approver = approver }
-}
-
-// WithRecorder receives every outcome, permitted or not.
-//
-// Refusals are recorded through the same path as permissions on purpose: the
-// acceptance scenario for a hostile repository asks for an audit record showing
-// the denied capability requests, and a recorder wired only into the success
-// path would show a clean session.
-func WithRecorder(recorder func(Outcome)) BrokerOption {
-	return func(b *Broker) { b.recorder = recorder }
 }
 
 // NewBroker binds a resolved policy to a session.
@@ -160,15 +149,15 @@ func (b *Broker) Policy() *Policy {
 // The returned [Outcome] carries the refusal in its Err field as well as
 // returning it, so a caller that reports structured results can render the
 // decision without reconstructing it from an error string.
+//
+// The broker keeps no record. The caller writes one for every outcome, a refused
+// one included, because only the caller knows which operation asked.
 func (b *Broker) Authorize(ctx context.Context, req Request, subject Subject) (Outcome, error) {
 	decision, err := b.policy.Decide(req)
 	if err != nil {
 		return Outcome{Request: req, Err: err}, err
 	}
 	outcome := b.resolve(ctx, req, subject, decision)
-	if b.recorder != nil {
-		b.recorder(outcome)
-	}
 	return outcome, outcome.Err
 }
 

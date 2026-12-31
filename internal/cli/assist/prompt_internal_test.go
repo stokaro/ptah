@@ -21,8 +21,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	qt "github.com/frankban/quicktest"
-
-	"ptah.run/internal/assistloop"
 )
 
 // TestNewPrompterPicksThePlainReaderWithoutATerminal is the seam the whole
@@ -559,8 +557,8 @@ func TestATurnIsSetApart(t *testing.T) {
 // anything is asked, so nothing needs to answer.
 type silentSession struct{}
 
-func (*silentSession) ask(context.Context, string, func(string)) (*assistloop.Result, error) {
-	return nil, nil
+func (*silentSession) ask(context.Context, string, func(string)) doneMsg {
+	return doneMsg{}
 }
 
 // TestInlineCodeCarriesNoNonBreakingSpace pins the padding around a code span.

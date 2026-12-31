@@ -169,6 +169,8 @@ type Plan struct {
 	baseDigest   string
 	resultDigest string
 	files        []FileChange
+	// blocked is why the directory takes no patch, nil when it takes one.
+	blocked error
 }
 
 // Preview is the reviewable form of a plan.
@@ -208,6 +210,19 @@ func (p *Plan) Summary() string { return p.patch.Summary }
 
 // Files lists the planned changes.
 func (p *Plan) Files() []FileChange { return slices.Clone(p.files) }
+
+// Applicable reports why applying the plan would be refused whatever the
+// verification says, or nil. It writes nothing, so a caller asks before it puts
+// the patch in front of a person: an approval that cannot be used costs their
+// attention and teaches them to approve without reading.
+func (p *Plan) Applicable() error {
+	if p.patch.ExpectedDigest == "" {
+		return fmt.Errorf(
+			"%w: apply requires the artifact digest the patch was composed against",
+			ErrInvalidPatch)
+	}
+	return p.blocked
+}
 
 // Preview renders the plan for review.
 func (p *Plan) Preview() Preview {
@@ -347,6 +362,10 @@ func PlanPatch(scope *agentworkspace.Scope, patch Patch) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	refused, blocked := checkMigrationNames(scope, files)
+	if refused != nil {
+		return nil, refused
+	}
 	return &Plan{
 		scope:        scope,
 		patch:        patch,
@@ -354,6 +373,7 @@ func PlanPatch(scope *agentworkspace.Scope, patch Patch) (*Plan, error) {
 		baseDigest:   baseDigest,
 		resultDigest: resultDigest(entries, files),
 		files:        files,
+		blocked:      blocked,
 	}, nil
 }
 
@@ -467,7 +487,7 @@ func planFile(
 	existing := index.lookup(clean)
 	switch change.Operation {
 	case Create:
-		return planCreate(change, clean, existing)
+		return planCreate(scope, change, clean, existing)
 	case Update:
 		return planUpdate(scope, change, clean, existing)
 	case Delete:
@@ -497,11 +517,19 @@ func refuseManagedFile(class agentpolicy.ArtifactClass, clean string) error {
 		ErrInvalidPatch, clean)
 }
 
-func planCreate(change Change, clean string, existing *agentworkspace.Entry) (FileChange, error) {
+func planCreate(
+	scope *agentworkspace.Scope,
+	change Change,
+	clean string,
+	existing *agentworkspace.Entry,
+) (FileChange, error) {
 	if existing != nil {
 		return FileChange{}, fmt.Errorf(
 			"%w: %q already exists; use the update operation to replace it",
 			ErrInvalidPatch, clean)
+	}
+	if err := refuseNewDirectory(scope, clean); err != nil {
+		return FileChange{}, err
 	}
 	content, err := validateContent(clean, change.Content)
 	if err != nil {

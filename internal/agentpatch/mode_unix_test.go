@@ -36,3 +36,23 @@ func TestRejectedMigrationRestoresPermissions(t *testing.T) {
 		c.Check(info.Mode().Perm(), qt.Equals, fs.FileMode(0o644), qt.Commentf("%s", file))
 	}
 }
+
+// A name Windows does not allow is refused for a new file. A file that has one
+// already stays in reach, because a patch that takes it away is the repair.
+func TestPlanPatch_HappyPath_AFileWithAnUnportableNameCanBeTakenAway(t *testing.T) {
+	c := qt.New(t)
+	scope := scopeWith(c, map[string]string{"0001_a:b.sql": "SELECT 1;\n"})
+
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+		Class: agentpolicy.ClassSchema, ExpectedDigest: digestOf(c, scope),
+		Changes: []agentpatch.Change{
+			{Path: "0001_a:b.sql", Operation: agentpatch.Delete},
+			{Path: "0001_a_b.sql", Operation: agentpatch.Create, Content: "SELECT 1;\n"},
+		},
+	})
+
+	c.Assert(err, qt.IsNil)
+	_, err = agentpatch.Apply(t.Context(), plan, passing())
+	c.Assert(err, qt.IsNil)
+	c.Assert(readBack(c, scope, "0001_a_b.sql"), qt.Equals, "SELECT 1;\n")
+}
