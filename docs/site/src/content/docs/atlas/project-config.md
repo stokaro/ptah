@@ -1825,10 +1825,12 @@ URL:
   A reset refuses, and the command fails, when the run dropped part of the
   starting point or changed what no statement restores, such as a column's
   type or storage mode. It also refuses renamed or moved objects, renamed
-  columns and changes to a rule's enabled state. Rows are not part of the starting point. A comparison leaves the
-  starting point out unless the other side declares it. A dev URL that names
-  no block, and a MySQL or MariaDB block, keep Atlas CE's rule that a dev
-  database is clean.
+  columns and changes to a rule's enabled state. PostgreSQL takes back neither
+  a column added to a view nor a default added to a routine's parameter, so a
+  reset refuses those too. The error names each object. Rows are not part of
+  the starting point. A comparison leaves the starting point out unless the
+  other side declares it. A dev URL that names no block, and a MySQL or MariaDB
+  block, keep Atlas CE's rule that a dev database is clean.
 - `env` is passed to the container. Its values and those of build `args` do
   not appear in the arguments of the `docker` client, which every user of the
   machine can read. A build argument that is a setting of the client itself,

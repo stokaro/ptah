@@ -29,10 +29,11 @@ const startingPointLiveSQL = `
 	CREATE SCHEMA auth;
 	CREATE TABLE auth.users (id bigint PRIMARY KEY, email text);
 	CREATE VIEW auth.active AS SELECT id FROM auth.users;
-	CREATE TABLE auth.audit (id bigint, note text);
+	CREATE TABLE auth.audit (id bigint, note text, kind text NOT NULL);
 	CREATE DOMAIN auth.marker AS text;
 	CREATE RULE log_none AS ON DELETE TO auth.audit DO INSTEAD NOTHING;
 	CREATE FUNCTION auth.uid() RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
+	CREATE FUNCTION auth.scale(a integer) RETURNS integer LANGUAGE sql AS 'SELECT a';
 	CREATE FUNCTION auth.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$;
 	CREATE TRIGGER touch BEFORE UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION auth.touch();
 	ALTER TABLE auth.users ENABLE ROW LEVEL SECURITY;
@@ -269,6 +270,39 @@ func TestWriterRefusesAStartingPointItCannotReturnTo_LivePostgres(t *testing.T) 
 			wantErr: `(?s).*the run changed part of the dev database's starting point, which the reset cannot change back: column auth\.users\.email type`,
 		},
 		{
+			name: "a column added to a view",
+			run:  `CREATE SCHEMA app; CREATE OR REPLACE VIEW auth.active AS SELECT id, email FROM auth.users;`,
+			wantErr: `the run changed part of the dev database's starting point, which the reset cannot change back: ` +
+				`view auth\.active definition \(ERROR: cannot drop columns from view \(SQLSTATE 42P16\)\)`,
+		},
+		{
+			name: "a default added to a function's parameter, beside changes a reset takes back",
+			run: `CREATE SCHEMA app;
+				CREATE OR REPLACE FUNCTION auth.scale(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS 'SELECT a';
+				CREATE OR REPLACE FUNCTION auth.uid() RETURNS bigint LANGUAGE sql AS 'SELECT 2::bigint';
+				COMMENT ON TABLE auth.users IS 'run';`,
+			wantErr: `the run changed part of the dev database's starting point, which the reset cannot change back: ` +
+				`function auth\.scale\(integer\) definition \(ERROR: cannot remove parameter defaults from existing function \(SQLSTATE 42P13\)\)`,
+		},
+		{
+			name: "a view, a function and a column type",
+			run: `CREATE SCHEMA app;
+				CREATE OR REPLACE FUNCTION auth.scale(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS 'SELECT a';
+				CREATE OR REPLACE VIEW auth.active AS SELECT id, email FROM auth.users;
+				ALTER TABLE auth.audit ALTER COLUMN note TYPE varchar(64);`,
+			wantErr: `the run changed part of the dev database's starting point, which the reset cannot change back: ` +
+				`column auth\.audit\.note type, function auth\.scale\(integer\) definition \(ERROR: .*42P13\)\), ` +
+				`view auth\.active definition \(ERROR: .*42P16\)\)`,
+		},
+		{
+			name: "rows a restored NOT NULL refuses",
+			run: `CREATE SCHEMA app;
+				ALTER TABLE auth.audit ALTER COLUMN kind DROP NOT NULL;
+				INSERT INTO auth.audit (id) VALUES (1);`,
+			wantErr: `the run changed part of the dev database's starting point, which the reset cannot change back: ` +
+				`column auth\.audit\.kind not null \(ERROR: .*\(SQLSTATE 23502\)\)`,
+		},
+		{
 			name: "dropped by the reset's cascade",
 			run: `CREATE SCHEMA app;
 				CREATE FUNCTION public.one() RETURNS integer LANGUAGE sql AS 'SELECT 1';
@@ -288,6 +322,120 @@ func TestWriterRefusesAStartingPointItCannotReturnTo_LivePostgres(t *testing.T) 
 
 			c.Assert(err, qt.ErrorMatches, entry.wantErr)
 			c.Assert(postgresWriterLiveSchemasLike(c, ctx, fixture.db, "app"), qt.DeepEquals, []string{"app"})
+		})
+	}
+}
+
+// startingPointLiveRole creates a role that outlives the test's database, so
+// the cleanup registered here runs after the database is gone and nothing in it
+// names the role.
+func startingPointLiveRole(c *qt.C, ctx context.Context, name string) string {
+	c.Helper()
+	role := pgx.Identifier{fmt.Sprintf("ptah_start_%s_%d", name, time.Now().UnixNano())}.Sanitize()
+	exec := func(ctx context.Context, statement string) {
+		admin, err := sql.Open("pgx", requirePostgresWriterFamilyLiveURL(c, dbtarget.PostgreSQL))
+		c.Check(err, qt.IsNil)
+		_, err = admin.ExecContext(ctx, statement)
+		c.Check(err, qt.IsNil)
+		c.Check(admin.Close(), qt.IsNil)
+	}
+	exec(ctx, "CREATE ROLE "+role)
+	c.Cleanup(func() { exec(context.Background(), "DROP ROLE IF EXISTS "+role) })
+	return role
+}
+
+// startingPointLiveGrants reads who holds what on auth.audit, on the email
+// column of auth.users and on auth.users itself, with the role that granted it
+// in front when grantors is set. The owner's own entries are left out.
+func startingPointLiveGrants(c *qt.C, ctx context.Context, db *sql.DB, grantors bool) []string {
+	c.Helper()
+	rows, err := db.QueryContext(ctx, `
+		SELECT concat_ws(' ', CASE WHEN $1 THEN a.grantor::regrole::text || ' ->' END, a.grantee::regrole, a.privilege_type,
+			CASE WHEN a.is_grantable THEN 'grantable' END, l.place)
+		FROM (
+			SELECT c.oid::regclass::text AS place, c.relacl AS acl, c.relowner AS owner FROM pg_class c
+			WHERE c.oid IN ('auth.audit'::regclass, 'auth.users'::regclass)
+			UNION ALL
+			SELECT 'auth.users.email', a.attacl, c.relowner FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+			WHERE a.attrelid = 'auth.users'::regclass AND a.attname = 'email'
+		) l
+		CROSS JOIN LATERAL aclexplode(l.acl) a
+		WHERE a.grantee <> l.owner
+		ORDER BY 1`, grantors)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(rows.Close(), qt.IsNil) }()
+	var grants []string
+	for rows.Next() {
+		var grant string
+		c.Assert(rows.Scan(&grant), qt.IsNil)
+		grants = append(grants, grant)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return grants
+}
+
+// TestWriterReturnsTheGrantsOfAStartingPoint_LivePostgres changes privileges in
+// a starting point where a role holds one with the grant option and passed it
+// on, and resets. The reset takes back what the run added, in the order and
+// with the CASCADE the server needs, and every grant of the starting point is
+// there afterward. A run that leaves the chain alone finds it as it was,
+// grantors included.
+func TestWriterReturnsTheGrantsOfAStartingPoint_LivePostgres(t *testing.T) {
+	// holder has SELECT on auth.audit with the grant option and gave it to
+	// friend, and the same for UPDATE on the email column.
+	const grants = `
+		GRANT USAGE ON SCHEMA auth TO %[1]s, %[2]s;
+		GRANT SELECT ON auth.users TO %[1]s;
+		GRANT SELECT ON auth.audit TO %[1]s WITH GRANT OPTION;
+		GRANT UPDATE (email) ON auth.users TO %[1]s WITH GRANT OPTION;
+		SET ROLE %[1]s;
+		GRANT SELECT ON auth.audit TO %[2]s;
+		GRANT UPDATE (email) ON auth.users TO %[2]s;
+		RESET ROLE;`
+	tests := []struct {
+		name, run string
+		// grantors reports that the run touches no grant of the chain, so the
+		// reset leaves each with the role that made it.
+		grantors bool
+	}{
+		{name: "another privilege", run: `GRANT INSERT, DELETE ON auth.audit TO %[1]s;`, grantors: true},
+		{
+			name: "another privilege, passed on",
+			run: `GRANT INSERT ON auth.audit TO %[1]s WITH GRANT OPTION; SET ROLE %[1]s;
+				GRANT INSERT ON auth.audit TO %[2]s; RESET ROLE;`,
+			grantors: true,
+		},
+		{
+			name: "the grant option of a privilege held without it, passed on",
+			run: `GRANT SELECT ON auth.users TO %[1]s WITH GRANT OPTION; SET ROLE %[1]s;
+				GRANT SELECT ON auth.users TO PUBLIC; RESET ROLE;`,
+			grantors: true,
+		},
+		{name: "a privilege on a table over the same one on its column", run: `GRANT UPDATE ON auth.users TO %[1]s, %[2]s;`},
+		{name: "the chain taken back", run: `REVOKE SELECT ON auth.audit FROM %[1]s CASCADE;`},
+		{name: "the grant option taken back", run: `REVOKE GRANT OPTION FOR SELECT ON auth.audit FROM %[1]s CASCADE;`},
+		{name: "a new owner who held a privilege", run: `ALTER TABLE auth.audit OWNER TO %[2]s; ALTER TABLE auth.users OWNER TO %[1]s;`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			holder, friend := startingPointLiveRole(c, ctx, "holder"), startingPointLiveRole(c, ctx, "friend")
+			fixture := newStartingPointLiveFixture(c, ctx)
+			_, err := fixture.db.ExecContext(ctx, fmt.Sprintf(grants, holder, friend))
+			c.Assert(err, qt.IsNil)
+			start, err := fixture.writer.CaptureStartingPoint(ctx)
+			c.Assert(err, qt.IsNil)
+			before := startingPointLiveGrants(c, ctx, fixture.db, test.grantors)
+			_, err = fixture.db.ExecContext(ctx, fmt.Sprintf(test.run, holder, friend))
+			c.Assert(err, qt.IsNil)
+			c.Assert(startingPointLiveGrants(c, ctx, fixture.db, test.grantors), qt.Not(qt.DeepEquals), before)
+
+			err = fixture.writer.DropDatabaseRealmKeeping(ctx, dbreset.Kept{StartingPoint: start})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(startingPointLiveGrants(c, ctx, fixture.db, test.grantors), qt.DeepEquals, before)
 		})
 	}
 }
