@@ -123,14 +123,9 @@ func openDatasets(ctx context.Context, dbURL string, cases []Case) (map[string]d
 	var datasets map[string]dataset.Pin
 	var engine dataset.Engine
 	for caseIndex := range cases {
-		steps := append(append([]Step(nil), cases[caseIndex].Steps...), cases[caseIndex].Cleanup...)
-		for stepIndex, step := range steps {
+		for label, step := range cases[caseIndex].allSteps() {
 			if step.Dataset == nil || cases[caseIndex].Skip {
 				continue
-			}
-			label := fmt.Sprintf("step %d", stepIndex+1)
-			if body := len(cases[caseIndex].Steps); stepIndex >= body {
-				label = fmt.Sprintf("cleanup step %d", stepIndex+1-body)
 			}
 			if engine == nil {
 				found, err := datasetEngine(dbURL)

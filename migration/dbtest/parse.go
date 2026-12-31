@@ -172,7 +172,7 @@ func loadDocuments(paths []string, kind AtlasTestKind, display func(string) stri
 			return nil, err
 		}
 		for i := range parsed {
-			for _, step := range parsed[i].Steps {
+			for _, step := range parsed[i].allSteps() {
 				if step.Script != nil {
 					step.Script.resolveFile(filepath.Dir(path))
 				}

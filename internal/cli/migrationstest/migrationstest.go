@@ -302,10 +302,9 @@ func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error
 // migrator for; every other step kind touches the desired schema, raw SQL or
 // the seed directory instead.
 func requireMigrationsDirForCases(cases []dbtest.Case, migrationsDir string) error {
+	migrates := func(step dbtest.Step) bool { return strings.TrimSpace(step.MigrateTo) != "" }
 	needsMigrations := slices.ContainsFunc(cases, func(testCase dbtest.Case) bool {
-		return slices.ContainsFunc(testCase.Steps, func(step dbtest.Step) bool {
-			return strings.TrimSpace(step.MigrateTo) != ""
-		})
+		return slices.ContainsFunc(testCase.Steps, migrates) || slices.ContainsFunc(testCase.Cleanup, migrates)
 	})
 	if !needsMigrations {
 		return nil

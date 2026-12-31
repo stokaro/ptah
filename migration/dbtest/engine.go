@@ -523,8 +523,8 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 			return nil, err
 		}
 	}
-	if casesUseStepKind(opts.Cases, stepKindMigrateTo) && strings.TrimSpace(opts.MigrationsDir) == "" {
-		return nil, fmt.Errorf("migrate_to requires a migrations directory")
+	if place, used := firstStepOfKind(opts.Cases, stepKindMigrateTo); used && strings.TrimSpace(opts.MigrationsDir) == "" {
+		return nil, fmt.Errorf("%s: migrate_to requires a migrations directory", place)
 	}
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
@@ -876,9 +876,9 @@ type runner struct {
 // that created it. An in-memory database already has a single session.
 func (r *runner) runMigrationCase(ctx context.Context, profile *ProfileOptions, url string, c Case) (CaseResult, error) {
 	info := r.conn.Info()
+	_, migrates := firstStepOfKind([]Case{c}, stepKindMigrateTo)
 	if r.conn.SingleSession() || !info.Provider.IsZero() ||
-		!migrationservices.Lookup(info.Dialect).PoolSessions ||
-		!casesUseStepKind([]Case{c}, stepKindMigrateTo) {
+		!migrationservices.Lookup(info.Dialect).PoolSessions || !migrates {
 		return r.runProfiledCase(ctx, profile, url, c)
 	}
 	var result CaseResult
