@@ -2033,7 +2033,9 @@ ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
 
 An enum can be declared before its values are known. SQL writes it as
 `CREATE TYPE severity AS ENUM ()`, HCL as `values = []`, and a Go annotation as
-`values=""`. Its first value is added the same way.
+`values=""`. Its first value is added the same way. MySQL, MariaDB, ClickHouse,
+SQLite, SQL Server and Oracle have no enum type that can wait for its values, so
+Ptah refuses a column of such an enum for them.
 
 PostgreSQL has no statement that removes a value. For that change Ptah renames
 the type, creates it again as declared, converts every column that has it, and
