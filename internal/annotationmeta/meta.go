@@ -560,7 +560,7 @@ var directives = []Directive{
 		Scopes:      []Scope{ScopeStruct},
 		Attributes: []Attribute{
 			attr("name", "Enum type name.", valueString, true, false),
-			attr("values", "Comma-separated enum values.", valueList, true, false),
+			emptyAttr("values", "Comma-separated enum values. An empty list declares a type whose values are added later.", valueList),
 			attr("comment", "Enum type comment.", valueString, false, false),
 		},
 	},
@@ -920,6 +920,13 @@ func attr(name, description, value string, required, boolean bool) Attribute {
 		Required:    required,
 		Boolean:     boolean,
 	}
+}
+
+// emptyAttr is attr for a required attribute whose empty value says something.
+func emptyAttr(name, description, value string) Attribute {
+	a := attr(name, description, value, true, false)
+	a.AllowEmpty = true
+	return a
 }
 
 // retiredAttr is attr for an attribute Ptah recognizes and refuses.

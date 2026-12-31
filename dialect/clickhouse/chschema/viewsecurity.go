@@ -7,7 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
 )
 
 // ViewSecurityKind identifies whose rights a view reads its tables with, the
@@ -51,8 +53,7 @@ func (s ViewSecurity) Clause() string {
 	if s.Definer == "" {
 		return clause
 	}
-	name := strings.NewReplacer(`\`, `\\`, "`", "``").Replace(s.Definer)
-	return "DEFINER = `" + name + "` " + clause
+	return "DEFINER = " + sqlident.Quote(platform.ClickHouse, s.Definer) + " " + clause
 }
 
 // DesiredViewSecurity is the declared security clause of a view.

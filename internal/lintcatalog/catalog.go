@@ -426,7 +426,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "DROP INDEX without CONCURRENTLY blocks writes while the index is removed",
 	},
 	"design/column-alignment": {
-		Summary: "the declared column order can waste tuple padding",
+		Summary: "the columns of a new table take more bytes in each row in the declared order than with the widest alignment first",
 	},
 	"rewrite/volatile-default": {
 		Summary: "volatile defaults such as nextval(), serial and identity columns fill existing rows. Stable defaults such as now() do not require a rewrite",
@@ -568,7 +568,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "dropping a primary key without adding one in the same statement copies the table",
 	},
 	"rewrite/convert-charset": {
-		Summary: "converting a table's character set re-encodes its columns and copies the table",
+		Summary: "converting a table to another character set or collation copies the table for the columns the server cannot convert in place",
 	},
 	"locking/add-fulltext-index": {
 		Summary: "adding a FULLTEXT index can rebuild the table and block writes",

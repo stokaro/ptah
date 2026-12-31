@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/catalogfield"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/planner/keyrelease"
 	"ptah.run/internal/tableref"
@@ -104,19 +104,14 @@ func addressHeldRoutines(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics
 }
 
 // postgresTemporaryEnumName is the name the old type of an enum has while its
-// columns are converted, within the 63 bytes a name has.
+// columns are converted. A plan can convert two enums whose long names differ
+// only at the end, and [pgname.Interim] keeps their old types apart.
 func postgresTemporaryEnumName(enumName string) string {
-	const suffix, limit = "__ptah_old", 63
 	ref, ok := tableref.Parse(enumName)
 	if !ok {
 		ref = tableref.Ref{Name: enumName}
 	}
-	name := ref.Name
-	for len(name) > limit-len(suffix) {
-		_, size := utf8.DecodeLastRuneInString(name)
-		name = name[:len(name)-size]
-	}
-	return tableref.Canonical(ref.Schema, name+suffix)
+	return tableref.Canonical(ref.Schema, pgname.Interim(ref.Name))
 }
 
 // enumReleases are the indexes and CHECK constraints a plan takes out of the way

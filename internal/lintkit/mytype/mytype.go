@@ -438,12 +438,41 @@ func changeSiteAt(stmt *lintext.Statement, i int) (ChangeSite, bool) {
 // CONVERT TO CHARACTER SET x, [DEFAULT] CHARACTER SET [=] x, or CHARSET [=] x.
 // DEFAULT alone, which takes the database's default, resolves nothing.
 func TableCharsetClause(w []string, j int) (string, bool) {
+	charset, _, ok := tableCharsetAt(w, j)
+	return charset, ok
+}
+
+// TableConversionClause reads CONVERT TO CHARACTER SET x [COLLATE [=] y] at w[j]:
+// the character set and the collation it gives every character column of the
+// table. The collation is empty where the clause names none, and the columns then
+// take the set's default.
+func TableConversionClause(w []string, j int) (charset, collation string, ok bool) {
+	if j >= len(w) || w[j] != "CONVERT" {
+		return "", "", false
+	}
+	charset, next, ok := tableCharsetAt(w, j)
+	if !ok || next >= len(w) || w[next] != "COLLATE" {
+		return charset, "", ok
+	}
+	next++
+	if next < len(w) && w[next] == "=" {
+		next++
+	}
+	if next < len(w) {
+		collation = NormalizeCollation(w[next])
+	}
+	return charset, collation, true
+}
+
+// tableCharsetAt is [TableCharsetClause] with the index of the word after the
+// character set.
+func tableCharsetAt(w []string, j int) (charset string, next int, ok bool) {
 	k := j
 	switch {
 	case k+1 < len(w) && w[k] == "CONVERT" && w[k+1] == "TO":
 		k += 2
 	case k < len(w) && w[k] == "CONVERT":
-		return "", false
+		return "", k, false
 	case k < len(w) && w[k] == "DEFAULT":
 		k++
 	}
@@ -453,15 +482,15 @@ func TableCharsetClause(w []string, j int) (string, bool) {
 	case k < len(w) && w[k] == "CHARSET":
 		k++
 	default:
-		return "", false
+		return "", k, false
 	}
 	if k < len(w) && w[k] == "=" {
 		k++
 	}
 	if k >= len(w) || w[k] == "DEFAULT" || !lintkit.IdentLike(w[k]) {
-		return "", false
+		return "", k, false
 	}
-	return NormalizeCharset(w[k]), true
+	return NormalizeCharset(w[k]), k + 1, true
 }
 
 // MemberKind is which of the two list-valued MySQL types a column has.

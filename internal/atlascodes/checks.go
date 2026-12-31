@@ -215,7 +215,7 @@ var checks = []Check{
 	{
 		Code: "MY136", Meaning: "changing the table character set requires a table rebuild", Pro: true,
 		PtahRules: []string{"rewrite/convert-charset"}, Status: StatusCovered,
-		Note: "names the columns whose re-encoding forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported",
+		Note: "names the columns whose new character set or collation forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported",
 	},
 	{
 		Code: "MY137", Meaning: "modifying the primary key rebuilds the table and its secondary indexes", Pro: true,

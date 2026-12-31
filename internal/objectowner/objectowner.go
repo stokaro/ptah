@@ -75,6 +75,13 @@ var ErrInvalidOwner = errors.New("invalid owner")
 // runs a statement, rather than as the name of a role.
 var sessionRoles = []string{"CURRENT_USER", "CURRENT_ROLE", "SESSION_USER"}
 
+// NamesSession reports that written, a role name as a statement writes it, is
+// the role of the session that runs the statement. A quoted "current_user" is
+// the name of a role.
+func NamesSession(written string) bool {
+	return slices.ContainsFunc(sessionRoles, func(word string) bool { return strings.EqualFold(word, strings.TrimSpace(written)) })
+}
+
 // ValidateRole refuses a role a declaration cannot give an object to: an empty
 // or blank name, a name with surrounding white space, PUBLIC, which is every
 // role rather than one, and CURRENT_USER, CURRENT_ROLE and SESSION_USER, which
@@ -88,7 +95,7 @@ func ValidateRole(role string) error {
 		return fmt.Errorf("%w %q: white space surrounds the role's name", ErrInvalidOwner, role)
 	case strings.EqualFold(role, "PUBLIC"):
 		return fmt.Errorf("%w %q: PUBLIC is every role, not one; name the role that owns the object", ErrInvalidOwner, role)
-	case slices.ContainsFunc(sessionRoles, func(word string) bool { return strings.EqualFold(word, role) }):
+	case NamesSession(role):
 		return fmt.Errorf("%w %s: it names the role of the session that runs the statement; name the role", ErrInvalidOwner, strings.ToUpper(role))
 	}
 	return nil

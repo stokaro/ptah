@@ -101,8 +101,8 @@ func Constraint(table string, columns []string, label string, taken func(string)
 	}
 }
 
-// Interim answers the name a plan gives a constraint for as long as another
-// constraint of its table needs the name it holds: `<name>__ptah_old`, fitted
+// Interim answers the name a plan gives a constraint or an enum type for as
+// long as another object needs the name it holds: `<name>__ptah_old`, fitted
 // into 63 bytes. Written longer, the server cuts the name back to the one it
 // holds and answers that the name exists.
 //

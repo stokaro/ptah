@@ -16,6 +16,10 @@ func TestSameCodec_HappyPath(t *testing.T) {
 	}{
 		{name: "as written", declared: "ZSTD(3)", held: "ZSTD(3)"},
 		{name: "the server fills in a level", declared: "ZSTD", held: "ZSTD(1)"},
+		{name: "the level of LZ4HC", declared: "LZ4HC", held: "LZ4HC(0)"},
+		{name: "the level of FPC", declared: "fpc", held: "FPC(12)"},
+		{name: "a level the held list leaves out", declared: "ZSTD(1)", held: "ZSTD"},
+		{name: "an empty list of arguments", declared: "Delta(), ZSTD()", held: "Delta(8), ZSTD(1)"},
 		{name: "the server fills in a width by type", declared: "Delta, ZSTD", held: "Delta(8), ZSTD(1)"},
 		{name: "a codec with no arguments on either side", declared: "Gorilla", held: "Gorilla"},
 		{name: "26.11 fills in Gorilla's width", declared: "Gorilla", held: "Gorilla(4)"},
@@ -36,6 +40,11 @@ func TestSameCodec_FailurePath(t *testing.T) {
 		name, declared, held string
 	}{
 		{name: "another level", declared: "ZSTD(3)", held: "ZSTD(1)"},
+		{name: "a level set before, and none declared", declared: "ZSTD", held: "ZSTD(19)"},
+		{name: "a level of LZ4HC set before", declared: "LZ4HC", held: "LZ4HC(12)"},
+		{name: "a level of FPC set before", declared: "FPC", held: "FPC(5)"},
+		{name: "a level set before behind a filter", declared: "Delta, ZSTD", held: "Delta(8), ZSTD(3)"},
+		{name: "a level and a window", declared: "ZSTD", held: "ZSTD(1, 24)"},
 		{name: "another codec", declared: "LZ4", held: "ZSTD(1)"},
 		{name: "a codec more", declared: "Delta, ZSTD", held: "ZSTD(1)"},
 		{name: "a codec less", declared: "ZSTD", held: "Delta(8), ZSTD(1)"},

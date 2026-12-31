@@ -2031,6 +2031,10 @@ ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
 ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
 ```
 
+An enum can be declared before its values are known. SQL writes it as
+`CREATE TYPE severity AS ENUM ()`, HCL as `values = []`, and a Go annotation as
+`values=""`. Its first value is added the same way.
+
 PostgreSQL has no statement that removes a value. For that change Ptah renames
 the type, creates it again as declared, converts every column that has it, and
 drops the old type at the end of the plan:
@@ -2334,6 +2338,8 @@ Ownership is explicit:
   sent. `CREATE ROLE`, `CREATE USER` and `CREATE GROUP` each create the role,
   whatever options follow the name. The refusal names the statement and the role, where the server would
   answer with SQLSTATE 42704 partway through the plan.
+  An edited plan can write `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` there,
+  and the server decides about it.
 
 The plan check rates an `OWNER TO` a warning, as it rates a `REVOKE`: the role
 that owned the view loses an owner's privileges, and the view then reads its
@@ -3872,6 +3878,11 @@ The publish set, `publish_via_partition_root` and
 declaration with no `publish` matches a publication that publishes all four
 operations. The owner is compared only when the declaration names one.
 
+A SQL file writes these options as PostgreSQL reads them. An option name may be
+in double quotes, and `publish_via_partition_root` without a value is true. Its
+values are `true`, `false`, `on`, `off`, `1` and `0`. `yes` and `no` are refused,
+as on the server.
+
 Ptah manages the publications of a database from the first one the desired
 schema declares. Until then it leaves every publication alone, so one that
 Debezium created for itself, or the `supabase_realtime` publication of a
@@ -4065,6 +4076,9 @@ gate. Reconciliation is deliberately conservative:
   an extension too: a column of a `citext` installed in `extensions` is written
   `extensions.citext`. A declaration that names `citext` alone compares equal
   to it.
+- A composite type with no attributes, `CREATE TYPE point AS ()`, is not
+  described. A read names it in a warning, and a comparison reports a declared
+  type of that name as not decided and plans nothing for it.
 - Extension-owned enums, domains, composites and ranges are omitted from the schema.
   `CREATE EXTENSION` creates them. Declaring them independently causes a
   duplicate-object error. Ptah reads ownership from `pg_depend`; a similar name

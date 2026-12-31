@@ -56,3 +56,22 @@ func TestParser_CommentOnKeepsTheWholeTarget(t *testing.T) {
 		})
 	}
 }
+
+// A COMMENT ON without its IS is refused where its object starts. The IS of the
+// statement behind it is not its own.
+func TestParser_CommentOnWithoutIsStopsAtTheStatement(t *testing.T) {
+	for _, sql := range []string{
+		"COMMENT ON TABLE a;",
+		"COMMENT ON TABLE a;\nCOMMENT ON TABLE b IS 'x';",
+		"COMMENT ON FUNCTION f(int);\nCOMMENT ON TABLE b IS 'x';",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(sql).Parse()
+
+			c.Assert(err, qt.ErrorMatches, `line 1, column 12: expected IS and the comment text after the object`)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
 )
 
 // ViewStorageKind identifies a plain view's typed column list or the storage
@@ -31,12 +33,12 @@ type ViewTarget struct {
 	Table  string `json:"table,omitempty"`
 }
 
-// Clause returns the TO clause that names the target, each part in
-// backticks.
+// Clause returns the TO clause that names the target, each part in backticks
+// with a backslash and a backtick in it escaped.
 func (t ViewTarget) Clause() string {
-	name := quoteViewTargetPart(t.Table)
+	name := sqlident.Quote(platform.ClickHouse, t.Table)
 	if t.Schema != "" {
-		name = quoteViewTargetPart(t.Schema) + "." + name
+		name = sqlident.Quote(platform.ClickHouse, t.Schema) + "." + name
 	}
 	return "TO " + name
 }
@@ -48,10 +50,6 @@ func (t ViewTarget) In(viewSchema string) ViewTarget {
 		t.Schema = viewSchema
 	}
 	return t
-}
-
-func quoteViewTargetPart(part string) string {
-	return "`" + strings.ReplaceAll(part, "`", "``") + "`"
 }
 
 // InnerStorage is the storage of the inner table a materialized view keeps its

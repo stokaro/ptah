@@ -1568,6 +1568,9 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	// Selecting a value only to throw it away is what made a column this reader
 	// has no use for able to fail it. The order the rows arrive in IS the
 	// answer, and ORDER BY delivers that without the value crossing the wire.
+	//
+	// pg_enum has a row per value and none for CREATE TYPE e AS ENUM (), so the
+	// type comes from pg_type and its values are joined to it.
 	enumsQuery := `
 		SELECT
 			t.typname AS enum_name,
@@ -1575,9 +1578,9 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 			` + r.typeCommentExpr() + `,
 			` + r.enumAccessExpr() + `
 		FROM pg_type t
-		JOIN pg_enum e ON t.oid = e.enumtypid
+		LEFT JOIN pg_enum e ON t.oid = e.enumtypid
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-		WHERE n.nspname = $1` + r.extensionOwnedTypeFilter() + `
+		WHERE t.typtype = 'e' AND n.nspname = $1` + r.extensionOwnedTypeFilter() + `
 		ORDER BY t.typname, e.enumsortorder`
 
 	rows, err := r.catalogQuery(ctx, enumsQuery, schemaName)
@@ -1599,7 +1602,8 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	// current_schema_digest hash, so the swap reads as a stale plan.
 	var enumOrder []enumID
 	for rows.Next() {
-		var enumName, enumValue, comment, access string
+		var enumName, comment, access string
+		var enumValue sql.NullString
 		err := rows.Scan(&enumName, &enumValue, &comment, &access)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan enum: %w", err)
@@ -1612,8 +1616,11 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 
 		if _, seen := enumMap[key]; !seen {
 			enumOrder = append(enumOrder, key)
+			enumMap[key] = make([]string, 0)
 		}
-		enumMap[key] = append(enumMap[key], enumValue)
+		if enumValue.Valid {
+			enumMap[key] = append(enumMap[key], enumValue.String)
+		}
 	}
 	// The terminal error, which a mid-stream driver or server failure surfaces
 	// HERE and nowhere else: rows.Next() answers false for a closed result set
@@ -1685,7 +1692,7 @@ func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database
 		return fmt.Errorf("failed to read domains: %w", err)
 	}
 
-	composites, err := r.readComposites(ctx)
+	composites, empty, err := r.readComposites(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read composite types: %w", err)
 	}
@@ -1700,7 +1707,8 @@ func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database
 			return err
 		}
 	}
-	return recordTypeCoverage(schema, schemaext.Knowledge{State: schemaext.Complete})
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, empty...)
+	return recordTypeCoverage(schema, schemaext.Knowledge{State: schemaext.Complete}, r.emptyComposites(empty)...)
 }
 
 // extensionOwnedTypeExclusion is the correlated NOT EXISTS that keeps a type an
@@ -1895,55 +1903,77 @@ func (r *Reader) attachDomainCheckConstraints(ctx context.Context, schemaName st
 }
 
 // readComposites reads PostgreSQL composite types (typtype='c'), excluding the
-// implicit row types of tables (relkind other than 'c').
-func (r *Reader) readComposites(ctx context.Context) ([]schemaext.Object, error) {
-	var composites []schemaext.Object
+// implicit row types of tables (relkind other than 'c'). It answers the types
+// that hold no attribute apart: the server accepts CREATE TYPE c AS (), and the
+// model requires an attribute.
+func (r *Reader) readComposites(ctx context.Context) (described []schemaext.Object, empty []catalog.UnmodeledObject, err error) {
 	for _, schemaName := range r.catalogScopes() {
-		schemaComposites, err := r.readCompositesForSchema(ctx, schemaName)
+		schemaComposites, schemaEmpty, err := r.readCompositesForSchema(ctx, schemaName)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		composites = append(composites, schemaComposites...)
+		described, empty = append(described, schemaComposites...), append(empty, schemaEmpty...)
 	}
-	return composites, nil
+	return described, empty, nil
 }
 
-func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string) ([]schemaext.Object, error) {
+// emptyComposites is the knowledge the read has of the composite types that
+// hold no attribute, so that a declaration under the name of one is not
+// compared as a type the server lacks.
+func (r *Reader) emptyComposites(empty []catalog.UnmodeledObject) []schemaext.SubjectCoverage {
+	limits := make([]schemaext.SubjectCoverage, 0, len(empty))
+	for _, object := range empty {
+		limits = append(limits, schemaext.SubjectCoverage{
+			Kind:      pgtype.CompositeKind,
+			Subject:   pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.CompositeKind, object.Schema, object.Name),
+			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: object.Reason},
+		})
+	}
+	return limits
+}
+
+func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string) ([]schemaext.Object, []catalog.UnmodeledObject, error) {
 	query := `
 		SELECT
 			n.nspname AS schema_name,
 			t.typname AS type_name,
-			a.attname AS field_name,
-			format_type(a.atttypid, a.atttypmod) AS field_type,
+			COALESCE(a.attname, '') AS field_name,
+			COALESCE(format_type(a.atttypid, a.atttypmod), '') AS field_type,
 			` + r.bareTypeSchemaExpr("a.atttypid") + `,
 			` + typeCollationExpr("a.attcollation", "a.atttypid") + `,
-			a.attnum,
+			COALESCE(a.attnum, 0) AS attnum,
 			` + r.typeCommentExpr() + `
 		FROM pg_type t
 		JOIN pg_namespace n ON n.oid = t.typnamespace
 		JOIN pg_class c ON c.oid = t.typrelid AND c.relkind = 'c'
-		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 		WHERE t.typtype = 'c' AND n.nspname = $1` +
 		extensionOwnedTypeExclusion + `
 		ORDER BY t.typname, a.attnum`
 
 	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query composite types for schema %s: %w", schemaName, err)
+		return nil, nil, fmt.Errorf("failed to query composite types for schema %s: %w", schemaName, err)
 	}
 	defer rows.Close()
 
 	type key struct{ schema, name string }
 	order := make([]key, 0)
 	byName := make(map[key]*pgtype.ObservedComposite)
+	var empty []catalog.UnmodeledObject
 	for rows.Next() {
 		var rawSchema, typeName, fieldType, fieldSchema, comment string
 		var attNum int
 		var field pgtype.Attribute
 		if err := rows.Scan(&rawSchema, &typeName, &field.Name, &fieldType, &fieldSchema, &field.Collate, &attNum, &comment); err != nil {
-			return nil, fmt.Errorf("failed to scan composite type for schema %s: %w", schemaName, err)
+			return nil, nil, fmt.Errorf("failed to scan composite type for schema %s: %w", schemaName, err)
 		}
 		k := key{r.outputSchema(rawSchema), typeName}
+		if attNum == 0 {
+			empty = append(empty, catalog.UnmodeledObject{Kind: "composite type", Schema: k.schema, Name: k.name, PropertyOf: "composite",
+				Reason: "the type holds no attribute, and Ptah describes a composite type that holds at least one"})
+			continue
+		}
 		composite, ok := byName[k]
 		if !ok {
 			composite = &pgtype.ObservedComposite{Comment: comment}
@@ -1954,18 +1984,18 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 		composite.Attributes = append(composite.Attributes, field)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read composite types for schema %s: %w", schemaName, err)
+		return nil, nil, fmt.Errorf("failed to read composite types for schema %s: %w", schemaName, err)
 	}
 
 	composites := make([]schemaext.Object, 0, len(order))
 	for _, k := range order {
 		object, err := pgtype.ObservedObject(pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.CompositeKind, k.schema, k.name), byName[k])
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		composites = append(composites, object)
 	}
-	return composites, nil
+	return composites, empty, nil
 }
 
 // readRanges reads PostgreSQL range types (typtype='r').

@@ -2,6 +2,7 @@ package mysqllint
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/lintext"
@@ -90,6 +91,11 @@ import (
 //	collation restated, keyed or not               in place    in place
 //	collation changed, no key on the column        in place    in place
 //	collation changed, a key or a prefix key       copy        in place
+//	  the same on a TEXT with a prefix or a
+//	  FULLTEXT key                                 copy        copy
+//	  the same on an ENUM or SET, keyed or not     in place    copy
+//	CONVERT TO ... COLLATE, the set unchanged      each column as for its own
+//	                                               collation change
 //	utf8mb3 -> utf8mb4, VARCHAR/CHAR, no key       in place    in place
 //	  the same with a whole-column key             copy        in place
 //	  the same with a prefix key                   copy        copy
@@ -183,6 +189,9 @@ const (
 type typeTransition struct {
 	outcome typeOutcome
 	why     string
+	// engine names the one engine that copies the table for a change of
+	// collation, and is empty where both do.
+	engine string
 }
 
 // compareMySQLTypes decides the outcome for one column. dialect is the
@@ -190,7 +199,7 @@ type typeTransition struct {
 // conversions the two engines and the two key shapes treat differently.
 func compareMySQLTypes(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
 	if old.Base != updated.Base {
-		return typeTransition{typeCopy, fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
 	}
 	if old.Members.Kind != 0 && old.Charset == updated.Charset {
 		return typeTransition{outcome: typeMemberList}
@@ -199,24 +208,27 @@ func compareMySQLTypes(old, updated mytype.Type, dialect string, keys keyCoverag
 		return charset
 	}
 	if old.Unsigned != updated.Unsigned {
-		return typeTransition{typeCopy, fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
 	}
 	if !old.SameStorage(updated) {
 		return compareLengths(old, updated)
 	}
 	if old.Charset != updated.Charset {
-		return typeTransition{typeInPlace, fmt.Sprintf("converts %s from %s to %s in place", old.Spell(), old.Charset, updated.Charset)}
+		return typeTransition{outcome: typeInPlace, why: fmt.Sprintf("converts %s from %s to %s in place", old.Spell(), old.Charset, updated.Charset)}
 	}
 	return compareCollations(old, updated, dialect, keys)
 }
 
 // compareCollations judges a change of collation within one character set.
-// Restating the collation changes nothing on either engine. A changed one is
-// applied in place on a column no key covers and on MariaDB throughout;
-// MySQL rebuilds the key and copies the table for it.
+// Restating the collation changes nothing on either engine. MySQL applies a
+// changed one in place on a column no key covers and on an ENUM or SET, and
+// rebuilds the key and copies the table for any other column. MariaDB copies the
+// table for an ENUM or SET and for a TEXT a key covers.
 func compareCollations(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
 	switch {
-	case old.Collate == "" || old.Collate == updated.Collate:
+	case old.Collate == "" || old.Collate == updated.Collate || old.Collate == updated.Charset+"_"+updated.Collate:
+		// MariaDB takes uca1400_ai_ci for the collation the catalog names with
+		// the character set in front.
 		return typeTransition{outcome: typeUnchanged}
 	case updated.Collate == "":
 		// The clause named a character set and no collation, so the column
@@ -225,13 +237,21 @@ func compareCollations(old, updated mytype.Type, dialect string, keys keyCoverag
 	}
 	change := fmt.Sprintf("changes the collation of %s from %s to %s", old.Spell(), old.Collate, updated.Collate)
 	switch {
+	case old.Members.Kind != 0 && dialect == "mariadb":
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("%s, for which MariaDB copies the table on an %s", change, strings.ToUpper(old.Base)), engine: "MariaDB"}
+	case old.Members.Kind != 0 && dialect == "mysql":
+		return typeTransition{outcome: typeInPlace, why: change + ", which MySQL applies in place"}
+	case old.Members.Kind != 0:
+		return typeTransition{outcome: typeUnknown}
+	case mysqlTextBases[old.Base] && keys != keyNone:
+		return typeTransition{outcome: typeCopy, why: change + " on a TEXT column a key covers, which both servers copy for"}
 	case keys == keyNone:
-		return typeTransition{typeInPlace, change + " on a column no key covers, which both servers apply in place"}
+		return typeTransition{outcome: typeInPlace, why: change + " on a column no key covers, which both servers apply in place"}
 	case dialect == "mariadb":
-		return typeTransition{typeInPlace, change + ", which MariaDB applies in place"}
+		return typeTransition{outcome: typeInPlace, why: change + ", which MariaDB applies in place"}
 	case dialect == "mysql":
-		return typeTransition{typeCopy, change + " on a column a key covers; MySQL rebuilds the key for it and refuses " +
-			"INSTANT and INPLACE, where the same change on a column no key covers is applied in place"}
+		return typeTransition{outcome: typeCopy, why: change + " on a column a key covers; MySQL rebuilds the key for it and refuses " +
+			"INSTANT and INPLACE, where the same change on a column no key covers is applied in place", engine: "MySQL"}
 	default:
 		return typeTransition{outcome: typeUnknown}
 	}
@@ -240,13 +260,13 @@ func compareCollations(old, updated mytype.Type, dialect string, keys keyCoverag
 // compareLengths judges a change of parameters within one base type.
 func compareLengths(old, updated mytype.Type) typeTransition {
 	if (old.Base != "varchar" && old.Base != "varbinary") || len(old.Params) != 1 || len(updated.Params) != 1 {
-		return typeTransition{typeCopy, fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("changes the type from %s to %s", old.Spell(), updated.Spell())}
 	}
 	if updated.Params[0] < old.Params[0] {
-		return typeTransition{typeCopy, fmt.Sprintf("narrows %s to %s", old.Spell(), updated.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf("narrows %s to %s", old.Spell(), updated.Spell())}
 	}
 	if old.Base == "varbinary" {
-		return typeTransition{typeInPlace, "widens a VARBINARY"}
+		return typeTransition{outcome: typeInPlace, why: "widens a VARBINARY"}
 	}
 	oldBytes, newBytes := old.VarcharBytes(), updated.VarcharBytes()
 	oldClass, newClass := lengthPrefixClass(oldBytes), lengthPrefixClass(newBytes)
@@ -254,9 +274,9 @@ func compareLengths(old, updated mytype.Type) typeTransition {
 	case oldClass == 0 || newClass == 0:
 		return typeTransition{outcome: typeUnknown}
 	case oldClass == newClass:
-		return typeTransition{typeInPlace, "widens a VARCHAR within one length-prefix class"}
+		return typeTransition{outcome: typeInPlace, why: "widens a VARCHAR within one length-prefix class"}
 	default:
-		return typeTransition{typeCopy, fmt.Sprintf(
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(
 			"widens %s to %s, which in %s takes the longest encoding from %d to %d bytes across the 255-byte line "+
 				"where the row format's length prefix grows from one byte to two; a widening that stays on one side "+
 				"of that line is applied in place, this one changes the row format",
@@ -275,27 +295,27 @@ func compareCharsets(old, updated mytype.Type, dialect string, keys keyCoverage)
 		return typeTransition{outcome: typeUnchanged}
 	}
 	if old.Charset != "utf8mb3" || updated.Charset != "utf8mb4" {
-		return typeTransition{typeCopy, fmt.Sprintf(
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(
 			"changes the character set of %s from %s to %s, which re-encodes every stored value",
 			old.Spell(), old.Charset, updated.Charset)}
 	}
 	compatible := "converts %s from utf8mb3 to utf8mb4, a conversion both servers apply in place for a short VARCHAR or a CHAR"
 	switch {
 	case mysqlTextBases[old.Base]:
-		return typeTransition{typeCopy, fmt.Sprintf(compatible+" but not for a TEXT column", old.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+" but not for a TEXT column", old.Spell())}
 	case old.Base == "varchar" && len(old.Params) == 1 && len(updated.Params) == 1 &&
 		lengthPrefixClass(old.VarcharBytes()) != lengthPrefixClass(updated.VarcharBytes()):
-		return typeTransition{typeCopy, fmt.Sprintf(
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(
 			compatible+" but not for one whose longest encoding crosses 255 bytes (%d to %d here)",
 			old.Spell(), old.VarcharBytes(), updated.VarcharBytes())}
 	case old.Members.Kind != 0 && dialect == "mariadb":
-		return typeTransition{typeCopy, fmt.Sprintf(compatible+", while MariaDB copies the table for an %s", old.Spell(), strings.ToUpper(old.Base))}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+", while MariaDB copies the table for an %s", old.Spell(), strings.ToUpper(old.Base))}
 	case old.Members.Kind != 0 && dialect != "mysql":
 		// Unknown engine: MySQL converts a list in place, MariaDB copies.
 		return typeTransition{outcome: typeUnknown}
 	case old.Members.Kind != 0:
 		// MySQL converts a list in place, keyed or not.
-		return typeTransition{typeInPlace, fmt.Sprintf(compatible, old.Spell())}
+		return typeTransition{outcome: typeInPlace, why: fmt.Sprintf(compatible, old.Spell())}
 	default:
 		return compareKeyedConversion(old, dialect, keys, compatible)
 	}
@@ -305,14 +325,14 @@ func compareCharsets(old, updated mytype.Type, dialect string, keys keyCoverage)
 // short VARCHAR or CHAR by the keys on it: in place with none, copied on
 // MySQL with any and on both engines with a prefix key.
 func compareKeyedConversion(old mytype.Type, dialect string, keys keyCoverage, compatible string) typeTransition {
-	inPlace := typeTransition{typeInPlace, fmt.Sprintf(compatible, old.Spell())}
+	inPlace := typeTransition{outcome: typeInPlace, why: fmt.Sprintf(compatible, old.Spell())}
 	switch {
 	case keys == keyNone:
 		return inPlace
 	case keys == keyPrefix:
-		return typeTransition{typeCopy, fmt.Sprintf(compatible+" but not for one a prefix key covers, which both servers copy for", old.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+" but not for one a prefix key covers, which both servers copy for", old.Spell())}
 	case dialect == "mysql":
-		return typeTransition{typeCopy, fmt.Sprintf(compatible+" but not, on MySQL, for one a key covers", old.Spell())}
+		return typeTransition{outcome: typeCopy, why: fmt.Sprintf(compatible+" but not, on MySQL, for one a key covers", old.Spell())}
 	case dialect == "mariadb":
 		return inPlace
 	default:
@@ -321,9 +341,16 @@ func compareKeyedConversion(old mytype.Type, dialect string, keys keyCoverage, c
 	}
 }
 
-// The copy every finding in this file describes, said once.
-const tableCopyConsequence = "both MySQL and MariaDB refuse ALGORITHM=INSTANT and INPLACE for it, " +
-	"so the server copies the whole table row by row and blocks writes until the copy finishes"
+// copyConsequence is the copy every finding in this file describes, said once:
+// by the engine that makes it where the other one applies every change of copied
+// in place.
+func copyConsequence(copied ...typeTransition) string {
+	refuses := "both MySQL and MariaDB refuse"
+	if engine := copied[0].engine; engine != "" && !slices.ContainsFunc(copied, func(other typeTransition) bool { return other.engine != engine }) {
+		refuses = engine + " refuses"
+	}
+	return refuses + " ALGORITHM=INSTANT and INPLACE for it, so the server copies the whole table row by row and blocks writes until the copy finishes"
+}
 
 func columnChangeStatements(file *lintkit.File) []int {
 	var indexes []int
@@ -434,7 +461,7 @@ func columnTypeCopyRule() lintkit.Rule {
 					"both servers default to, and is clamped or truncated when strict mode is off. "+
 					"Verify the old-to-new value mapping on production data first, and run the change through an online-DDL tool "+
 					"such as gh-ost or pt-online-schema-change for a populated table",
-					change.clause(), change.site.Table.Name, change.site.NewName, change.transition.why, tableCopyConsequence)
+					change.clause(), change.site.Table.Name, change.site.NewName, change.transition.why, copyConsequence(change.transition))
 				findings = append(findings, lintext.Violation{Statement: change.site.Statement, Message: message,
 					Subjects: []lintext.Subject{{Kind: lintext.SubjectColumn, Name: change.site.NewName, Parent: change.site.Table.Name,
 						DataType: change.updated.Base}}})
@@ -465,11 +492,21 @@ func primaryKeyDropCopyRule() lintkit.Rule {
 	}
 }
 
-// charsetConversionSite is one CONVERT TO CHARACTER SET clause.
+// charsetConversionSite is one CONVERT TO CHARACTER SET clause, with the
+// collation it names or none.
 type charsetConversionSite struct {
-	statement int
-	table     lintkit.TableReference
-	target    string
+	statement         int
+	table             lintkit.TableReference
+	target, collation string
+}
+
+// spelled is the clause as a message names it.
+func (s charsetConversionSite) spelled() string {
+	clause := "CONVERT TO CHARACTER SET " + s.target
+	if s.collation != "" {
+		clause += " COLLATE " + s.collation
+	}
+	return clause
 }
 
 func charsetConversionSites(file *lintkit.File) []charsetConversionSite {
@@ -482,14 +519,11 @@ func charsetConversionSites(file *lintkit.File) []charsetConversionSite {
 		}
 		table := lintkit.AlterTableReference(w, stmt.SourceWords)
 		for _, i := range lintkit.ClauseStarts(w) {
-			if i >= len(w) || w[i] != "CONVERT" {
-				continue
-			}
-			target, ok := mytype.TableCharsetClause(w, i)
+			target, collation, ok := mytype.TableConversionClause(w, i)
 			if !ok {
 				continue
 			}
-			sites = append(sites, charsetConversionSite{statement: index, table: table, target: target})
+			sites = append(sites, charsetConversionSite{statement: index, table: table, target: target, collation: collation})
 		}
 	}
 	return sites
@@ -532,17 +566,27 @@ func resolveCharsetConversions(file *lintkit.File) []resolvedCharsetConversion {
 			if !ok || !mytype.CharacterBases[old.Base] || old.Charset == "" {
 				continue
 			}
+			old.Collate = mytype.NormalizeCollation(column.Collation)
 			updated := old
-			updated.Charset = site.target
+			updated.Charset, updated.Collate = site.target, site.collation
 			keys := keyCoverageOf(file.Baseline.ColumnIndexes(site.table.Normalized, lintkit.NormalizeIdent(column.Name)), lintkit.NormalizeIdent(column.Name))
 			conversion.columns = append(conversion.columns, convertedColumn{
 				name:       column.Name,
-				transition: compareCharsets(old, updated, file.Target.Name, keys),
+				transition: compareConversion(old, updated, file.Target.Name, keys),
 			})
 		}
 		resolved = append(resolved, conversion)
 	}
 	return resolved
+}
+
+// compareConversion decides the outcome of a CONVERT TO for one column: by its
+// character set where that changes, and by its collation where it does not.
+func compareConversion(old, updated mytype.Type, dialect string, keys keyCoverage) typeTransition {
+	if old.Charset != updated.Charset {
+		return compareCharsets(old, updated, dialect, keys)
+	}
+	return compareCollations(old, updated, dialect, keys)
 }
 
 type resolvedCharsetConversion struct {
@@ -590,12 +634,14 @@ func charsetConversionCopyRule() lintkit.Rule {
 					continue
 				}
 				var reasons []string
+				var transitions []typeTransition
 				for _, column := range copied {
 					reasons = append(reasons, column.name+" ("+column.transition.why+")")
+					transitions = append(transitions, column.transition)
 				}
-				message := fmt.Sprintf("CONVERT TO CHARACTER SET %s on %s cannot be applied in place for %d column%s: %s; %s",
-					conversion.site.target, conversion.site.table.Name, len(copied), lintkit.Plural(len(copied)),
-					strings.Join(reasons, "; "), tableCopyConsequence)
+				message := fmt.Sprintf("%s on %s cannot be applied in place for %d column%s: %s; %s",
+					conversion.site.spelled(), conversion.site.table.Name, len(copied), lintkit.Plural(len(copied)),
+					strings.Join(reasons, "; "), copyConsequence(transitions...))
 				if n := conversion.inPlace(); n > 0 {
 					message += fmt.Sprintf(". The other %d character column%s of the table would have converted in place", n, lintkit.Plural(n))
 				}
