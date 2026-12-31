@@ -238,7 +238,7 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, opts.excludeSources); err != nil {
+	if err := unmatchedPolicy.check(cmd, opts, conn, plan, unmatched); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	if err := schemamode.RefuseCleanup(opts.undecided, atlasSchemaCleanedObjects(plan)); err != nil {
@@ -361,16 +361,22 @@ func narrowAtlasSchemaCleanPlan(
 	if err != nil || !opts.scoped() {
 		return plan, nil, err
 	}
-	return scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
-		Include:               opts.include,
-		IncludeSource:         opts.includeSource,
-		Exclude:               opts.exclude,
-		ExcludeSources:        opts.excludeSources,
+	return scopeAtlasSchemaCleanPlan(plan, opts.scope(conn), conn.Info().Dialect)
+}
+
+// scope is the selection of the run, as its selectors read the names conn
+// reports.
+func (o atlasSchemaCleanOptions) scope(conn *dbschema.DatabaseConnection) atlasfilter.Scope {
+	return atlasfilter.Scope{
+		Include:               o.include,
+		IncludeSource:         o.includeSource,
+		Exclude:               o.exclude,
+		ExcludeSources:        o.excludeSources,
 		DefaultSchema:         conn.Info().Schema,
 		RealmRelativePatterns: schemacompare.ConnectionIsRealmScoped(conn.Info()),
-		Selections:            opts.runtime.Selections(),
+		Selections:            o.runtime.Selections(),
 		NameFolding:           conn.Info().NameFolding,
-	}, conn.Info().Dialect)
+	}
 }
 
 // applyAtlasSchemaClean destroys what the plan describes.

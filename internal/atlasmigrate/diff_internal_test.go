@@ -274,6 +274,31 @@ func TestGenerateDiff_PostReplayReadFailureCleansAndReleasesLock(t *testing.T) {
 	assertDiffDirectoryReleased(c, opts.Dir)
 }
 
+// A dry run publishes nothing, so no later check sees a directory that another
+// run wrote to while this one planned.
+func TestGenerateDiff_DryRunRefusesADirectoryThatChanges(t *testing.T) {
+	c := qt.New(t)
+	conn, opts := prepareGenerateDiffFaultTest(c)
+	opts.DryRun = true
+
+	result, err := generateDiff(t.Context(), conn, opts, diffRuntime{
+		readDevSchema: func(
+			ctx context.Context,
+			conn *dbschema.DatabaseConnection,
+			readNames []string,
+			defaultSchema string,
+		) (*catalog.Database, error) {
+			written := os.WriteFile(filepath.Join(opts.Dir, "2_other.sql"), []byte("CREATE TABLE other (id INTEGER);\n"), 0o600)
+			schema, err := readReplayedSchema(ctx, conn, readNames, defaultSchema)
+			return schema, errors.Join(written, err)
+		},
+		withReplayedSnapshot: migrationreplay.WithReplayedSnapshotLocked,
+	})
+
+	c.Assert(err, qt.ErrorMatches, "migration directory changed during migrate diff planning")
+	c.Assert(result.SQL, qt.Equals, "")
+}
+
 func TestGenerateDiff_FinalCleanupFailureIsNotRetried(t *testing.T) {
 	c := qt.New(t)
 	conn, opts := prepareGenerateDiffFaultTest(c)

@@ -1719,7 +1719,8 @@ ptah-compat migrate diff add_users \
 ```
 
 A dry run needs no write access. A `--dir` that does not exist is read as an
-empty history, and the directory stays missing. The run waits for the
+empty history, and the directory stays missing. A `--dir` that is a symbolic link
+to nothing is refused, as a writing run refuses it. The run waits for the
 migration-directory lock as a writing run does. Where it may not create the lock
 file it goes on without the lock, and refuses a directory that changes while it
 plans.

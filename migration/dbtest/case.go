@@ -149,10 +149,14 @@ func (c *Case) allSteps() iter.Seq2[string, *Step] {
 	}
 }
 
-// firstStepOfKind finds the first step of the wanted kind in cases and returns
-// the words that name its place in a message.
+// firstStepOfKind finds the first step of the wanted kind in the cases that
+// run and returns the words that name its place in a message. A skipped case
+// runs no step, so it needs nothing a step reads.
 func firstStepOfKind(cases []Case, want stepKind) (place string, found bool) {
 	for i := range cases {
+		if cases[i].Skip {
+			continue
+		}
 		for label, step := range cases[i].allSteps() {
 			if kind, _ := step.kind(); kind == want {
 				return fmt.Sprintf("test case %q, %s", cases[i].Name, label), true
@@ -459,6 +463,9 @@ func validateCasesForRun(cases []Case, seedDir string) error {
 		return nil
 	}
 	for caseIndex := range cases {
+		if cases[caseIndex].Skip {
+			continue
+		}
 		for label, step := range cases[caseIndex].allSteps() {
 			if step.Seed != nil && strings.TrimSpace(step.Seed.Dir) == "" {
 				return fmt.Errorf(

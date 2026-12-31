@@ -115,6 +115,54 @@ table "t" {
 	c.Assert(tables, qt.Equals, 0)
 }
 
+// PostgreSQL drops a policy with its table, so a cleanup that leaves out every
+// policy and drops the table of one is refused before it drops anything. It
+// runs where the table is left out too, and under the opt-out.
+func TestSchemaCleanExcludeE2E_WholeKindOnADroppedTable(t *testing.T) {
+	c := qt.New(t)
+	target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
+	conn, err := dbschema.ConnectToDatabase(t.Context(), target)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
+	for _, statement := range []string{
+		"CREATE TABLE t (id integer PRIMARY KEY)", "CREATE TABLE w (id integer PRIMARY KEY)",
+		"CREATE POLICY p ON t",
+	} {
+		_, err = conn.ExecContext(t.Context(), statement)
+		c.Assert(err, qt.IsNil)
+	}
+	clean := func(env []string, args ...string) clirun.Result {
+		return clirun.Run(c, clirun.Compat, clirun.Options{
+			Dir: t.TempDir(), Env: append(clirun.WithoutPtahVariables(os.Environ()), env...), Timeout: time.Minute,
+		}, append([]string{"schema", "clean", "--url", target, "--auto-approve", "--exclude", "*[type=policy]"}, args...)...)
+	}
+	held := func() (tables, policies int) {
+		c.Assert(conn.QueryRowContext(t.Context(), "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables), qt.IsNil)
+		c.Assert(conn.QueryRowContext(t.Context(), "SELECT count(*) FROM pg_policy").Scan(&policies), qt.IsNil)
+		return tables, policies
+	}
+
+	for _, args := range [][]string{nil, {"--dry-run"}} {
+		refused := clean(nil, args...)
+		c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("%s", refused.Stdout))
+		c.Assert(refused.Stderr, qt.Equals, `Error: the --exclude selection leaves out "*[type=policy]", and policy "p" would go with "public.t", `+
+			"which the run drops; exclude the relation to keep it and what it holds, or set PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1 to drop both\n")
+		tables, policies := held()
+		c.Assert([]int{tables, policies}, qt.DeepEquals, []int{2, 1})
+	}
+
+	narrowed := clean(nil, "--exclude", "t")
+	c.Assert(narrowed.ExitCode, qt.Equals, 0, qt.Commentf("%s", narrowed.Stderr))
+	tables, policies := held()
+	c.Assert([]int{tables, policies}, qt.DeepEquals, []int{1, 1})
+
+	allowed := clean([]string{"PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1"})
+	c.Assert(allowed.ExitCode, qt.Equals, 0, qt.Commentf("%s", allowed.Stderr))
+	c.Assert(allowed.Stderr, qt.Contains, `Warning: the --exclude selection leaves out "*[type=policy]", and policy "p" would go with "public.t"`)
+	tables, policies = held()
+	c.Assert([]int{tables, policies}, qt.DeepEquals, []int{0, 0})
+}
+
 // The opt-out keeps the permissive treatment: a warning, and the cleanup goes
 // on without the protection the selector asked for.
 func TestSchemaCleanExcludeE2E_AllowUnmatched(t *testing.T) {

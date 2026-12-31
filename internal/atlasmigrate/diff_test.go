@@ -191,6 +191,41 @@ func TestGenerateDiff_DryRunCreatesNoDirectory(t *testing.T) {
 	}
 }
 
+// A link to nothing is not a missing directory: the run that writes cannot
+// create a directory there, so the dry run prints no plan for it.
+func TestGenerateDiff_DryRunRefusesALinkToNothing(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		dir  string
+	}{
+		{name: "the directory", dir: "link"},
+		{name: "a parent", dir: filepath.Join("link", "deep", "migrations")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			c.Assert(os.Symlink("gone", filepath.Join(dir, "link")), qt.IsNil)
+			schemaPath := filepath.Join(dir, "schema.sql")
+			c.Assert(os.WriteFile(schemaPath, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+			conn := connectSQLite(c, filepath.Join(dir, "dev.db"))
+			defer dbschema.CloseAndWarn(conn)
+
+			result, err := atlasmigrate.GenerateDiff(t.Context(), conn, atlasmigrate.DiffOptions{
+				Runtime:     selectedRuntime(c),
+				Dir:         filepath.Join(dir, test.dir),
+				Desired:     localDesiredSet(c, "file://"+schemaPath),
+				Name:        "init",
+				LockTimeout: time.Second,
+				DryRun:      true,
+			})
+
+			c.Assert(err, qt.ErrorMatches, "open migration directory: follow the symbolic link: .*")
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+			c.Assert(result.SQL, qt.Equals, "")
+		})
+	}
+}
+
 // A dry run needs no write access beside the directory, where the lock file is.
 func TestGenerateDiff_DryRunReadsBesideAReadOnlyParent(t *testing.T) {
 	c := qt.New(t)

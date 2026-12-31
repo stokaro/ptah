@@ -265,8 +265,9 @@ func ScopeResources(resources []Resource, scope Scope) ([]bool, error) {
 // UnmatchedResourceExcludes returns the exclude selectors of scope, as
 // written, that name none of resources, neither a resource nor the schema it
 // is in, in the order scope lists them. A selector that leaves out a whole
-// kind counts as matched, as it does in [ExcludeReport.Unmatched]. Nil means
-// every selector named something.
+// kind counts as matched, as it does in [ExcludeReport.Unmatched]; whether the
+// kind goes with a relation the run drops is for [RefuseDroppedChildren]. Nil
+// means every selector named something.
 //
 // A command that drops every resource its selection keeps, `ptah-compat schema
 // clean`, refuses such a selector as `schema apply` refuses one: it keeps

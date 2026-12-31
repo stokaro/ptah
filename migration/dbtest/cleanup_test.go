@@ -351,6 +351,36 @@ func TestRunMigrationTest_CleanupStepWithoutItsDirectory_FailurePath(t *testing.
 	}
 }
 
+// A skipped case runs no step, so the run needs none of the directories its
+// steps name, wherever they stand.
+func TestRunMigrationTest_ASkippedCaseNeedsNoDirectory(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		step dbtest.Step
+	}{
+		{name: "seed", step: dbtest.Step{Seed: &dbtest.SeedStep{Env: "dev"}}},
+		{name: "migrate_to", step: dbtest.Step{MigrateTo: "latest"}},
+		{name: "apply_schema", step: dbtest.Step{ApplySchema: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{
+				Runtime: selectedRuntime(c),
+				Cases: []dbtest.Case{
+					{Name: "skipped", Skip: true, Steps: []dbtest.Step{test.step}, Cleanup: []dbtest.Step{test.step}},
+					{Name: "runs", Steps: []dbtest.Step{{Exec: "SELECT 1"}}},
+				},
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+			c.Assert(report.Cases[0].Skipped, qt.IsTrue)
+			c.Assert(report.Cases[1].Passed, qt.IsTrue)
+		})
+	}
+}
+
 // A script step names its file relative to the test file, in the cleanup as in
 // the body.
 func TestLoadCasesOfKind_CleanupScriptIsReadBesideTheTestFile(t *testing.T) {

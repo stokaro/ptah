@@ -948,6 +948,8 @@ func emptyAtlasEnvVariable() (name, value string) {
 // without evaluating it ([projectconfig.DeclaredAtlasEnvs]), since a run that
 // selects no env does not read the file and must not run what it names. A
 // missing file is not one the env could select from, and nothing is refused.
+// Neither is a run beside a link Ptah does not follow, where the file it points
+// at declares no env.
 func refuseEmptyAtlasEnv(flags atlasProjectFlagValues) error {
 	if flags.emptyEnv == "" || flags.envName != "" {
 		return nil
@@ -957,7 +959,7 @@ func refuseEmptyAtlasEnv(flags atlasProjectFlagValues) error {
 		return err
 	}
 	source, err := readAtlasProjectSource(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, atlasprojectpath.ErrLinkNotFollowed) && linkedFileDeclaresNoEnv(path) {
 		return nil
 	}
 	if err != nil {
@@ -974,6 +976,18 @@ func refuseEmptyAtlasEnv(flags atlasProjectFlagValues) error {
 		return nil
 	}
 	return dbcli.EmptyProjectEnvError(flags.emptyEnv, flags.emptyEnvValue, declared)
+}
+
+// linkedFileDeclaresNoEnv reports whether the file behind path, a link the
+// project load refuses, is missing or declares no env. It reads the file for
+// this answer alone: the caller reports the link, and nothing the file holds.
+func linkedFileDeclaresNoEnv(path string) bool {
+	raw, err := os.ReadFile(path) // #nosec G304 -- the project file this run would read, by the path --config names
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	declared, err := projectconfig.DeclaredAtlasEnvs(raw, path)
+	return err == nil && len(declared) == 0
 }
 
 // refuseEmptyAtlasEnvOnCommand is [refuseEmptyAtlasEnv] over the flags cmd

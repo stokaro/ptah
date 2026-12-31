@@ -577,9 +577,15 @@ empty on every side is reported.
 
 A selector that excludes a whole kind, such as `*[type=event]` or
 `*[type=policy]`, also counts as matched when the database holds no object of
-that kind, or when the kind was not read. `schema clean` follows the same rule,
-so one `exclude` list serves both commands. A selector naming one object still
+that kind, or when the kind was not read. A selector naming one object still
 needs that object to count as matched.
+
+`schema clean` accepts such a selector too, so one `exclude` list serves both
+commands. It refuses the selector when a table it drops holds an object of the
+kind, because the server would drop the policy, trigger, index or constraint
+with the table. Exclude the table as well, or set
+`PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1` to drop both with a warning. A setting
+such as `triggers = false` in `schema.mode` is not refused.
 
 A selector is only ever called empty by a filter that asked it. That is why
 this diagnostic is tied to the coverage above: an object kind that is read but
