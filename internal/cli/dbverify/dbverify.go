@@ -125,7 +125,8 @@ func runVerify(cmd *cobra.Command, opts *options) error {
 		}
 		// What the run had found is written beside the error that ended it. A
 		// requirement that does not hold is a finding whatever happened later.
-		return errors.Join(err, writeReport(cmd.OutOrStdout(), opts.format, sourced, report, err))
+		stopped := cmdutil.AsReported(cmd, err)
+		return errors.Join(err, writeReport(cmd.OutOrStdout(), opts.format, sourced, report, stopped))
 	}
 
 	if err := writeReport(cmd.OutOrStdout(), opts.format, sourced, report, nil); err != nil {
@@ -204,7 +205,8 @@ type jsonReport struct {
 }
 
 // writeReport writes what the run established. stopped is the error that ended
-// it early, and nil for a run that evaluated every assertion.
+// it early, in the words of [cmdutil.AsReported], and nil for a run that
+// evaluated every assertion.
 func writeReport(
 	out io.Writer, format string, sourced []sourcedCheck, report migrator.VerifyReport, stopped error,
 ) error {

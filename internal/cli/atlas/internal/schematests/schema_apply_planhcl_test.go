@@ -180,6 +180,68 @@ func TestSchemaApplyAtlasPlanFileOfAChangePtahDoesNotPlan(t *testing.T) {
 	c.Assert(sqliteColumnCount(c, dbPath, "t", "code"), qt.Equals, 1)
 }
 
+// The diff policy says how Ptah plans an index, and a saved plan holds the
+// statements somebody else wrote. SQLite builds no index concurrently, so Ptah
+// refuses to plan under this policy, and a plan that builds the index with a
+// plain CREATE INDEX still applies, with the warning about what it leaves out.
+func TestSchemaApplyAtlasPlanFileUnderAnUnavailableIndexPolicy(t *testing.T) {
+	tests := []struct{ name, policy, current, desired, migration string }{
+		{name: "create", policy: "create = true",
+			current:   "CREATE TABLE t (id integer NOT NULL PRIMARY KEY);",
+			desired:   `index "t_id" { columns = [column.id] }`,
+			migration: "CREATE INDEX t_id ON t (id);"},
+		{name: "drop", policy: "drop = true",
+			current:   "CREATE TABLE t (id integer NOT NULL PRIMARY KEY); CREATE INDEX t_id ON t (id);",
+			migration: "DROP INDEX t_id;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			dbPath := filepath.Join(dir, "app.db")
+			seedSQLiteSchema(c, dbPath, test.current)
+			desired := filepath.Join(dir, "to.hcl")
+			c.Assert(os.WriteFile(desired, []byte(`schema "main" {}
+table "t" {
+  schema = schema.main
+  column "id" { type = integer }
+  primary_key { columns = [column.id] }
+  `+test.desired+`
+}
+table "n" {
+  schema  = schema.main
+  comment = "hello"
+  column "id" { type = integer }
+  primary_key { columns = [column.id] }
+}
+`), 0o600), qt.IsNil)
+			project := filepath.Join(dir, "atlas.hcl")
+			c.Assert(os.WriteFile(project, []byte("env \"p\" {\n  diff {\n    concurrent_index {\n      "+
+				test.policy+"\n    }\n  }\n}\n"), 0o600), qt.IsNil)
+			const hash = "HUxnTvpTM4bUnhYdT2OGqmFUGmBZYfDmbmGAPwKrDBU="
+			planPath := filepath.Join(dir, "index.plan.hcl")
+			c.Assert(os.WriteFile(planPath, []byte("plan \"index\" {\n  from = \""+hash+"\"\n  to = \""+hash+
+				"\"\n  migration = <<-SQL\n  "+test.migration+
+				"\n  CREATE TABLE n (id integer NOT NULL PRIMARY KEY);\n  SQL\n}\n"), 0o600), qt.IsNil)
+			source := []string{"--env", "p", "--config", "file://" + project, "--to", "file://" + desired,
+				"--dev-url", "sqlite://" + filepath.Join(dir, "dev.db")}
+			out, err := atlastest.RunCompatArgs(append([]string{"schema", "apply", "--url", "sqlite://" + dbPath, "--dry-run"}, source...))
+			c.Assert(err, qt.ErrorMatches, "(?s).*INDEX CONCURRENTLY requested by diff.concurrent_index."+test.name+" cannot be generated.*",
+				qt.Commentf("%s", out))
+
+			out, err = runSchemaApplyPlan(atlas.NewCompatCommand("atlas"), "", dbPath, planPath, append(source, "--auto-approve")...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(strings.Count(out, "warning: sqlite: table main.n: comment=hello was skipped (unsupported)\n"), qt.Equals, 1,
+				qt.Commentf("%s", out))
+			out, err = atlastest.RunCompatArgs([]string{"schema", "diff", "--from", "sqlite://" + dbPath,
+				"--to", "file://" + desired, "--dev-url", "sqlite://" + filepath.Join(dir, "dev.db")})
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "Schemas are synced, no changes to be made.")
+		})
+	}
+}
+
 func TestSchemaApplyAtlasPlanFileRequiresTo(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

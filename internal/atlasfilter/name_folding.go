@@ -33,7 +33,7 @@ func foldPatterns(patterns []resourcePattern, folding catalog.NameFolding) {
 		return
 	}
 	for i := range patterns {
-		patterns[i].glob = mysqlname.Lowered(patterns[i].glob)
+		patterns[i] = patterns[i].respelled(mysqlname.Lowered)
 		patterns[i].folded = true
 	}
 }

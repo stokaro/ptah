@@ -668,6 +668,9 @@ $ ptah-compat schema inspect --url "$PG_URL" --exclude public.users.name
 
 Write a name that holds a dot in double quotes. The quoted part counts as one
 part, so `--exclude 'public."a.b".y'` names the column `y` of the table `a.b`.
+The quotes are not part of the name: a wildcard inside or outside them matches
+the stored name. Both `'"acc*"'` and `'acc*'` exclude the table `accounts` and
+the table `acc.old`.
 
 The `--schema` selection in `migrate diff` and `schema test` follows the
 same rules as `schema diff` and `schema apply`. If a selected table has a

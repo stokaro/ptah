@@ -214,16 +214,17 @@ func TestExclude_KeepsTheDefaultSchemaAsStored(t *testing.T) {
 
 // TestExclude_QuoteCharactersInAStoredName excludes from a PostgreSQL read
 // and its converted schema. PostgreSQL states no fold, so a name meets a
-// selector as written on both sides: the selector "q", quotes included,
-// leaves the table stored with them, as does its qualified form, which quotes
-// the name as SQL does, and q leaves the other one. Unquoting the names first
-// would let q leave both and "q" leave none.
+// selector as written on both sides, and q leaves the table q alone. The
+// selector "q" has two readings, the name q in quotes and the name stored with
+// them, and it leaves both tables: taken for one of them, it would let the plan
+// drop the other. The stored one alone is named by quoting it as SQL does.
 func TestExclude_QuoteCharactersInAStoredName(t *testing.T) {
 	tests := []struct {
 		exclude string
 		want    []string
 	}{
-		{exclude: `"q"`, want: []string{"q"}},
+		{exclude: `"q"`, want: make([]string, 0)},
+		{exclude: `"""q"""`, want: []string{"q"}},
 		{exclude: `app2."""q"""`, want: []string{"q"}},
 		{exclude: "q", want: []string{`"q"`}},
 		{exclude: "app2.q", want: []string{`"q"`}},

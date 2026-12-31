@@ -2419,7 +2419,7 @@ split into several files adds the suffix of each part to that name.
 That binary reads a directory Ptah writes this way at exit 0, and Ptah reads its
 own back at exit 0.
 
-Two rules survive, and both are deliberate:
+These rules survive, and each is deliberate:
 
 - Leading and trailing whitespace is still trimmed. That binary keeps it —
   `migrate new "  padded  "` writes `<version>_  padded  .sql` — but a file name
@@ -2429,16 +2429,19 @@ Two rules survive, and both are deliberate:
   other than a new up migration is refused before anything is written. Exactly
   one suffix does that today: `migrationfile.ParseAtlasFileName` reads
   `<version>_x.down.sql` as the down half of a pair, because Atlas importers emit
-  that spelling for golang-migrate directories. A control character is refused
-  for the same reason: `atlas.sum` holds one file on each line, so a line break
-  in a name makes the directory fail its own checksum.
+  that spelling for golang-migrate directories.
+- A control character is refused, as in an external layout. A listing of the
+  directory does not show the character as it is, so a reader cannot tell the
+  name from another one. A line break also breaks the directory: `atlas.sum`
+  holds one file on each line, and `migrate validate` then reports a checksum
+  mismatch.
 
 An omitted name leaves the version alone in the Atlas layout, `<version>.sql`,
 as on that binary. In an external layout `migrate new` refuses an omitted name,
 and `migrate diff` writes `migration` in its place, because golang-migrate and
 Goose read a version only in front of an underscore.
 
-That second rule is stricter than the pinned binary, which writes
+The rule about `.down` is stricter than the pinned binary, which writes
 `<version>_x.down.sql` at exit 0 and reads it back as a pending migration at exit
 0. Refusing to write it does **not** close the reader gap: measured on
 2026-08-08, a directory that binary wrote that way makes `ptah-compat migrate

@@ -104,7 +104,7 @@ func (s Scope) writtenExcludes() ([]resourcePattern, vocabulary, error) {
 // leavesOutTableParts reports whether this exclusion names every object of a
 // kind that is part of a table.
 func (p resourcePattern) leavesOutTableParts() bool {
-	return p.glob != "" && strings.Trim(p.glob, "*.") == "" && slices.ContainsFunc(tablePartTypes, func(selectorType string) bool {
+	return p.unquoted != "" && strings.Trim(p.unquoted, "*.") == "" && slices.ContainsFunc(tablePartTypes, func(selectorType string) bool {
 		return p.matches(selectorType, "table.object", "schema.table.object")
 	})
 }

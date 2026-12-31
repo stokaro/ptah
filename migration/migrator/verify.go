@@ -145,7 +145,8 @@ func (r VerifyReport) Verified() bool {
 //
 // A returned error means the run itself could not go on: no session, a session
 // that could not be ended, or a context that ended under a statement. The
-// report then holds the assertions that had finished before it, and is marked
+// report then holds the assertions that had finished before it, the one whose
+// session could not be ended among them, and is marked
 // [VerifyReport.Incomplete] when there were checks to evaluate. Assertion-level
 // failures are reported in the [VerifyReport] and are not errors here: a report
 // that says which requirement was violated is the point of the verb.
@@ -165,11 +166,13 @@ func VerifyChecks(
 	report := VerifyReport{Results: make([]VerifyResult, 0, len(checks))}
 	for _, check := range checks {
 		result, err := verifyOneCheck(ctx, conn, rule, check)
+		if result.Status != "" {
+			report.Results = append(report.Results, result)
+		}
 		if err != nil {
 			report.Incomplete = true
 			return report, err
 		}
-		report.Results = append(report.Results, result)
 	}
 	return report, nil
 }
@@ -180,7 +183,9 @@ func VerifyChecks(
 // session, failing to undo one, or having the context end under a statement
 // says nothing about the requirement and is not an outcome to report.
 // Everything the assertion itself can do -- run and hold, run and not hold, or
-// fail to run at all -- comes back in the result.
+// fail to run at all -- comes back in the result. The two can come together: a
+// session that cannot be ended takes nothing away from the answer it gave. A
+// result without a status holds no outcome.
 func verifyOneCheck(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -227,12 +232,11 @@ func verifyOneCheck(
 	case assertionErr != nil:
 		// The assertion's own error is the reason the session is gone, such as
 		// a server that ended the connection, and the failure after it only a
-		// consequence. The result that holds the reason is not reported, so
-		// the error names it.
-		return VerifyResult{}, fmt.Errorf("check %s could not run: %w (assert: %s); its session could not be ended: %w",
+		// consequence. A caller that reads the error alone has to learn it.
+		return result, fmt.Errorf("check %s could not run: %w (assert: %s); its session could not be ended: %w",
 			checkLabel(check.Name), assertionErr, check.Assert, failure)
 	case result.Status != "":
-		return VerifyResult{}, fmt.Errorf("the session of check %s could not be ended: %w", checkLabel(check.Name), failure)
+		return result, fmt.Errorf("the session of check %s could not be ended: %w", checkLabel(check.Name), failure)
 	default:
 		return VerifyResult{}, failure
 	}

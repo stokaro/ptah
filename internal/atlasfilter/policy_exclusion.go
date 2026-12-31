@@ -14,7 +14,7 @@ import (
 // against a source that deliberately leaves policies out.
 func (s *exclusionState) excludesAllPolicies() bool {
 	for _, pattern := range s.patterns {
-		if pattern.glob != "" && strings.Trim(pattern.glob, "*.") == "" && len(pattern.fields) == 0 &&
+		if pattern.unquoted != "" && strings.Trim(pattern.unquoted, "*.") == "" && len(pattern.fields) == 0 &&
 			pattern.matches("policy", "table.object", "schema.table.object") {
 			return true
 		}

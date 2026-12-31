@@ -5299,7 +5299,8 @@ undone with that session.
 A returned error means no session, no answers, or a session that could not be
 undone. An assertion that ran and did not hold, or could not run, is a status in
 the report rather than an error. The report returned beside an error holds the
-assertions that had finished, and `VerifyReport.Incomplete` is set.
+assertions that had finished, also one whose session alone could not be undone,
+and `VerifyReport.Incomplete` is set.
 `VerifyReport.Verdict` reduces a run to one word, and never reports an empty or
 an incomplete run as verified.
 

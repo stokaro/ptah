@@ -943,10 +943,20 @@ func (c *applyComputation) planStatements(
 	// removed from diff, and the plan opens with a comment for each of
 	// them, as a generated migration does. Every review before this one
 	// decided on diff.
+	//
+	// Without a type change to read, the statements below are rendered for the
+	// declarations they leave out alone. A saved plan runs its own statements,
+	// so nothing this run could not plan is a reason to refuse it: neither the
+	// concurrent index builds the policy asks for, which the plan is rendered
+	// without then, nor a change.
+	warningsOnly := opts.roundingsOnly && len(c.roundings) == 0
 	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
 	drops, policyErr := concurrency.ResolveForTarget(diff, desired, current, info.Dialect, info.Capabilities)
 	if policyErr != nil {
-		return policyErr
+		if !warningsOnly {
+			return policyErr
+		}
+		drops, opts.Policy.ConcurrentIndexCreate = nil, false
 	}
 	planOptions := planext.Options{
 		Capabilities:         info.Capabilities,
@@ -974,10 +984,6 @@ func (c *applyComputation) planStatements(
 		ctx, opts.Runtime,
 		compared, info.Dialect, planOptions,
 	)
-	// Without a type change to read, the statements below are rendered for the
-	// declarations they leave out alone. A saved plan runs its own statements,
-	// so a change this run could not plan is no reason to refuse it.
-	warningsOnly := opts.roundingsOnly && len(c.roundings) == 0
 	if err != nil && (!warningsOnly || ctx.Err() != nil) {
 		return fmt.Errorf("generate schema apply operations: %w", err)
 	}
