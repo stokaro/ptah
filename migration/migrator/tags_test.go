@@ -224,6 +224,22 @@ func TestMigrationTagRefusedOverAPositionedHistory_FailurePath(t *testing.T) {
 	c.Assert(tags, qt.HasLen, 0)
 }
 
+// The row Atlas keeps for its own metadata has a version that is no number, and
+// names no file, so a tag can be recorded beside it.
+func TestMigrationTagRecordedBesideTheAtlasMetadataRow(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, m := newTagMigrator(c, migrator.RevisionTableFormatAtlas)
+	c.Assert(m.MigrateUp(ctx), qt.IsNil)
+	insertAtlasMetadataDotRow(t, conn)
+
+	c.Assert(m.RecordMigrationTag(ctx, "rel", 1), qt.IsNil)
+	version, err := m.ResolveMigrationTag(ctx, "rel")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(version, qt.Equals, int64(1))
+}
+
 // TestRecordCurrentMigrationTag points the tag at what the database reached.
 func TestRecordCurrentMigrationTag_HappyPath(t *testing.T) {
 	c := qt.New(t)
