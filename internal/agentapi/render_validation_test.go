@@ -48,6 +48,24 @@ func TestRenderSchema_ValidatesTheDeclaration_FailurePath(t *testing.T) {
 	c.Assert(response, qt.IsNil)
 }
 
+// A primary key over a column the table does not declare is refused, as `ptah
+// schema render` refuses it. Rendered, the table would have no key.
+func TestRenderSchema_AKeyOverAnUndeclaredColumn_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(c.TempDir(), "schema.yaml")
+	c.Assert(os.WriteFile(path, []byte("tables:\n  t:\n    primary_key: [nosuch]\n    columns:\n      id: {type: INTEGER}\n"), 0o600), qt.IsNil)
+	source := agentapi.SchemaSource{SchemaFiles: []string{path}}
+
+	response, err := schemaSession(c, source).RenderSchema(c.Context(),
+		agentapi.RenderSchemaRequest{Source: source, Dialect: "postgres"})
+
+	code, coded := agentdiag.CodeOf(err)
+	c.Assert(coded, qt.IsTrue)
+	c.Assert(code, qt.Equals, agentdiag.CodeRenderFailed)
+	c.Assert(err, qt.ErrorMatches, `render postgres: postgres: primary key: names column "nosuch", which table "t" does not declare`)
+	c.Assert(response, qt.IsNil)
+}
+
 // A column of the binary character set keeps the space, so the same value
 // renders.
 func TestRenderSchema_ValidatesTheDeclaration_HappyPath(t *testing.T) {

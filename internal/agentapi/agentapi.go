@@ -309,6 +309,9 @@ func (s *Session) renderSchema(ctx context.Context, req RenderSchemaRequest) (*R
 	if err == nil {
 		err = validated.Err(dialect)
 	}
+	if err == nil {
+		err = schemavalidate.RefuseColumnReferences(runtime, database, dialect)
+	}
 	if err != nil {
 		return nil, agentdiag.Errorf(agentdiag.CodeRenderFailed, "render %s: %w", dialect, err)
 	}
