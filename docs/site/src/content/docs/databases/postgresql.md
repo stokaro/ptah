@@ -2338,6 +2338,8 @@ Ownership is explicit:
   sent. `CREATE ROLE`, `CREATE USER` and `CREATE GROUP` each create the role,
   whatever options follow the name. The refusal names the statement and the role, where the server would
   answer with SQLSTATE 42704 partway through the plan.
+  An edited plan can write `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` there,
+  and the server decides about it.
 
 The plan check rates an `OWNER TO` a warning, as it rates a `REVOKE`: the role
 that owned the view loses an owner's privileges, and the view then reads its
