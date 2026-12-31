@@ -226,6 +226,9 @@ jobs:
       - name: Check the Renovate custom-manager patterns
         run: scripts/check-renovate-regex.sh
 
+      - name: Check the VS Code extension
+        run: node --test editors/vscode/extension.test.js
+
       - name: Check goreleaser artifact names
         run: |
           set -euo pipefail
