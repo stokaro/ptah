@@ -359,6 +359,11 @@ func applyModifyColumn(
 			target.written, operation.Column.Name)
 	}
 	replacement := fieldFromColumn(operation.Column, target.structName, sourcePlatform)
+	if replacement.Primary {
+		if err := target.refuseSecondPrimaryKey("MODIFY " + operation.Column.Name + " PRIMARY KEY"); err != nil {
+			return err
+		}
+	}
 	_, columns := tableColumns(target.databases, target.structName)
 	if err := refuseMySQLColumnCheckReference(replacement, columns, target); err != nil {
 		return err
