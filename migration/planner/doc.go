@@ -124,16 +124,16 @@
 //
 // # Migration Order
 //
-// The planner generates SQL statements in a specific order to respect database dependencies:
+// The statements come in the order a server can run them in: an object is created
+// after everything its definition names, and dropped before everything it
+// depends on. Tables therefore follow the types and the routines their columns
+// use, and views, indexes, triggers, policies and grants follow the tables.
+// The dialect's planner decides the rest of the order, because engines differ in
+// what a definition may name before it exists.
 //
-//  1. Create new enum types (PostgreSQL requirement)
-//  2. Modify existing enum types (add new values only)
-//  3. Create new tables with all columns and constraints
-//  4. Modify existing tables (add/modify/remove columns)
-//  5. Add new indexes
-//  6. Remove indexes (safe operations)
-//  7. Remove tables (with CASCADE warnings)
-//  8. Remove enum types (with dependency warnings)
+// An enum that only gains values is altered in place where the engine can. On
+// PostgreSQL an enum that loses a value is renamed and created again, its columns
+// are converted to the new type, and the old type is dropped.
 //
 // On MySQL and MariaDB, trigger changes form one block that runs after columns
 // are added and modified and before columns are dropped, because the server
@@ -157,7 +157,9 @@
 //
 // The planner includes several safety mechanisms:
 //
-//   - Destructive operations include warning comments
+//   - A plan in [ptah.run/core/planext.StatementStyleAnnotated] writes a warning
+//     comment before a destructive statement. One in StatementStyleExact, the
+//     style of every Ptah command, leaves descriptive comments out.
 //   - The statement style decides what a DROP carries; see
 //     [ptah.run/core/planext.StatementStyle]. A plan a Ptah command makes uses
 //     CASCADE only where it relies on it, and IF EXISTS only where an earlier
@@ -177,12 +179,10 @@
 //
 // This package integrates with other Ptah components:
 //
-//   - ptah/core/difftypes: Consumes schema difference data
-//   - ptah/core/goschema: Uses generated schema information
-//   - ptah/core/ast: Generates AST nodes for SQL representation
-//   - ptah/engine/builtin: Converts AST nodes to dialect-specific SQL
-//   - ptah/core/sqlutil: Uses SQL parsing utilities for statement handling
-//   - ptah/migration/generator: Used in migration file generation
+//   - ptah.run/core/difftypes: the schema difference a plan is made from
+//   - ptah.run/core/ast: the nodes a plan consists of
+//   - ptah.run/engine/builtin: the runtime that renders the nodes as SQL
+//   - ptah.run/migration/generator: writes a plan to migration files
 //
 // # Error Handling
 //
