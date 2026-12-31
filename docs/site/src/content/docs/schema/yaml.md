@@ -108,9 +108,11 @@ In the one-line form, `fields: "a, b"`, the comma separates the names and the
 space around them is dropped.
 
 A `primary_key`, or the `columns` of a `UNIQUE`, `PRIMARY KEY` or `FOREIGN KEY`
-constraint, may name only columns the table declares. Ptah refuses any other
-name with its line, before it renders or compares anything. A name that differs
-from one column in letter case alone is that column.
+constraint, may name only columns the table declares. The table's columns can
+come from [another source](../composite/), so Ptah checks the merged schema. It
+refuses any other name before it renders, compares or plans anything. A name
+that differs from one column of the same file in letter case alone is that
+column.
 
 ## Declare API export metadata
 

@@ -1016,7 +1016,7 @@ func appendAlterTable(
 			target, _ = document.alterTarget(database, node.Name, sourcePlatform)
 		}
 	}
-	return nil
+	return target.refuseUnsupportedForeignKeys()
 }
 
 func applyAlterOperation(

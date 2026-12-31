@@ -2,11 +2,28 @@ package sqlschema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// refuseUnsupportedForeignKey refuses an index drop that leaves a foreign key of
-// the table with no index to check it against, as MySQL and MariaDB refuse it.
+// unindexedForeignKey is a foreign key a DROP INDEX left with no index to check
+// it against, and the index the statement dropped.
+type unindexedForeignKey struct {
+	dropped string
+	key     tableForeignKey
+}
+
+// noteUnindexedForeignKeys records the foreign keys of the table that have no
+// index once dropped is out of the model, for the end of the statement.
+func (t alterTarget) noteUnindexedForeignKeys(dropped string) {
+	for _, key := range t.unindexedForeignKeys() {
+		t.statement.unindexed = append(t.statement.unindexed, unindexedForeignKey{dropped: dropped, key: key})
+	}
+}
+
+// refuseUnsupportedForeignKeys refuses an index drop that leaves a foreign key
+// of the table with no index to check it against, as MySQL and MariaDB refuse
+// it.
 //
 // The servers keep an index for every foreign key: one that begins with the
 // key's columns, or the one they build when the table declares none. A drop
@@ -18,11 +35,37 @@ import (
 // the file describes a table the server cannot hold, and the plan drops an
 // index the server refuses to drop.
 //
+// It runs after the last operation of the statement, because the server asks
+// about the table the whole statement leaves: measured on MySQL 8.4 and MariaDB
+// 12.3, `DROP INDEX ix, ADD INDEX i2 (x)` and `DROP INDEX ix, DROP FOREIGN KEY
+// fk` run. It asks only about the keys an index drop left without an index. A
+// key whose index was the primary key loses it to DROP PRIMARY KEY, and MariaDB
+// 12.3 runs `DROP INDEX u, DROP PRIMARY KEY, ADD UNIQUE KEY u2 (b)` over one.
+func (t alterTarget) refuseUnsupportedForeignKeys() error {
+	if t.statement == nil || len(t.statement.unindexed) == 0 {
+		return nil
+	}
+	left := t.unindexedForeignKeys()
+	for _, noted := range t.statement.unindexed {
+		if !slices.ContainsFunc(left, func(key tableForeignKey) bool { return key.describe() == noted.key.describe() }) {
+			continue
+		}
+		return fmt.Errorf(
+			"ALTER TABLE %s DROP INDEX %s: %s needs an index that begins with (%s), and no other index "+
+				"of the table does; MySQL and MariaDB refuse the drop (ERROR 1553: needed in a foreign key constraint)",
+			t.written, noted.dropped, noted.key.describe(), strings.Join(noted.key.columns, ", "))
+	}
+	return nil
+}
+
+// unindexedForeignKeys answers the foreign keys of the table no index begins
+// with the columns of, on an engine that keeps an index for every key.
+//
 // The question is the one [alterTarget.buildKeyIndex] asks when a key is
 // added: whether the table's primary key, a column's own key, a UNIQUE, an
 // index it declares or an index the server built for a key begins with the
-// key's columns. It runs after the index is out of the model.
-func (t alterTarget) refuseUnsupportedForeignKey(dropped string) error {
+// key's columns.
+func (t alterTarget) unindexedForeignKeys() []tableForeignKey {
 	naming, ok := namingFor(t.sourcePlatform)
 	if !ok {
 		return nil
@@ -31,16 +74,7 @@ func (t alterTarget) refuseUnsupportedForeignKey(dropped string) error {
 	for _, built := range t.keys.onTable(t.qualified) {
 		covered = append(covered, ascending(built.columns))
 	}
-	for _, key := range t.foreignKeys() {
-		if covered.covers(key.columns, naming) {
-			continue
-		}
-		return fmt.Errorf(
-			"ALTER TABLE %s DROP INDEX %s: %s needs an index that begins with (%s), and no other index "+
-				"of the table does; MySQL and MariaDB refuse the drop (ERROR 1553: needed in a foreign key constraint)",
-			t.written, dropped, key.describe(), strings.Join(key.columns, ", "))
-	}
-	return nil
+	return slices.DeleteFunc(t.foreignKeys(), func(key tableForeignKey) bool { return covered.covers(key.columns, naming) })
 }
 
 // tableForeignKey is one foreign key of a table, declared on the table or on

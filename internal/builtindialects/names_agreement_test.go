@@ -66,7 +66,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			indexNaming:      pgFamily,
 			constraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
 			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true, AlterTypeResetsCollation: true},
-			statements:       descriptor.Statements{ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: "plpgsql", RelationsShareNames: true, PrimaryKeyDropRunsFirst: true},
+			statements:       descriptor.Statements{ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: "plpgsql", RelationsShareNames: true, PrimaryKeyDropRunsFirst: true, DefaultDropRunsFirst: true},
 		},
 		{
 			dialect: platform.MySQL,
@@ -122,7 +122,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			indexNaming:      pgFamily,
 			constraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
 			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true},
-			statements:       descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true, PrimaryKeyDropRunsFirst: true},
+			statements:       descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true, PrimaryKeyDropRunsFirst: true, DefaultDropRunsFirst: true},
 		},
 		{
 			dialect: platform.Oracle,

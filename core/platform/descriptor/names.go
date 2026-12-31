@@ -377,6 +377,12 @@ type Statements struct {
 	// the server refuses the new key while the old one stands, as
 	// CockroachDB does.
 	PrimaryKeyDropRunsFirst bool `json:"primary_key_drop_runs_first,omitempty"`
+	// DefaultDropRunsFirst reports that an ALTER TABLE runs its `ALTER COLUMN
+	// ... DROP DEFAULT` clauses with its other drops, before it adds anything,
+	// so `ALTER COLUMN c DROP DEFAULT, DROP COLUMN c` drops the column. Without
+	// it the server answers that statement with an unknown column, as MySQL
+	// does.
+	DefaultDropRunsFirst bool `json:"default_drop_runs_first,omitempty"`
 	// DoBlocks is the procedural language an anonymous DO block of a schema
 	// file is written in where the file declares roles in one, one of
 	// [DoBlockLanguages]. Empty means the engine has no such block. A read

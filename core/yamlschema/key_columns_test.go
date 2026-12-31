@@ -9,79 +9,46 @@ import (
 	"ptah.run/core/yamlschema"
 )
 
-// TestParse_AKeyOverAnUnknownColumn_FailurePath holds keys that name a column
-// their table does not declare. Each is refused with the line of the name:
-// rendered, a primary key over one such name leaves the table without a key.
-func TestParse_AKeyOverAnUnknownColumn_FailurePath(t *testing.T) {
-	const columns = "    columns:\n      id: {type: INTEGER}\n      a: {type: TEXT}\n      b: {type: TEXT}\n"
-	tests := []struct {
-		name     string
-		document string
-		wantErr  string
-	}{
-		{
-			name:     "a primary key over a name with a space",
-			document: "tables:\n  t:\n    primary_key: [\"id \"]\n" + columns,
-			wantErr:  `parse YAML schema: line 3: primary key: names column "id ", which table "t" does not declare`,
-		},
-		{
-			name:     "a primary key over two names, each on a line of its own",
-			document: "tables:\n  t:\n    schema: app\n    primary_key:\n      - a\n      - \"id \"\n" + columns,
-			wantErr:  `parse YAML schema: line 6: primary key: names column "id ", which table "app.t" does not declare`,
-		},
-		{
-			name:     "a primary key in one line",
-			document: "tables:\n  t:\n    primary_key: id, nosuch\n" + columns,
-			wantErr:  `parse YAML schema: line 3: primary key: names column "nosuch", which table "t" does not declare`,
-		},
-		{
-			name:     "a primary key over an expression",
-			document: "tables:\n  t:\n    primary_key: [\"lower(a)\"]\n" + columns,
-			wantErr:  `parse YAML schema: line 3: primary key: names column "lower(a)", which table "t" does not declare`,
-		},
-		{
-			name:     "a primary key of a table without columns",
-			document: "tables:\n  t:\n    primary_key: [id]\n",
-			wantErr:  `parse YAML schema: line 3: primary key: names column "id", which table "t" does not declare`,
-		},
-		{
-			name:     "a UNIQUE of a table entry",
-			document: "tables:\n  t:\n" + columns + "    constraints:\n      u: {type: UNIQUE, columns: [\"a \", b]}\n",
-			wantErr:  `parse YAML schema: line 8: unique "u": names column "a ", which table "t" does not declare`,
-		},
-		{
-			name:     "a PRIMARY KEY constraint",
-			document: "tables:\n  t:\n" + columns + "    constraints:\n      p: {type: PRIMARY KEY, columns: [id, nosuch]}\n",
-			wantErr:  `parse YAML schema: line 8: primary key "p": names column "nosuch", which table "t" does not declare`,
-		},
-		{
-			name: "the columns of a foreign key",
-			document: "tables:\n  t:\n    primary_key: [id]\n" + columns +
-				"    constraints:\n      f: {type: FOREIGN KEY, columns: [\"a \"], foreign_table: t, foreign_columns: [id]}\n",
-			wantErr: `parse YAML schema: line 9: foreign key "f": names column "a ", which table "t" does not declare`,
-		},
-		{
-			name:     "a top-level constraint",
-			document: "tables:\n  t:\n    schema: app\n" + columns + "constraints:\n  u:\n    type: UNIQUE\n    table: app.t\n    columns:\n      - nosuch\n",
-			wantErr:  `parse YAML schema: line 13: unique "u": names column "nosuch", which table "app.t" does not declare`,
-		},
-		{
-			name:     "a name that differs from two columns in case alone",
-			document: "tables:\n  t:\n    primary_key: [id]\n    columns:\n      Id: {type: INTEGER}\n      ID: {type: INTEGER}\n",
-			wantErr:  `parse YAML schema: line 3: primary key: names column "id", which table "t" does not declare`,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
+// TestParse_AKeyOverAColumnOfAnotherSource_HappyPath holds keys that name a
+// column the document does not declare. Each name stays as written: the document
+// can be one source of several, and the merged schema is what the check of the
+// names reads.
+func TestParse_AKeyOverAColumnOfAnotherSource_HappyPath(t *testing.T) {
+	c := qt.New(t)
 
-			db, err := yamlschema.Parse(c.Context(), yamlext.None(), []byte(test.document))
+	db, err := yamlschema.Parse(c.Context(), yamlext.None(), []byte(`
+tables:
+  no_columns:
+    constraints:
+      u: {type: UNIQUE, columns: [Email]}
+      p: {type: PRIMARY KEY, columns: [id, "code "]}
+      fk: {type: FOREIGN KEY, columns: [Owner], foreign_table: users, foreign_columns: [id]}
+  some_columns:
+    primary_key: [ID, tenant]
+    columns:
+      id: {type: INTEGER}
+    constraints:
+      some: {type: UNIQUE, columns: "Email , ID"}
+  two_candidates:
+    primary_key: [id]
+    columns:
+      Id: {type: INTEGER}
+      ID: {type: INTEGER}
+constraints:
+  top: {type: UNIQUE, table: no_columns, columns: [Email]}
+`))
 
-			c.Assert(err, qt.IsNotNil)
-			c.Assert(err.Error(), qt.Equals, test.wantErr)
-			c.Assert(db, qt.IsNil)
-		})
-	}
+	c.Assert(err, qt.IsNil)
+	c.Assert(columnLists(db), qt.DeepEquals, map[string][]string{
+		"columns of u":                  {"Email"},
+		"columns of p":                  {"id", "code "},
+		"columns of fk":                 {"Owner"},
+		"foreign columns of fk":         {"id"},
+		"primary key of some_columns":   {"id", "tenant"},
+		"columns of some":               {"Email", "id"},
+		"primary key of two_candidates": {"id"},
+		"columns of top":                {"Email"},
+	})
 }
 
 // TestParse_AKeyOverADeclaredColumn_HappyPath reads each name of a key as the

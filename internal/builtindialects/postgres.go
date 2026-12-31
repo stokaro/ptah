@@ -191,9 +191,11 @@ func postgres() descriptor.Dialect {
 		//
 		// Measured on 18: ADD PRIMARY KEY (b), DROP CONSTRAINT a_pkey leaves
 		// the key over b, and with no key to drop the statement is refused.
+		// ALTER COLUMN x SET DEFAULT 3, ALTER COLUMN x DROP DEFAULT leaves the
+		// default 3.
 		Statements: descriptor.Statements{
 			ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: descriptor.DoBlocksPLpgSQL, RelationsShareNames: true,
-			PrimaryKeyDropRunsFirst: true,
+			PrimaryKeyDropRunsFirst: true, DefaultDropRunsFirst: true,
 		},
 
 		// Dev databases.

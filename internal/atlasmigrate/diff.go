@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/schemastate"
+	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/tablelookup"
@@ -809,6 +810,12 @@ func resolveDesiredState(
 	state, err = atlasschema.PlaceInCurrentScope(conn.Info(), state)
 	if err != nil {
 		return atlassource.State{}, sharedSchema{}, fmt.Errorf("load --to schema: %w", err)
+	}
+	// A database, and a source replayed on one, was checked by its server.
+	if state.DB == nil {
+		if err := schemavalidate.RefuseColumnReferences(opts.Runtime, state.Schema, conn.Info().Dialect); err != nil {
+			return atlassource.State{}, sharedSchema{}, fmt.Errorf("load --to schema: %w", err)
+		}
 	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above

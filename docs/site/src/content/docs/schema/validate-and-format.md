@@ -119,13 +119,15 @@ valid. The action fails if it has to change a referencing row. On PostgreSQL,
 a foreign key needs a matching key that is not `DEFERRABLE`. On Oracle, a
 standalone unique index cannot replace a primary key or `UNIQUE` constraint.
 
-`schema plan`, `schema apply`, `schema compare` and `schema drift` check
-the desired schema before comparing it with a database. `schema diff` checks
-both sides when they are read from documents. An index must name a declared
-table. Indexes, primary keys and unique constraints must name columns their
-table declares. The commands report the same diagnostic as `schema validate`
-and exit `2` before producing a plan, comparison or drift report.
-`ptah-compat schema diff` refuses these documents and exits `1`. The check
+`schema plan`, `schema apply`, `schema compare`, `schema drift`,
+`migrations plan` and `migrations generate` check the desired schema before
+comparing it with a database. `schema render` checks it before it writes a
+statement. `schema diff` checks both sides when they are read from documents.
+An index must name a declared table. Indexes, primary keys and unique
+constraints must name columns their table declares. The commands report the
+same diagnostic as `schema validate` and exit `2` before producing SQL, a
+plan, a comparison or a drift report. `ptah-compat schema diff` and
+`ptah-compat migrate diff` refuse these documents and exit `1`. The check
 reads the whole document, including objects outside the selection made by
 `--exclude` and `--include`.
 
