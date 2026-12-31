@@ -1104,7 +1104,9 @@ is how Ptah reads back the lint, plan, and deployment reports Ptah published.
 Selection never guesses: one candidate is fetched, several are refused with the
 digests printed. Narrow with `--type`, or name one with `--digest`. The same
 rule governs the files inside the chosen referrer — one is written, several
-require `--file`. `--output` writes to a path instead of standard output.
+require `--file`. `--output` writes to a path instead of standard output. The
+reference can name an `oci-layout://` directory, as it can for
+`ptah oci referrers`.
 
 `ptah oci tags <oci-reference>` lists the aliases a repository carries, which
 is the view that says which of them exist before a promotion moves one.

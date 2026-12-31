@@ -274,7 +274,9 @@ func mergeDiscovered(
 	return result, nil
 }
 
-// FetchReferrer pulls one referrer of subjectRef, named by its own digest.
+// FetchReferrer pulls one referrer of subjectRef, named by its own digest. The
+// subject is in a registry or in an image layout, as for
+// [Client.DiscoverReferrers].
 //
 // The digest has to be a referrer OF THAT SUBJECT, and this checks it rather
 // than trusting the caller. Skipping the check would turn the fetch verb into a
@@ -311,20 +313,18 @@ func (c *Client) FetchReferrer(
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	ref, err := ParseRef(subjectRef)
+	// The payload comes from the endpoint the listing above resolves, so
+	// whatever can be listed can be read.
+	endpoint, err := c.attachmentEndpoint(ctx, subjectRef, attachmentRead)
 	if err != nil {
 		return Artifact{}, err
 	}
-	repository, err := c.repository(ref)
-	if err != nil {
-		return Artifact{}, err
-	}
-	artifact, err := PullFrom(ctx, repository, referrerDigest, PullOptions{
+	artifact, err := PullFrom(ctx, endpoint.repository, referrerDigest, PullOptions{
 		Limits: c.options.Limits,
 	})
 	if err != nil {
-		return Artifact{}, fmt.Errorf("fetch referrer %s of %s: %w", referrerDigest, ref, err)
+		return Artifact{}, fmt.Errorf("fetch referrer %s of %s: %w", referrerDigest, endpoint.display, err)
 	}
-	artifact.Reference = ref
+	artifact.Reference = endpoint.reference
 	return artifact, nil
 }

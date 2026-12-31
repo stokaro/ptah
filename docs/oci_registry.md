@@ -47,7 +47,9 @@ ORAS or a raw registry call.
 several are refused with their digests printed, so a pipeline that would have
 silently taken "the latest" fails while its author is watching. Narrow with
 `--type`, or name one exactly with `--digest`. The same rule governs the files
-inside the chosen referrer: one is written, several require `--file`.
+inside the chosen referrer: one is written, several require `--file`. `referrers`
+and `fetch` read an `oci-layout://` directory by the same rules, so a report that
+travels with its artifact is readable without a registry.
 
 `resolve` prints the pinned reference a tag currently names, which is the first
 half of the operation that makes a deployment reproducible — record the digest
