@@ -739,8 +739,12 @@ The lookup is dialect-agnostic: Postgres and MySQL spellings (`SERIAL`,
 | `BOOLEAN` | `boolean` | `Boolean` |
 | `DECIMAL(p,s)`, `NUMERIC`, `REAL`, `DOUBLE PRECISION` | `number` | `Float` |
 | `VARCHAR(n)`, `CHAR(n)` | `string` (`maxLength: n`) | `String` |
-| `TEXT`, `UUID`, `INET`, … | `string` | `String` |
-| `DATE`, `TIMESTAMP`, `TIME` | `string` / `date-time` (or `date`) | `DateTime` (custom scalar) |
+| `TEXT`, `INET`, … | `string` | `String` |
+| `UUID` | `string` / `uuid` | `String` |
+| `BYTEA` | `string` / `byte` | `String` |
+| `TIMESTAMP` | `string` / `date-time` | `DateTime` (custom scalar) |
+| `DATE` | `string` / `date` | `DateTime` (custom scalar) |
+| `TIME` | `string` | `DateTime` (custom scalar) |
 | `JSON`, `JSONB` | `object` | `JSON` (custom scalar) |
 | enum column | `string` + `enum` | enum type |
 | single-column primary key | as above, in `required` | `ID!` |

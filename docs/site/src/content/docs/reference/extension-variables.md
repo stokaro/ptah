@@ -24,8 +24,9 @@ is what it is.
 They are environment variables rather than flags on purpose, and
 [Capabilities retained
 deliberately](../../atlas/strict-ce-mode/#capabilities-retained-deliberately)
-carries that argument. Native `ptah` verbs always emit everything Ptah models,
-with no switch to set.
+carries that argument. Most of them belong to `ptah-compat` alone. Native `ptah`
+reads the ones that decide what a database read or an HCL document leaves out, and
+the ones that waive a check; the entry of such a variable says so.
 
 Every variable below is a boolean, and they all read the same way: leaving it
 unset selects the default described here, a valid boolean is honored, and
@@ -69,6 +70,17 @@ community CLI does on the same input.
 | [`PTAH_ATLAS_REPEATABLE_MIGRATIONS`](#ptah_atlas_repeatable_migrations) | Run `R__<identity>.sql` again whenever it changes |
 | [`PTAH_ATLAS_SECURITY_SCAN`](#ptah_atlas_security_scan) | Run the server vulnerability scan as `security scan` |
 | [`PTAH_ATLAS_MIGRATE_DRIFT`](#ptah_atlas_migrate_drift) | Report drift from the applied history as `migrate drift` |
+| [`PTAH_POSTGRES_INDEX_STORAGE_PARAMS`](#ptah_postgres_index_storage_params) | Write every storage parameter of a PostgreSQL index to HCL |
+| [`PTAH_ATLAS_APPLY_WITHOUT_DEV_URL`](#ptah_atlas_apply_without_dev_url) | Apply a schema file or directory with no dev database |
+| [`PTAH_ATLAS_IGNORE_ENV_SCHEMAS`](#ptah_atlas_ignore_env_schemas) | Describe every schema although the `atlas.hcl` env lists some |
+| [`PTAH_ATLAS_REGISTRY_PLAIN_HTTP`](#ptah_atlas_registry_plain_http) | Reach the registry of `atlas://` references over plain HTTP |
+| [`PTAH_ATLAS_TEST_PROFILE`](#ptah_atlas_test_profile) | Profile the marked steps of `migrate test` and `schema test` |
+| [`PTAH_SERVER_DETAILS`](#ptah_server_details) | Print the server's details of a failed statement |
+| [`PTAH_SKIP_BROWSER_OPEN`](#ptah_skip_browser_open) | Write a document or diagram without opening a browser |
+| [`PTAH_SKIP_CHECKS`](#ptah_skip_checks) | Apply migrations without their pre-migration checks |
+| [`PTAH_ALLOW_FOREIGN_METADATA_TABLE`](#ptah_allow_foreign_metadata_table) | Use a revision table another role owns |
+| [`PTAH_ALLOW_UNVERIFIED_MIGRATION_DIR`](#ptah_allow_unverified_migration_dir) | Run a directory whose integrity file does not match |
+| [`PTAH_ALLOW_UNVERIFIED_MIGRATION_LOCK`](#ptah_allow_unverified_migration_lock) | Migrate through a pooler that cannot hold the lock |
 
 ## `PTAH_ATLAS_INSPECT_ALL_BLOCKS`
 
@@ -503,6 +515,67 @@ unknown, and `help migrate drift` prints the group help. Set it to `1` and
 `atlas.hcl` env with `for_each`. A value that is not a boolean is refused by
 every spelling of `migrate drift`. The community CLI has no `migrate drift`, so
 strict mode refuses the enabled value and its command tree has no such verb.
+
+## `PTAH_POSTGRES_INDEX_STORAGE_PARAMS`
+
+By default, HCL output carries `pages_per_range` alone, the one index storage
+parameter the community CLI has an attribute for, and names the ones it leaves out.
+Set it to `1` and the document holds all of them in `storage_params`, which the
+community CLI refuses. Native `ptah` reads the variable too.
+
+## `PTAH_ATLAS_APPLY_WITHOUT_DEV_URL`
+
+By default, `ptah-compat schema apply` requires `--dev-url` for a schema file or a
+directory, as the community CLI does. Set it to `1` and Ptah plans without one.
+
+## `PTAH_ATLAS_IGNORE_ENV_SCHEMAS`
+
+By default, the `schemas` attribute of an `atlas.hcl` env limits what is read. Set it
+to `1` to describe [the whole database](../../atlas/project-config/).
+
+## `PTAH_ATLAS_REGISTRY_PLAIN_HTTP`
+
+By default, an `atlas://` reference is read over HTTPS. Set it to `1` to reach a
+local registry in a test over plain HTTP.
+
+## `PTAH_ATLAS_TEST_PROFILE`
+
+By default, `ptah-compat migrate test` and `schema test` do not measure marked steps.
+Set it to `1` to [profile them](../../testing/profile-migrations/).
+
+## `PTAH_SERVER_DETAILS`
+
+By default, a failed `ptah-compat migrate apply` prints the error alone. Set it to `1`
+to add the server's `DETAIL`, `HINT` and position, which can quote stored values.
+Native `ptah` binds it to `--server-details`.
+
+## `PTAH_SKIP_BROWSER_OPEN`
+
+By default, `ptah-compat schema inspect --web` and `ptah schema export --open` open the
+file they wrote. Set it to `1` to open nothing.
+
+## `PTAH_SKIP_CHECKS`
+
+By default, `ptah-compat migrate apply` runs a file's pre-migration checks. Set it to
+`1` to skip them. Native `ptah` binds it to `--skip-checks`.
+
+## `PTAH_ALLOW_FOREIGN_METADATA_TABLE`
+
+By default, a run refuses a revision table another role owns. Set it to `1` where the
+ownership [cannot be transferred](../../versioned/maintain-history/). Native `ptah`
+reads it too.
+
+## `PTAH_ALLOW_UNVERIFIED_MIGRATION_DIR`
+
+By default, a directory that does not match its integrity file is refused. Set it to
+`1` to run it [during a recovery](../../versioned/integrity-and-safety/), with a
+warning. Native `ptah` reads it too.
+
+## `PTAH_ALLOW_UNVERIFIED_MIGRATION_LOCK`
+
+By default, a run through [a transaction pooler](../../databases/postgresql/#transaction-poolers)
+is refused, because the pooler does not keep the session that holds the lock. Set it
+to `1` where no other run can race this one. Native `ptah` reads it too.
 
 ## `PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING`
 

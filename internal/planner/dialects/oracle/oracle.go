@@ -18,13 +18,11 @@ const DialectName = platform.Oracle
 // is what this algorithm plans, and not with the PostgreSQL sequence of
 // separate SET DATA TYPE, SET DEFAULT and SET NOT NULL steps.
 //
-// Keeping the package boundary separate is what lets Oracle diverge, and it
-// will have to. Measured on 23.26, Oracle's nullability change is not
-// idempotent -- `MODIFY (n NUMBER(10) NOT NULL)` on a column already NOT NULL
-// answers ORA-01442, and `MODIFY (n NULL)` on one already nullable answers
-// ORA-01451 -- so a plan that always emits the clause with the statement fails
-// on re-application. ModifyColumnOperation carries the previous nullability for
-// that decision and no planner spends it yet (stokaro/ptah#1875).
+// Measured on 23.26, Oracle's nullability change is not idempotent -- `MODIFY (n
+// NUMBER(10) NOT NULL)` on a column already NOT NULL answers ORA-01442, and
+// `MODIFY (n NULL)` on one already nullable answers ORA-01451. The shared
+// algorithm therefore records the previous nullability on ModifyColumnOperation,
+// and the Oracle renderer writes the clause only when it changes.
 type Planner = mysqlplanner.Planner
 
 // New returns an Oracle planner configured with the default Oracle23 preset.

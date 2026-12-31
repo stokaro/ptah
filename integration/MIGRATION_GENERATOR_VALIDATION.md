@@ -56,10 +56,10 @@ Set up a test database connection using environment variables:
 
 ```bash
 # PostgreSQL
-export POSTGRES_TEST_URL="postgres://user:password@localhost:5432/test_db"
+export POSTGRES_URL="postgres://user:password@localhost:5432/test_db"
 
-# MySQL  
-export MYSQL_TEST_URL="mysql://user:password@localhost:3306/test_db"
+# MySQL
+export MYSQL_URL="mysql://user:password@localhost:3306/test_db"
 ```
 
 ### Run Specific Test
@@ -77,11 +77,8 @@ POSTGRES_URL="postgres://..." go run ./cmd/integration-test --scenarios=migratio
 
 ### Run The Tagged Integration Contour
 
-```bash
-go run ./internal/cmd/testcontour \
-  --tags integration \
-  --timeout 45m
-```
+See [the integration README](README.md) for the command, the services it needs
+and its time limit.
 
 ## Test Architecture
 

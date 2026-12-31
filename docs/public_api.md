@@ -3608,15 +3608,20 @@ unnamed one, so the reversal drops it by that name. `feature/pgtype/typereport` 
 
 `feature/synonym` owns synonyms, the aliases SQL Server and Oracle resolve to
 another object. A synonym is one feature object of `Kind`, identified by its
-schema and name through `Synonym.Ref`, which folds case; the target is not part
-of the identity, so a changed target is one change. `TargetParts` reads a
-target of one to four parts from the right and `DeclaredTarget` writes it back,
-an empty middle part included, and `SameTarget` compares two targets under a
-connection's identifier rules, without their quoting and case and with an
-absent schema read as the default schema. `DeclaredObject` binds a declaration to `Targets`, SQL
+schema and name. `Synonym.Ref` keeps both as written, and `Synonym.RefWith`
+applies a connection's identifier rules, which decide whether two spellings are
+one alias. The target is not part of the identity, so a changed target is one
+change. `TargetParts` reads a target of one to four parts from the right and
+`DeclaredTarget` writes it back, an empty middle part included. `SameTarget`
+compares two targets without their quoting, under the connection's identifier
+rules, with an absent schema read as the default schema.
+
+`DeclaredObject` binds a declaration to `Targets`, SQL
 Server and Oracle. The package holds every stage's service: `CompareService`,
-`PlanService`, which joins the host's dependent window, `ReverseService`,
-`ConvertService`, `ReportService` and the render `Handlers` for both targets.
+`PlanService`, `ReverseService`, `ConvertService`, `ReportService` and the
+render `Handlers` for both targets. On SQL Server a planned change joins the
+host's dependent window. On Oracle it joins the type window, and a separate
+compile step joins the dependent window.
 
 `synonym.Operation.Subject` is the synonym a planned statement creates or
 drops, and the safety report names the statement by it. A retarget uses

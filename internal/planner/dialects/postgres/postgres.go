@@ -53,40 +53,9 @@ const (
 // AST nodes that can be rendered into executable SQL statements. It handles PostgreSQL-specific
 // features like ENUM types, SERIAL columns, and proper dependency ordering.
 //
-// # Usage Example
-//
-//	planner := &postgres.Planner{}
-//
-//	// Schema differences from comparison
-//	diff := &differtypes.SchemaDiff{
-//		EnumsAdded:  []string{"user_status"},
-//		TablesAdded: []string{"users"},
-//	}
-//
-//	// Target schema from Go struct parsing
-//	generated := &schemamodel.Database{
-//		Enums: []schemamodel.Enum{
-//			{Name: "user_status", Values: []string{"active", "inactive"}},
-//		},
-//		Tables: []schemamodel.Table{
-//			{Name: "users", StructName: "User"},
-//		},
-//		Fields: []schemamodel.Field{
-//			{Name: "id", Type: "SERIAL", StructName: "User", Primary: true},
-//		},
-//	}
-//
-//	// Generate migration AST nodes
-//	nodes, err := planner.GenerateMigrationAST(ctx, runtime, diff)
-//	if err != nil {
-//		return err
-//	}
-//
-// # Thread Safety
-//
 // The Planner carries only immutable configuration (a capability set and
 // emission policy flags) and is safe for concurrent use across multiple
-// goroutines. Each call to GenerateMigrationSQL operates independently
+// goroutines. Each call to GenerateMigrationAST operates independently
 // without shared state.
 type Planner struct {
 	// caps describes what the concrete target accepts (issue #225/#226); the
@@ -1980,86 +1949,16 @@ func (p *Planner) removeEnums(result []ast.Node, diff *difftypes.SchemaDiff) []a
 	return result
 }
 
-// GenerateMigrationAST generates PostgreSQL-specific migration AST statements from schema differences.
+// GenerateMigrationAST returns the statements that bring the database to the
+// desired schema that diff was computed against, in execution order. The
+// numbered steps in generateMigrationAST give the order and the reason for it.
 //
-// This method transforms the schema differences captured in the SchemaDiff into executable
-// PostgreSQL AST statements that can be applied to bring the database schema in line with the target
-// schema. The generated AST follows PostgreSQL-specific syntax and best practices.
+// Removed objects are dropped by ordinary statements, tables and enum types
+// included. An enum that loses a value is created again, because PostgreSQL
+// cannot remove a value in place.
 //
-// # Migration Order
-//
-// The SQL statements are generated in a specific order to avoid dependency conflicts:
-//  1. Create new enum types (required before tables that use them)
-//  2. Modify existing enum types (add new values)
-//  3. Create new tables
-//  4. Modify existing tables (add/modify/remove columns)
-//  5. Add new indexes
-//  6. Remove indexes (safe operations)
-//  7. Remove tables (dangerous - commented out by default)
-//  8. Remove enum types (dangerous - commented out by default)
-//
-// # PostgreSQL-Specific Features
-//
-//   - Native ENUM types with CREATE TYPE and ALTER TYPE statements
-//   - SERIAL columns for auto-increment functionality
-//   - Proper handling of enum value limitations (cannot remove values easily)
-//   - PostgreSQL-specific syntax for ALTER statements
-//
-// # Parameters
-//
-//   - diff: The schema differences to be applied
-//   - generated: The target schema parsed from Go struct annotations
-//
-// # Examples
-//
-// Basic enum and table creation:
-//
-//	diff := &differtypes.SchemaDiff{
-//		EnumsAdded:  []string{"user_status"},
-//		TablesAdded: []string{"users"},
-//	}
-//
-//	generated := &schemamodel.Database{
-//		Enums: []schemamodel.Enum{
-//			{Name: "user_status", Values: []string{"active", "inactive"}},
-//		},
-//		Tables: []schemamodel.Table{
-//			{Name: "users", StructName: "User"},
-//		},
-//		Fields: []schemamodel.Field{
-//			{Name: "id", Type: "SERIAL", StructName: "User", Primary: true},
-//			{Name: "status", Type: "user_status", StructName: "User"},
-//		},
-//	}
-//
-//	nodes, err := planner.GenerateMigrationAST(ctx, runtime, diff)
-//	if err != nil {
-//		return err
-//	}
-//	// Results in:
-//	// 1. CREATE TYPE user_status AS ENUM ('active', 'inactive');
-//	// 2. CREATE TABLE users (id SERIAL PRIMARY KEY, status user_status);
-//
-// Table modification with column changes:
-//
-//	diff := &differtypes.SchemaDiff{
-//		TablesModified: []differtypes.TableDiff{
-//			{
-//				TableName:    "users",
-//				ColumnsAdded: []string{"email"},
-//				ColumnsModified: []differtypes.ColumnDiff{
-//					{ColumnName: "name", Changes: map[string]string{"type": "VARCHAR(255)"}},
-//				},
-//			},
-//		},
-//	}
-//	// Results in ALTER TABLE statements for adding and modifying columns
-//
-// # Return Value
-//
-// Returns a slice of AST nodes representing SQL statements or an error when
-// the diff cannot be planned safely. Each node can be rendered to SQL using a
-// PostgreSQL-specific visitor.
+// It returns an error, and no statements, when the diff cannot be planned
+// safely.
 //
 // # Object kinds the target cannot host
 //
@@ -2909,16 +2808,7 @@ func summarizeFunctionChanges(fnDiff difftypes.FunctionDiff) string {
 	return strings.Join(slices.Sorted(maps.Keys(fnDiff.Changes)), ", ")
 }
 
-// routineRemovals prefers the list that carries signatures, falling back to the
-// bare names for a diff built by a producer that fills only those.
-//
-// The fallback is not a formality: a SchemaDiff can be decoded from JSON
-// written before the richer list existed, and a bare name still drops a routine
-// correctly on every schema that does not overload it.
-
-// removeFunctions drops the routines the declaration no longer holds, other
-// than the ones dropped already: ahead of the relation they name, or by a view
-// rebuild.
+// routineRemovalPhase says on which side of the type drops removeFunctions runs.
 type routineRemovalPhase uint8
 
 const (
@@ -2926,6 +2816,9 @@ const (
 	routinesAfterTypes
 )
 
+// removeFunctions drops the routines the declaration no longer holds, other
+// than the ones dropped already: ahead of the relation they name, or by a view
+// rebuild.
 func (p *Planner) removeFunctions(result []ast.Node, diff *difftypes.SchemaDiff, rebuild viewRebuild, ahead routinesAhead, phase routineRemovalPhase) []ast.Node {
 	groups := slices.DeleteFunc(slices.Clone(ahead.rest), func(group removedRoutineGroup) bool {
 		return group.afterTypes != (phase == routinesAfterTypes)
@@ -4224,6 +4117,16 @@ func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *
 	}
 }
 
+// constraintRemovalPhase says which removed constraints removeConstraints drops:
+// the ones that leave before any relation changes, or the rest after the column
+// changes.
+type constraintRemovalPhase uint8
+
+const (
+	constraintsBeforeRelations constraintRemovalPhase = iota
+	constraintsAfterColumns
+)
+
 // removeConstraints removes table-level constraints via ALTER TABLE statements.
 //
 // This method generates ALTER TABLE DROP CONSTRAINT statements for constraints
@@ -4241,13 +4144,6 @@ func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *
 //
 //	ALTER TABLE bookings DROP CONSTRAINT IF EXISTS no_overlapping_bookings;
 //	ALTER TABLE products DROP CONSTRAINT IF EXISTS positive_price;
-type constraintRemovalPhase uint8
-
-const (
-	constraintsBeforeRelations constraintRemovalPhase = iota
-	constraintsAfterColumns
-)
-
 func (p *Planner) removeConstraints(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,

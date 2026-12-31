@@ -133,6 +133,10 @@ The file is what a reviewer reads:
   "dialect": "sqlite",
   "from_fingerprint": "sha256:2259264fba37b68659268236f28164880e7618466b0ba779af09e68ce7f9a390",
   "to_fingerprint": "sha256:33a61bf8700833003ab4c1cfe185a96283ae5f009acc6830b47e303baeb9af58",
+  "scope": {
+    "kind": "schema",
+    "name": "main"
+  },
   "destructive": false,
   "statements": [
     {

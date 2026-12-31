@@ -17,7 +17,7 @@
 //	if err != nil {
 //		return err
 //	}
-//	statements, err := renderer.GetOrderedCreateStatements(db, "postgres")
+//	statements, err := builtin.GetOrderedCreateStatements(db, "postgres")
 //
 // ptah/core/schemasource covers the other direction, running an external
 // program that writes YAML, HCL, or SQL to its standard output. It parses that

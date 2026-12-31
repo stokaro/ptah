@@ -196,7 +196,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Ephemeral shadow database URL where the rollback plan is replayed and verified before touching the target")
 	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
 	flags.StringVar(&opts.toTag, toTagFlag, "",
-		"Migration tag to roll back to, resolved against the tags recorded by `migrations tag`")
+		"Migration tag to roll back to, resolved against the tags recorded by \"migrations tag\"")
 	flags.Uint64Var(&opts.limit, limitFlag, 0,
 		"Roll back only the last N applied migrations (0 sets no limit); exclusive with --"+targetFlag+" and --"+toTagFlag)
 	// Read as unset, an empty variable leaves the stop to whatever else names

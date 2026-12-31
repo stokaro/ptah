@@ -139,7 +139,7 @@ Native Ptah equivalent: ptah migrations up.`,
 	// kind of dirty -- a revision ROW left behind by a body that failed
 	// part-way -- and the two share no meaning. See the note at that
 	// declaration in internal/cli/migrateup/migrateup.go, and stokaro/ptah#1253.
-	flags.BoolVar(&opts.allowDirty, "allow-dirty", false, "Allow applying migrations when the revision table is dirty")
+	flags.BoolVar(&opts.allowDirty, "allow-dirty", false, "Allow applying migrations to a database that already holds objects and has no revision table")
 	flags.StringVar(&opts.baseline, "baseline", "", "Baseline version to mark applied before running pending migrations")
 	// The wider Atlas distribution documents --to-version as a string
 	// ("migrate to this version, if set"). The pinned CE binary does not

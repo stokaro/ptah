@@ -351,6 +351,10 @@ SHA-256 fingerprints of the starting and desired schema states:
   "dialect": "sqlite",
   "from_fingerprint": "sha256:f768e541305e03ee...",
   "to_fingerprint": "sha256:5fa9d95a6e87c76d...",
+  "scope": {
+    "kind": "schema",
+    "name": "main"
+  },
   "destructive": false,
   "statements": [
     {

@@ -360,32 +360,31 @@ Tolerance never repairs structure. A construct whose only nested block was
 dropped is still incomplete: `partition { type = "HASH"  zzz_nonsense {} }`
 fails with `partition requires columns attribute or by blocks`.
 
-The scope a dropped body is evaluated in is *closed*. It holds three names —
-`string`, `int` and `bool`, the only bare identifiers measured to resolve inside
-a dropped body on every dialect — plus a measured function table (`format`,
-`join`, `jsonencode`, `lower`, `split`, `title`, `trimspace`, `upper`). Nothing
-in it is derived from the file being parsed, so a reference to the file's own
-blocks or variables does not resolve:
+The scope a dropped body is evaluated in is *closed*. It holds `string`, `int` and
+`bool`, the only bare identifiers measured to resolve inside a dropped body on
+every dialect, and a measured function table (`format`, `join`, `jsonencode`,
+`lower`, `split`, `title`, `trimspace`, `upper`). From the file it takes `var`,
+`local` and the names its top-level `schema` blocks declare, so `ref = var.v` and
+`ref = schema.main` resolve. `var.v.nope` and `1 + var.v` on a string variable are
+refused, as the community binary refuses them. A reference to any other block does
+not resolve:
 
 | inside a dropped construct | community binary | Ptah |
 | --- | --- | --- |
 | `ref = table.t`, `ref = table.t.column.id` | exit 0 | refused, unknown variable `table` |
 | `ref = column.id` inside a table body | exit 0 | refused, unknown variable `column` |
-| `ref = var.v` with `variable "v"` declared | exit 0 | refused, unknown variable `var` |
 | `ref = attr.name` naming a block nested in the dropped one | exit 0 | refused, unknown variable `attr` |
 | a call to a function outside the table above | exit 0 | refused, call to unknown function |
 
 Each of those refuses a file the community binary accepts, which is the safe
 direction — it costs a user an error message, where the opposite direction would
 load a schema the real tool would have rejected. It is the direction this parser
-takes on purpose, because the alternative is to model the file's blocks and
-variables as reference roots, and every attempt to do that has had to stand in
-for something it could not enumerate — an unlabeled block, a variable of unknown
-type. Each such stand-in turned into an *accept*-where-the-binary-refuses
-divergence: `var.v.nope` on a string variable, `1 + var.v`, `primary_key.nope`,
-`inner["typo"]`, `table.t.column` and eight more, all measured. A closed scope
-cannot have that failure mode, because there is nothing in it whose members are
-guessed.
+takes on purpose, because the alternative is to model the file's blocks as
+reference roots, and every attempt to do that has had to stand in for something it
+could not enumerate, such as an unlabeled block. Each such stand-in turned into an
+*accept*-where-the-binary-refuses divergence: `primary_key.nope`, `inner["typo"]`,
+`table.t.column` and others, all measured. The names the scope does take from the
+file have declared members, so a wrong one is still refused.
 
 `partition` is dialect-split on the community binary and cannot be pinned to one
 verdict by a dialect-agnostic parser: `type = HASH` unquoted is exit 1 on MySQL

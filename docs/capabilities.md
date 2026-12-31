@@ -26,7 +26,7 @@ dialect capability key in `core/platform/capability`.
 - **Canonical desired schema** — schema publication emits exactly one lossless canonical `schema.hcl` and fails closed on managed data, lossy diagnostics, or unstable HCL round trips.
 - **Deployment reporting** — successful, non-dry-run OCI-backed `migrations up` runs that add committed revisions attach a best-effort, redacted deployment report unless `--skip-report` is set. No-op runs do not publish a report.
 - **OCI referrers** — deployment, lint, and plan reports attach to exact source digests. Native Referrers API discovery is preferred; Ptah merges the standard tag-schema fallback with per-attachment durable tags for concurrent Ptah writers. `ptah oci referrers` lists direct descriptor metadata with type and output-format filters; payload download and consumption are not implemented.
-- **Atlas boundary** — this is a native Ptah capability. It does not implement Atlas Cloud, `atlas://`, or the Atlas-compatible push stubs.
+- **Atlas boundary** — Ptah does not implement the Atlas Cloud API. `ptah-compat migrate push` and `schema push` publish to the repository you configure, and `atlas://` references resolve against `PTAH_ATLAS_REGISTRY` or a `repo` block.
 
 See [OCI Registry Artifacts](./oci_registry.md) for commands, authentication,
 pinning, integrity, security, GHCR CI, and the Atlas-to-OCI concept mapping.
@@ -519,18 +519,76 @@ set that names no mode at all, which only a hand-built set produces and
 | `xml_type` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
 <!-- END GENERATED PRESET MATRIX -->
 
-Version lines: `MySQL84()` covers MySQL 8.4+, 9.x, and the 26.x generation;
-the exact measured lines are 8.4, 9.7, and 26.7. `MySQL8019()` covers
-8.0.19–8.3; `MySQL8016()` covers 8.0.16–8.0.18; `MySQLLegacy()` anything
-older. `MariaDB1011()` covers the
-supported MariaDB lines (10.6+ through 12.x); the exact measured lines are
-10.11, 11.4, 11.8, and 12.3. `MariaDBLegacy()` is the
-conservative floor `ForServerVersion` assigns to pre-10.2 servers.
-`Postgres18()` covers PostgreSQL 18–19, `Postgres17()` covers 17,
-`Postgres16()` covers 16, `Postgres15()` covers 15, and `Postgres14()` covers 14.
-`Postgres13()`
-has neither `CREATE OR REPLACE TRIGGER` nor `SPGIST` indexes with `INCLUDE`
-columns. `Postgres12()` also disables `ALTER COLUMN DROP EXPRESSION`.
+### Version ladders
+
+A server version receives the preset of the newest step at or below it. This table
+lists the steps of each built-in dialect and the keys that change at each step. A
+minus sign marks a key the step takes away. The second table lists the release
+lines a server was measured on.
+
+<!-- BEGIN GENERATED VERSION LADDERS -->
+| Dialect | From version | Preset | Keys that change |
+|---|---|---|---|
+| `postgres` | older | `Postgres12()` | — |
+| `postgres` | 13 | `Postgres13()` | `drop_stored_generated_expression` |
+| `postgres` | 14 | `Postgres14()` | `create_or_replace_trigger`, `index_include_spgist` |
+| `postgres` | 15 | `Postgres15()` | `foreign_key_delete_column_list`, `publication_schemas`, `unique_nulls_distinct_clause` |
+| `postgres` | 16 | `Postgres16()` | `role_membership_inherit_set` |
+| `postgres` | 17 | `Postgres17()` | `alter_generated_column_expression`, `immediate_new_enum_value`, `maintain_privilege` |
+| `postgres` | 18 | `Postgres18()` | `named_not_null_constraints`, `not_enforced_checks`, `not_enforced_foreign_keys`, `publication_generated_columns`, `temporal_keys`, `virtual_generated_columns` |
+| `postgres` | 19 | `Postgres18()` | — |
+| `mysql` | older | `MySQLLegacy()` | — |
+| `mysql` | 8.0 | `MySQL80()` | `database_grants`, `invisible_indexes`, `rename_column_clause`, `role_management`, `role_membership`, `role_membership_admin` |
+| `mysql` | 8.0.13 | `MySQL8013()` | `catalog_view_dependencies`, `common_table_expressions`, `expression_defaults` |
+| `mysql` | 8.0.16 | `MySQL8016()` | `check_constraints_enforced`, `drop_check_clause`, `not_enforced_checks` |
+| `mysql` | 8.0.19 | `MySQL8019()` | `drop_constraint_generic` |
+| `mysql` | 8.0.20 | `MySQL8020()` | `show_routine_privilege` |
+| `mysql` | 8.0.29 | `MySQL8029()` | `instant_add_column_any_position` |
+| `mysql` | 8.2 | `MySQL82()` | `external_routine_languages` |
+| `mysql` | 8.4 | `MySQL84()` | −`foreign_keys_require_indexed_reference`, `foreign_keys_require_unique_reference` |
+| `mariadb` | older | `MariaDBLegacy()` | — |
+| `mariadb` | 10.2 | `MariaDB102()` | `check_constraints_enforced`, `common_table_expressions`, `create_or_replace_trigger`, `drop_constraint_generic`, `drop_constraint_if_exists`, `drop_index_if_exists`, `expression_defaults` |
+| `mariadb` | 10.3 | `MariaDB103()` | `sequences` |
+| `mariadb` | 10.4 | `MariaDB104()` | `instant_add_column_any_position` |
+| `mariadb` | 10.5.2 | `MariaDB1052()` | `rename_column_clause` |
+| `mariadb` | 10.6 | `MariaDB1011()` | `invisible_indexes` |
+| `mariadb` | 12.1 | `MariaDB121()` | `foreign_key_names_per_table` |
+| `clickhouse` | older | `ClickHouse24()` | — |
+| `clickhouse` | 24.11 | `ClickHouse2411()` | −`alter_column_set_not_null`, `check_grant_statement`, `correlated_subqueries`, `non_equi_joins`, `workload_entities` |
+| `clickhouse` | 25.10 | `ClickHouse2510()` | `stored_null_safe_comparison` |
+| `clickhouse` | 26.6 | `ClickHouse266()` | `refresh_dependency_database` |
+| `clickhouse` | 26.11 | `ClickHouse2611()` | `stored_quoted_not` |
+| `sqlite` | older | `SQLite324()` | — |
+| `sqlite` | 3.25 | `SQLite325()` | `rename_column_clause` |
+| `sqlite` | 3.26 | `SQLite326()` | `sqlite_rename_table_updates_foreign_keys` |
+| `sqlite` | 3.31 | `SQLite331()` | `generated_columns`, `virtual_generated_columns` |
+| `sqlite` | 3.35 | `SQLite352()` | `returning_clause` |
+| `sqlite` | 3.53 | `SQLite3()` | `alter_column_drop_not_null`, `alter_column_set_not_null` |
+| `sqlserver` | every version | `SQLServer2022()` | — |
+| `cockroachdb` | older | `CockroachDB23()` | — |
+| `cockroachdb` | 24.3 | `CockroachDB243()` | `triggers` |
+| `cockroachdb` | 25 | `CockroachDB25()` | −`transactional_ddl` |
+| `cockroachdb` | 26.2 | `CockroachDB26()` | `catalog_trigger_definitions`, `create_or_replace_trigger`, `drop_constraint_generic`, `drop_constraint_if_exists`, `view_options` |
+| `cockroachdb` | 26.3 | `CockroachDB263()` | `domain_types`, `function_comments`, `procedure_comments`, `sequence_comments`, `view_comments` |
+| `cockroachdb` | 26.4 | `CockroachDB264()` | `indexed_column_conversion` |
+| `yugabytedb` | older | `YugabyteDB24()` | — |
+| `yugabytedb` | 2025 | `YugabyteDB25()` | `advisory_locks`, `create_or_replace_trigger`, `foreign_key_delete_column_list`, `generated_columns`, `unique_nulls_distinct_clause` |
+| `oracle` | older | `Oracle19()` | — |
+| `oracle` | 21 | `Oracle21()` | — |
+| `oracle` | 23 | `Oracle23()` | `catalog_keep_sequence_grants`, `catalog_schema_privileges`, `catalog_vector_info`, `domain_types`, `drop_index_if_exists`, `object_existence_guards` |
+
+| Dialect | Measured lines | Newest measured line |
+|---|---|---|
+| `postgres` | — | 19 |
+| `mysql` | 8.4, 9.7, 26.7, 26.10 | 26.10 |
+| `mariadb` | 10.11, 11.4, 11.8, 12.3 | 12.3 |
+| `clickhouse` | 24.10, 25.8, 26.3, 26.7, 26.8, 26.9, 26.10, 26.11, 26.12 | 26.12 |
+| `sqlite` | — | — |
+| `sqlserver` | 15.0, 16.0, 17.0 | 17.0 |
+| `cockroachdb` | 25.4, 26.2, 26.3, 26.4 | 26.4 |
+| `yugabytedb` | 2024.2, 2025.2, 2026.1 | 2026.1 |
+| `oracle` | 19.3, 21.3, 23.26 | 23.26 |
+<!-- END GENERATED VERSION LADDERS -->
 
 Every ladder is data. A dialect's descriptor, in
 `internal/builtindialects/<engine>.go` for a built-in engine, names its default
@@ -555,15 +613,9 @@ only during that window. The checked-in statement and verdict are the durable
 record; rerun the capability matrix to produce a fresh transcript after the
 artifact expires.
 
-`CockroachDB25()` and `CockroachDB26()` are the measured CockroachDB release
-arms. The 25.x arm disables generic and guarded `DROP CONSTRAINT` plus
-`CREATE OR REPLACE TRIGGER`; the 26.x arm supports them. `CockroachDB23()`
-remains the conservative historical arm. Both spellings of a CockroachDB
-version reach that ladder: the banner `CockroachDB CCL v25.4.5` and the dotted
-`25.4.5` resolve identically. The dotted form used to fall through to
-`ForDialect("cockroachdb")` — the 26.x arm — and report itself as a dialect with
-no measured ladder. `YugabyteDB25()` covers the 2025 and 2026 YugabyteDB lines
-and `YugabyteDB24()` the 2024 LTS line below the PostgreSQL 11 to 15 engine
+Both spellings of a CockroachDB version reach its ladder: the banner
+`CockroachDB CCL v25.4.5` and the dotted `25.4.5` resolve identically. The step
+between `YugabyteDB24()` and `YugabyteDB25()` is the PostgreSQL 11 to 15 engine
 swap. Spanner's PostgreSQL interface has no preset here: its provider states
 the capabilities of the server it connects to.
 
@@ -616,70 +668,40 @@ resolution := capability.ResolveServerVersion("mysql", "99.0")
 
 `Saturated` and `VersionSpecific` are never both true.
 
-The newest measured line per refined dialect:
-
-| Dialect | Newest measured line | Saturates above |
-| --- | --- | --- |
-| MySQL | 26.10 (`MySQL84()`) | 26.10 |
-| MariaDB | 12.3 (`MariaDB1011()`) | 12.3 |
-| PostgreSQL | 19.x (`Postgres18()`) | 19 |
-| CockroachDB | 26.4 (`CockroachDB263()`) | 26.4 |
-
-The matrix measured PostgreSQL 19.0, MySQL 26.10.0, MariaDB 12.3.2, and both
-CockroachDB 25.4, 26.2, 26.3, and 26.4 before promoting those lines. MySQL,
-MariaDB, and CockroachDB match exact major/minor lines: an unmeasured sibling
-such as MySQL 26.6, MariaDB 12.2, or CockroachDB 26.1 is not reported as a
-line-specific match. A sibling above the newest measurement saturates. The resolver uses a
-conservative preset between measured lines.
+A version saturates above the newest measured line of its dialect, which
+[the ladder table](#version-ladders) lists. A dialect with a list of measured
+lines matches exact major/minor lines: an unmeasured sibling such as MySQL 26.6,
+MariaDB 12.2, or CockroachDB 26.1 is not reported as a line-specific match. The
+resolver uses a conservative preset between measured lines.
 
 Raising one of those numbers is the deliberate act of claiming a newer server
 line behaves like the preset it lands on. Do it in the change that measures
 that line — never as a side effect of bumping a container tag.
 
-Saturation is only defined where this package has a version ladder. SQL Server
-has no ladder at all, so it reports `Saturated=false` and an empty
-`NewestMeasured`. SQLite has a ladder but no measured line, so it reports
-`VersionSpecific=true` with an empty `NewestMeasured` — a version DID select an
-arm, and the matrix declares one SQLite cell with no container behind it.
-Refining the remaining dialects is the open scope of issue #916.
+Saturation is only defined where the ladder names a newest measured line. SQLite
+names none, so it reports `VersionSpecific=true` with an empty `NewestMeasured`: a
+version did select a step, and the matrix declares one SQLite cell with no server
+behind it.
 
-SQLite's ladder is one step, at 3.25, and it carries one key.
-`ALTER TABLE ... RENAME COLUMN` arrived in that release; below it a rename is
-the create-new/copy-rows/drop-old rebuild, which is a different plan than the
-statement describes. An unreadable version takes the LOWER arm, because the
-conservative direction for a rendered file is the one whose statements the
-older engine also accepts.
+An unreadable SQLite version takes the oldest step, because the conservative
+direction for a rendered file is the one whose statements the older engine also
+accepts. Below 3.25 a column rename is a rebuild of the table, which is a different
+plan than the statement describes.
 
-YugabyteDB's ladder is also one step, at the 2025 line, and it carries three
-keys. The step is an engine swap rather than a feature release: 2024.2 reports
-`PostgreSQL 11.2-YB-2024.2.4.0-b0` and 2025.1 reports
-`PostgreSQL 15.12-YB-2025.1.0.0-b0`. Measured on 2024.2.4.0-b89, 2025.1.0.0-b168
-and 2026.1.0.0-b118, three keys move and every other registered key answers
-identically: `advisory_locks` (`advisory locks are not yet implemented`,
-SQLSTATE 0A000), `create_or_replace_trigger` (the spelling arrived in
-PostgreSQL 14) and `generated_columns` (the feature arrived in PostgreSQL 12).
+YugabyteDB's step at the 2025 line is an engine swap rather than a feature
+release: 2024.2 reports `PostgreSQL 11.2-YB-2024.2.4.0-b0` and 2025.1 reports
+`PostgreSQL 15.12-YB-2025.1.0.0-b0`. The number the ladder climbs is the one AFTER
+the `-YB-` marker. The banner opens with the PostgreSQL compatibility version, so
+the shared parse would read 11.2 and place a 2024 server below every declared
+line. A string with no marker therefore selects no line at all and takes the
+conservative step rather than spending a number that belongs to a different
+product.
 
-The number the ladder climbs is the one AFTER the `-YB-` marker. The banner
-opens with the PostgreSQL compatibility version, so the shared parse would read
-11.2 and place a 2024 server below every declared line. A string with no marker
-therefore selects no line at all and takes the conservative arm rather than
-spending a number that belongs to a different product.
-
-SQL Server keeps its absence of a ladder as a measured result rather than an
-omission. Every registered key with a T-SQL shape was asked of the three
-release lines Microsoft supports — 15.0.4480.2, 16.0.4265.3 and 17.0.4075.5 —
-and all three answered identically on all of them, so an arm would select the
-same preset from every version and refine nothing. Two of those answers
-corrected the preset: both `IF EXISTS` guards are accepted on every line and
-had read `false` from the PostgreSQL and MySQL answers rather than from a SQL
-Server statement.
-
-ClickHouse gained one in that issue, and it is one step long. Measured on the
-two declared lines furthest apart, `CHECK GRANT SHOW DATABASES, SHOW TABLES ON
-*.*` answers `1` on 26.7.3.19 and is a syntax error on 24.10.4.191; every other
-registered key answers identically on both. So the arm at 24.11 adds exactly
-`check_grant_statement` and changes nothing else — a ladder is worth having when
-a key differs across it, and worth being honest about when only one does.
+SQL Server has one preset for every version, as a measured result rather than an
+omission. Every registered key with a T-SQL shape was asked of the release lines
+Microsoft supports, and all of them answered identically, so a step would refine
+nothing. Its measured lines still decide whether a version is reported as
+measured.
 
 `dbschema.ConnectToDatabase` records a saturated resolution at `DEBUG`, naming
 the dialect, the server version, and the line it was planned as; an unparseable
@@ -701,14 +723,14 @@ other three cannot:
 ```go
 capability.ResolveServerVersion("postgres", "not-a-version")
 // VersionSpecific == false, Saturated == false, NewestMeasured == ""
-capability.ResolveServerVersion("sqlite", "3.53.0")
-// VersionSpecific == false, Saturated == false, NewestMeasured == ""
+capability.ResolveServerVersion("mysql", "8.0.42")
+// VersionSpecific == false, Saturated == false, NewestMeasured == "26.10"
 ```
 
-Those two agree in every field published before `Recognized`, and they are
-opposite answers to the only question an operator's input raises: the first
-string was ignored, the second is a perfectly good version for a dialect that
-has no ladder to spend it on. `Recognized` is `false` only for the first.
+Neither version is reported as line-specific, and they are opposite answers to the
+only question an operator's input raises: the first string was ignored, and the
+second is a version that selected a preset on a line nobody measured. `Recognized`
+is `false` only for the first.
 
 `Recognized == false` implies `VersionSpecific == false`, so a caller holding
 operator input reads this field alone and refuses. A caller holding a live
@@ -874,8 +896,7 @@ so a PostgreSQL 13 connection refuses that syntax before emitting SQL.
   (MariaDB over the mysql driver resolves to the MariaDB preset), and
   `PostgreSQL 16.3 (…)`. PostgreSQL-wire banners containing `CockroachDB` or
   `YugabyteDB`/`Yugabyte` resolve to their distributed-SQL presets, and a `Microsoft SQL Server …` or `ClickHouse …` banner resolves to
-  that product's default preset — neither has a version ladder, so the number
-  in the banner is never spent. Whenever the resolution reports
+  the ladder of that product. Whenever the resolution reports
   `Recognized == false`, the preset it carries is the default of the dialect
   named by `ResolvedDialect`, never some other engine's.
   `dbschema.ConnectToDatabase` stores this resolved set in
@@ -935,7 +956,7 @@ than degrading every one. `ForDialect("mysql")`
 answers `MySQL84()`, which sets `foreign_keys_require_unique_reference`, so a
 foreign key onto a plain-indexed column is refused at exit `2` while MySQL 8.0
 — and `--dialect mariadb`, at exit `0` — accept it. Passing
-`--server-version 8.0.42` selects `MySQL8019()` and the same schema renders;
+`--server-version 8.0.42` selects `MySQL8029()` and the same schema renders;
 `--server-version 8.4.0` still refuses it, which is the correct answer for that
 server. The flag requires `--dialect`, because without one the command renders
 every supported target in a single pass and one server version does not
@@ -1618,18 +1639,9 @@ file, exactly as any other command reaching the same URL would.
   the nearest one before it that the selection keeps, or none.
 - **SQL Server subset (#149).**
   `SQLServer2022()` enables generic constraint drops, enforced CHECK
-  constraints, foreign keys, XML, and single-statement trigger replacement. It
-  leaves enum and sequence capabilities disabled because Ptah models SQL Server
-  enums as `NVARCHAR(255)` plus `CHECK` constraints and does not yet expose
-  standalone SQL Server sequence objects. A declared `//ptah:schema:sequence` is
-  therefore reported rather than emitted:
-  `-- SQLSERVER: CREATE SEQUENCE "order_number_seq" is not generated for this
-  target; skipped.` The sentence names Ptah's generator on purpose — SQL Server
-  has had sequences since 2012, so a bare "is not supported" would be a false
-  statement about the engine. Turning the key on requires a SQL Server sequence
-  reader and planner in the same change, or `schema apply` would plan a `CREATE`
-  that `db read` never sees again. Raw view and trigger definitions can
+  constraints, foreign keys, XML, standalone sequences, and single-statement
+  trigger replacement. It leaves the enum capabilities disabled because Ptah
+  models SQL Server enums as `NVARCHAR(255)` plus `CHECK` constraints. Raw view and trigger definitions can
   be rendered, but SQL Server catalog readback is not yet normalized enough for
-  full drift-safe round trips. `DROP INDEX IF EXISTS` and `DROP CONSTRAINT IF
-  EXISTS` are disabled in the portable preset, so plans should remain exactly
-  scoped instead of relying on guards.
+  full drift-safe round trips. The preset has `DROP INDEX IF EXISTS` and `DROP
+  CONSTRAINT IF EXISTS`.

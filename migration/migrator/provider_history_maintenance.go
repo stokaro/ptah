@@ -43,7 +43,7 @@ func (m *Migrator) forceAppliedProviderRevision(ctx context.Context, migration *
 		if err != nil {
 			return nil, err
 		}
-		record.State, record.Applied = migrationStateApplied, record.Total
+		record.State, record.Applied = RevisionStateApplied, record.Total
 		record.Error, record.ErrorStatement = "", ""
 		record.Checksum, record.PartialHashes = migrationRevisionHash(migration), nil
 		return &record, nil
@@ -78,7 +78,7 @@ func (m *Migrator) writeProviderChecksums(ctx context.Context, store dbschema.Hi
 	}
 	for _, update := range updates {
 		before, ok := byIdentity[update.identity]
-		if !ok || m.providerRecordState(before) != migrationStateApplied {
+		if !ok || m.providerRecordState(before) != RevisionStateApplied {
 			return fmt.Errorf("provider revision %s is not applied during checksum reconciliation", update.version)
 		}
 		after := before

@@ -13,8 +13,10 @@
 # whole of what this Job runs: the same digest in staging and in production is
 # the same corpus definition, established rather than assumed.
 #
-# Restarting is safe, and the manifest depends on it. `restartPolicy: OnFailure`
-# re-runs every container from the first, and each one is either idempotent or
+# Restarting is safe, and the manifest depends on it. With `restartPolicy:
+# OnFailure` Kubernetes restarts the container that failed, in the same pod, and
+# does not repeat the init containers that succeeded. All of them run again only
+# in a new pod, for example after an eviction. Each step is either idempotent or
 # resumable: prepare finds its own run and leaves it alone, backfill resumes
 # from its last committed checkpoint, catch-up from its watermark, and the index
 # build reports the index it finds. Nothing here restarts from row one.

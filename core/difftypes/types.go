@@ -636,8 +636,7 @@ type ConstraintRemovalInfo struct {
 // order a foreign-key removal around column changes. It is supplemental to a
 // matching ConstraintRemovalInfo, correlated by table and constraint name; it
 // does not independently describe a schema change and is ignored without that
-// base removal. The separate collection keeps ConstraintRemovalInfo a
-// comparable three-field identity value.
+// base removal.
 type ForeignKeyRemovalInfo struct {
 	// Name is the foreign-key constraint name.
 	Name string `json:"name"`
@@ -658,10 +657,9 @@ type ForeignKeyRemovalInfo struct {
 }
 
 // ConstraintAdditionInfo contains the table-qualified definition of a
-// constraint that needs to be added, in parallel to the bare ConstraintsAdded
-// name list (mirroring ConstraintsRemoved).
+// constraint that needs to be added.
 //
-// This exists because a field-level FOREIGN KEY whose constraint name repeats
+// The record carries the table because a field-level FOREIGN KEY whose constraint name repeats
 // across several tables cannot be resolved from the name alone. The canonical
 // case is an embedded inline-relation mixin: a shared base struct that carries
 // `foreign=` fields (e.g. tenant_id with foreign_key_name="fk_entity_tenant")
@@ -847,13 +845,17 @@ func (e UndecidedExpression) String() string {
 //
 // # JSON Serialization
 //
-// All fields are JSON-serializable for integration with external tools,
-// CI/CD pipelines, and migration management systems.
+// The JSON form carries what changes, for a report or an external tool. It leaves
+// out every field tagged `json:"-"`, such as the declared definitions a planner
+// needs, so a decoded diff cannot be planned. A diff that holds owner-defined
+// changes, as FeatureChanges does, refuses the default encoder with
+// [schemaext.ErrExplicitCodec]: encode those changes with the codecs of the
+// registry their owners belong to.
 //
 // # Example Usage
 //
 //	diff := &difftypes.SchemaDiff{
-//		TablesAdded: difftypes.TableCreationsFor(desired, "users", "posts"),
+//		TablesAdded: difftypes.TableCreationsFor(desired, semantics, "users", "posts"),
 //		EnumsAdded:  difftypes.EnumChanges(desired.Enums),
 //	}
 //
@@ -1186,8 +1188,8 @@ type SchemaDiff struct {
 	RLSPoliciesModified []RLSPolicyDiff `json:"rls_policies_modified"`
 
 	// ObjectCommentsChanged holds the comment transitions of views,
-	// materialized views, sequences, enum types, extensions, functions,
-	// procedures, triggers, policies, schemas and roles whose comment is all
+	// materialized views, sequences, enum types, functions, procedures,
+	// triggers, policies, schemas and roles whose comment is all
 	// that differs, or whose comment differs beside a change the lists above
 	// carry.
 	//
@@ -2769,9 +2771,9 @@ const (
 type ObjectCommentChange struct {
 	// Kind says which kind of object Name names.
 	Kind CommentedObjectKind `json:"kind"`
-	// Name is the object's name as the declaration qualifies it. An
-	// extension's, a schema's and a role's name carries no schema, and a
-	// trigger's and a policy's is scoped to Table.
+	// Name is the object's name as the declaration qualifies it. A schema's
+	// and a role's name carries no schema, and a trigger's and a policy's is
+	// scoped to Table.
 	Name string `json:"name"`
 	// Table is the table a trigger or a policy belongs to, and empty for
 	// every other kind.
@@ -3201,9 +3203,9 @@ func (d ViewDiff) ChangesOwner() bool {
 // MaterializedViewDiff represents changes to a materialized view definition.
 //
 // Changes holds the common definition's changes, and any of them but
-// [OptionsChange] replaces the view. FeatureChanges holds owner-defined
-// changes to settings attached to the view; a view whose only changes are its
-// options and attached settings keeps its rows unless one of those settings'
+// [OptionsChange] and [OwnerChange] replaces the view. FeatureChanges holds
+// owner-defined changes to settings attached to the view; a view whose only
+// changes are its options, its owner and attached settings keeps its rows unless one of those settings'
 // changes reports [schemaext.OwnerReplacement], in which case it is replaced
 // like any other modified view. [MaterializedViewDiff.Replaces] answers which.
 type MaterializedViewDiff struct {
@@ -3461,7 +3463,7 @@ type RLSPolicyDiff struct {
 //
 // Common role changes include:
 //   - **Login**: Changes to login capability (true -> false or false -> true)
-//   - **Password**: Changes to role password (encrypted)
+//   - **Password**: The password has to be set again. The entry names no value
 //   - **Superuser**: Changes to superuser status (true -> false or false -> true)
 //   - **CreateDB**: Changes to database creation capability
 //   - **CreateRole**: Changes to role creation capability
@@ -3474,7 +3476,7 @@ type RLSPolicyDiff struct {
 //		RoleName: "app_user",
 //		Changes: map[string]string{
 //			"login": "false -> true",
-//			"password": "old_encrypted_password -> new_encrypted_password",
+//			"password": "password_update_required",
 //			"createdb": "false -> true",
 //		},
 //	}

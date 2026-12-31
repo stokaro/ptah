@@ -3312,7 +3312,9 @@ than the schema states is a change. A plan writes `FOLLOWS` with the trigger
 it runs after, and every trigger after one it creates, or creates again, in
 its group is created again too, in order, because the first trigger of a
 group has none to follow. On MySQL, a changed body of `tr_b`, which runs
-before `tr_c`, plans:
+before `tr_c`, gives this plan. The statements that set and restore `sql_mode`
+around each `CREATE TRIGGER` are left out here; see
+[Stored program SQL modes](#stored-program-sql-modes).
 
 ```sql
 -- Writes to these tables wait until their triggers are replaced

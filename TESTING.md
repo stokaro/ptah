@@ -89,8 +89,11 @@ checks. After configuring the services, tools, and environment declared by
 the complete tagged suite through its existing runner:
 
 ```bash
-go run ./internal/cmd/testcontour --tags integration --timeout 40m
+go run ./internal/cmd/testcontour --tags integration --timeout 8h
 ```
+
+[The integration README](integration/README.md) gives the reason for the limit
+and the options to run one part of the suite.
 
 The runner discovers tests, rejects skips, and verifies complete execution.
 CI can split its work into shards and verify their combined coverage. A

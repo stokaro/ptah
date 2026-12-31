@@ -12,6 +12,7 @@ import (
 func Write(out io.Writer) {
 	fmt.Fprintln(out, "Ptah")
 	fmt.Fprintln(out, "License: MIT")
+	fmt.Fprintln(out, "Copyright (c) 2026 Stokaro")
 	fmt.Fprintln(out, "Copyright (c) 2025, 2026 Denis Voytyuk")
 	fmt.Fprintln(out, "Source: https://github.com/stokaro/ptah")
 	fmt.Fprintln(out, "Atlas compatibility: independent implementation; Ptah does not use Atlas source code.")

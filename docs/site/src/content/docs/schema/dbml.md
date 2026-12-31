@@ -37,8 +37,9 @@ A `.dbml` file is a schema source like any other, so every command that takes
 ```bash
 ptah schema validate --schema-file ./schema.dbml --dialect postgres
 ptah schema render   --schema-file ./schema.dbml --dialect postgres
-ptah schema plan     --schema-file ./schema.dbml --db-url "$DATABASE_URL"
-ptah migrations generate --schema-file ./schema.dbml --db-url "$DATABASE_URL"
+ptah schema plan     --schema-file ./schema.dbml --db-url "$DATABASE_URL" --dry-run
+ptah migrations generate --schema-file ./schema.dbml --db-url "$DATABASE_URL" \
+  --migrations-dir ./migrations
 ```
 
 ## Write one
@@ -231,7 +232,13 @@ rather than the database, and is not applied
 `Project`, `TableGroup`, and top-level `Note` use blocks delimited by braces.
 `Records` uses the same delimiters and contains seed rows. To manage those
 rows, declare them as [reference data](../../versioned/reference-data/).
-Ptah emits one diagnostic per seed block.
+
+One such block prints the line above. When a document has several, Ptah prints
+their number, and `PTAH_LOG_LEVEL=debug` lists them:
+
+```text
+warning: 2 schema file constructs are ignored and have no effect; PTAH_LOG_LEVEL=debug lists them
+```
 
 ## Diagnostics
 

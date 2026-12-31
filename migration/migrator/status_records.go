@@ -22,7 +22,10 @@ import (
 // document as a database with nothing applied.
 const StatusContractVersion = 2
 
-// Migration states a [MigrationRecord] reports.
+// Migration states a [MigrationRecord] reports. They do not apply to
+// [MigrationRevision], whose State holds one of the RevisionState constants: the
+// revision of a dirty migration reads RevisionStateFailed or
+// RevisionStatePending.
 const (
 	// MigrationStateApplied is a clean revision row whose migration file still
 	// accounts for the checksum it recorded.

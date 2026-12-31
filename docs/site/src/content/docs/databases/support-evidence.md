@@ -64,8 +64,7 @@ which rule selected the preset for that server. It does not claim that every
 value in the preset was measured on that exact line.
 
 Future releases without a dedicated preset fall back at runtime, but the probe
-pipeline reports the unmatched line as a failure. [Issue 916](https://github.com/stokaro/ptah/issues/916)
-tracks remaining version-specific refinement.
+pipeline reports the unmatched line as a failure.
 
 ## Emulator evidence
 

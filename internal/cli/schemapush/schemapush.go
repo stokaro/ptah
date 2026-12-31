@@ -84,7 +84,7 @@ with the same digest.`,
 	flags.StringArrayVar(&opts.schemaFiles, "schema-file", nil, "SQL, YAML, HCL, or DBML desired-schema file (repeatable)")
 	flags.StringVar(&opts.dialect, "dialect", "", "Dialect hint used when parsing SQL schema files")
 	flags.StringArrayVar(&opts.tags, "tag", nil, "Additional movable tag to apply (repeatable)")
-	flags.StringVar(&opts.version, "version", "", "Write-once version tag (defaults to v<UTC timestamp>)")
+	flags.StringVar(&opts.version, "version", "", "Write-once version tag. Without it no version tag is written unless --generated-version is given")
 	envbinding.BindAs(flags.Lookup("version"), "push-version")
 	flags.StringVar(&opts.checks, checksFlag, "",
 		"`path` to a .sql file of \"-- +ptah check\" release assertions published with the schema")

@@ -1008,6 +1008,39 @@ func TestParseURL_HappyPath(t *testing.T) {
 	c.Assert(got.Host, qt.Equals, "localhost:5432")
 }
 
+func TestRefuseRawAt_FailurePath(t *testing.T) {
+	for _, rawURL := range []string{
+		"postgres://app:Pa5@wordX9@localhost:5432/mydb",
+		"postgres://app:Pa5@wordX9:z@localhost/mydb",
+		"postgres://a@pp:Pa5wordX9@localhost?dbname=mydb",
+	} {
+		t.Run(rawURL, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := dburldisplay.RefuseRawAt(rawURL)
+
+			c.Assert(err, qt.ErrorAs, new(*url.Error))
+			c.Assert(err, qt.ErrorMatches, `parse ".*": the user name or password cannot be read as written; percent-encode .*`)
+			c.Assert(err, qt.Not(qt.ErrorMatches), `.*(Pa5|wordX9).*`)
+		})
+	}
+}
+
+func TestRefuseRawAt_HappyPath(t *testing.T) {
+	for _, rawURL := range []string{
+		"postgres://app:Pa5%40wordX9@localhost:5432/mydb",
+		"postgres://app:Pa5:wordX9@localhost/mydb",
+		"postgres://localhost/mydb?application_name=a@b",
+		"postgres://app@localhost/my@db",
+		"host=localhost user=app password=Pa5@wordX9",
+	} {
+		t.Run(rawURL, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(dburldisplay.RefuseRawAt(rawURL), qt.IsNil)
+		})
+	}
+}
+
 // errFromDriver stands for the error of a driver that was handed the address.
 var errFromDriver = errors.New("the driver refused it")
 

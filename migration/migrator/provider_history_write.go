@@ -80,7 +80,7 @@ func (m *Migrator) editProviderRevision(ctx context.Context, conn *dbschema.Data
 
 func (m *Migrator) pendingProviderRevision(migration *Migration, startedAt time.Time, applied int) (dbschema.HistoryRecord, error) {
 	record := dbschema.HistoryRecord{Version: m.persistedRevisionIdentity(migration), Description: migration.Description,
-		State: migrationStatePending, Direction: string(MigrationDirectionUp), Applied: applied, Total: m.migrationStatementCount(migration.body(MigrationDirectionUp)),
+		State: RevisionStatePending, Direction: string(MigrationDirectionUp), Applied: applied, Total: m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		AppliedAt: startedAt.UTC().Round(0), Error: unknownStatementOutcomeError,
 		Checksum: m.dirtyRevisionChecksum(migration, MigrationDirectionUp, applied)}
 	if m.revisionTableFormat.isAtlas() {
@@ -109,7 +109,7 @@ func (m *Migrator) beginProviderRevision(ctx context.Context, conn *dbschema.Dat
 
 func (m *Migrator) restartProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, applied int) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
-		if m.providerRecordState(*record) == migrationStateApplied || inFlightOutcomeUnknown(record.Error) {
+		if m.providerRecordState(*record) == RevisionStateApplied || inFlightOutcomeUnknown(record.Error) {
 			return fmt.Errorf("provider history revision %s changed before retry; inspect durable state", record.Version)
 		}
 		pending, err := m.pendingProviderRevision(migration, startedAt, applied)
@@ -120,7 +120,7 @@ func (m *Migrator) restartProviderRevision(ctx context.Context, conn *dbschema.D
 
 func (m *Migrator) completeProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
-		record.State, record.Direction = migrationStateApplied, string(MigrationDirectionUp)
+		record.State, record.Direction = RevisionStateApplied, string(MigrationDirectionUp)
 		record.Total = m.migrationStatementCount(migration.body(MigrationDirectionUp))
 		record.Applied, record.Error, record.ErrorStatement = record.Total, "", ""
 		record.ExecutionTime, record.Checksum = time.Since(startedAt), migrationRevisionHash(migration)
@@ -135,7 +135,7 @@ func (m *Migrator) completeProviderRevision(ctx context.Context, conn *dbschema.
 }
 
 func (m *Migrator) providerRevisionProgress(record *dbschema.HistoryRecord, migration *Migration, startedAt time.Time, applied, total int, direction MigrationDirection) {
-	record.State, record.Direction = migrationStatePending, string(direction)
+	record.State, record.Direction = RevisionStatePending, string(direction)
 	record.Applied, record.Total, record.ExecutionTime = applied, total, time.Since(startedAt)
 	record.Error, record.ErrorStatement = "", ""
 	if !m.revisionTableFormat.isAtlas() {
@@ -200,7 +200,7 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 		applied = migrationAppliedFloor(ctx)
 	}
 	return m.editProviderRevision(ctx, m.conn, failed.migration, func(record *dbschema.HistoryRecord) error {
-		if m.providerRecordState(*record) == migrationStateApplied && txMode != MigrationTxModeNone {
+		if m.providerRecordState(*record) == RevisionStateApplied && txMode != MigrationTxModeNone {
 			return fmt.Errorf("refusing to replace completed provider revision %s with failure", record.Version)
 		}
 		progress := applied
@@ -208,7 +208,7 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 			progress = max(applied, record.Applied)
 		}
 		m.providerRevisionProgress(record, failed.migration, failed.startedAt, progress, failed.total, failed.direction)
-		record.State = migrationStateFailed
+		record.State = RevisionStateFailed
 		record.Error = failed.errorText(func(failure error) string { return recordedText(failureText(failure)) })
 		record.ErrorStatement = recordedText(failed.statement)
 		if m.revisionTableFormat.isAtlas() {

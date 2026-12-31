@@ -562,9 +562,6 @@ const atlasMigrateLintAllVersionsEnvVar = "PTAH_ATLAS_LINT_ALL_VERSIONS"
 // binary refuses to lint at all is behavior that binary does not have.
 var atlasLintAllVersions = envbool.New(atlasMigrateLintAllVersionsEnvVar, false, envbool.Gated)
 
-// atlasMigrateLintAllVersions reports whether the opt-in lints the whole
-// directory. Unset keeps the default and a valid false spelling keeps it too; an
-// empty or unparsable value is a configuration error (stokaro/ptah#1334).
 // atlasMigrateLintVariables are the variables `migrate lint` owns, resolved
 // together before the verb does any work.
 type atlasMigrateLintVariables struct {
@@ -594,6 +591,9 @@ func resolveAtlasMigrateLintVariables() (atlasMigrateLintVariables, error) {
 	return vars, nil
 }
 
+// atlasMigrateLintAllVersions reports whether the opt-in lints the whole
+// directory. Unset keeps the default and a valid false spelling keeps it too; an
+// empty or unparsable value is a configuration error (stokaro/ptah#1334).
 func atlasMigrateLintAllVersions() (bool, error) {
 	return atlasLintAllVersions.Resolve()
 }
@@ -652,16 +652,13 @@ func atlasMigrateLintScopeGiven(
 // `--dir-format nosuch` all answer BEFORE it, while a broken --format template
 // and a corrupt atlas.sum answer AFTER it. Hence the call site: after the
 // dir-format resolution, before the --format template check and before the
-// directory is captured. Two rows are not reproduced, and neither can make this
-// surface exit 0 where that binary exits 1:
+// directory is captured. One row is not reproduced, and it cannot make this
+// surface exit 0 where that binary exits 1: a scheme-less --dir with no scope
+// answers with this refusal here and with `missing scheme for dir url` there.
+// Both exit 1.
 //
-//   - a scheme-less --dir with no scope answers with this refusal here and with
-//     `missing scheme for dir url` there; both exit 1, and Ptah already ordered
-//     its --format check ahead of its scheme check before this;
-//   - --dev-url is not required at all here, which is a separate looseness cell
-//     that predates this change: `migrate lint --dir file://migrations
-//     --latest 1` with no --dev-url is that binary 1 and ptah-compat 0 on the
-//     base commit too. Left open rather than widened into here.
+// A missing --dev-url is refused before this check, unless
+// PTAH_ATLAS_LINT_WITHOUT_DEV_URL asks for a lint without a dev database.
 //
 // Scoped to this surface. Native `ptah migrations lint` names a directory and
 // reviews all of it; nothing here runs on that path.

@@ -66,9 +66,9 @@
 //		).
 //		AddConstraint(ast.NewUniqueConstraint("uk_users_email", "email"))
 //
-// Rendering with the public renderer package:
+// Rendering with ptah/engine/builtin:
 //
-//	sql, err := renderer.RenderSQL("postgres", table)
+//	sql, err := builtin.RenderSQL("postgres", table)
 //	if err != nil {
 //		log.Fatal(err)
 //	}

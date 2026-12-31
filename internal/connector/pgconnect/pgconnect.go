@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/connector"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/dbschema/postgres"
 	"ptah.run/internal/devreference"
 	"ptah.run/internal/providercatalog"
@@ -56,7 +57,12 @@ type pool struct {
 // refuses the URL's `search_path` startup parameter is asked again without it;
 // see reconnectCarryingSearchPath.
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
-	db, err := connector.OpenDB(request.Dialect.Driver, convertPostgresWireURL(request.URL))
+	wireURL := convertPostgresWireURL(request.URL)
+	// Checked on the URL pgx gets: a converted one has its credentials encoded.
+	if err := dburldisplay.RefuseRawAt(wireURL); err != nil {
+		return nil, fmt.Errorf("invalid database URL: %w", err)
+	}
+	db, err := connector.OpenDB(request.Dialect.Driver, wireURL)
 	if err != nil {
 		return nil, err
 	}

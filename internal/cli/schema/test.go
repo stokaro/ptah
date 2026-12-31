@@ -139,7 +139,7 @@ func joinWithAnd(items []string) string {
 
 // NewSchemaTestCommand returns the "test" command for the schema namespace. It
 // applies a desired schema to a throwaway database once and runs declarative
-// YAML test cases against it.
+// test cases against it.
 func NewSchemaTestCommand() *cobra.Command {
 	return NewSchemaTestCommandWith(TestCommandConfig{})
 }
@@ -186,7 +186,8 @@ func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
 		Use:          "test",
 		Short:        "Run declarative schema tests",
 		SilenceUsage: true,
-		Long: `Run declarative YAML schema test cases against a throwaway database.
+		Long: `Run declarative test cases against a throwaway database that holds the desired
+schema.
 
 The desired schema is converged through live introspection and planning before
 test steps run. One selector names it, and each says what it takes:
@@ -198,15 +199,23 @@ test steps run. One selector names it, and each says what it takes:
 Naming two of them is refused before the throwaway database is provisioned.
 --root-dir still accepts a file or a database URL, which is what it did before
 the other two existed; such a run says so on stderr and names the exact
-selector. Each test file is a YAML document with a top-level cases: list. A case is a named, ordered
-list of steps; each step performs exactly one action:
+selector.
+
+--dir holds YAML files and Atlas .test.hcl files, whose test "schema" blocks
+run. A YAML file has a top-level cases: list. A case is a named, ordered list of
+steps; each step performs exactly one action:
 
   - exec:   run raw SQL.
   - seed:   apply environment-scoped SQL seed files.
   - apply_schema: recheck the desired schema and repair supported drift.
   - dataset: load the rows a manifest names, sampled, masked, or generated,
              in one transaction (PostgreSQL only).
-  - assert: run a query and check one of row_count, scalar, or error_contains.
+  - assert: run a query and check one condition, such as row_count, scalar,
+            match, result_set or error_contains.
+  - log:    write a message to the report.
+  - external: run a program, when --allow-config-exec permits it.
+
+A case also takes cleanup steps, skip and parallel.
 
 Seed steps may specify their own dir. When omitted, --seed-dir supplies the
 default directory for the run.
@@ -231,8 +240,9 @@ grants introspected from a database source are dropped before the schema is
 applied, because a schema test must not mutate cluster-scoped security state;
 the omission is reported on stderr, so stdout carries only the report.
 
---profile measures the steps marked profile: true on PostgreSQL. Every case
-then runs in a database the run creates on the --db-url server and drops
+--profile measures the steps marked profile: true on PostgreSQL, MySQL, MariaDB
+and SQL Server. Not every engine measures every metric, and a limit on a metric
+the engine does not measure fails the case. Every case then runs in a database the run creates on the --db-url server and drops
 afterwards, and steps before the first marked step are recorded as data
 preparation. The report adds the lock samples, table rewrites and stored sizes
 of each marked step; --profile-max-blocking, --profile-fail-on-rewrite,

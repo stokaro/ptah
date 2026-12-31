@@ -62,7 +62,7 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | `--to` | all | Target format: `hcl`, `openapi-v3`, `graphql`, [`protobuf`](./site/src/content/docs/schema/protobuf.md), `markdown`, `html`, or `dbml`. The old `atlas-hcl` value is accepted as an alias. |
 | `--root-dir` | all | Directory scanned for Go annotations. |
 | `--schema-file` | every target except `hcl` | YAML, HCL, SQL, or DBML schema file. Repeatable; merged with `--root-dir` when both are given. Refused for `hcl`, whose export rewrites the Go files it reads. |
-| `--out` | all | Output file. Optional for `openapi-v3`/`graphql` (stdout when omitted); required for `hcl` and for [`protobuf`](./site/src/content/docs/schema/protobuf.md), where it is also the compatibility state read back on the next run. |
+| `--out` | all | Output file. Optional for `openapi-v3`, `graphql`, `markdown`, `html` and `dbml` (stdout when omitted); required for `hcl` and for [`protobuf`](./site/src/content/docs/schema/protobuf.md), where it is also the compatibility state read back on the next run. |
 | `--include-tables` | every target except `hcl` | Comma-separated allowlist of tables. |
 | `--exclude-tables` | every target except `hcl` | Comma-separated denylist, applied after the allowlist. |
 | `--api-field-policy` | `openapi-v3`, `graphql`, `protobuf` | What an undeclared column means: `all` (default) or `allowlist`. |
@@ -182,8 +182,12 @@ result.
 | `BOOLEAN` | `boolean` | `Boolean` |
 | `DECIMAL(p,s)`, `NUMERIC`, `REAL`, `DOUBLE PRECISION` | `number` | `Float` |
 | `VARCHAR(n)`, `CHAR(n)` | `string` (`maxLength: n`) | `String` |
-| `TEXT`, `UUID`, `INET`, `BYTEA`, … | `string` | `String` |
-| `DATE`, `TIMESTAMP`, `TIME` | `string` / `date-time` or `date` | `DateTime` (custom scalar) |
+| `TEXT`, `INET`, … | `string` | `String` |
+| `UUID` | `string` / `uuid` | `String` |
+| `BYTEA` | `string` / `byte` | `String` |
+| `TIMESTAMP` | `string` / `date-time` | `DateTime` (custom scalar) |
+| `DATE` | `string` / `date` | `DateTime` (custom scalar) |
+| `TIME` | `string` | `DateTime` (custom scalar) |
 | `JSON`, `JSONB` | `object` | `JSON` (custom scalar) |
 | enum column | `string` + `enum` list | enum type |
 | single-column primary key | as above, in `required` | `ID!` |

@@ -39,8 +39,8 @@ OCI-compliant registry, or [object storage](../object-storage/). A registry
 credential comes from the environment, from `ptah oci login` or from the Docker
 credential store. There is no Ptah account.
 
-This is a native Ptah workflow. It does not implement Atlas Cloud or the
-`atlas://` scheme.
+The native commands take `oci://` references. `ptah-compat` also resolves
+[`atlas://` references](#map-atlas-concepts-to-oci).
 
 ## Choose a reference
 

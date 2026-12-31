@@ -91,8 +91,10 @@ type Request struct {
 
 // Policy is how the operator asked one plan to be made. It is a request, not a
 // prediction: an owner without a behavior plans as it would without the
-// request, and refuses a change it cannot make in its own words. Each field
-// has the meaning of the planext.Options field of the same name.
+// request, and refuses a change it cannot make in its own words. A field has the
+// meaning of the planext.Options field of the same name. ConcurrentIndexBuilds,
+// ConcurrentIndexBuildSubjects and ConcurrentIndexDropSubjects carry the options
+// ConcurrentIndexes, ConcurrentIndexRefs and ConcurrentIndexDropRefs.
 type Policy struct {
 	// Statements is the spelling of generated statements. Its zero value is
 	// the annotated style; the exact style, which Ptah's commands select,

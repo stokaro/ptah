@@ -1654,12 +1654,14 @@ plan's, one by one, or the apply is refused.
 - one directly connectable database URL;
 - one migration directory (a `file://` directory containing `atlas.sum`)
   replayed on the required `--dev-url` dev database;
+- one `atlas://<repository>` reference to a schema artifact, when
+  `PTAH_ATLAS_REGISTRY` or a `repo` block of `atlas.hcl` names the registry;
 - one `env://<attribute>` reference (`src`, `schema.src`, `url`, `dev`,
   `migration.dir`) resolved through the evaluated `atlas.hcl` env.
 
 All `--to` values must be one source kind, database and migration-directory
-sources accept one URL, and unsupported schemes such as `atlas://` fail before
-the target database is contacted.
+sources accept one URL, and an unsupported scheme fails before the target
+database is contacted.
 
 **Flags**
 
@@ -2231,11 +2233,12 @@ Diffs two desired-state sources and prints migration SQL.
 - one directly connectable database URL, whose live schema is introspected;
 - one migration directory (a `file://` directory containing `atlas.sum`)
   replayed on the required `--dev-url` dev database;
+- one `atlas://<repository>` reference to a schema artifact, when
+  `PTAH_ATLAS_REGISTRY` or a `repo` block of `atlas.hcl` names the registry;
 - one `env://<attribute>` reference resolved through the evaluated `atlas.hcl`
   env.
 
-Unsupported schemes such as `atlas://` fail during validation. The SQL dialect
-is pinned by `--dev-url` first, then by `--from` and `--to` database URLs.
+An unsupported scheme fails during validation. The SQL dialect is pinned by `--dev-url` first, then by `--from` and `--to` database URLs.
 
 **Dev database.** A side that is a schema file, a schema directory or a
 migration directory needs `--dev-url`, and without one the diff exits 1 with

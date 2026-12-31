@@ -140,7 +140,7 @@ func (m *Migrator) transactionCommitted(ctx context.Context, migration *Migratio
 	if err != nil {
 		return false, errors.Join(err, m.markUncertainCommit(ctx, migration))
 	}
-	return row.State == migrationStateApplied, nil
+	return row.State == RevisionStateApplied, nil
 }
 
 // markUncertainCommit cannot overwrite the applied row even if the server

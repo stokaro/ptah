@@ -430,15 +430,14 @@ the target database: a mismatched `atlas.sum` and a missing one
 - On `migrate set` the refusal also precedes the positional-version check, so a
   wrong argument count on an unverified directory still reports the checksum
   error.
-- The missing-file refusal requires at least one `.sql` file anywhere in the
-  directory tree; an empty or `.gitkeep`-only directory exits `0` with
-  `No migration files to execute`.
+- The missing-file refusal requires at least one top-level `.sql` file. A directory
+  with none exits `0` with `No migration files to execute`.
 - Directories read through `?format=` are gated the same way on `migrate apply`,
   over the file set Atlas covers for that layout, so a golang-migrate down file
   and a Flyway undo file are outside the check and a layout that carries no
   `atlas.sum` and whose covered set is empty is not refused. A hashed directory
   whose covered set is empty is still verified, and a drifted one exits `1`.
-- `migrate lint` is deliberately not gated, on either tool.
+- `migrate lint` accepts a missing `atlas.sum` and refuses a mismatched one.
 
 Native `ptah migrations up` verifies a hashed directory the same way (exit `2`
 with Ptah's drift report) but applies a never-hashed directory unless

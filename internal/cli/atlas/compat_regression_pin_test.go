@@ -24,6 +24,7 @@ func TestCompatPinAtlasLicenseOutput(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(out, qt.Equals, `Ptah
 License: MIT
+Copyright (c) 2026 Stokaro
 Copyright (c) 2025, 2026 Denis Voytyuk
 Source: https://github.com/stokaro/ptah
 Atlas compatibility: independent implementation; Ptah does not use Atlas source code.

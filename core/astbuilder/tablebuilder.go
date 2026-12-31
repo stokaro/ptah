@@ -216,7 +216,9 @@ func (tb *TableBuilder) PrimaryKey(columns ...string) *TableBuilder {
 //
 // This creates a table-level unique constraint that ensures the combination of
 // values in the specified columns is unique across all rows. Unlike primary keys,
-// unique constraints allow NULL values (though the combination must still be unique).
+// unique constraints allow NULL values. How rows with a NULL in one of the columns
+// compare depends on the database: PostgreSQL, MySQL and SQLite by default accept
+// any number of them.
 //
 // Parameters:
 //   - name: The constraint name (for referencing in error messages and metadata)

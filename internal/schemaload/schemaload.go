@@ -621,8 +621,6 @@ func isEnvReference(schemaFile string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(schemaFile)), envScheme)
 }
 
-// loadSchemaFile resolves a single SQL, YAML, HCL, or DBML schema file — or a
-// directory of .sql or .hcl schema files — into a finalized schema.
 // supportedExtensions are the schema file extensions this loader reads.
 //
 // It is one list because it was five: the switch here, the message beside it,
@@ -647,6 +645,8 @@ func SupportedExtensionList() string {
 		", and " + supportedExtensions[len(supportedExtensions)-1]
 }
 
+// loadSchemaFile resolves a single SQL, YAML, HCL, or DBML schema file — or a
+// directory of .sql or .hcl schema files — into a finalized schema.
 func (o Options) loadSchemaFile(ctx context.Context, source schemafile.Source) (*schemamodel.Database, error) {
 	schemaFile := source.Path
 	if ociartifact.IsArtifactRef(schemaFile) {
@@ -786,16 +786,15 @@ const envScheme = "env://"
 // rejectEnvReference refuses an env:// --schema-file value with a diagnostic
 // that names env://.
 //
-// The native binary resolves no env:// reference: it has no route from the
-// selected atlas.hcl env to a desired-state source, so a value that reached
-// [filepath.Abs] was treated as a relative path and failed on its (empty)
-// extension. That message named neither env:// nor the attribute, and was
-// byte-identical for a valid attribute and a misspelled one.
+// A command with --env resolves env://src and env://schema.src from the project
+// environment that flag selects, before this check. A reference that reaches it
+// belongs to a run that selected no environment, or to a command without --env.
+// Without this check [filepath.Abs] would read the value as a relative path, and
+// the message would name neither env:// nor the attribute.
 //
-// The two cases are separated here because they need different actions: a
-// misspelled attribute is fixed by spelling it correctly, while a correctly
-// spelled one is fixed by naming the file or by switching binaries. The
-// attribute vocabulary comes from atlassource so the two surfaces cannot
+// A misspelled attribute is reported apart from a correct one, because the two
+// need different actions: correct the spelling, or select an environment or name
+// the file. The attribute vocabulary comes from atlassource so the two surfaces cannot
 // advertise different lists.
 func rejectEnvReference(schemaFile, envSelectorFlag string) error {
 	trimmed := strings.TrimSpace(schemaFile)

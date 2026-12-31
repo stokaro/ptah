@@ -163,7 +163,8 @@ func (b *SelectBuilder) RightJoin(table, alias string, on Expression) *SelectBui
 }
 
 // FullJoin appends a FULL OUTER JOIN of table (with an optional alias) on the
-// given condition. RenderSelect rejects a FULL OUTER JOIN on SQLite.
+// given condition. RenderSelect rejects a FULL OUTER JOIN on MySQL, MariaDB and
+// SQLite.
 func (b *SelectBuilder) FullJoin(table, alias string, on Expression) *SelectBuilder {
 	return b.join(JoinFull, table, alias, on)
 }

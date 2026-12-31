@@ -37,7 +37,7 @@ measured.
 | Engine | Dialect (aliases) | URL schemes | Coverage |
 | --- | --- | --- | --- |
 | [PostgreSQL](../postgresql/) | `postgres` (`postgresql`, `pgx`) | `postgres://`, `postgresql://` | Primary first-party target with the broadest schema-object coverage. |
-| [SQLite](../sqlite/) | `sqlite` (`sqlite3`) | `sqlite://` | Supported for local workflows, examples, and lightweight test databases. |
+| [SQLite](../sqlite/) | `sqlite` (`sqlite3`) | `sqlite://`, `libsql://`, `libsql+ws://` | Supported for local workflows, examples, and lightweight test databases. |
 | [MySQL](../mysql/) | `mysql` | `mysql://`, `mysql+unix://` | Supported, with dialect-specific limitations. |
 | [MariaDB](../mysql/) | `mariadb` (`maria`) | `mariadb://`, `maria://`, `mariadb+unix://`, `maria+unix://` | Supported, with dialect-specific limitations. |
 | [SQL Server](../sqlserver/) | `sqlserver` (`mssql`, `tsql`, `sql-server`, `sql_server`) | `sqlserver://`, `mssql://` | Deliberately conservative portable subset. |

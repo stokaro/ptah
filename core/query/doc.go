@@ -176,8 +176,9 @@
 // unsupported one at render time rather than emit SQL the database would reject:
 // SQLite could not express RIGHT or FULL OUTER joins before version 3.39, and
 // MySQL and MariaDB have no FULL OUTER JOIN in any version. In short, FULL OUTER
-// renders only on the PostgreSQL family; RIGHT renders everywhere except SQLite;
-// INNER and LEFT render on every supported dialect.
+// is refused on MySQL, MariaDB and SQLite, and RIGHT on SQLite. Every other
+// supported dialect renders both. INNER and LEFT render on every supported
+// dialect.
 //
 // # Aggregates, GROUP BY, and HAVING
 //

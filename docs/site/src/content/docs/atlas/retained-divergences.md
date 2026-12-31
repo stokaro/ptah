@@ -197,6 +197,9 @@ own measurement conditions.
 | [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
 | [A statement marked `atlas:sensitive`](#a-statement-marked-atlassensitive) | runs it as written, and shows it with `***` in place of its values in every report, error and revision row | runs it, prints it in full, and stores it in full in `error_stmt` (v1.4.0) |
 | [A `primary_key` block label](#a-primary_key-block-label) | reads the label as the key's name, plans a rename where the server's name differs, and refuses a label or a SQL key name other than `PRIMARY` on MySQL and MariaDB | accepts the label and drops it, and applies a SQL key name as `PRIMARY` |
+| [A `--config` selection naming more than one file](#a---config-selection-naming-more-than-one-file) | refuses a selection that names more than one file | takes a comma-separated and repeatable list |
+| [A PostgreSQL string column changed to another type](#a-postgresql-string-column-changed-to-another-type) | writes `USING` with the cast, so the change applies | writes the change without the cast, which PostgreSQL refuses |
+| [A MariaDB system-versioned table](#a-mariadb-system-versioned-table) | refuses the table by name on a read, so `schema inspect` exits `1` | leaves the table out of what it reads without a word |
 
 ## A `--config` selection naming more than one file
 
@@ -899,7 +902,7 @@ either way for a configuration that works, so nothing a project already runs
 changes; the refusal names its reason.
 
 Both halves are measured rather than remembered. The Ptah half is pinned by
-`TestOraclePlacesOutsideFileContentsWhereTheCallerCanSeeThem` in
+`TestAtlasFileSandboxRefusesReadsOutsideTheConfigDirectory` in
 `config/projectconfig`; the community half is pinned by four `ce-gating`
 scenarios in the conformance repository, so the day a community build starts
 confining `file()` the gate goes red and this divergence can be retired.
@@ -2859,8 +2862,8 @@ and `--var` of item 12 -- were unread when this page was written, because the
 sandbox those sweeps ran in refused any command containing that bare word. They
 were read on 2026-08-17 in an environment that does not, and they split:
 
-- the trailing positional is a divergence, argued under **Positional arguments
-  a flag already names** above, where it joins the verbs that already refuse
+- the trailing positional is a divergence, argued under
+  [A trailing positional argument](#a-trailing-positional-argument), where it joins the verbs that already refuse
   one;
 - `--var` is parity. `migrate hash --dir file://mig --var x=1` exits `0` on
   both binaries with byte-identical output, which is none.

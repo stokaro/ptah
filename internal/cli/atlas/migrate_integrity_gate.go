@@ -32,9 +32,9 @@ import (
 //
 // A verb that can also read a foreign layout keeps its own dispatcher, because
 // the covered file set differs per layout; see verifyAtlasApplyChecksum in
-// migrate_apply.go. `migrate status` and `migrate set` reject both spellings
-// of a non-Atlas layout (`?format=` on --dir and a non-atlas --dir-format)
-// before they reach the gate, so only the native branch is reachable there.
+// migrate_apply.go. `migrate status` and `migrate set` read foreign layouts too
+// (`?format=` on --dir and a non-atlas --dir-format), so both branches are
+// reachable from every verb that uses it.
 //
 // The foreign-layout half lives here too, as verifyCoveredAtlasDirChecksum.
 // It started inside `migrate apply` (#973), and keeping it there is what

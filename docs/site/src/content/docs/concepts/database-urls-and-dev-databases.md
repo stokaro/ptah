@@ -76,8 +76,10 @@ Atlas CLI; as a dev database it is a
 
 A password holding a character a URL reserves, such as `@ : / ? # %`, is
 percent-encoded in a URL. The Go-driver form takes it as written, because that
-driver reads a password up to the last `@` before the last `/`. A URL written with
-such a character raw is refused, and the error says so.
+driver reads a password up to the last `@` before the last `/`. A URL with a raw
+`/`, `?`, `#` or `%` in the password is refused on every engine, and one with a raw
+`@` is refused on PostgreSQL. The error says so. A raw `:` in the password is read as
+part of it.
 
 Ptah also masks the password in `user/password@host`, with or without
 `oracle://`. For an Oracle connection, use `oracle://user:password@host/service`.
@@ -650,7 +652,9 @@ proven to stay inside the disposable realm:
   Nor can it inside a `MERGE`, which ends only at the semicolon the server
   requires: a statement word before that semicolon is refused, except the
   `DELETE`, `INSERT`, `SET` and `UPDATE` of its `WHEN` clauses.
-- ClickHouse remote, distributed, replicated, and unknown table engines,
+- ClickHouse remote, distributed, and unknown table engines, a replicated engine
+  whose replica path is not known to be new
+  ([Replicated tables in a replayed history](../../databases/clickhouse/#replicated-tables-in-a-replayed-history)),
   external dictionary sources, table functions that read outside the server
   such as `url`, `s3`, `file` and `remote`, `FREEZE`/`UNFREEZE`, and `SYSTEM` statements but
   `SYSTEM STOP MERGES` and `SYSTEM START MERGES` of one table in the dev
