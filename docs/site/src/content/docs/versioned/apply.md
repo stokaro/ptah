@@ -446,7 +446,7 @@ A clean check lets the run go on and apply what is pending. A target that
 differs stops the run before any pending migration, and the command exits with
 status 1. Standard error lists each difference by object, and never a row:
 
-```text
+```text illustration
 Drift check: the database differs from the schema its 1 applied migration produces:
   - extra column users.nickname
 No pending migration was run. Bring the database back to its history, or record the change in a migration, then run again.
@@ -488,7 +488,7 @@ A selector that matches no object in the database or in the replayed history
 protects nothing, so a mistyped name leaves its table in the check. The check
 warns on standard error, naming where the selector was written, and goes on:
 
-```text
+```text illustration
 Warning: the --drift-exclude selection matched no objects: "audit_log".
 ```
 

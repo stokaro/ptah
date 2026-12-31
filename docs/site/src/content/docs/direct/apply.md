@@ -226,7 +226,7 @@ MySQL. `schema apply`, its dry run, `schema plan`, `schema compare` and `schema
 diff` print one warning on standard error for each, before the plan, in the
 words `ptah schema render` uses:
 
-```text
+```text illustration
 warning: sqlite: table users: table option ENGINE=InnoDB was skipped (unsupported)
 ```
 
@@ -427,7 +427,7 @@ something the target cannot change in place. A generated column whose
 expression changes on a server without `ALTER COLUMN ... SET EXPRESSION` is one
 case. The run then prints the notes and does not report the schema as synced:
 
-```text
+```text illustration
 -- WARNING: Generated column public.tasks.code changed, but ALTER COLUMN SET EXPRESSION requires target capability alter_generated_column_expression, unavailable on this target (PostgreSQL added it in 17); manual migration required.
 No statements planned, but the plan holds the notes above, so the schema is not synced.
 ```
@@ -683,7 +683,7 @@ names no plan, because the gate runs before the file is decoded.
   computed refuses with exit code `2` instead of executing reviewed SQL
   against unreviewed state:
 
-  ```text
+  ```text illustration
   error: pre-planned migration is stale: the target database schema does not
   match the plan's source fingerprint (plan sha256:f768e541..., database
   sha256:05a1209c...); the database changed since the plan was computed, so
@@ -701,7 +701,7 @@ and `schema apply` refuse such a plan before any statement runs. The error
 names both tables and the statement that moves the table on the engine, so the
 rows stay:
 
-```text
+```text illustration
 error: ... table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE "public"."t" SET SCHEMA "app". To drop the table and create the new one, pass --recreate-moved-tables
 ```
 
@@ -736,7 +736,7 @@ The same holds for a column of one table. The commands that refuse a moved
 table refuse such a plan too, before any statement runs, and the error names the
 statement that renames the object on the engine:
 
-```text
+```text illustration
 error: ... table or column dropped and created again: the plan drops table PTAH.été and creates table PTAH.ÉTÉ, whose names differ only in case, and the rows of PTAH.été would be lost; the comparison reads the two spellings as two tables. To keep the rows, rename the table before the plan runs: ALTER TABLE PTAH."été" RENAME TO "ÉTÉ". To drop the table and create the new one, pass --recreate-moved-tables
 ```
 

@@ -13,8 +13,8 @@
 // sequence shared by both shells, an `sql` or `hcl file` block names a file the
 // reader writes, and a `text` block introduced by "… on standard output:" or "… on
 // standard error:" is an expectation for the step above it. Extract reports
-// the shapes that would otherwise be skipped in silence -- an output block
-// introduced by neither stream, a step-less expectation, a Bash block in a
+// the shapes that would otherwise be skipped in silence -- a text block that is
+// neither introduced by a stream nor marked `illustration`, a step-less expectation, a Bash block in a
 // Windows tab -- because a skipped assertion reads exactly like a passing one.
 //
 // Run turns one page into one shell script per shell, in page order, and runs

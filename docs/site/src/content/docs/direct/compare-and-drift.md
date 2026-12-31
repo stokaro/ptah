@@ -96,7 +96,13 @@ CREATE TABLE users (
 );
 ```
 
-The comparison shows the missing change:
+Run the comparison again:
+
+```console
+ptah schema compare --schema-file schema.sql --db-url "sqlite://app.db"
+```
+
+It shows the missing change. Expected output on standard output:
 
 ```text
 === SCHEMA COMPARISON ===

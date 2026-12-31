@@ -357,7 +357,12 @@ func (s *scanner) expectation(line int, body string) error {
 	match := expectationIntro.FindStringSubmatch(intro)
 	if match == nil {
 		if !expectationLead.MatchString(intro) {
-			return nil
+			return &ExtractError{
+				Path: s.path, Line: line + 1,
+				Problem: "a text block that is not compared: introduce it with " +
+					`"Expected output on standard output:" or "... on standard error:", ` +
+					"or mark its fence with illustration",
+			}
 		}
 		return &ExtractError{
 			Path: s.path, Line: line + 1,

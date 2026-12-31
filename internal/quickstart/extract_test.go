@@ -176,6 +176,11 @@ func TestExtract_FailurePath(t *testing.T) {
 			wantErr: `.*:13: an output block that names no stream cannot be asserted: end its introduction with "on standard output:" or "on standard error:"`,
 		},
 		{
+			name:    "an output block that nothing announces",
+			file:    "unannounced-output.mdx",
+			wantErr: `.*:13: a text block that is not compared: introduce it with "Expected output on standard output:" or .*, or mark its fence with illustration`,
+		},
+		{
 			name:    "an output block with no command above it",
 			file:    "orphan-expectation.mdx",
 			wantErr: `.*:9: an output block with no command block above it in the same tab asserts nothing`,
