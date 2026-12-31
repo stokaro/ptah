@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -90,7 +91,8 @@ func (t alterTarget) noteRedeclaration(added schemamodel.Constraint) {
 
 // changedProperties names the properties b gives another value than a, with
 // the spellings that mean the same -- no ON DELETE clause and NO ACTION, no
-// MATCH clause and SIMPLE -- read as one.
+// MATCH clause and SIMPLE, DEFERRABLE with no INITIALLY clause and INITIALLY
+// IMMEDIATE, no NULLS clause and NULLS DISTINCT -- read as one.
 func changedProperties(a, b schemamodel.Constraint) []string {
 	comparisons := []struct {
 		name   string
@@ -98,14 +100,21 @@ func changedProperties(a, b schemamodel.Constraint) []string {
 	}{
 		{"kind", !strings.EqualFold(a.Type, b.Type)},
 		{"columns", !slices.Equal(a.Columns, b.Columns)},
+		{"included columns", !slices.Equal(a.IncludeColumns, b.IncludeColumns)},
+		{"nulls treatment", nullsDistinct(a.NullsDistinct) != nullsDistinct(b.NullsDistinct)},
+		{"without overlaps", a.WithoutOverlaps != b.WithoutOverlaps},
+		{"index method", !strings.EqualFold(a.UsingMethod, b.UsingMethod)},
 		{"check", strings.TrimSpace(a.CheckExpression) != strings.TrimSpace(b.CheckExpression)},
 		{"referenced table", a.ForeignTable != b.ForeignTable},
 		{"referenced columns", !slices.Equal(a.ForeignColumnsOrDefault(), b.ForeignColumnsOrDefault())},
+		{"period", a.Period != b.Period},
 		{"on delete", referentialAction(a.OnDelete) != referentialAction(b.OnDelete)},
 		{"on update", referentialAction(a.OnUpdate) != referentialAction(b.OnUpdate)},
 		{"match", matchType(a.Match) != matchType(b.Match)},
-		{"deferrable", a.Deferrable != b.Deferrable || (a.Deferrable && !strings.EqualFold(a.Initially, b.Initially))},
+		{"deferrable", a.Deferrable != b.Deferrable || (a.Deferrable && initially(a.Initially) != initially(b.Initially))},
+		{"options", !a.Facets.Equal(b.Facets)},
 		{"not enforced", a.NotEnforced != b.NotEnforced},
+		{"disabled", a.Disabled != b.Disabled},
 		{"not valid", a.NotValid != b.NotValid},
 	}
 	var changed []string
@@ -115,6 +124,15 @@ func changedProperties(a, b schemamodel.Constraint) []string {
 		}
 	}
 	return changed
+}
+
+// nullsDistinct reads a UNIQUE without a NULLS clause as NULLS DISTINCT.
+func nullsDistinct(written *bool) bool { return written == nil || *written }
+
+// initially reads a deferrable constraint without an INITIALLY clause as
+// INITIALLY IMMEDIATE.
+func initially(clause string) string {
+	return cmp.Or(strings.ToUpper(strings.TrimSpace(clause)), "IMMEDIATE")
 }
 
 func referentialAction(action string) string {

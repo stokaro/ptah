@@ -7,7 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/sqlext"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -22,7 +22,7 @@ func redeclarations(c *qt.C, sql string) []sqlschema.Redeclaration {
 	c.Helper()
 	var reported []sqlschema.Redeclaration
 	_, _, err := sqlschema.ReadWith(context.Background(), []byte(sql), platform.Postgres, nil, sqlschema.Options{
-		Owners:     sqlext.None(),
+		Owners:     builtintest.Runtime().SQL(),
 		Redeclared: func(r sqlschema.Redeclaration) { reported = append(reported, r) },
 	})
 	c.Assert(err, qt.IsNil)
@@ -56,6 +56,51 @@ func TestRedeclared_ReportsAKeyAddedAgainDifferently(t *testing.T) {
 	}
 }
 
+// Every clause that defines a constraint is compared, on each kind of key that
+// takes it.
+func TestRedeclared_ReportsEveryPropertyThatChanged(t *testing.T) {
+	const tables = "CREATE TABLE u (id int, r tstzrange, UNIQUE (id, r));\nCREATE TABLE t (a int, b int, r tstzrange);\n"
+	tests := []struct {
+		name    string
+		first   string
+		later   string
+		kind    string
+		changed []string
+	}{
+		{name: "INCLUDE is added", first: "UNIQUE (a)", later: "UNIQUE (a) INCLUDE (b)", kind: "unique", changed: []string{"included columns"}},
+		{name: "INCLUDE is removed", first: "UNIQUE (a) INCLUDE (b)", later: "UNIQUE (a)", kind: "unique", changed: []string{"included columns"}},
+		{name: "NULLS NOT DISTINCT is added", first: "UNIQUE (a)", later: "UNIQUE NULLS NOT DISTINCT (a)", kind: "unique", changed: []string{"nulls treatment"}},
+		{
+			name: "INCLUDE and NULLS NOT DISTINCT", first: "UNIQUE (a)", later: "UNIQUE NULLS NOT DISTINCT (a) INCLUDE (b)",
+			kind: "unique", changed: []string{"included columns", "nulls treatment"},
+		},
+		{name: "the column order", first: "UNIQUE (a, b)", later: "UNIQUE (b, a)", kind: "unique", changed: []string{"columns"}},
+		{name: "WITHOUT OVERLAPS is added", first: "UNIQUE (a, r)", later: "UNIQUE (a, r WITHOUT OVERLAPS)", kind: "unique", changed: []string{"without overlaps"}},
+		{
+			name: "PERIOD is added", first: "FOREIGN KEY (a, r) REFERENCES u (id, r)", later: "FOREIGN KEY (a, PERIOD r) REFERENCES u (id, PERIOD r)",
+			kind: "foreign key", changed: []string{"period"},
+		},
+		{
+			name: "the columns of ON DELETE SET NULL", first: "FOREIGN KEY (a, r) REFERENCES u (id, r) ON DELETE SET NULL",
+			later: "FOREIGN KEY (a, r) REFERENCES u (id, r) ON DELETE SET NULL (a)", kind: "foreign key", changed: []string{"options"},
+		},
+		{
+			name: "INITIALLY DEFERRED", first: "UNIQUE (a) DEFERRABLE", later: "UNIQUE (a) DEFERRABLE INITIALLY DEFERRED",
+			kind: "unique", changed: []string{"deferrable"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			reported := redeclarations(c, tables+"ALTER TABLE t ADD CONSTRAINT k "+test.first+";\n"+
+				"ALTER TABLE t DROP CONSTRAINT k;\nALTER TABLE t ADD CONSTRAINT k "+test.later+";\n")
+
+			c.Assert(reported, qt.DeepEquals, []sqlschema.Redeclaration{{Kind: test.kind, Table: "t", Name: "k", Changed: test.changed}})
+		})
+	}
+}
+
 // The same definition again, in any spelling that means the same, and a key
 // added under a name nothing dropped, are not redeclarations of another
 // definition.
@@ -65,6 +110,11 @@ func TestRedeclared_IgnoresTheSameDefinition(t *testing.T) {
 			"ALTER TABLE items ADD CONSTRAINT items_owner_fk FOREIGN KEY (owner_id) REFERENCES owners (id);\n"},
 		{"the default action written out", "ALTER TABLE items DROP CONSTRAINT items_owner_fk, " +
 			"ADD CONSTRAINT items_owner_fk FOREIGN KEY (owner_id) REFERENCES owners (id) MATCH SIMPLE ON DELETE NO ACTION;\n"},
+		{"INITIALLY IMMEDIATE written out", "ALTER TABLE items ADD CONSTRAINT k FOREIGN KEY (owner_id) REFERENCES owners (id) DEFERRABLE;\n" +
+			"ALTER TABLE items DROP CONSTRAINT k;\n" +
+			"ALTER TABLE items ADD CONSTRAINT k FOREIGN KEY (owner_id) REFERENCES owners (id) DEFERRABLE INITIALLY IMMEDIATE;\n"},
+		{"NULLS DISTINCT written out", "ALTER TABLE items ADD CONSTRAINT k UNIQUE (owner_id);\n" +
+			"ALTER TABLE items DROP CONSTRAINT k;\nALTER TABLE items ADD CONSTRAINT k UNIQUE NULLS DISTINCT (owner_id);\n"},
 		{"nothing dropped", "ALTER TABLE items ADD CONSTRAINT items_other_fk FOREIGN KEY (owner_id) REFERENCES owners (id) NOT VALID;\n"},
 	}
 	for _, test := range tests {
