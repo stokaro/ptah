@@ -68,6 +68,12 @@ func targets() []docsync.Target {
 			Render: writerOf(capabilityprobe.WritePresetMarkdown),
 		},
 		{
+			Name: "the version ladders", Path: "docs/capabilities.md",
+			Begin: "<!-- BEGIN GENERATED VERSION LADDERS -->", End: "<!-- END GENERATED VERSION LADDERS -->",
+			Source: "internal/builtindialects",
+			Render: writerOf(capabilityprobe.WriteLadderMarkdown),
+		},
+		{
 			Name: "the lint rules", Path: "docs/site/src/content/docs/reference/lint-rules.md",
 			Begin: "<!-- BEGIN GENERATED LINT RULES -->", End: "<!-- END GENERATED LINT RULES -->",
 			Source: "internal/lintcatalog",

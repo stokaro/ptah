@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/builtindialects"
 )
 
 // WritePresetMarkdown prints the capability-by-preset table docs/capabilities.md
@@ -41,6 +42,67 @@ func WritePresetMarkdown(w io.Writer) {
 		}
 		fmt.Fprintf(w, "| `%s` | %s |\n", key, strings.Join(cells, " | "))
 	}
+}
+
+// WriteLadderMarkdown prints the version ladders docs/capabilities.md carries: for
+// each built-in dialect, the version each preset starts at, the capabilities
+// that change there, and the measured release lines.
+//
+// It reads the descriptors the resolver reads, so a step added to a ladder is in
+// the table. A key gained is written plain and a key lost with a minus sign.
+func WriteLadderMarkdown(w io.Writer) {
+	presets := map[string]capability.Capabilities{}
+	for _, preset := range capability.NamedPresets() {
+		presets[preset.Name] = preset.Capabilities
+	}
+	keys := capability.All()
+	slices.Sort(keys)
+
+	fmt.Fprintf(w, "| Dialect | From version | Preset | Keys that change |\n")
+	fmt.Fprintf(w, "|---|---|---|---|\n")
+	for _, dialect := range builtindialects.Descriptors() {
+		versions := dialect.Capabilities.Versions
+		floor := "older"
+		if len(versions.Steps) == 0 {
+			floor = "every version"
+		}
+		fmt.Fprintf(w, "| `%s` | %s | `%s()` | — |\n", dialect.Name, floor, versions.Floor)
+		previous := versions.Floor
+		for _, step := range versions.Steps {
+			fmt.Fprintf(w, "| `%s` | %s | `%s()` | %s |\n", dialect.Name, step.Min, step.Preset,
+				changedKeys(keys, presets[previous], presets[step.Preset]))
+			previous = step.Preset
+		}
+	}
+
+	fmt.Fprintf(w, "\n| Dialect | Measured lines | Newest measured line |\n")
+	fmt.Fprintf(w, "|---|---|---|\n")
+	for _, dialect := range builtindialects.Descriptors() {
+		versions := dialect.Capabilities.Versions
+		fmt.Fprintf(w, "| `%s` | %s | %s |\n", dialect.Name,
+			orDash(strings.Join(versions.Measured, ", ")), orDash(versions.Newest))
+	}
+}
+
+// changedKeys lists the keys two presets answer differently for.
+func changedKeys(keys []capability.Capability, from, to capability.Capabilities) string {
+	var changed []string
+	for _, key := range keys {
+		switch {
+		case to.Has(key) && !from.Has(key):
+			changed = append(changed, fmt.Sprintf("`%s`", key))
+		case from.Has(key) && !to.Has(key):
+			changed = append(changed, fmt.Sprintf("−`%s`", key))
+		}
+	}
+	return orDash(strings.Join(changed, ", "))
+}
+
+func orDash(text string) string {
+	if text == "" {
+		return "—"
+	}
+	return text
 }
 
 // WriteCapabilityKeyMarkdown prints the key-to-meaning table docs/capabilities.md
