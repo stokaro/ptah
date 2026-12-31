@@ -21,7 +21,11 @@ import (
 
 // MigrationProvider provides a list of migrations
 type MigrationProvider interface {
-	// Migrations provides a list of migrations sorted by version in ascending order
+	// Migrations returns the migrations in the order they run. For Ptah files
+	// and for migrations registered in code that is ascending version order.
+	// For an Atlas directory it is the order of the file names, so version 10
+	// of 10_b.sql comes before version 9 of 9_a.sql, and the last element is
+	// not always the highest version.
 	Migrations() []*Migration
 }
 
@@ -108,7 +112,7 @@ func (p *RegisteredMigrationProvider) Register(migration *Migration) {
 	p.sorted = false
 }
 
-// Migrations returns the list of migrations sorted by version in ascending order
+// Migrations returns the registered migrations in ascending version order.
 func (p *RegisteredMigrationProvider) Migrations() []*Migration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -117,7 +121,8 @@ func (p *RegisteredMigrationProvider) Migrations() []*Migration {
 	return slices.Clone(p.migrations)
 }
 
-// maybeSort sorts the migrations if they haven't been sorted yet
+// maybeSortLocked sorts the migrations if they are not sorted yet. The caller
+// holds p.mu.
 func (p *RegisteredMigrationProvider) maybeSortLocked() {
 	if p.sorted {
 		return
@@ -371,10 +376,13 @@ func (p *FSMigrationProvider) atlasRevisionDescription(migrationFile migrationfi
 }
 
 // NewFSMigrationProvider creates a new filesystem-based migration provider.
-// It scans the provided filesystem for migration files and validates that all migrations
-// have both up and down files. Returns an error if the filesystem cannot be scanned
-// or if any migrations are incomplete. In Ptah format it loads R__<identity>.sql
-// unless the caller selects [WithoutRepeatableMigrations].
+// It returns an error if the filesystem cannot be scanned.
+//
+// In Ptah format every versioned migration needs both an up and a down file, and
+// an incomplete one is an error. The provider also loads R__<identity>.sql
+// unless the caller selects [WithoutRepeatableMigrations]. In Atlas format a
+// migration without a down file is accepted, and rolling it back returns an
+// [AtlasDownNotImplementedError].
 func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationProvider, error) {
 	visible, err := projectedvolume.Visible(fsys)
 	if err != nil {
@@ -445,7 +453,9 @@ func (p *FSMigrationProvider) refuseAtlasRepeatablesFormat() error {
 // history.
 func (p *FSMigrationProvider) DescribesWholeHistory() bool { return true }
 
-// Migrations returns the list of migrations loaded from the filesystem, sorted by version in ascending order.
+// Migrations returns the migrations loaded from the filesystem in the order they
+// run: ascending version order for Ptah files, and file-name order for an Atlas
+// directory; see [MigrationProvider].
 func (p *FSMigrationProvider) Migrations() []*Migration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
