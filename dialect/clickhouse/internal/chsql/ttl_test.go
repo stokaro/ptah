@@ -6,7 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemaext"
-	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
 )
@@ -171,7 +170,7 @@ func TestSameTable_TTLSpelling(t *testing.T) {
 
 	c.Assert(chsql.Changed(stored, declared), qt.HasLen, 0)
 	c.Assert(chsql.SameTable(declared, stored), qt.IsTrue)
-	err := chsql.ValidateStorageChange(&chdiff.Table{Before: stored, After: declared.Desired()})
+	err := chsql.ValidateStorageChange(stored, declared.Desired())
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(err, qt.ErrorMatches, `.*ClickHouse storage operands contain no change`)
 }

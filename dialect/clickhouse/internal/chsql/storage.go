@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 )
@@ -81,22 +80,26 @@ func (e *RecreateRequired) Unwrap() error { return ptaherr.ErrUnsupportedFeature
 // MergeTree family. The sorting key, the sampling key and the
 // settings must also pass [SortingKey], [SampleKey] and [SettingsChange].
 // Whether a new sorting-key expression uses only columns the same ALTER TABLE
-// adds depends on the table's columns, which the planner checks. Operands with
-// no change, and a TTL rule of only whitespace, wrap schemaext.ErrInvalidValue.
-func ValidateStorageChange(change *chdiff.Table) error {
-	if err := chdiff.Validate(change); err != nil {
+// adds depends on the table's columns, which the planner checks. A missing or
+// malformed operand, operands with no change, and a TTL rule of only whitespace
+// wrap schemaext.ErrInvalidValue.
+func ValidateStorageChange(before *chschema.ObservedTable, declared *chschema.DesiredTable) error {
+	if before == nil || declared == nil {
+		return fmt.Errorf("%w: ClickHouse table change requires both operands", schemaext.ErrInvalidValue)
+	}
+	if err := chschema.ValidateObserved(before); err != nil {
 		return err
 	}
-	after, err := change.After.Observed()
+	after, err := declared.Observed()
 	if err != nil {
 		return err
 	}
-	for _, rule := range []string{change.Before.TTL, after.TTL} {
+	for _, rule := range []string{before.TTL, after.TTL} {
 		if rule != "" && strings.TrimSpace(rule) == "" {
 			return fmt.Errorf("%w: a ClickHouse TTL rule cannot contain only whitespace; use an empty string to remove it", schemaext.ErrInvalidValue)
 		}
 	}
-	changed := Changed(change.Before, after)
+	changed := Changed(before, after)
 	if len(changed) == 0 {
 		return fmt.Errorf("%w: ClickHouse storage operands contain no change", schemaext.ErrInvalidValue)
 	}
@@ -109,7 +112,7 @@ func ValidateStorageChange(change *chdiff.Table) error {
 		return &RecreateRequired{Limit: fmt.Sprintf("changing a table's %s in place requires a MergeTree engine", clauseList(changed))}
 	}
 	if slices.Contains(changed, OrderBy) {
-		if _, err := SortingKey(change.Before.OrderBy, after.OrderBy, after.PrimaryKey); err != nil {
+		if _, err := SortingKey(before.OrderBy, after.OrderBy, after.PrimaryKey); err != nil {
 			return err
 		}
 	}
@@ -119,7 +122,7 @@ func ValidateStorageChange(change *chdiff.Table) error {
 		}
 	}
 	if slices.Contains(changed, Settings) {
-		if _, _, err := SettingsChange(change.Before.Settings, after.Settings); err != nil {
+		if _, _, err := SettingsChange(before.Settings, after.Settings); err != nil {
 			return err
 		}
 	}

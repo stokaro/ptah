@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/sqlident"
 )
 
@@ -70,10 +71,13 @@ func AssessRowPolicyAccess(before *chschema.ObservedRowPolicy, after *chschema.D
 	if err != nil {
 		return schemaext.AccessEffect{Access: schemaext.AccessUnknown, Reason: "the declared row policy is invalid, so its effect is not established"}
 	}
-	sameFilter := filterText(declared.Filter) == filterText(before.Filter)
+	// The comparison decides by the same two functions whether to plan a change:
+	// the server stores a filter with parentheses or without them, by how it was
+	// written, and either is the filter the other one states.
+	sameFilter := sameFilter(declared.Filter, before.Filter)
 	sameRoles := declared.Roles.Equal(before.Roles)
 	switch {
-	case sameFilter && sameRoles && before.Composition == declared.Composition:
+	case chsql.SameRowPolicy(after, before):
 		return schemaext.AccessEffect{Access: schemaext.AccessUnchanged,
 			Reason: "the row policy keeps its filter, its composition and its users, so its users see the rows they saw before"}
 	case sameFilter && sameRoles && before.Composition == chschema.Permissive && declared.Composition == chschema.Restrictive:
@@ -97,11 +101,13 @@ func AssessRowPolicyAccess(before *chschema.ObservedRowPolicy, after *chschema.D
 		Reason: "changing a row policy's " + strings.Join(changed, " and ") + " changes the rows its users see; " + depends}
 }
 
-func filterText(filter *string) string {
-	if filter == nil {
-		return ""
+// sameFilter reports whether two filters admit the same rows, a missing one
+// being every row.
+func sameFilter(declared, held *string) bool {
+	if declared == nil || held == nil {
+		return declared == nil && held == nil
 	}
-	return *filter
+	return chsql.SameFilter(*declared, *held)
 }
 
 // Kind returns the owned change identity.

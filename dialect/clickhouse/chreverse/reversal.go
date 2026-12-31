@@ -38,14 +38,14 @@ func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalReq
 			return nil, err
 		}
 		change, ok := record.Value.(*chdiff.Table)
-		if !ok {
+		if !ok || change == nil {
 			return nil, fmt.Errorf("%w: reversal requires a ClickHouse table change", schemaext.ErrInvalidValue)
 		}
 		// A change only a table created again can make reverses to one: the
 		// planner of the reverse direction creates the table again too, or
 		// refuses it in the words of the request it was not given.
 		var recreate *chsql.RecreateRequired
-		if err := chsql.ValidateStorageChange(change); err != nil && !errors.As(err, &recreate) {
+		if err := chsql.ValidateStorageChange(change.Before, change.After); err != nil && !errors.As(err, &recreate) {
 			return nil, err
 		}
 		declared, err := change.After.Observed()
