@@ -364,6 +364,61 @@ func TestRead_DropColumnWithItsOwnForeignKey_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRead_DropForeignKeyInAnotherCase_HappyPath drops a foreign key by its name
+// in other letter case, and then its column, which the servers keep for the key.
+// MySQL 26.10.0, MariaDB 12.3.3 and SQL Server 2022 accept every script.
+func TestRead_DropForeignKeyInAnotherCase_HappyPath(t *testing.T) {
+	const (
+		onColumn = "CREATE TABLE c (id int PRIMARY KEY, a int CONSTRAINT fk REFERENCES p(id));\n"
+		onTable  = "CREATE TABLE c (id int PRIMARY KEY, a int, CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(id));\n"
+	)
+	tests := []struct{ name, dialect, sql string }{
+		{name: "DROP FOREIGN KEY", dialect: platform.MySQL, sql: onTable + "ALTER TABLE c DROP FOREIGN KEY FK;"},
+		{name: "DROP CONSTRAINT", dialect: platform.MySQL, sql: onTable + "ALTER TABLE c DROP CONSTRAINT Fk;"},
+		{name: "DROP FOREIGN KEY", dialect: platform.MariaDB, sql: onColumn + "ALTER TABLE c DROP FOREIGN KEY FK;"},
+		{name: "DROP FOREIGN KEY IF EXISTS", dialect: platform.MariaDB, sql: onColumn + "ALTER TABLE c DROP FOREIGN KEY IF EXISTS FK;"},
+		{name: "DROP CONSTRAINT IF EXISTS", dialect: platform.MariaDB, sql: onTable + "ALTER TABLE c DROP CONSTRAINT IF EXISTS FK;"},
+		{name: "DROP CONSTRAINT", dialect: platform.SQLServer, sql: onColumn + "ALTER TABLE c DROP CONSTRAINT FK;"},
+		{name: "DROP CONSTRAINT IF EXISTS", dialect: platform.SQLServer, sql: onColumn + "ALTER TABLE c DROP CONSTRAINT IF EXISTS FK;"},
+		{name: "DROP CONSTRAINT IF EXISTS of a table's key", dialect: platform.SQLServer, sql: onTable + "ALTER TABLE c DROP CONSTRAINT IF EXISTS FK;"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte("CREATE TABLE p (id int PRIMARY KEY);\n"+test.sql+"\nALTER TABLE c DROP COLUMN a;"), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(columnWithForeignKey(database), qt.Equals, "")
+			c.Assert(database.Fields, qt.HasLen, 2)
+			c.Assert(foreignKeyNames(database), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestRead_DropForeignKeyInAnotherCase_FailurePath names a key that PostgreSQL
+// does not find: a quoted name keeps its case there.
+func TestRead_DropForeignKeyInAnotherCase_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	_, _, err := sqlschema.Read([]byte("CREATE TABLE p (id int PRIMARY KEY);\n"+
+		"CREATE TABLE c (id int PRIMARY KEY, a int CONSTRAINT fk REFERENCES p(id));\n"+
+		"ALTER TABLE c DROP CONSTRAINT \"FK\";"), platform.Postgres)
+
+	c.Assert(err, qt.ErrorMatches, `line 3, column 1: ALTER TABLE c DROP CONSTRAINT "FK" names a constraint this schema does not declare by that name`)
+}
+
+// foreignKeyNames is the names of the foreign keys the model declares on tables.
+func foreignKeyNames(database schemamodel.Database) []string {
+	var names []string
+	for _, constraint := range database.Constraints {
+		if constraint.Type == "FOREIGN KEY" {
+			names = append(names, constraint.Name)
+		}
+	}
+	return names
+}
+
 // TestRead_ForeignKeyClauseIndexIsTheKeys covers stokaro/ptah#3766. The index a
 // MySQL `FOREIGN KEY name (columns)` clause names is the one the server builds
 // for the key, so it follows the key's rule rather than a declaration's: it is

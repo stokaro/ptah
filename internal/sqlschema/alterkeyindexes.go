@@ -149,6 +149,45 @@ func (t alterTarget) removeModelIndex(name string) {
 	}
 }
 
+// dropForeignKeyReached drops the foreign key [alterTarget.foreignKeyReached]
+// finds for name, where a statement that selects kind can drop one, and reports
+// whether there was one.
+func (t alterTarget) dropForeignKeyReached(name, kind string) bool {
+	key := t.foreignKeyReached(name)
+	if key == "" || kind != "" && kind != "FOREIGN KEY" {
+		return false
+	}
+	t.rememberDropped(key, kind)
+	t.removeForeignKey(key)
+	t.keepKeyIndexes(key)
+	return true
+}
+
+// foreignKeyReached is the name of the table's foreign key that name reaches by
+// the rule [resolveDeclaredName] gives, or "". Measured on MySQL 26.10.0, MariaDB
+// 12.3.3 and SQL Server 2022 under its default collation, `DROP CONSTRAINT FK`
+// drops the key `fk`; found by its exact name alone, `DROP CONSTRAINT IF EXISTS
+// FK` leaves the key in the model without a word.
+func (t alterTarget) foreignKeyReached(name string) string {
+	var keys []string
+	for _, database := range t.databases {
+		for _, constraint := range database.Constraints {
+			if isForeignKey(constraint) && constraint.StructName == t.structName {
+				keys = append(keys, constraint.Name)
+			}
+		}
+		for _, field := range database.Fields {
+			if field.StructName == t.structName && field.Foreign != "" {
+				keys = append(keys, field.ForeignKeyName)
+			}
+		}
+	}
+	if at := resolveDeclaredName(t.sourcePlatform, name, keys); at >= 0 {
+		return keys[at]
+	}
+	return ""
+}
+
 // holdsForeignKey reports whether the table holds a foreign key called name,
 // declared on the table or on one of its columns.
 func (t alterTarget) holdsForeignKey(name string) bool {

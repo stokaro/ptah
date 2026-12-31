@@ -224,6 +224,22 @@ ALTER TABLE c DROP FOREIGN KEY fk;
 ALTER TABLE c DROP COLUMN a;`,
 	},
 	{
+		name:    "a key dropped by its name in capitals, and then its column",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int, CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(id));
+ALTER TABLE c DROP CONSTRAINT FK;
+ALTER TABLE c DROP COLUMN a;`,
+	},
+	{
+		name:    "a column's key dropped with IF EXISTS by its name in capitals, and then its column",
+		engines: []dbtarget.Engine{dbtarget.MariaDBAdmin},
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int CONSTRAINT fk REFERENCES p(id));
+ALTER TABLE c DROP FOREIGN KEY IF EXISTS FK;
+ALTER TABLE c DROP COLUMN a;`,
+	},
+	{
 		name:    "the index a dropped key left loses a column",
 		engines: bothMySQLEngines,
 		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));

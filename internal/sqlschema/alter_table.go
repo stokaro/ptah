@@ -830,7 +830,9 @@ func expressionMentions(target alterTarget, expression, column string) bool {
 // of `b int UNIQUE`, and the column is no longer UNIQUE. Any other name no
 // declaration gave -- the one a server generates for an unnamed constraint --
 // is not in the model, so dropping it is refused rather than guessed at,
-// unless the statement says IF EXISTS.
+// unless the statement says IF EXISTS. A foreign key is also found by the name
+// [alterTarget.foreignKeyReached] answers, where no constraint has the name as
+// written.
 func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperation) error {
 	if !operation.PrimaryKey && !operation.ForeignKey && !operation.Check && !operation.Unique {
 		if holder, ref, found := target.ownedConstraint(normalizeSQLIdentifier(target.sourcePlatform, operation.ConstraintName)); found {
@@ -871,6 +873,9 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 			field.Unique = false
 			return target.refuseUnsupportedForeignKey(operation.ConstraintName)
 		}
+	}
+	if target.dropForeignKeyReached(name, kind) {
+		return nil
 	}
 	if operation.IfExists {
 		return nil
