@@ -166,7 +166,8 @@ func TestRead_KeyIndexOutlivesItsKey(t *testing.T) {
 // MariaDB 10.11.20 and 12.3.3, and on MySQL 26.10.0 for a key written on the
 // table.
 func TestRead_KeyIndexFollowsARenamedColumn_HappyPath(t *testing.T) {
-	const columnKey = keyIndexParents + "CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));\n"
+	const columnKey = keyIndexParents + "CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id), z int);\n"
+	const renamed = "ALTER TABLE c RENAME COLUMN a TO b;\n"
 	tests := []struct {
 		name    string
 		sql     string
@@ -183,6 +184,20 @@ func TestRead_KeyIndexFollowsARenamedColumn_HappyPath(t *testing.T) {
 			sql:  "ALTER TABLE c RENAME COLUMN a TO b;\nALTER TABLE c ADD KEY kb (b);", want: []string{"kb(b)"}, foreign: "b",
 		},
 		{name: "another column", sql: "ALTER TABLE c RENAME COLUMN id TO b;", foreign: "a"},
+		// Each of these builds a key or an index that begins with the column, and
+		// the server drops the foreign key's own.
+		{name: "CREATE INDEX over the new name", sql: renamed + "CREATE INDEX ux ON c (b);", want: []string{"ux(b)"}, foreign: "b"},
+		{name: "CREATE UNIQUE INDEX over the new name", sql: renamed + "CREATE UNIQUE INDEX ux ON c (b);", want: []string{"ux(b)"}, foreign: "b"},
+		{name: "CREATE INDEX that begins with the new name", sql: renamed + "CREATE INDEX ux ON c (b, z);", want: []string{"ux(b,z)"}, foreign: "b"},
+		{name: "CREATE INDEX that ends with the new name", sql: renamed + "CREATE INDEX ux ON c (z, b);", want: []string{"a(b)", "ux(z,b)"}, foreign: "b"},
+		{name: "MODIFY to UNIQUE", sql: renamed + "ALTER TABLE c MODIFY b int UNIQUE;", foreign: "b"},
+		{name: "MODIFY to UNIQUE and another rename", sql: renamed + "ALTER TABLE c MODIFY b int UNIQUE;\nALTER TABLE c RENAME COLUMN b TO d;", want: []string{"b(d)"}, foreign: "d"},
+		{name: "CHANGE to UNIQUE", sql: renamed + "ALTER TABLE c CHANGE b b int UNIQUE;", foreign: "b"},
+		{name: "MODIFY that adds no key", sql: renamed + "ALTER TABLE c MODIFY b int NULL;", want: []string{"a(b)"}, foreign: "b"},
+		{name: "MODIFY to PRIMARY KEY", sql: renamed + "ALTER TABLE c DROP PRIMARY KEY, MODIFY b int PRIMARY KEY;", foreign: "b"},
+		{name: "ADD PRIMARY KEY", sql: renamed + "ALTER TABLE c DROP PRIMARY KEY, ADD PRIMARY KEY (b);", foreign: "b"},
+		{name: "ADD PRIMARY KEY that begins with the new name", sql: renamed + "ALTER TABLE c DROP PRIMARY KEY, ADD PRIMARY KEY (b, id);", foreign: "b"},
+		{name: "ADD PRIMARY KEY that ends with the new name", sql: renamed + "ALTER TABLE c DROP PRIMARY KEY, ADD PRIMARY KEY (id, b);", want: []string{"a(b)"}, foreign: "b"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -194,6 +209,54 @@ func TestRead_KeyIndexFollowsARenamedColumn_HappyPath(t *testing.T) {
 			c.Assert(keysOf(database, "c"), qt.DeepEquals, test.want)
 			c.Assert(columnWithForeignKey(database), qt.Equals, test.foreign)
 		})
+	}
+}
+
+// TestRead_KeyIndexGivesWay_FailurePath drops the one index left under a foreign
+// key, after CREATE INDEX took the place of the key's own. MariaDB 12.3.3
+// answers ERROR 1553.
+func TestRead_KeyIndexGivesWay_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	_, _, err := sqlschema.Read([]byte(keyIndexParents+"CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));\n"+
+		"ALTER TABLE c RENAME COLUMN a TO b;\nCREATE INDEX ux ON c (b);\nDROP INDEX ux ON c;"), platform.MariaDB)
+
+	c.Assert(err, qt.ErrorMatches, `.*DROP INDEX ux ON c: .*needed in a foreign key constraint.*`)
+}
+
+// TestRead_KeyIndexOfADroppedKeyGivesWay_HappyPath builds an index or a key over
+// the column of a foreign key, and drops the foreign key before or after it. The
+// server holds the one the script names. Every row was read back from MariaDB
+// 12.3.3 and MySQL 26.10.0.
+func TestRead_KeyIndexOfADroppedKeyGivesWay_HappyPath(t *testing.T) {
+	const drop = "ALTER TABLE c DROP FOREIGN KEY fk;\n"
+	tests := []struct {
+		name  string
+		build string
+		want  []string
+	}{
+		{name: "CREATE INDEX", build: "CREATE INDEX ux ON c (a);\n", want: []string{"ux(a)"}},
+		{name: "CREATE UNIQUE INDEX", build: "CREATE UNIQUE INDEX ux ON c (a);\n", want: []string{"ux(a)"}},
+		{name: "CREATE INDEX over the first characters", build: "CREATE INDEX ux ON c (a(3));\n", want: []string{"fk(a)", "ux(a)"}},
+		{name: "MODIFY to UNIQUE", build: "ALTER TABLE c MODIFY a varchar(20) UNIQUE;\n"},
+		{name: "MODIFY to PRIMARY KEY", build: "ALTER TABLE c DROP PRIMARY KEY, MODIFY a varchar(20) PRIMARY KEY;\n"},
+		{name: "ADD PRIMARY KEY", build: "ALTER TABLE c DROP PRIMARY KEY, ADD PRIMARY KEY (a);\n"},
+		{name: "ADD PRIMARY KEY over the first characters", build: "ALTER TABLE c DROP PRIMARY KEY, ADD PRIMARY KEY (a(3));\n", want: []string{"fk(a)"}},
+	}
+	for _, dialect := range mysqlFamily {
+		for _, test := range tests {
+			for _, script := range []string{test.build + drop, drop + test.build} {
+				t.Run(dialect+"/"+test.name+"/"+script[:12], func(t *testing.T) {
+					c := qt.New(t)
+
+					database, _, err := sqlschema.Read([]byte("CREATE TABLE p (a varchar(20) PRIMARY KEY);\n"+
+						"CREATE TABLE c (id int PRIMARY KEY, a varchar(20), CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(a));\n"+script), dialect)
+
+					c.Assert(err, qt.IsNil)
+					c.Assert(keysOf(database, "c"), qt.DeepEquals, test.want)
+				})
+			}
+		}
 	}
 }
 

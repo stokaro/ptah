@@ -432,6 +432,11 @@ func applyModifyColumn(
 		field.Collate = replacement.Collate
 		return nil
 	}
+	if replacement.Primary || replacement.Unique {
+		// The server drops the index of the column's foreign key when it builds
+		// the new one, before it names it.
+		target.releaseKeyIndexes(ascending([]string{field.Name}))
+	}
 	replacement.Primary = replacement.Primary || field.Primary
 	replacement.RenamedFrom = field.RenamedFrom
 	target.keepColumnKey(database, field, &replacement)

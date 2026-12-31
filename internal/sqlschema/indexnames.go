@@ -265,6 +265,12 @@ func ascending(columns []string) candidateKey {
 	return candidateKey{columns: columns, descending: make([]bool, len(columns))}
 }
 
+// leading is the candidate cut to its first count parts.
+func (c candidateKey) leading(count int) candidateKey {
+	count = min(count, len(c.columns))
+	return candidateKey{columns: c.columns[:count], descending: c.descending[:count]}
+}
+
 // indexCandidate reads an inline index as the engine would consider it.
 //
 // Parts before Fields, because Parts is where the direction lives -- Fields is

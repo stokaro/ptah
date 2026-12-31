@@ -22,6 +22,38 @@ func (t alterTarget) releaseKeyIndexes(covering candidateKey) {
 	}
 }
 
+// releaseKeyIndexes is [alterTarget.releaseKeyIndexes] for the index a CREATE
+// INDEX of its own builds on the table holder names.
+func (d *Document) releaseKeyIndexes(databases []*schemamodel.Database, holder indexRelation, index schemamodel.Index, sourcePlatform string) {
+	target := alterTarget{
+		qualified: holder.qualified, table: holder.table, structName: holder.table.StructName,
+		databases: databases, sourcePlatform: sourcePlatform, document: d, keys: &d.keys,
+	}
+	whole := len(index.Parts)
+	if at := slices.IndexFunc(index.Parts, func(part schemamodel.IndexPart) bool { return part.Prefix != "" || part.Name == "" }); at >= 0 {
+		whole = at
+	}
+	target.releaseKeyIndexes(indexCandidate(index).leading(whole))
+}
+
+// releaseForPrimaryKey is [alterTarget.releaseKeyIndexes] for the table's
+// primary key, which an operation just added. Measured on MariaDB 12.3.3 and
+// MySQL 26.10.0, a key over the first characters of a column stands in for no
+// key's index.
+func (t alterTarget) releaseForPrimaryKey() {
+	key := ascending(t.table.PrimaryKey)
+	for i, part := range t.table.PrimaryKeyParts {
+		if part.Prefix != "" {
+			t.releaseKeyIndexes(key.leading(i))
+			return
+		}
+		if i < len(key.descending) {
+			key.descending[i] = part.Desc
+		}
+	}
+	t.releaseKeyIndexes(key)
+}
+
 // buildKeyIndex records the index the server builds for a foreign key an ALTER
 // TABLE adds, by the rule [keyIndex] states: none where an index the table
 // declares covers the key, none where a built index over more columns begins
@@ -184,6 +216,17 @@ func (t alterTarget) declareKeyIndex(built keyIndex) {
 	})
 }
 
+// updateKeyIndex gives the model's declaration of built the columns built has.
+func (t alterTarget) updateKeyIndex(built keyIndex) {
+	for _, database := range t.databases {
+		for at := range database.Indexes {
+			if index := &database.Indexes[at]; t.ownsIndex(*index) && strings.EqualFold(index.Name, built.name) {
+				index.Fields, index.Parts = slices.Clone(built.columns), nil
+			}
+		}
+	}
+}
+
 // renameInKeyIndexes gives a renamed column's new name to the indexes the
 // server built for the table's foreign keys, and declares in the model each
 // one that was not declared there.
@@ -211,12 +254,6 @@ func (t alterTarget) renameInKeyIndexes(oldName, newName string) {
 			t.declareKeyIndex(*entry)
 			continue
 		}
-		for _, database := range t.databases {
-			for at := range database.Indexes {
-				if index := &database.Indexes[at]; t.ownsIndex(*index) && strings.EqualFold(index.Name, entry.name) {
-					index.Fields = slices.Clone(columns)
-				}
-			}
-		}
+		t.updateKeyIndex(*entry)
 	}
 }

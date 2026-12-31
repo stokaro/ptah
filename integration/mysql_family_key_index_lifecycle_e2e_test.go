@@ -163,6 +163,50 @@ ALTER TABLE c RENAME COLUMN b TO d;`,
 		wantIdx: "a(d)",
 	},
 	{
+		name:    "a column key's index gives way to CREATE INDEX over the new name",
+		engines: []dbtarget.Engine{dbtarget.MariaDBAdmin},
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));
+ALTER TABLE c RENAME COLUMN a TO b;
+CREATE UNIQUE INDEX ux ON c (b);`,
+		wantIdx: "ux(b)",
+	},
+	{
+		name:    "a column key's index gives way to a MODIFY to UNIQUE",
+		engines: []dbtarget.Engine{dbtarget.MariaDBAdmin},
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));
+ALTER TABLE c RENAME COLUMN a TO b;
+ALTER TABLE c MODIFY b int UNIQUE;`,
+		wantIdx: "b(b)",
+	},
+	{
+		name:    "a column key's index gives way to a new primary key",
+		engines: []dbtarget.Engine{dbtarget.MariaDBAdmin},
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int REFERENCES p(id));
+ALTER TABLE c RENAME COLUMN a TO b;
+ALTER TABLE c DROP PRIMARY KEY, ADD PRIMARY KEY (b);`,
+	},
+	{
+		name:    "a table key's index gives way to CREATE INDEX before the key is dropped",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int, CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(id));
+CREATE INDEX ux ON c (a);
+ALTER TABLE c DROP FOREIGN KEY fk;`,
+		wantIdx: "ux(a)",
+	},
+	{
+		name:    "a dropped key's index gives way to a MODIFY to UNIQUE",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, a int, CONSTRAINT fk FOREIGN KEY (a) REFERENCES p(id));
+ALTER TABLE c DROP FOREIGN KEY fk;
+ALTER TABLE c MODIFY a int UNIQUE;`,
+		wantIdx: "a(a)",
+	},
+	{
 		name:    "the index a dropped key left follows a renamed column",
 		engines: bothMySQLEngines,
 		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));

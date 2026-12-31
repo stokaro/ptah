@@ -81,6 +81,9 @@ func appendIndex(database *schemamodel.Database, document *Document, node *ast.I
 			return fmt.Errorf("%w: index %q on table %q already exists", ErrNameInUse, index.Name, index.TableName)
 		}
 	}
+	if holder.table != nil {
+		document.releaseKeyIndexes(databases, holder, index, sourcePlatform)
+	}
 	database.Indexes = append(database.Indexes, index)
 	if node.Only {
 		document.noteOnlyIndex(index, node, databases)
