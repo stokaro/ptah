@@ -93,7 +93,6 @@ func newAbandonCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "abandon",
 		Short: "End one run and release its outbox position without deleting its vectors",
-		Args:  cobra.NoArgs,
 		Long: `Permanently end one run without retiring its generation.
 
 The run keeps its checkpoint, progress, and generation vectors. It stops
