@@ -35,6 +35,8 @@ type fakeEngine struct {
 	calls []string
 	// refuse makes Insert into a table fail with the error given.
 	refuse map[string]error
+	// discarded is how many of a table's rows Insert reports as not stored.
+	discarded map[string]int
 	// unreadable makes Classes and Changes fail on a value, as a server
 	// fails to read one, naming its index.
 	unreadable string
@@ -47,7 +49,7 @@ type fakeEngine struct {
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
 		inserted: make(map[string][][]sql.NullString), columns: make(map[string][]string), refuse: make(map[string]error),
-		replayed: make(map[string][][]sql.NullString),
+		replayed: make(map[string][][]sql.NullString), discarded: make(map[string]int),
 	}
 }
 
@@ -140,25 +142,25 @@ func (f *fakeEngine) Changes(_ context.Context, _ *sql.Tx, column dataset.Column
 // batches a second time into replayed.
 func (f *fakeEngine) Insert(_ context.Context, _ *sql.Tx, table dataset.Table, columns []string,
 	batches iter.Seq2[[][]sql.NullString, error],
-) error {
+) (int, error) {
 	for rows, err := range batches {
 		if err != nil {
-			return err
+			return 0, err
 		}
 		f.calls = append(f.calls, "insert "+table.Name)
 		if err := f.refuse[table.Name]; err != nil {
-			return err
+			return 0, err
 		}
 		f.columns[table.Name] = columns
 		f.inserted[table.Name] = append(f.inserted[table.Name], copyRows(rows)...)
 	}
 	for rows, err := range batches {
 		if err != nil {
-			return err
+			return 0, err
 		}
 		f.replayed[table.Name] = append(f.replayed[table.Name], copyRows(rows)...)
 	}
-	return nil
+	return len(f.inserted[table.Name]) - f.discarded[table.Name], nil
 }
 
 // copyRows copies a batch, which the loader reuses for the next one.
@@ -888,6 +890,26 @@ func TestPlan_NormalPastTheRangeOfItsColumn_FailurePath(t *testing.T) {
 			c.Assert(planned, qt.IsNil)
 		})
 	}
+}
+
+// TestPlan_RecordsTheRowsTheServerStored loads a table the server keeps a row
+// out of. The record tells the rows stored from the ones that were sent and not
+// stored, and leaves the other table as it is.
+func TestPlan_RecordsTheRowsTheServerStored(t *testing.T) {
+	c := qt.New(t)
+	engine := newFakeEngine()
+	engine.discarded["public.customers"] = 1
+
+	record, err := loadInto(c, engine, "tables:\n  - {table: customers, csv: customers.csv}\n  - {table: orders, csv: orders.csv}\n",
+		map[string]string{"customers.csv": customersCSV, "orders.csv": ordersCSV}, shopShapes())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(record.Tables, qt.HasLen, 2)
+	c.Assert(record.Tables[0].RowsRead, qt.Equals, 4)
+	c.Assert(record.Tables[0].RowsLoaded, qt.Equals, 3)
+	c.Assert(record.Tables[0].RowsNotStored, qt.Equals, 1)
+	c.Assert(record.Tables[1].RowsLoaded, qt.Equals, 5)
+	c.Assert(record.Tables[1].RowsNotStored, qt.Equals, 0)
 }
 
 // TestPlan_KeepsEveryRowAtAFractionOfOne samples a fraction of 1, which keeps

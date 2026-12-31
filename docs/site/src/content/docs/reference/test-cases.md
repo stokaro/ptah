@@ -207,9 +207,11 @@ The step loads every table in one transaction, parents before children. After
 the last row it checks the deferred constraints, so a deferred constraint
 trigger refuses a row before the commit. A step that fails leaves no row
 behind, and the report says whether the dataset was refused or the server
-refused a row. The step needs a PostgreSQL `--db-url`: the loader reads keys
-and types from the catalog. Without `--db-url`, or with another engine, the run
-is refused before the first case.
+refused a row. The step counts the rows the server stored in the table, and
+says how many it did not, as when a `BEFORE` trigger returns `NULL`. The step
+needs a PostgreSQL `--db-url`: the loader reads keys and types from the
+catalog. Without `--db-url`, or with another engine, the run is refused before
+the first case.
 
 A value the server refuses is reported by its SQLSTATE, the table, column,
 constraint and type the server names, and its line or generated row. The
@@ -438,8 +440,8 @@ Every refusal comes before the first row is written, except a refused drawn
 value, which is known only once its parent is written; the transaction rolls
 back either way. No message quotes a value from a file. A profiled run records the step in its preparation: the
 manifest's SHA-256 digest, the seed, and for each table the source, the file
-digest, the rows read, dropped and loaded, the sample rule and the masks. The
-record carries no value and no salt.
+digest, the rows read, dropped, loaded and not stored, the sample rule and the
+masks. The record carries no value and no salt.
 
 ## Profiling
 
