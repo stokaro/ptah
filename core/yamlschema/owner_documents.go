@@ -270,10 +270,10 @@ func (e *entryCapture) ownedIndex(path []string, table int, name string, spec in
 		return err
 	}
 	fragment.Name = name
-	index := &yamlext.Index{Type: indexScalar(spec.Type), Columns: cleanStrings(spec.Fields), Include: cleanStrings(spec.Include), Unique: spec.Unique,
+	index := &yamlext.Index{Type: indexScalar(spec.Type), Columns: spec.Fields.named(), Include: spec.Include.named(), Unique: spec.Unique,
 		Comment: string(spec.Comment), Ops: indexScalar(spec.Operator), Owned: make(map[string]*yamlext.Node)}
 	if len(index.Columns) == 0 {
-		index.Columns = cleanStrings(spec.Columns)
+		index.Columns = spec.Columns.named()
 	}
 	if len(index.Include) == 0 {
 		index.Include = nil
