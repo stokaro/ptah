@@ -18,7 +18,9 @@ import (
 // The statements are exactly what GetOrderedCreateStatementsWithCapabilities
 // produces for the same arguments, from the same pipeline: this is that
 // function with a diagnostic sink attached, not a second rendering path. A
-// caller that only needs the SQL should keep using that function.
+// caller that only needs the SQL should keep using that function. An empty caps
+// states no facts about the server, and the dialect's default preset
+// ([capability.ForDialect]) is used in its place.
 //
 // The omissions are ordered deterministically and do not depend on the walk
 // order of the schema. A refusal is an error rather than an omission, so a
@@ -59,9 +61,11 @@ func GetOrderedCreateStatementsReportingOmissions(
 // smaller than its input.
 //
 // The SQL is exactly what RenderSQLWithCapabilities returns for the same
-// arguments. The omissions are ordered deterministically, and their coverage is
-// the one that function documents: it is not exhaustive. A non-nil error means
-// an empty string and no omissions.
+// arguments. An empty caps states no facts about the server, and the dialect's
+// default preset ([capability.ForDialect]) is used in its place. The omissions
+// are ordered deterministically, and their coverage is the one that function
+// documents: it is not exhaustive. A non-nil error means an empty string and no
+// omissions.
 func RenderSQLReportingOmissions(
 	dialect string,
 	caps capability.Capabilities,

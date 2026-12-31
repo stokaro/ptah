@@ -127,7 +127,9 @@ func NewRenderer(dialect string) (renderer.RenderVisitor, error) {
 // A capability set that fails caps.Validate is refused with a
 // [ptaherr.CapabilityError] wrapping the validation error; an unsupported
 // dialect is refused the way NewRenderer describes. caps is read-only, so the
-// renderer keeps it as it is.
+// renderer keeps it as it is. An empty set is kept too, unlike in
+// [RenderSQLWithCapabilities] and the other functions that render or validate
+// in one call: the renderer refuses every construct that needs a capability.
 func NewRendererWithCapabilities(dialect string, caps capability.Capabilities) (renderer.RenderVisitor, error) {
 	if err := caps.Validate(); err != nil {
 		return nil, &ptaherr.CapabilityError{
@@ -273,10 +275,12 @@ func RenderSQL(dialect string, nodes ...ast.Node) (string, error) {
 
 // RenderSQLWithCapabilities renders SQL for a concrete server capability set.
 //
-// Every node is validated and prepared before anything renders, so a
-// construct the capability set does not carry is refused rather than emitted
-// or quietly downgraded. The input nodes are never mutated. On any failure
-// the result is an empty string and the error — never a partial script.
+// Every node is validated and prepared before anything renders, so a construct
+// that a set stating any capability does not carry is refused rather than
+// emitted or quietly downgraded. An empty set states no facts about the server,
+// and the dialect's default preset ([capability.ForDialect]) is used in its
+// place. The input nodes are never mutated. On any failure the result is an
+// empty string and the error — never a partial script.
 //
 // The errors are typed, and the sentinel is the part to branch on. A refused
 // feature satisfies errors.Is(err, [ptaherr.ErrUnsupportedFeature]); an
@@ -1539,7 +1543,9 @@ func ValidateSchema(r *schemamodel.Database, dialect string) error {
 }
 
 // ValidateSchemaWithCapabilities validates a complete schema against a
-// concrete server capability set without rendering SQL.
+// concrete server capability set without rendering SQL. An empty set states no
+// facts about the server, and the dialect's default preset
+// ([capability.ForDialect]) is used in its place.
 func ValidateSchemaWithCapabilities(
 	r *schemamodel.Database,
 	dialect string,
@@ -1664,7 +1670,9 @@ func validateDeclaredPrimaryKeys(ctx context.Context, runtime featureplan.Declar
 
 // GetOrderedCreateStatementsWithCapabilities renders ordered create statements
 // for a concrete server capability set. It has the same dialect-scoping,
-// two-phase, and fail-closed guarantees as GetOrderedCreateStatements.
+// two-phase, and fail-closed guarantees as GetOrderedCreateStatements. An empty
+// set states no facts about the server, and the dialect's default preset
+// ([capability.ForDialect]) is used in its place.
 func GetOrderedCreateStatementsWithCapabilities(
 	r *schemamodel.Database,
 	dialect string,
