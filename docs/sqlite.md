@@ -94,8 +94,9 @@ Some names never appear in a read:
   `schema_migrations`, `schema_migrations_log`, `schema_migrations_repeatable`,
   `ptah_migration_tags`, `ptah_schema_apply_log` and `schema_seeds`.
 
-Do not use these names for application tables or views. Ptah leaves such an
-object out of every read and comparison.
+Do not use these names for application tables or views. A read of the database
+leaves such an object out. If a schema file declares it as well, every plan
+creates it again, and the server refuses the second `CREATE TABLE`.
 
 ## Virtual Tables
 
@@ -521,5 +522,6 @@ describes. Down migrations are generated the same way.
 A few changes have no safe rebuild, such as a `NOT NULL` column added without a
 default. Ptah refuses each one before any SQL runs and names what to do instead.
 [What a rebuild still refuses](site/src/content/docs/databases/sqlite.md#what-a-rebuild-still-refuses)
-lists them. The planner also refuses PostgreSQL-only objects such as extensions,
-materialized views, row-level security and `EXCLUDE` constraints.
+lists them. The planner also refuses objects SQLite does not have, such as
+materialized views, row-level security, roles, grants and `EXCLUDE` constraints.
+A declared PostgreSQL extension is skipped with a comment in the plan.

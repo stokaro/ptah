@@ -211,9 +211,9 @@
 //   - Oracle: its own revision table DDL, and a ptah_locks table whose row is
 //     the migration lock
 //
-// On PostgreSQL, MySQL and MariaDB the migrator also widens the version column
-// of a revision table that an older layout created too narrow for a
-// timestamp version.
+// On the PostgreSQL family, MySQL and MariaDB the migrator also widens the
+// version column of a revision table that an older layout created too narrow for
+// a timestamp version.
 //
 // # Integration with Ptah
 //

@@ -333,8 +333,9 @@ Replacing a view with a table or the reverse drops the old object first. A
 view's output alias does not count as a column read. Rollback restores `STRICT`
 and `WITHOUT ROWID`.
 
-The planner refuses PostgreSQL-only objects, such as extensions, materialized
-views and row-level security. Model any other refused change as a
+The planner also refuses objects SQLite does not have, such as materialized
+views, row-level security, roles and grants. It skips a declared PostgreSQL
+extension with a comment in the plan. Model any other refused change as a
 [hand-written migration](../../versioned/generate/).
 
 Triggers on a rebuilt table are recreated, not refused; only the nested-body
@@ -344,8 +345,11 @@ An index `diff.skip: [drop_index]` keeps goes back on the rebuilt table in the
 text the catalog holds, so a collation or an expression key stays as written.
 
 Inspection and cleanup reserve the table prefixes `sqlite_` and `libsql_`.
-A name such as `libsqldata` remains a user table. Inspection also omits
-Ptah's revision table. Foreign keys keep the stored table and column names
+A name such as `libsqldata` remains a user table. Inspection also omits the
+tables and views Ptah keeps for its own records: `schema_migrations`,
+`schema_migrations_log`, `schema_migrations_repeatable`, `ptah_migration_tags`,
+`ptah_schema_apply_log` and `schema_seeds`. Do not give an application table one
+of these names. Foreign keys keep the stored table and column names
 even if a clause uses a different ASCII case. A key without a matching clause
 stops inspection because SQLite omits deferral from its foreign key catalog.
 

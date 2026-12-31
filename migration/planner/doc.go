@@ -190,10 +190,14 @@
 // failures, including unsupported dialects, renderer failures, and unsupported
 // dialect features. Planning failures are *ptaherr.PlanError and rendering
 // failures are *ptaherr.RenderError, both answering errors.As; an unsupported
-// dialect satisfies errors.Is against ptaherr.ErrUnsupportedDialect and a
-// refused diff satisfies errors.Is against ptaherr.ErrInvalidSchemaDiff. CLI
-// callers should surface these errors directly instead of relying on panic
-// recovery. The errors carry context:
+// dialect satisfies errors.Is against ptaherr.ErrUnsupportedDialect and an
+// invalid diff satisfies errors.Is against ptaherr.ErrInvalidSchemaDiff. Two
+// refusals have a sentinel of their own and do not match that one:
+// [ErrMovedTable], for a diff that would drop a table or a column and create it
+// again under another schema or letter case, and [ErrInvalidPlan], for a plan
+// that breaks the rules of its feature owners. CLI callers should surface these
+// errors directly instead of relying on panic recovery. The errors carry
+// context:
 //
 //   - Validation of schema differences before SQL generation
 //   - Detailed error messages with context information
