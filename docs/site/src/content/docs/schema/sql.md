@@ -1617,6 +1617,11 @@ point's directory. Symbolic links must also resolve inside that directory.
 An absolute path, a path that climbs out with `..`, a missing
 file, one that is not `.sql`, and a cycle are each refused by name.
 
+A file that several files import runs once for each import, so its statements
+must allow that, as `CREATE TABLE IF NOT EXISTS` does. Import a shared file
+once, before the files that need it. A chain may nest 32 levels and read files
+it has already read 1,000 times; Ptah refuses one that goes further.
+
 ## Diff two SQL files locally
 
 `ptah schema diff` compares local SQL files directly. With `old.sql`

@@ -1,8 +1,10 @@
 package schemafile_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -168,6 +170,51 @@ func TestLoadPathRefusesAnImportCycle_FailurePath(t *testing.T) {
 			c.Assert(db, qt.IsNil)
 		})
 	}
+}
+
+// TestLoadPathBoundsRepeatedImports_FailurePath reads a chain in which each file
+// imports the next one twice, so 32 levels are 2^32 reads. The refusal names the
+// limit.
+func TestLoadPathBoundsRepeatedImports_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	for level := range 32 {
+		directive := fmt.Sprintf("-- atlas:import ./f%d.sql\n", level+1)
+		writeImportTree(c, dir, fmt.Sprintf("f%d.sql", level), directive+directive)
+	}
+	writeImportTree(c, dir, "f32.sql", "-- end\n")
+
+	db, err := schemafile.LoadPath(t.Context(), filepath.Join(dir, "f0.sql"), schemafile.Options{
+		Dialect: "postgres", YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(),
+	})
+
+	c.Assert(err, qt.ErrorMatches,
+		`(?s).*atlas:import chain reads files it has read before more than 1000 times, the last one .*f\d+\.sql; import a file that others share once, before them`)
+	c.Assert(db, qt.IsNil)
+}
+
+// TestLoadPathReadsManyImports_HappyPath reads 1,200 files once each, and one
+// file 200 times: only a repeated read counts toward the limit.
+func TestLoadPathReadsManyImports_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	var main strings.Builder
+	for number := range 1200 {
+		name := fmt.Sprintf("t%d.sql", number)
+		writeImportTree(c, dir, name, fmt.Sprintf("CREATE TABLE t%d (id int);\n", number))
+		fmt.Fprintf(&main, "-- atlas:import ./%s\n", name)
+	}
+	writeImportTree(c, dir, "note.sql", "COMMENT ON TABLE t0 IS 'first';\n")
+	main.WriteString(strings.Repeat("-- atlas:import ./note.sql\n", 200))
+	entry := writeImportTree(c, dir, "main.sql", main.String())
+
+	db, err := schemafile.LoadPath(t.Context(), entry, schemafile.Options{
+		Dialect: "postgres", YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(),
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Tables, qt.HasLen, 1200)
+	c.Assert(db.Tables[0].Comment, qt.Equals, "first")
 }
 
 // TestLoadPathRefusesAnUnusableImport_FailurePath covers the directives that
