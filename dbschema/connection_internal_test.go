@@ -680,6 +680,21 @@ func TestDatabaseConnectionInfoClonesCapabilities(t *testing.T) {
 	c.Assert(conn.Info().Capabilities.Has(capability.XMLType), qt.IsFalse)
 }
 
+func TestDatabaseConnectionInfoClonesCollationNames(t *testing.T) {
+	c := qt.New(t)
+
+	conn := &DatabaseConnection{
+		info: catalog.ServerInfo{
+			Dialect:        "oracle",
+			CollationNames: []string{"BINARY", "FRENCH"},
+		},
+	}
+
+	conn.Info().CollationNames[0] = "GERMAN"
+
+	c.Assert(conn.Info().CollationNames, qt.DeepEquals, []string{"BINARY", "FRENCH"})
+}
+
 // TestConnectToDatabase_ReadsTheDialectOfASocketURL is the other half: the
 // scheme detection has to recognize the same shape, or the URL never reaches
 // the converter as MySQL at all.

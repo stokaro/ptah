@@ -39,15 +39,15 @@ type CompareOptions struct {
 	// - adminpack: Administrative functions, often pre-installed
 	IgnoredExtensions []string
 
-	// Dialect is the target database dialect ("postgres", "mysql", "mariadb",
-	// "clickhouse"). It is optional; when empty the comparison uses
-	// dialect-neutral rules. It is currently consulted only to fold
-	// referential-action reporting quirks: MariaDB reports an unspecified
-	// ON DELETE/ON UPDATE as RESTRICT (MySQL and PostgreSQL report NO ACTION),
-	// and InnoDB treats RESTRICT and NO ACTION identically, so for MySQL/MariaDB
-	// RESTRICT is folded to NO ACTION to avoid a perpetual drop+add loop on an
-	// unchanged foreign key. PostgreSQL distinguishes the two at DDL, so the
-	// fold is deliberately NOT applied there.
+	// Dialect selects the target engine of the comparison: its default
+	// capabilities, its identifier rules, the way it spells types, defaults and
+	// referential actions, and the owners that prepare both schemas for it. Set
+	// it whenever the target is known.
+	//
+	// It takes any name or alias the engine runtime of the comparison has
+	// registered, and any other name is an error. An empty value compares
+	// without the rules of any target, so two spellings of one type, such as
+	// BOOLEAN and SQL Server's bit, count as a change.
 	Dialect string
 
 	// IdentifierSemantics overrides the dialect's offline identifier rules.
