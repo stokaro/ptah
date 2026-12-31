@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -30,6 +31,34 @@ const (
 	heldEnum     = "CREATE TYPE st AS ENUM ('a','b','c');\n"
 	declaredEnum = "CREATE TYPE st AS ENUM ('a','b');\n"
 )
+
+// TestSchemaApplyConvertsEnumsOfTheLongestNameE2E removes a value from two enums
+// whose 63-byte names differ in the last three bytes. The old type of each waits
+// under a name of its own, which the server does not cut back to the held name
+// and which the other enum does not take.
+func TestSchemaApplyConvertsEnumsOfTheLongestNameE2E(t *testing.T) {
+	first, second := strings.Repeat("e", 60)+"abc", strings.Repeat("e", 60)+"xyz"
+	schema := func(values string) string {
+		return "CREATE TYPE " + first + " AS ENUM (" + values + ");\nCREATE TYPE " + second + " AS ENUM (" + values + ");\n" +
+			"CREATE TABLE t (id int PRIMARY KEY, s " + first + ", r " + second + ");\n"
+	}
+	for _, engine := range []dbtarget.Engine{dbtarget.PostgreSQL, dbtarget.PostgreSQL13} {
+		t.Run(engine.String(), func(t *testing.T) {
+			c := qt.New(t)
+			target := scratchBuiltFrom(c, engine, schema("'a','b'"), "INSERT INTO t VALUES (1, 'a', 'a')")
+			declared := writeSchemaSQL(c, schema("'a'"))
+
+			out, err := runPtahNativeOutcome("schema", "apply", "--db-url", target, "--schema-file", declared, "--auto-approve")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{first + " a", second + " a"})
+			c.Assert(readStrings(c, target, "SELECT s::text || r::text FROM t"), qt.DeepEquals, []string{"aa"})
+			again, err := runPtahNativeOutcome("schema", "apply", "--db-url", target, "--schema-file", declared, "--auto-approve")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", again))
+			c.Assert(again, qt.Contains, "Schema is synced, no changes to be made.")
+		})
+	}
+}
 
 // TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E removes a value from
 // an enum other objects use, reads the enum and one more fact back, and

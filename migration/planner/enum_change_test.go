@@ -422,7 +422,8 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumARoutineOrAKeyUses_FailurePath(t *te
 
 // TestGenerateSchemaDiffSQL_KeepsTheOldEnumsNameWithinTheLimit pins the name the
 // old type has while its columns are converted. The server cuts a name at 63
-// bytes, and a cut suffix would give the old type the name of the new one.
+// bytes, and a cut suffix would give the old type the name of the new one. The
+// checksum of the whole name keeps two enums apart that differ behind the cut.
 func TestGenerateSchemaDiffSQL_KeepsTheOldEnumsNameWithinTheLimit(t *testing.T) {
 	c := qt.New(t)
 	name := strings.Repeat("é", 31) + "z"
@@ -435,8 +436,8 @@ func TestGenerateSchemaDiffSQL_KeepsTheOldEnumsNameWithinTheLimit(t *testing.T) 
 	got, err := enumPlan(c, desired, current)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(got[1], qt.Equals, `ALTER TYPE "`+name+`" RENAME TO "`+strings.Repeat("é", 26)+`__ptah_old";`)
-	c.Assert(got[len(got)-1], qt.Equals, `DROP TYPE "`+strings.Repeat("é", 26)+`__ptah_old";`)
+	c.Assert(got[1], qt.Equals, `ALTER TYPE "`+name+`" RENAME TO "`+strings.Repeat("é", 22)+`_53f301c1__ptah_old";`)
+	c.Assert(got[len(got)-1], qt.Equals, `DROP TYPE "`+strings.Repeat("é", 22)+`_53f301c1__ptah_old";`)
 }
 
 // TestGenerateSchemaDiffSQL_RebuildsAnEnumADroppedDomainUses_HappyPath is the
