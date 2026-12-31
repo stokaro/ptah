@@ -23,8 +23,8 @@ ptah migrations test [flags]
 ptah schema test [flags]
 ```
 
-Both run the cases of the `*.yaml`, `*.yml` and Atlas-format `*.test.hcl` files in
-`--dir`, and return a non-zero status when one fails.
+Both run the `*.yaml`, `*.yml` and Atlas-format `*.test.hcl` files in `--dir`, and
+return a non-zero status when a case fails.
 
 ## Command flags
 
@@ -75,7 +75,7 @@ Each file contains `cases`. A case takes these keys:
 | `name` | Required, and unique across the files of a run |
 | `steps` | Required list of steps, run in order until one fails |
 | `cleanup` | Steps that run after the case, in reverse order, whatever its result |
-| `skip` | `true` reports the case as skipped |
+| `skip` | `true` skips the case |
 | `parallel` | `true` lets the case run beside other parallel cases, each in its own database |
 
 Each step may have a `name` and sets exactly one action:
@@ -141,7 +141,7 @@ test "schema" "users_insert_select" {
 | `external` | `program`, `working_dir`, `output` or `match` |
 | `migrate` | `to` |
 
-A `test` block also takes `for_each`, `skip` and `parallel`.
+A `test` block takes `for_each`, `skip` and `parallel`.
 
 ## Isolation
 
