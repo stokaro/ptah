@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -293,6 +291,11 @@ func SumFileNameForFormat(format migrationfile.DirFormat) (string, error) {
 // WriteSum computes and writes a migration-directory sum file. The sum is
 // computed as by [ComputeSum], written atomically to the integrity file
 // [SumFileNameForFormat] names for format, and returned.
+//
+// A failed write leaves the previous file as it was, with one exception: when
+// the new file is in place and only syncing the directory fails, the error
+// follows a completed replacement, and a crash can still bring the old file
+// back. Reading the file again tells the two apart.
 func WriteSum(dir string, format migrationfile.DirFormat) (*SumFile, error) {
 	sum, err := migratesum.WriteWithFormat(dir, format)
 	if err != nil {
@@ -420,6 +423,11 @@ func fromInternalResult(result *migratesum.Result) *SumResult {
 
 // WriteSumBytes writes sum to dir/name. It is useful for tools that need to
 // materialize a sum produced elsewhere while keeping Ptah's on-disk format.
+//
+// The file is replaced atomically, as [WriteSum] replaces it: a reader sees the
+// old file or the new one, and a failed write leaves the old one as it was. An
+// error can follow a completed replacement here too, when only syncing the
+// directory fails.
 func WriteSumBytes(dir, name string, sum *SumFile) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("sum file name is required")
@@ -427,5 +435,5 @@ func WriteSumBytes(dir, name string, sum *SumFile) error {
 	if sum == nil {
 		return fmt.Errorf("sum file is required")
 	}
-	return os.WriteFile(filepath.Join(dir, name), sum.Bytes(), 0644) // #nosec G306 -- Sum files are committed project files.
+	return migratesum.WriteNamed(dir, name, toInternalSum(sum))
 }
