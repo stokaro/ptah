@@ -19,9 +19,10 @@ import (
 )
 
 // Rules returns the rules a lint run with runtime applies: the rules this
-// package checks itself, then every rule an engine owner publishes through
-// runtime, in code order. It runs nothing, so a catalog reads it to enumerate
-// what a run can report.
+// package checks itself, grouped by hazard, then every rule an engine owner
+// publishes through runtime, sorted by name. The order is the same on every
+// call. It runs nothing, so a catalog reads it to enumerate what a run can
+// report.
 //
 // An owner's rule carries neither [Rule.CheckStatement] nor [Rule.CheckFile]:
 // the owner checks it once per run, through [lintext.Runtime.CheckMigrations],
@@ -710,7 +711,8 @@ func pluralize(singular, plural string, count int) string {
 // TO mail` (MySQL grammar) is one diagnostic naming both columns, under a
 // single suggested fix, in the order the clauses are written. That is the same
 // shape a multi-clause DROP COLUMN produces, which is what the compatibility
-// renderer's plural data-dependent/alter-column-type wording was measured and built for.
+// renderer's plural wording for a dropped column (Atlas's DS103) was measured
+// and built for.
 func columnRenamedFindings(file *File) []Finding {
 	if file.compatibility != CompatibilityProfileAtlas {
 		return nil
@@ -1140,42 +1142,6 @@ func enumValueRemovedRule() Rule {
 	}
 }
 
-// routineBodyNotAnalyzedRule says that a migration carried a routine whose body
-// this linter did not read.
-//
-// It reports nothing about the body, deliberately, and that is the point. A
-// DROP TABLE inside a procedure body runs when somebody calls the procedure and
-// never at migration time, so the rules correctly stay silent about it
-// (migration/lint/compound_routine_body_test.go). Silence about the body and
-// silence about the whole file are different facts, and until this rule the
-// operator could not tell them apart: a migration whose only statement was a
-// function dropping a table inside its body reported no findings and exit 0,
-// which reads as "checked and safe" rather than "not checked".
-//
-// #1270 asks for exactly this distinction: "No supported code object is
-// silently skipped and reported as clean when analysis was incomplete."
-//
-// Info severity, so nothing about the migration changes. It ends when routine
-// analysis exists (stokaro/ptah#2356, stokaro/ptah#2357).
-// definerRoutineWithoutSearchPathRule reports a SECURITY DEFINER routine that
-// does not pin its search_path.
-//
-// Such a routine runs with its owner's privileges and resolves unqualified
-// names through whatever the CALLER set, so a caller who puts a schema of their
-// own first decides which table the owner's routine writes to. It is the
-// classic PostgreSQL privilege-escalation shape.
-//
-// PRV02 already reports every definer routine (internal/schemasecurity), and
-// two differences separate this from it: PRV02 needs a live server and never sees a
-// migration directory, and it cannot tell a pinned routine from an unpinned one
-// because nothing read proconfig. Its own suggestion asked for what it could
-// not check.
-//
-// Anchored on the header, and that is the whole difficulty. A routine body is
-// words, and a `BEGIN ATOMIC` body carrying its own SET satisfied a scan of the
-// statement while the header carried none -- the rule's answer would have
-// depended on how the author quoted a body it has no business reading
-// (stokaro/ptah#2356).
 // nonDeterministicCalls are the calls whose result changes between two
 // invocations with the same arguments.
 //
@@ -1284,6 +1250,18 @@ func carrierNoun(stmt *Statement) string {
 	return "statement"
 }
 
+// routineBodyNotAnalyzedRule says that a migration carries a routine whose body
+// this linter did not read.
+//
+// It reports nothing about the body, deliberately, and that is the point. A
+// DROP TABLE inside a procedure body runs when somebody calls the procedure and
+// never at migration time, so the rules correctly stay silent about it. Silence
+// about the body and silence about the whole file are different facts. Without
+// this rule a migration whose only statement is a function that drops a table
+// inside its body reports no findings and exits 0, which reads as "checked and
+// safe" rather than "not checked".
+//
+// Info severity, so the finding changes nothing about the migration.
 func routineBodyNotAnalyzedRule() Rule {
 	return Rule{
 		Name:     "coverage/routine-body",

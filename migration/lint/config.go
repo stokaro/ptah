@@ -62,8 +62,8 @@ type Config struct {
 	DisabledRules []string `yaml:"disabled-rules"`
 	// Rules carries per-rule severity and path-scope overrides.
 	Rules map[string]RuleConfig `yaml:"rules"`
-	// Naming is the naming convention the six NM rules enforce; absent, they
-	// stay silent. See [NamingConfig].
+	// Naming is the convention the naming rules enforce, such as
+	// `naming/table-name`; absent, they stay silent. See [NamingConfig].
 	Naming *NamingConfig `yaml:"naming,omitempty"`
 	// Complexity is the most each measure of a routine body may reach;
 	// absent, the complexity rules do not run. See [ComplexityConfig].

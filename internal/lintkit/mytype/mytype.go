@@ -5,7 +5,7 @@
 // table carries at a statement.
 //
 // It is MySQL knowledge, so it belongs to the MySQL owner
-// (ptah.run/dialect/mysql/mysqllint), whose MY rules read it. It sits here,
+// (ptah.run/dialect/mysql/mysqllint), whose rules read it. It sits here,
 // shared, because two common rules of ptah.run/migration/lint read it too,
 // and the host must not import an owner. data-dependent/alter-column-type keeps a MySQL arm that reads
 // it to tell an unchanged type from a changed one. data-dependent/set-not-null reads the MODIFY,

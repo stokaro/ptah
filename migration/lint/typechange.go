@@ -10,28 +10,31 @@ import (
 	"ptah.run/internal/lintkit/pgtype"
 )
 
-// data-dependent/alter-column-type reads the statement text: every MODIFY, CHANGE, ALTER COLUMN ... TYPE and
-// SQL Server's ALTER COLUMN name type is a column type change to it, and the finding
-// says the change can truncate or reject existing values. On the MySQL family a MODIFY
-// restates the whole column, so `MODIFY total INT NOT NULL` on an INT column changes
-// the nullability and not the type, and the finding is wrong about what the statement
-// did (stokaro/ptah#2959). SQL Server's clause restates the type the same way.
+// data-dependent/alter-column-type reads the statement text: every MODIFY,
+// CHANGE, ALTER COLUMN ... TYPE and SQL Server's ALTER COLUMN name type is a
+// column type change to it, and the finding says the change can truncate or
+// reject existing values. On the MySQL family a MODIFY restates the whole
+// column, so `MODIFY total INT NOT NULL` on an INT column changes the
+// nullability and not the type, and the finding is wrong about what the
+// statement did (stokaro/ptah#2959). SQL Server's clause restates the type the
+// same way.
 //
 // The schema state the version starts from refines that. A statement whose
-// every type clause names the type the column already has, as the same
-// comparison rewrite/alter-column-type and rewrite/alter-column-type make judges it, changed no type, and data-dependent/alter-column-type says
-// nothing about it; data-dependent/set-not-null reports the nullability on its own terms. A
-// collation is not a type: a clause that changes only the collation leaves
-// the type unchanged here, and rewrite/alter-column-type or rewrite/alter-column-type report the rebuild or the copy
-// where one is measured. Anything the state cannot settle -- a column it
-// does not know, a spelling the parser does not, a clause the site readers
-// do not recognize, a dialect with no type comparison -- keeps the finding,
-// so the refinement can only take away a finding it has established to be
-// wrong. Without the state the rule reports exactly as it did before the
-// state existed, and the run names it as unmet.
+// every type clause names the type the column already has changed no type, by
+// the comparison the MySQL and the PostgreSQL rule named
+// rewrite/alter-column-type make, and data-dependent/alter-column-type says
+// nothing about it; data-dependent/set-not-null reports the nullability on its
+// own terms. A collation is not a type: a clause that changes only the
+// collation leaves the type unchanged here, and rewrite/alter-column-type
+// reports the rebuild or the copy where one is measured. Anything the state
+// cannot settle -- a column it does not know, a spelling the parser does not, a
+// clause the site readers do not recognize, a dialect with no type comparison
+// -- keeps the finding, so the refinement can only take away a finding it has
+// established to be wrong. Without the state the rule judges the text alone,
+// and the run names the input as unmet.
 
-// typeChangeStatements lists the statements data-dependent/alter-column-type reads, for the baseline
-// request and for the check.
+// typeChangeStatements lists the statements data-dependent/alter-column-type
+// reads, for the baseline request and for the check.
 func typeChangeStatements(file *File) []int {
 	if !file.IsUp {
 		return nil

@@ -10,23 +10,23 @@ import "ptah.run/internal/lintkit"
 //     instantly, and prescribes add-new/backfill/drop-old across releases.
 //   - `ptah-compat migrate lint` describes the structure, because that is what
 //     the analyzer it is compatible with reports: the old name no longer
-//     resolves, which is a destructive change to that name (destructive/drop-table for a table,
-//     destructive/drop-column for a column in Ptah's code space).
+//     resolves, which is a destructive change to that name
+//     (destructive/drop-table for a table, destructive/drop-column for a
+//     column).
 //
 // They are two descriptions of one event, not two events, so exactly one of
 // them is emitted per rename and [File.compatibility] selects which. Emitting
 // both would report one statement twice, and on the compatibility surface would
 // print two diagnostics where the analyzer it matches prints one.
 //
-// The destructive classification lives in the DS family rather than under a BC
-// code because suppression selectors are keyed by family. Measured against the
-// pinned community binary: `-- atlas:nolint destructive` above a rename
-// silences it (exit 0), while `-- atlas:nolint incompatible` above the same
-// rename does not (still data-dependent/alter-column-type, exit 1). `destructive` maps to the DS and CD
-// families and `incompatible` to BC, so a rename carrying a BC code on the
-// compatibility surface would be silenced by the selector that must not silence
-// it -- widening what a suppression covers, which is the one direction a
-// compatibility surface may never move in.
+// The compatibility surface reports a rename under a destructive rule rather
+// than under rollout/rename because an Atlas suppression selects by analyzer.
+// Measured against the pinned community binary: `-- atlas:nolint destructive`
+// above a column rename silences it (exit 0), while `-- atlas:nolint
+// incompatible` above the same rename does not (still Atlas's DS103, exit 1). A
+// rename reported under rollout/rename there would be silenced by the selector
+// that must not silence it -- widening what a suppression covers, which is the
+// one direction a compatibility surface may never move in.
 
 // renamedName is one logical name a statement retires by renaming it.
 //

@@ -19,9 +19,9 @@ func pg303Codes(codes []string) []string {
 	return kept
 }
 
-// TestSetNotNullRule_NamesEachEngineItWasMeasuredOn pins locking/set-not-null to the three
-// engines that take the SET NOT NULL spelling, with the consequence each was
-// measured to have. Every other PG rule still names postgres alone.
+// TestSetNotNullRule_NamesEachEngineItWasMeasuredOn pins locking/set-not-null to
+// the three engines that take the SET NOT NULL spelling, with the consequence
+// each was measured to have.
 func TestSetNotNullRule_NamesEachEngineItWasMeasuredOn(t *testing.T) {
 	tests := []struct {
 		dialect string

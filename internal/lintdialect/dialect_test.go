@@ -376,7 +376,7 @@ func TestBuiltInRules_MySQLFamilyMembersAreSplitOnlyWhereMeasured(t *testing.T) 
 // than a consequence of the rule table.
 //
 // Unlike the MySQL family, the PostgreSQL family's members do NOT select the
-// same rule set: every PG and TX rule names the literal "postgres", and a rule
+// same rule set: every PostgreSQL rule names the literal "postgres", and a rule
 // names cockroachdb or yugabytedb only where its behavior was
 // measured on that engine. The measured set is written down here, one rule at
 // a time, so a rule that widens to a wire-compatible engine without a
