@@ -845,6 +845,12 @@ made a nullable column the key drops the key, which makes the column nullable
 again, and writes no `MODIFY (id NULL)`, which answers `ORA-01451` once the
 key is gone.
 
+A primary key over several columns that has no name in the schema has one that
+Oracle chose. `schema inspect` writes it as `PRIMARY KEY (b, a)` with no name,
+and a rollback adds a dropped one back over the same columns, both in key
+order. The index behind the key begins with its first column, so the order
+decides which queries it serves.
+
 ## Constraints that defer their check
 
 A primary key, a `UNIQUE` and a table's `CHECK` can be `DEFERRABLE`, with
