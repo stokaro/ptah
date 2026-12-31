@@ -1408,7 +1408,7 @@ in use as `naming/identifier-collision`, an error, at the line and column where 
 `ptah migrations lint` reports them as `naming/identifier-too-long` and `naming/identifier-collision` at the line of the
 statement, and follows the names across the directory in the order its
 versions apply. A guarded statement whose cut name lands on a name in use is
-reported as `naming/identifier-too-long` or `naming/identifier-too-long`, with a note that the server keeps one of the
+reported as `naming/identifier-too-long`, with a note that the server keeps one of the
 two objects, because the server accepts the statement. Both commands read
 `.ptah-lint.yaml`, so a project can promote `naming/identifier-too-long` to an error or disable it
 like any other rule; see [Lint rules](../../reference/lint-rules/).
