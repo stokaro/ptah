@@ -88,6 +88,7 @@ Each step may have a `name` and sets exactly one action:
 | `exec` | SQL string | Both |
 | `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
+| `script` | Mapping with `kind`, `file`; optional `run`, `vars`, and `output`, `match` or `error` | Both |
 | `log` | Message for the report | Both |
 | `external` | Mapping with `program`, a list; optional `working_dir`, `output` or `match`. Needs `--allow-config-exec` | Both |
 
@@ -136,6 +137,7 @@ test "schema" "users_insert_select" {
 | `exec` | `sql`, `output` or `match`, `format` |
 | `catch` | `sql` that must fail, `error` |
 | `assert` | `sql` that returns true, `error_message` |
+| `script "<kind>"` | `file`, `run`, `vars`, and `output`, `match` or `error` |
 | `log` | `message` |
 | `cleanup` | `sql` |
 | `external` | `program`, `working_dir`, `output` or `match` |
@@ -256,7 +258,7 @@ The step loads every table in one transaction, parents before children. After
 the last row it checks the deferred constraints, so a deferred constraint
 trigger refuses a row before the commit. A step that fails leaves no row
 behind, and the report says whether the dataset was refused or the server
-refused a row. The step counts the rows the server stored in the table, and
+refused a row. The step counts the rows the server reports as inserted, and
 says how many it did not, as when a `BEFORE` trigger returns `NULL`. The step
 needs a PostgreSQL `--db-url`: the loader reads keys and types from the
 catalog. Without `--db-url`, or with another engine, the run is refused before

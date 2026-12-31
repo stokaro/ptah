@@ -108,8 +108,20 @@ func (l *relationList) read(word, previous string, next codeToken) {
 		// type `timestamp with time zone`.
 	case word == "grant", word == "revoke":
 		*l = relationList{grant: true}
+	case word == "to" && l.condition && (previous == "similar" || intervalField(previous)):
+		// The operator SIMILAR TO and the type `interval day to second`.
 	case clauseWord(word):
 		*l = relationList{}
+	}
+}
+
+// intervalField reports whether word is a field of an interval type.
+func intervalField(word string) bool {
+	switch word {
+	case "year", "month", "day", "hour", "minute":
+		return true
+	default:
+		return false
 	}
 }
 

@@ -68,7 +68,9 @@ const (
 	// that waits to run: such a migration has no row.
 	RevisionStatePending = "pending"
 	// RevisionStateFailed is a row whose attempt stopped with an error. Error and
-	// ErrorStatement say which, and Applied counts the statements that stayed.
+	// ErrorStatement say which, and Applied counts the statements that stayed. The
+	// Atlas table format stores no state, so there a row with statements left to
+	// run reads as failed too, with an empty Error while its run goes on.
 	RevisionStateFailed = "failed"
 )
 

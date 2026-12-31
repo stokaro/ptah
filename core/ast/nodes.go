@@ -1828,9 +1828,10 @@ type CreateViewNode struct {
 	// view that carries one. Empty writes no clause, and the account that runs
 	// the statement becomes the definer.
 	Definer string
-	// Comment is the view's own comment. The PostgreSQL family stores it with
-	// COMMENT ON VIEW after the CREATE. Every other target writes it as a SQL
-	// comment above the statement and stores nothing.
+	// Comment is the view's own comment. A target with the capability
+	// view_comments stores it with COMMENT ON VIEW after the CREATE. Another
+	// target of the PostgreSQL family writes a note that it was skipped, and the
+	// other engines write it as a SQL comment above the statement.
 	Comment string
 	// Attributes carries the view's own WITH clause on the targets that have
 	// one -- SQL Server's SCHEMABINDING and VIEW_METADATA. It is separate from
@@ -2222,9 +2223,10 @@ type CreateTriggerNode struct {
 	// on a target that keeps one with the trigger, as MySQL and MariaDB do.
 	// Nil creates it under the session's mode.
 	SQLMode *string
-	// Comment is the trigger's own comment. The PostgreSQL family stores it
-	// with COMMENT ON TRIGGER after the CREATE. Every other target writes it as
-	// a SQL comment above the statement and stores nothing.
+	// Comment is the trigger's own comment. A target with the capability
+	// trigger_comments stores it with COMMENT ON TRIGGER after the CREATE.
+	// Another target of the PostgreSQL family writes a note that it was skipped,
+	// and the other engines write it as a SQL comment above the statement.
 	Comment string
 }
 

@@ -170,6 +170,9 @@ jobs:
       - name: Check the nightly failure report
         run: scripts/report-nightly-failure-selftest.sh
 
+      - name: Check the advisory refresh script
+        run: scripts/refresh-security-snapshots.sh --selftest
+
       # The Windows jobs patch the Go runtime until the toolchain carries the
       # fix, and a nightly watch reports when upstream moves. The skip happens
       # on one pull request and the report on one night, so both rules are
@@ -185,9 +188,6 @@ jobs:
       # The restart runs only when a matrix server died, which no pull request
       # shows, so its rule is driven here with stubs in place of docker and the
       # driver.
-      - name: Check the advisory refresh script
-        run: scripts/refresh-security-snapshots.sh --selftest
-
       - name: Check the capability probe's restart rule
         run: scripts/capmatrix-probe-cell-selftest.sh
 

@@ -452,6 +452,8 @@ func TestOpen_SequenceAtTheEdgeOfItsRange_HappyPath(t *testing.T) {
 		{"from the smallest to the largest", "start: -9223372036854775807, step: 9223372036854775807", 3},
 		{"many small steps", "start: 9223372036853775808", 1_000_000},
 		{"a start and a step written as floats", "start: 1e3, step: -2.0", 1_000_000},
+		{"a start past the integers of a float64", "start: 10000000000000001.0", 1},
+		{"the largest power of ten", "start: 1e18", 1},
 		{"a start and a step left empty", "start: , step: ~", 3},
 	}
 	for _, test := range tests {

@@ -25,7 +25,7 @@ dialect capability key in `core/platform/capability`.
 - **Direct schema consumption** — `ptah schema render`, `export`, `inspect`, `compare`, `drift`, `plan`, `apply` and `push`, and `ptah migrations plan` and `generate`, accept `oci://` through `--schema-file`, and every one of them exposes `--plain-http`.
 - **Canonical desired schema** — schema publication emits exactly one lossless canonical `schema.hcl` and fails closed on managed data, lossy diagnostics, or unstable HCL round trips.
 - **Deployment reporting** — successful, non-dry-run OCI-backed `migrations up` runs that add committed revisions attach a best-effort, redacted deployment report unless `--skip-report` is set. No-op runs do not publish a report.
-- **OCI referrers** — deployment, lint, and plan reports attach to exact source digests. Native Referrers API discovery is preferred; Ptah merges the standard tag-schema fallback with per-attachment durable tags for concurrent Ptah writers. `ptah oci referrers` lists direct descriptor metadata with type and output-format filters; payload download and consumption are not implemented.
+- **OCI referrers** — deployment, lint, and plan reports attach to exact source digests. Native Referrers API discovery is preferred; Ptah merges the standard tag-schema fallback with per-attachment durable tags for concurrent Ptah writers. `ptah oci referrers` lists direct descriptor metadata with type and output-format filters; `ptah oci fetch` downloads the payload of one report.
 - **Atlas boundary** — Ptah does not implement the Atlas Cloud API. `ptah-compat migrate push` and `schema push` publish to the repository you configure, and `atlas://` references resolve against `PTAH_ATLAS_REGISTRY` or a `repo` block.
 
 See [OCI Registry Artifacts](./oci_registry.md) for commands, authentication,
@@ -524,7 +524,8 @@ set that names no mode at all, which only a hand-built set produces and
 A server version receives the preset of the newest step at or below it. This table
 lists the steps of each built-in dialect and the keys that change at each step. A
 minus sign marks a key the step takes away. The second table lists the release
-lines a server was measured on.
+lines a dialect matches exactly. A dash there means that the dialect matches by its
+steps and keeps no such list.
 
 <!-- BEGIN GENERATED VERSION LADDERS -->
 | Dialect | From version | Preset | Keys that change |

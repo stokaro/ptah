@@ -92,18 +92,19 @@ type sequenceSpec struct {
 type wholeNumber int64
 
 // UnmarshalYAML refuses a number an int64 does not hold as written. A number
-// written as a float, such as 1e3, is read where a float64 holds every integer.
+// written as a float, such as 1e18, is read from its text, because a float64 does
+// not hold every integer of 64 bits.
 func (n *wholeNumber) UnmarshalYAML(node *yaml.Node) error {
 	var value int64
 	if err := node.Decode(&value); err != nil {
 		return err
 	}
-	var float float64
-	if err := node.Decode(&float); err != nil {
-		return err
-	}
-	if node.ShortTag() != "!!int" && (float != math.Trunc(float) || !(math.Abs(float) <= maxExact)) {
-		return fmt.Errorf("line %d: %s is not a whole number of 64 bits", node.Line, node.Value)
+	if node.ShortTag() != "!!int" {
+		exact, read := new(big.Rat).SetString(node.Value)
+		if !read || !exact.IsInt() || !exact.Num().IsInt64() {
+			return fmt.Errorf("line %d: %s is not a whole number of 64 bits", node.Line, node.Value)
+		}
+		value = exact.Num().Int64()
 	}
 	*n = wholeNumber(value)
 	return nil

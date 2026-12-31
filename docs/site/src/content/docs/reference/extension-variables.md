@@ -105,6 +105,7 @@ you need to reproduce one cluster's roles in another. It widens the description
 only: comparison already treats undescribed roles as present, so the planned
 statements are identical either way. Reserved `pg_` names and the bootstrap
 `postgres` superuser are outside it in both directions.
+Native `ptah` reads it too.
 
 ## `PTAH_ALLOW_RESERVED_ROLE_NAMES`
 
@@ -154,6 +155,7 @@ shadow table and exits 0.
 - `schema inspect` compares nothing and is unaffected.
 
 See [SQLite](../../databases/sqlite/) for the whole picture.
+Native `ptah` reads it too.
 
 ## `PTAH_SQLITE_ALLOW_UNREGISTERED_VIRTUAL_MODULE`
 
@@ -204,6 +206,7 @@ reported a synced schema and changed nothing.
   refused again.
 
 See [SQLite](../../databases/sqlite/) for the whole picture.
+Native `ptah` reads it too.
 
 ## `PTAH_ALLOW_SERVER_CLEAN`
 
@@ -455,6 +458,7 @@ floor rather than on it, so it is opt-in. Set the variable to `1` and each of
 the four is refused within one document, which is the rule an HCL schema
 *directory* already applies across its files. The kinds refused by default are
 still refused with it set; the four exceptions above are still exempt.
+Native `ptah` reads it too.
 
 ## `PTAH_HCL_SCHEMA_SCOPED_ENUMS`
 
@@ -468,6 +472,7 @@ setting under which `ptah-compat schema inspect` of a database holding one enum
 name in two schemas can be applied again: the document names both, and reading
 it back re-renders it byte for byte. The community CLI has no such setting and
 refuses the document its own inspect writes for that database.
+Native `ptah` reads it too.
 
 ## `PTAH_ATLAS_REPEATABLE_MIGRATIONS`
 
@@ -521,7 +526,7 @@ strict mode refuses the enabled value and its command tree has no such verb.
 ## `PTAH_POSTGRES_INDEX_STORAGE_PARAMS`
 
 By default, HCL output carries `pages_per_range` alone, the one index storage
-parameter the community CLI has an attribute for, and names the ones it leaves out.
+parameter the community CLI has an attribute for, and reports what it leaves out.
 Set it to `1` and the document holds all of them in `storage_params`, which the
 community CLI refuses. Native `ptah` reads the variable too.
 
@@ -534,6 +539,7 @@ directory, as the community CLI does. Set it to `1` and Ptah plans without one.
 
 By default, the `schemas` attribute of an `atlas.hcl` env limits what is read. Set it
 to `1` to describe [the whole database](../../atlas/project-config/).
+Native `ptah` reads it too.
 
 ## `PTAH_ATLAS_REGISTRY_PLAIN_HTTP`
 

@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ptah.run/catalog"
@@ -59,7 +61,7 @@ type pool struct {
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
 	wireURL := convertPostgresWireURL(request.URL)
 	// Checked on the URL pgx gets: a converted one has its credentials encoded.
-	if err := dburldisplay.RefuseRawAt(wireURL); err != nil {
+	if err := refuseMisreadCredentials(wireURL); err != nil {
 		return nil, fmt.Errorf("invalid database URL: %w", err)
 	}
 	db, err := connector.OpenDB(request.Dialect.Driver, wireURL)
@@ -76,6 +78,32 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 		return nil, err
 	}
 	return &connector.Pool{DB: retried, Native: pool{carried: true}}, nil
+}
+
+// refuseMisreadCredentials refuses a URL pgx cannot connect with because the user
+// name or the password holds a raw "@". pgx ends the credentials at the first one
+// and reads the rest of the password as a host, which it would also look up.
+//
+// A URL that names a host pgx reads right, in a list of hosts or in the host query
+// parameter, connects through it and is left alone.
+func refuseMisreadCredentials(wireURL string) error {
+	advice := dburldisplay.RefuseRawAt(wireURL)
+	if advice == nil {
+		return nil
+	}
+	config, err := pgconn.ParseConfig(wireURL)
+	if err != nil || !readsAHost(config) {
+		return advice
+	}
+	return nil
+}
+
+// readsAHost reports whether one of the hosts pgx read is no piece of a password.
+func readsAHost(config *pgconn.Config) bool {
+	return !strings.Contains(config.Host, "@") ||
+		slices.ContainsFunc(config.Fallbacks, func(fallback *pgconn.FallbackConfig) bool {
+			return !strings.Contains(fallback.Host, "@")
+		})
 }
 
 // convertPostgresWireURL turns a PostgreSQL-wire URL into the one pgx reads: the pool

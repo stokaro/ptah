@@ -33,6 +33,8 @@ func TestOpen_PasswordsThatAreRead(t *testing.T) {
 		"postgres://app:Pa5%40wordX9@127.0.0.1:1/shop",
 		"postgres://app:Pa5:wordX9@127.0.0.1:1/shop",
 		"cockroachdb://app:Pa5@wordX9@127.0.0.1:1/shop",
+		"postgres://app:Pa5@wordX9@/shop?host=127.0.0.1&port=1",
+		"postgres://app:Pa5wordX9@127.0.0.1:1,app@127.0.0.1:1/shop",
 	} {
 		t.Run(dbURL, func(t *testing.T) {
 			c := qt.New(t)

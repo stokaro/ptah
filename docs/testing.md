@@ -34,6 +34,7 @@ must set exactly one action:
 | `exec` | Execute raw SQL. |
 | `dataset` | Load the rows a manifest names, from CSV files or generators, sampled and masked, in one transaction. Requires `manifest`. PostgreSQL only. |
 | `assert` | Execute a query and check one assertion. |
+| `script` | Run the statements of a data script file. Requires `kind` and `file`; takes `run`, `vars` and one of `output`, `match` or `error`. |
 | `log` | Write a message to the report. It reaches no database and cannot fail. |
 | `external` | Run a program. Requires `program`, a list of arguments; takes `working_dir` and one of `output` or `match`. See [When an `external` step is allowed to run](#when-an-external-step-is-allowed-to-run). |
 
