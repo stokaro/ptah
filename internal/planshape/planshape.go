@@ -539,7 +539,10 @@ func (s postgresCatalog) typeName(column *ast.ColumnNode) string {
 	lower, tail = zoneIntoName(lower, compactArguments(tail))
 	if strings.HasSuffix(tail, "[]") && !strings.Contains(tail, "time zone") {
 		if words, ok := timeArrayWords[lower]; ok {
-			return words.name + strings.TrimSuffix(tail, "[]") + " " + words.zone + "[]"
+			// The zone words belong to the element's name, so they stand behind its
+			// precision and in front of the markers of every dimension.
+			precision, dimensions, _ := strings.Cut(tail, "[")
+			return words.name + precision + " " + words.zone + "[" + dimensions
 		}
 	}
 	if alias, ok := postgresAliases[lower]; ok {
