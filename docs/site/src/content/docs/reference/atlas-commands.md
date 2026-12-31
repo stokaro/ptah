@@ -1018,7 +1018,8 @@ migrations tag` and live in the database beside the revisions, so resolving one
 contacts nothing. A tag records a number, so a directory whose files run under
 their positions in file-name order, because a version such as `00` or `v1` is
 not a decimal number above zero, refuses `--to-tag`: there a number is a
-position, which moves when a file is added before it. Name the version the file
+position, which moves when a file is added before it. `ptah migrations tag`
+records no tag over the history of such a directory. Name the version the file
 spells with `--to-version` instead:
 
 ```bash

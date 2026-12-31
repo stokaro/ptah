@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,6 +108,12 @@ func (m *Migrator) migrationTagsTableExists(ctx context.Context) (bool, error) {
 // Moving is the normal case, not an error: the registry tags this mirrors are
 // movable pointers, and refusing to move one would leave an operator who
 // re-tagged a directory unable to say so here.
+//
+// It refuses, and records nothing, where a version number names no migration
+// for good: a directory whose files run under their positions
+// ([Migrator.KeyedByPosition]), and an Atlas history that records a version of
+// such a directory, v1 or 00 for example. The history alone decides the second,
+// so a migrator that loads no directory refuses it too.
 func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version int64) error {
 	if err := m.refuseTagsUnderPositions(); err != nil {
 		return err
@@ -116,6 +123,9 @@ func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version i
 		return err
 	}
 	if err := m.refuseTagRun(ctx); err != nil {
+		return err
+	}
+	if err := m.refuseTagsOverPositionedHistory(ctx); err != nil {
 		return err
 	}
 	store, err := m.conn.MigrationTagsStore()
@@ -149,6 +159,24 @@ func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version i
 		}
 	}
 	return nil
+}
+
+// RecordCurrentMigrationTag points tag at the version the database has
+// reached, as [Migrator.GetCurrentVersion] reports it, and returns that
+// version. It refuses what [Migrator.RecordMigrationTag] refuses, before it
+// reads the current version.
+func (m *Migrator) RecordCurrentMigrationTag(ctx context.Context, tag string) (int64, error) {
+	if err := m.refuseTagsOverPositionedHistory(ctx); err != nil {
+		return 0, err
+	}
+	version, err := m.GetCurrentVersion(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read the current migration version: %w", err)
+	}
+	if err := m.RecordMigrationTag(ctx, tag, version); err != nil {
+		return 0, err
+	}
+	return version, nil
 }
 
 func (m *Migrator) tagMatch() string {
@@ -214,9 +242,70 @@ func (m *Migrator) refuseTagsUnderPositions() error {
 	if !m.hasAtlasPositions() {
 		return nil
 	}
-	return errors.New("a migration tag records a version number, and this Atlas directory runs its files " +
-		"under their positions in file-name order, which move when a file is added before them; " +
-		"name the version the file spells instead")
+	return errors.New("a migration tag records a version number, and this Atlas directory runs its files " + underPositions)
+}
+
+// underPositions is why a number names no migration in a directory whose files
+// run under their positions, and what to name instead.
+const underPositions = "under their positions in file-name order, which move when a file is added before them; " +
+	"name the version the file spells instead"
+
+// refuseTagsOverPositionedHistory refuses to record a tag where the Atlas
+// revision table holds a version its number does not name, such as v1. The
+// directory such a version comes from runs under positions, so
+// [Migrator.refuseTagsUnderPositions] never lets a rollback resolve the tag.
+func (m *Migrator) refuseTagsOverPositionedHistory(ctx context.Context) error {
+	versions, err := m.recordedAtlasVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("read the recorded migration versions: %w", err)
+	}
+	version, positioned := revisiontable.PositionedVersion(
+		slices.DeleteFunc(versions, m.isAtlasMetadataRevisionVersion))
+	if !positioned {
+		return nil
+	}
+	return fmt.Errorf("a migration tag records a version number, and this history holds the version %q: "+
+		"an Atlas directory with such a file runs its files %s", version, underPositions)
+}
+
+// recordedAtlasVersions returns the versions the Atlas revision table holds, as
+// it spells them and in text order. It creates nothing: a history in the
+// native format, and an Atlas one with no table yet, holds none.
+func (m *Migrator) recordedAtlasVersions(ctx context.Context) ([]string, error) {
+	if !m.revisionTableFormat.isAtlas() {
+		return nil, nil
+	}
+	if m.conn == nil {
+		return nil, errors.New("no database connection")
+	}
+	store, err := m.conn.HistoryStore()
+	if err != nil {
+		return nil, err
+	}
+	if store != nil {
+		snapshot, err := store.Read(ctx, m.providerHistoryTable())
+		if err != nil {
+			return nil, err
+		}
+		versions := make([]string, 0, len(snapshot.Records))
+		for _, record := range snapshot.Records {
+			versions = append(versions, record.Version)
+		}
+		slices.Sort(versions)
+		return versions, nil
+	}
+	if err := m.refuseForeignMetadataRead(ctx, m.migrationsTableName()); err != nil {
+		return nil, err
+	}
+	exists, err := m.migrationsTableExists(ctx)
+	if err != nil || !exists {
+		return nil, err
+	}
+	versions, err := queryMigrationRowsFrom(ctx, m.conn,
+		fmt.Sprintf("SELECT version FROM %s ORDER BY version", m.qualifiedMigrationsTable()),
+		func(row rowScanner) (version string, err error) { return version, row.Scan(&version) },
+		"query the revision table", "scan a recorded version", "read the recorded versions")
+	return versions, err
 }
 
 func (m *Migrator) resolveMigrationTag(ctx context.Context, tag string) (int64, error) {

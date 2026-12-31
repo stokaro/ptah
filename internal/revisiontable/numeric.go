@@ -33,3 +33,32 @@ func decimalAboveZero(version string) bool {
 	_, err := strconv.ParseInt(version, 10, 64)
 	return err == nil && strings.Trim(version, "0123456789") == "" && strings.Trim(version, "0") != ""
 }
+
+// PositionedVersion returns the first of the versions an Atlas revision table
+// records that its number does not name, and whether there is one. A directory
+// with a file of such a version runs its files under their positions, so the
+// answer over the whole table is the one migrationfile.AtlasKeyedByPosition
+// gives over the files that wrote it: a version that is neither a decimal
+// number above zero nor a repeatable, such as v1 or 00, and a repeatable such
+// as 1R beside version 1.
+func PositionedVersion(versions []string) (version string, found bool) {
+	numbered := make(map[int64]bool, len(versions))
+	for _, version := range versions {
+		if number, err := strconv.ParseInt(version, 10, 64); err == nil && decimalAboveZero(version) {
+			numbered[number] = true
+		}
+	}
+	for _, version := range versions {
+		if decimalAboveZero(version) {
+			continue
+		}
+		digits, repeatable := strings.CutSuffix(version, "R")
+		if !repeatable || strings.Trim(digits, "0123456789") != "" {
+			return version, true
+		}
+		if number, err := strconv.ParseInt(digits, 10, 64); err == nil && numbered[number] {
+			return version, true
+		}
+	}
+	return "", false
+}

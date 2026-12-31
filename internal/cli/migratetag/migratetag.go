@@ -57,7 +57,12 @@ pointers, like the tags "ptah migrations push --tag" writes.
 
 With no name, every recorded tag is listed. With a name and --version, the tag
 is recorded at that version; with a name alone, it is recorded at the version
-the database has currently reached. With --delete, the named tag is removed.
+the database has currently reached. With --delete, the named tag is removed;
+--delete takes no --version.
+
+A tag records a version number. Where an Atlas history holds a version that is
+not a decimal number above zero, such as v1, no rollback can use a tag, and none
+is recorded.
 
 Tags are metadata. Recording or removing one never runs migration SQL and
 never changes which migrations are applied.`,
@@ -108,6 +113,11 @@ func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
 	if opts.remove && name == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--%s needs the name of the tag to remove", deleteFlag))
 	}
+	if opts.remove && cmd.Flags().Changed(versionFlag) {
+		// A tag is removed by its name alone, so --version could only look
+		// like a condition that the removal checks.
+		return cmdutil.Fail(cmd, fmt.Errorf("--%s removes a tag by its name and takes no --%s", deleteFlag, versionFlag))
+	}
 	if name == "" && cmd.Flags().Changed(versionFlag) {
 		// --version with nothing to attach it to would silently list instead
 		// of recording, which reads as success for a command that did nothing.
@@ -133,7 +143,8 @@ func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
 	// The tag namespace and the current version are both revision-table
 	// state, so this command registers no migrations: an empty filesystem
 	// keeps it from reading a directory it never uses, and from failing on a
-	// directory that happens to be malformed.
+	// directory that happens to be malformed. The history also says where a
+	// tag cannot name a migration; see [migrator.Migrator.RecordMigrationTag].
 	mig, err := migrator.NewFSMigrator(conn, fstest.MapFS{})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -151,11 +162,8 @@ func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "Removed tag %s.\n", name)
 		return nil
 	case name != "":
-		version, err := tagVersion(cmd, mig, opts)
+		version, err := recordTag(cmd, mig, name, opts)
 		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
-		if err := mig.RecordMigrationTag(cmd.Context(), name, version); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Tagged version %d as %s.\n", version, name)
@@ -168,16 +176,12 @@ func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
 	return writeTags(cmd.OutOrStdout(), tags)
 }
 
-// tagVersion resolves what version a tag names: the one given on --version, or
-// the version the database has currently reached.
-func tagVersion(cmd *cobra.Command, mig *migrator.Migrator, opts options) (int64, error) {
+// recordTag points the tag at the version given on --version, or at the
+// version the database has currently reached, and returns that version.
+func recordTag(cmd *cobra.Command, mig *migrator.Migrator, name string, opts options) (int64, error) {
 	trimmed := strings.TrimSpace(opts.version)
 	if trimmed == "" {
-		version, err := mig.GetCurrentVersion(cmd.Context())
-		if err != nil {
-			return 0, fmt.Errorf("read the current migration version: %w", err)
-		}
-		return version, nil
+		return mig.RecordCurrentMigrationTag(cmd.Context(), name)
 	}
 	version, err := strconv.ParseInt(trimmed, 10, 64)
 	if err != nil {
@@ -185,6 +189,9 @@ func tagVersion(cmd *cobra.Command, mig *migrator.Migrator, opts options) (int64
 	}
 	if version < 0 {
 		return 0, fmt.Errorf("--%s must not be negative", versionFlag)
+	}
+	if err := mig.RecordMigrationTag(cmd.Context(), name, version); err != nil {
+		return 0, err
 	}
 	return version, nil
 }
