@@ -131,8 +131,11 @@ type auditOpener func(root, version string) (agentaudit.Recorder, func(), error)
 func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agentapi.Session, func(), error) {
 	version := buildinfo.Resolve().Version
 	noop := func() {}
+	if err := refuseDatabaseFlagsWithoutADatabase(cmd, opts); err != nil {
+		return nil, noop, err
+	}
 	if opts.Workspace == "" {
-		if err := refuseWorkspaceFlagsWithoutAWorkspace(opts); err != nil {
+		if err := refuseWorkspaceFlagsWithoutAWorkspace(cmd, opts); err != nil {
 			return nil, noop, err
 		}
 		// Still a session, and still a policy. Only the artifact half needs a
@@ -215,7 +218,7 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 		Workspace:   workspace,
 		Targets:     targets,
 		SourceRoots: resolveSourceRoots(opts, workspace.Root()),
-		Broker:      agentpolicy.NewBroker(policy, brokerOptions(opts, audit)...),
+		Broker:      agentpolicy.NewBroker(policy, brokerOptions(opts)...),
 		Gates:       gates,
 		Audit:       audit,
 	})
@@ -230,7 +233,8 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 	}, nil
 }
 
-// brokerOptions wires the approver and the audit recorder.
+// brokerOptions wires the approver. The audit record of a decision is written by
+// the session, which knows the operation the decision was for.
 //
 // Without --auto-approve the approver is the protocol's elicitation, so a
 // policy that says ask reaches the person driving the client. With it, no
@@ -238,41 +242,17 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 // instead -- the flag changes the policy rather than silencing the question,
 // because a broker that asked nobody and proceeded would be the promotion this
 // design refuses to have.
-func brokerOptions(opts *Options, audit agentaudit.Recorder) []agentpolicy.BrokerOption {
-	options := []agentpolicy.BrokerOption{
-		agentpolicy.WithRecorder(func(outcome agentpolicy.Outcome) {
-			_ = audit.Record(brokerEvent(outcome))
-		}),
+func brokerOptions(opts *Options) []agentpolicy.BrokerOption {
+	if opts.AutoApprove {
+		return nil
 	}
-	if !opts.AutoApprove {
-		options = append(options, agentpolicy.WithApprover(mcpserver.Approver{}))
-	}
-	return options
+	return []agentpolicy.BrokerOption{agentpolicy.WithApprover(mcpserver.Approver{})}
 }
 
-// brokerEvent turns a broker outcome into an audit record.
-func brokerEvent(outcome agentpolicy.Outcome) agentaudit.Event {
-	event := agentaudit.Event{
-		Operation:  "authorize",
-		Capability: outcome.Request.String(),
-		Verdict:    outcome.Decision.Verdict.String(),
-		DecidedBy:  outcome.Decision.Layer.String(),
-		Approved:   outcome.Approved,
-		Artifact:   string(outcome.Request.Artifact),
-		Paths:      outcome.Request.Paths,
-		Outcome:    agentaudit.OutcomeDenied,
-	}
-	if outcome.Permitted {
-		event.Outcome = agentaudit.OutcomePermitted
-		if outcome.Approved {
-			event.Outcome = agentaudit.OutcomeApproved
-			event.ApprovalScope = outcome.GrantScope.String()
-		}
-	}
-	if outcome.Err != nil {
-		event.Reason = outcome.Err.Error()
-	}
-	return event
+// dependentFlag is a flag that does nothing without another one.
+type dependentFlag struct {
+	name  string
+	given bool
 }
 
 // refuseWorkspaceFlagsWithoutAWorkspace names the flag that does nothing.
@@ -280,23 +260,40 @@ func brokerEvent(outcome agentpolicy.Outcome) agentaudit.Event {
 // Silently ignoring --allow-write because --workspace was forgotten is how an
 // operator concludes the write surface is broken, and how one concludes it is
 // enabled when it is not.
-func refuseWorkspaceFlagsWithoutAWorkspace(opts *Options) error {
-	dependent := []struct {
-		name  string
-		given bool
-	}{
+func refuseWorkspaceFlagsWithoutAWorkspace(cmd *cobra.Command, opts *Options) error {
+	return refuseDependent(cmd, []dependentFlag{
 		{MigrationsDirFlag, opts.MigrationsDir != ""},
 		{SchemaDirFlag, opts.SchemaDir != ""},
 		{TestsDirFlag, opts.TestsDir != ""},
+		{DialectFlag, opts.Dialect != ""},
 		{serverversion.FlagName, opts.ServerVersion != ""},
 		{AllowWriteFlag, len(opts.AllowWrite) > 0},
 		{AllowDeleteFlag, len(opts.AllowDelete) > 0},
+		{AutoApproveFlag, opts.AutoApprove},
 		{AuditLogFlag, opts.AuditLog != ""},
+	}, WorkspaceFlag, "without a workspace only the reading tools are served")
+}
+
+// refuseDatabaseFlagsWithoutADatabase is the same rule for the flags that are
+// about the configured database.
+func refuseDatabaseFlagsWithoutADatabase(cmd *cobra.Command, opts *Options) error {
+	if opts.DatabaseURL != "" {
+		return nil
 	}
-	for _, flag := range dependent {
+	return refuseDependent(cmd, []dependentFlag{
+		{DatabaseNameFlag, opts.DatabaseName != ""},
+		{DatabaseClassFlag, opts.DatabaseClass != ""},
+		{AllowDatabaseInspectFlag, opts.AllowDatabaseInspect != ""},
+	}, DatabaseURLFlag, "there is no database for it to be about")
+}
+
+// refuseDependent refuses the first given flag, and names the variable that set
+// it where the command line did not.
+func refuseDependent(cmd *cobra.Command, flags []dependentFlag, needs, reason string) error {
+	for _, flag := range flags {
 		if flag.given {
-			return fmt.Errorf("--%s needs --%s: without a workspace only the reading tools are served",
-				flag.name, WorkspaceFlag)
+			return cmdflags.WithEnvSource(cmd.Flags(),
+				fmt.Errorf("--%s needs --%s: %s", flag.name, needs, reason), flag.name)
 		}
 	}
 	return nil
@@ -408,7 +405,7 @@ func buildWithoutWorkspace(opts *Options) (*agentapi.Session, func(), error) {
 		return nil, noop, err
 	}
 	session, err := agentapi.NewSession(agentapi.SessionConfig{
-		Broker:      agentpolicy.NewBroker(policy, brokerOptions(opts, audit)...),
+		Broker:      agentpolicy.NewBroker(policy, brokerOptions(opts)...),
 		Targets:     targets,
 		SourceRoots: resolveSourceRoots(opts, ""),
 		Audit:       audit,
@@ -547,10 +544,6 @@ func resolveSourceRoots(opts *Options, workspaceRoot string) []string {
 func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 	if opts.AllowDatabaseInspect == "" {
 		return nil, nil //nolint:nilnil // "the operator said nothing" is not a rule and not a failure
-	}
-	if opts.DatabaseURL == "" {
-		return nil, fmt.Errorf("--%s needs --%s: there is no database for it to be about",
-			AllowDatabaseInspectFlag, DatabaseURLFlag)
 	}
 	verdict, known := inspectionVerdicts[opts.AllowDatabaseInspect]
 	if !known {

@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/assistconfig"
 	"ptah.run/internal/assistloop"
 	"ptah.run/internal/buildinfo"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/mcpserver"
 )
@@ -50,9 +51,9 @@ func validateMaxToolCalls(cmd *cobra.Command, limit int) error {
 	if limit > 0 {
 		return nil
 	}
-	return cmdutil.Fail(cmd, fmt.Errorf(
+	return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf(
 		"--%s must be positive, got %d: without a tool call Ptah checks nothing the model says",
-		maxToolCallsFlag, limit))
+		maxToolCallsFlag, limit), maxToolCallsFlag))
 }
 
 func providerOptionsFor(cmd *cobra.Command) assistconfig.Options {
