@@ -765,8 +765,8 @@ path, a parent-traversal path, and a symbolic link whose target leaves the
 directory are refused, and the error names the rule and points at `getenv()`
 for a value that lives elsewhere. A `fileset` glob whose match leaves the
 directory fails the whole call rather than dropping the entry, because the
-returned paths become schema-source URLs that another reader opens. A symbolic
-link that stays inside the directory is read normally.
+returned paths become schema-source URLs that another reader opens. A relative
+symbolic link that stays inside the directory is read normally.
 
 The refusal is enforced twice on purpose. The loader resolves what it can
 itself, so the message names the offending link instead of leaving an
@@ -782,7 +782,8 @@ link to a file outside its own directory is refused, and the error names the
 link: an error about the project file can quote it, so following the link could
 show a file the repository does not hold. To share one project file, give its own
 path with `--config`; its relative paths then resolve from the directory it is
-in. A link that stays inside the directory is read. `ptah.yaml` evaluates no
+in. A relative link that stays inside the directory is read. An absolute link is
+refused wherever it points, as `file()` refuses one. `ptah.yaml` evaluates no
 expression and is read through a link wherever it points.
 
 This is deliberately stricter than Atlas. Atlas CE v1.3.0

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -506,7 +507,8 @@ func plantSiblingSchema(_, _ string) error {
 
 // The project file is confined to its directory as the files it names are. An
 // error about it can quote it, so a link to a file outside is refused before
-// that file is read.
+// that file is read. A rooted filesystem follows no absolute link, not even one
+// to a file beside it.
 func TestAtlasProjectFileLinkOutOfItsDirectory_FailurePath(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -514,6 +516,7 @@ func TestAtlasProjectFileLinkOutOfItsDirectory_FailurePath(t *testing.T) {
 		want  string
 	}{
 		{"a relative link", map[string]string{"atlas.hcl": "../shared.hcl"}, `atlas\.hcl`},
+		{"an absolute link to a file beside it", map[string]string{"atlas.hcl": "ABSOLUTE"}, `atlas\.hcl`},
 		{
 			"a link through a link that leaves",
 			map[string]string{"atlas.hcl": "real.hcl", "real.hcl": "../shared.hcl"},
@@ -526,21 +529,22 @@ func TestAtlasProjectFileLinkOutOfItsDirectory_FailurePath(t *testing.T) {
 			dir := filepath.Join(base, "project")
 			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(base, "shared.hcl"), []byte(outsideFileMarker+" x\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "beside.hcl"), []byte("env \"local\" {}\n"), 0o600), qt.IsNil)
 			for link, target := range test.links {
-				symlink(c, target, filepath.Join(dir, link))
+				symlink(c, strings.ReplaceAll(target, "ABSOLUTE", filepath.Join(dir, "beside.hcl")), filepath.Join(dir, link))
 			}
 			path := filepath.Join(dir, "atlas.hcl")
 
 			_, err := projectconfig.LoadAtlasFile(path, "local")
 
 			c.Assert(err, qt.ErrorMatches, `failed to read atlas config .*atlas\.hcl: `+test.want+
-				` is a symbolic link pointing outside the directory that holds the project file, and Ptah reads `+
-				`a project file only from its own directory; give the path of the file itself with --config`)
+				` is a symbolic link, and Ptah follows a link to a project file only when it is relative and stays `+
+				`inside the directory that holds the project file; give the path of the file itself with --config`)
 			c.Assert(err.Error(), qt.Not(qt.Contains), outsideFileMarker)
 
 			t.Chdir(dir)
 			_, err = projectconfig.Load(projectconfig.LoadOptions{EnvName: "local"})
-			c.Assert(err, qt.ErrorMatches, `failed to read atlas config atlas\.hcl: `+test.want+` is a symbolic link .*`)
+			c.Assert(err, qt.ErrorMatches, `failed to read atlas config atlas\.hcl: `+test.want+` is a symbolic link, and .*`)
 		})
 	}
 }

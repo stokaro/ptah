@@ -979,9 +979,9 @@ with the reason named:
 | `file("link.txt")` where `link.txt` points outside the directory | symbolic link leaving the directory |
 | `fileset("*.hcl")` where one match points outside the directory | the whole call fails; escaping entries are never dropped silently |
 
-A symbolic link that stays inside the directory is read normally, including one
-that walks up and back down inside it. The rule is about where the path goes,
-not about links.
+A relative symbolic link that stays inside the directory is read normally,
+including one that walks up and back down inside it. An absolute link is refused
+wherever it points.
 
 Pass a value that genuinely lives elsewhere through the environment instead:
 
@@ -1001,8 +1001,9 @@ exit 1, so no working configuration changes; Ptah's refusal names its reason.
 See
 [`stokaro/ptah#1042`](https://github.com/stokaro/ptah/issues/1042).
 
-`atlas.hcl` itself is confined the same way. When it is a symbolic link to a
-file outside its own directory, Ptah refuses it and names the link. To share one
+`atlas.hcl` itself is confined the same way. When it is an absolute symbolic link,
+or a relative one to a file outside its own directory, Ptah refuses it and names
+the link. To share one
 project file between services, give its own path with `--config`; its relative
 paths then resolve from the directory that holds it. `ptah.yaml` is read through
 a link wherever it points, because it evaluates no expression.
