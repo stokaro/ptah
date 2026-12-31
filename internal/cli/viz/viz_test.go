@@ -446,6 +446,63 @@ CREATE TABLE lone PARTITION OF elsewhere FOR VALUES FROM ('2026-01-01') TO ('202
 	}
 }
 
+func TestCommandRefusesAServerVersionThatNamesNoServer(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "without --security",
+			args: []string{"--server-version", "nonsense"},
+			want: `invalid --server-version: "nonsense" is not a recognized postgres server version.*`,
+		},
+		{
+			name: "with --security",
+			args: []string{"--server-version", "nonsense", "--security"},
+			want: `invalid --server-version: "nonsense" is not a recognized postgres server version.*`,
+		},
+		{
+			name: "a version of another product",
+			args: []string{"--server-version", "10.11.6-MariaDB"},
+			want: `invalid --server-version: .*mariadb.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "schema.sql")
+			writeSchemaFile(c, path, "CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
+			cmd := viz.NewCommand()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--schema-file", path}, test.args...))
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(stdout.String(), qt.Equals, "")
+		})
+	}
+}
+
+func TestCommandDrawsForTheServerVersionItNames(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(t.TempDir(), "schema.sql")
+	writeSchemaFile(c, path, "CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
+	cmd := viz.NewCommand()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--schema-file", path, "--server-version", "17"})
+
+	err := cmd.Execute()
+
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr.String()))
+	c.Assert(stdout.String(), qt.Equals, "erDiagram\n  users {\n  }\n")
+}
+
 // writeSchemaFile writes one desired-schema source for a test to point at.
 func writeSchemaFile(c *qt.C, path, body string) {
 	c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)

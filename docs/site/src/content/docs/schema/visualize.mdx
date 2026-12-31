@@ -262,7 +262,8 @@ Where a node is found by two rules, the row lists both codes and the color is
 the worse severity.
 
 `--dialect` (default `postgres`) decides which rules can run, and
-`--server-version` names the server that dialect stands for. Both belong to
+`--server-version` names the server that dialect stands for. A value that names
+no server is refused, with or without `--security`. Both belong to
 `ptah viz`. [`ptah schema security`](../security/) registers neither and takes
 its dialect from the database `--db-url` names.
 
