@@ -316,9 +316,10 @@ for `severity` and the rule name for `title`. Use `dialects` to limit
 engines and `applies-to-down` (`applies_to_down` in HCL) to cover
 rollback statements.
 
-Use uppercase ASCII letters and digits for the rule code. Findings,
-`--disable`, `disabled-rules` and `ptah:nolint` use it. A custom code
-cannot replace a built-in rule.
+The category must be a declared one. The name after the slash takes lowercase
+letters, digits and single hyphens. Findings, `--disable`, `disabled-rules` and
+`ptah:nolint` use the whole key, so put a longer description in `title`. Ptah
+refuses the name of a built-in rule.
 
 ### Check the whole schema
 
@@ -547,11 +548,12 @@ or execution. The families are the ones on
 Naming a family member rather than the exact engine is accepted because it
 does not change the analysis: every built-in MySQL-family rule applies to both
 `mysql` and `mariadb`, and the scanner treats them identically. The one
-asymmetry inside the PostgreSQL family: the `PG` and `TX` rules apply to
-PostgreSQL only, except where a rule was measured on the other engines, which
-is `locking/set-not-null` on CockroachDB and YugabyteDB. So those databases
-run the dialect-independent families plus that measured set — whether or not
-a policy file exists, and regardless of what it declares.
+asymmetry is inside the PostgreSQL family: the rules listed under
+[postgres](../../reference/lint-rules/#postgres) apply to PostgreSQL only. A rule
+measured on CockroachDB and YugabyteDB too, such as `locking/set-not-null`,
+names them in the same reference. So those databases run the rules for every
+dialect plus the rules that name them — whether or not a policy file exists, and
+regardless of what it declares.
 
 On the standalone lint command, an explicit `--dialect` still overrides the
 policy, and `--dev-url` is checked against the policy by exactly the same
