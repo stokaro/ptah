@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"unicode"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/htmlstyle"
@@ -172,14 +173,14 @@ func writeNav(out *strings.Builder, doc document) {
 	if len(doc.Tables) > 0 {
 		out.WriteString(`<div class="nav-group"><div class="nav-title">Tables</div>`)
 		for _, table := range doc.Tables {
-			fmt.Fprintf(out, `<a href="#%s">%s</a>`, anchor(table.Name), escapeText(table.Name))
+			fmt.Fprintf(out, `<a href="#%s">%s</a>`, table.Anchor, escapeText(table.Name))
 		}
 		out.WriteString(`</div>`)
 	}
 	if len(doc.Enums) > 0 {
 		out.WriteString(`<div class="nav-group"><div class="nav-title">Enums</div>`)
 		for _, enum := range doc.Enums {
-			fmt.Fprintf(out, `<a href="#%s">%s</a>`, anchor("enum-"+enum.Name), escapeText(enum.Name))
+			fmt.Fprintf(out, `<a href="#%s">%s</a>`, enum.Anchor, escapeText(enum.Name))
 		}
 		out.WriteString(`</div>`)
 	}
@@ -283,26 +284,13 @@ func writeTables(out *strings.Builder, doc document) {
 		return
 	}
 	out.WriteString(`<h2 id="tables">Tables</h2>`)
-	declared := declaredEnums(doc)
 	for _, table := range doc.Tables {
-		writeTableCard(out, table, declared)
+		writeTableCard(out, table)
 	}
 }
 
-// declaredEnums is the set of enum names this document defines a section for.
-//
-// A column whose type names one links to it; a column whose type does not is
-// left alone, so a link is never offered to a section that is not there.
-func declaredEnums(doc document) map[string]bool {
-	declared := make(map[string]bool, len(doc.Enums))
-	for _, enum := range doc.Enums {
-		declared[enum.Name] = true
-	}
-	return declared
-}
-
-func writeTableCard(out *strings.Builder, table tableDoc, declared map[string]bool) {
-	fmt.Fprintf(out, `<section id="%s" class="card">`, anchor(table.Name))
+func writeTableCard(out *strings.Builder, table tableDoc) {
+	fmt.Fprintf(out, `<section id="%s" class="card">`, table.Anchor)
 	out.WriteString(`<div class="card-head">`)
 	fmt.Fprintf(out, `<h3>%s</h3>`, escapeText(table.Name))
 	if table.Change != "" {
@@ -312,7 +300,7 @@ func writeTableCard(out *strings.Builder, table tableDoc, declared map[string]bo
 		fmt.Fprintf(out, `<span class="card-note">%s</span>`, escapeText(table.Comment))
 	}
 	out.WriteString(`</div>`)
-	writeColumns(out, table, declared)
+	writeColumns(out, table)
 	if len(table.Constraints) > 0 {
 		out.WriteString(`<h4>Constraints and expressions</h4><ul>`)
 		for _, constraint := range table.Constraints {
@@ -324,7 +312,7 @@ func writeTableCard(out *strings.Builder, table tableDoc, declared map[string]bo
 	out.WriteString(`</section>`)
 }
 
-func writeColumns(out *strings.Builder, table tableDoc, declared map[string]bool) {
+func writeColumns(out *strings.Builder, table tableDoc) {
 	if len(table.Columns) == 0 {
 		out.WriteString(`<div class="empty">This table declares no columns.</div>`)
 		return
@@ -337,11 +325,11 @@ func writeColumns(out *strings.Builder, table tableDoc, declared map[string]bool
 	for _, column := range table.Columns {
 		out.WriteString(`<tr>`)
 		fmt.Fprintf(out, `<td class="name">%s</td>`, escapeText(column.Name))
-		fmt.Fprintf(out, `<td class="type">%s</td>`, typeCell(column.Type, declared))
+		fmt.Fprintf(out, `<td class="type">%s</td>`, typeCell(column))
 		fmt.Fprintf(out, `<td>%s</td>`, nullTag(column))
 		fmt.Fprintf(out, `<td>%s</td>`, keyTag(column.Key))
 		fmt.Fprintf(out, `<td class="type">%s</td>`, escapeText(column.Default))
-		fmt.Fprintf(out, `<td>%s</td>`, foreignTag(column.Foreign, column.Target))
+		fmt.Fprintf(out, `<td>%s</td>`, foreignTag(column))
 		fmt.Fprintf(out, `<td class="comment">%s</td>`, escapeText(column.Comment))
 		out.WriteString(`</tr>`)
 	}
@@ -370,7 +358,7 @@ func writeEnums(out *strings.Builder, doc document) {
 	out.WriteString(`<h2 id="enums">Enums</h2>`)
 	for _, enum := range doc.Enums {
 		fmt.Fprintf(out, `<section id="%s" class="card"><div class="card-head"><h3>%s</h3>`,
-			anchor("enum-"+enum.Name), escapeText(enum.Name))
+			enum.Anchor, escapeText(enum.Name))
 		fmt.Fprintf(out, `<span class="card-note">%s</span></div>`, plural(len(enum.Values), "value", "values"))
 		out.WriteString(`<div class="values">`)
 		for _, value := range enum.Values {
@@ -416,24 +404,26 @@ func uniqueTag(index indexDoc) string {
 	return `<span class="tag">unique</span>`
 }
 
-// typeCell links a column typed by a declared enum to that enum's section.
-func typeCell(columnType string, declared map[string]bool) string {
-	if !declared[columnType] {
-		return escapeText(columnType)
+// typeCell links a column typed by a declared enum to that enum's section. A
+// column whose type names none is left alone, so a link is never offered to a
+// section that is not there.
+func typeCell(column columnDoc) string {
+	if column.EnumAnchor == "" {
+		return escapeText(column.Type)
 	}
-	return fmt.Sprintf(`<a href="#%s">%s</a>`, anchor("enum-"+columnType), escapeText(columnType))
+	return fmt.Sprintf(`<a href="#%s">%s</a>`, column.EnumAnchor, escapeText(column.Type))
 }
 
 // foreignTag renders a reference as the reference it is rather than as a chip:
 // an arrow, the target, and a link to it when the target is in this document.
-func foreignTag(foreign, target string) string {
-	if foreign == "" {
+func foreignTag(column columnDoc) string {
+	if column.Foreign == "" {
 		return ""
 	}
-	if target == "" {
-		return `<span class="ref">` + rightArrow + ` ` + escapeText(foreign) + `</span>`
+	if column.TargetAnchor == "" {
+		return `<span class="ref">` + rightArrow + ` ` + escapeText(column.Foreign) + `</span>`
 	}
-	return fmt.Sprintf(`<a class="ref" href="#%s">%s %s</a>`, anchor(target), rightArrow, escapeText(foreign))
+	return fmt.Sprintf(`<a class="ref" href="#%s">%s %s</a>`, column.TargetAnchor, rightArrow, escapeText(column.Foreign))
 }
 
 // writeFooter closes the document with what produced it.
@@ -463,16 +453,32 @@ func escapeText(value string) string {
 	return html.EscapeString(value)
 }
 
-// anchor builds a fragment identifier from an object name.
-func anchor(name string) string {
+// anchorSet holds the fragment identifiers of one document.
+type anchorSet map[string]bool
+
+// newAnchors returns a set that holds the identifiers the page gives its own
+// elements: its headings and the arrow head of the diagram.
+func newAnchors() anchorSet {
+	return anchorSet{"diagram": true, "tables": true, "enums": true, "a": true}
+}
+
+// assign returns an identifier for an object name that no other element of the
+// document has. Letters and digits of every script stay, any other character
+// becomes a dash, and a number follows an identifier that is taken.
+func (s anchorSet) assign(name string) string {
 	var out strings.Builder
 	for _, r := range strings.ToLower(name) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) {
 			out.WriteRune(r)
-		default:
-			out.WriteByte('-')
+			continue
 		}
+		out.WriteByte('-')
 	}
-	return out.String()
+	base := out.String()
+	identifier := base
+	for number := 2; s[identifier]; number++ {
+		identifier = fmt.Sprintf("%s-%d", base, number)
+	}
+	s[identifier] = true
+	return identifier
 }
