@@ -18,9 +18,10 @@ import (
 // renamed table kept. A UNIQUE is paired by its name, so the name the
 // declaration predicts is the one to name it by, and LiveKeys holds none.
 //
-// They also hold the schema of each installed extension and the kind of
-// each relation. A declaration can leave the schema of an extension out or
-// name an existing relation without declaring it.
+// They also hold the schema of each installed extension, the kind of each
+// relation, and the enums. A declaration can leave the schema of an extension
+// out, name an existing relation without declaring it, or write the schema and
+// the name of an enum in one text.
 //
 // The zero value holds no read, and the desired side then names a key by the
 // name it predicts. LiveKeys is comparable, and two values are equal when they
@@ -34,6 +35,7 @@ type liveRead struct {
 	tables     []livePrimaryKey
 	extensions map[string]string
 	relations  []objectName
+	enums      []objectName
 }
 
 // livePrimaryKey is the primary key of one table: its name, its columns, and
@@ -55,6 +57,9 @@ func KeysOf(db *catalog.Database) LiveKeys {
 	read := &liveRead{
 		tables: make([]livePrimaryKey, 0, len(db.Tables)), extensions: installedExtensions(db.FeatureObjects),
 		relations: readRelations(db),
+	}
+	for _, enum := range db.Enums {
+		read.enums = append(read.enums, objectName{kind: "enum", schema: enum.Schema, name: enum.Name})
 	}
 	for _, view := range db.UnreadViews {
 		read.relations = append(read.relations, objectName{kind: "view", schema: view.Schema, name: view.Name})
@@ -137,4 +142,25 @@ func (k LiveKeys) primaryKey(s *exclusionState, table schemamodel.Table) (livePr
 		}
 	}
 	return livePrimaryKey{}, false
+}
+
+// enumWrittenAs returns the enum of the read that a declaration writes as text,
+// its name alone or behind its schema. Of two such enums, app.mood is the type
+// mood of the schema app, as the comparison reads it.
+func (k LiveKeys) enumWrittenAs(s *exclusionState, text string) (objectName, bool) {
+	if k.read == nil {
+		return objectName{}, false
+	}
+	var whole objectName
+	found := false
+	for _, held := range k.read.enums {
+		schema := s.effectiveSchema(held.schema)
+		if schema+"."+held.name == text {
+			return held, true
+		}
+		if held.name == text && schema == s.defaultSchema {
+			whole, found = held, true
+		}
+	}
+	return whole, found
 }

@@ -2,6 +2,7 @@
 package atlasfilter
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path"
@@ -1341,11 +1342,13 @@ func (s *exclusionState) nameCandidates(schema, name string) []string {
 }
 
 // qualifiedNameCandidatesFor is [exclusionState.nameCandidates] for objects
-// whose only schema qualification is an optional "schema." prefix on the name,
-// mirroring how the include projection reads generated views.
+// whose only schema qualification is an optional "schema." prefix on the name.
+// The quotes of a name written without a schema are not a part of it: the read
+// of the view "v.w" offers v.w, and the declared view has to answer to the same
+// names.
 func (s *exclusionState) qualifiedNameCandidatesFor(name string) []string {
-	schema, bare := splitQualified(name)
-	return s.nameCandidates(schema, bare)
+	written := s.names.relation(name)
+	return s.nameCandidates(written.Schema, written.Name)
 }
 
 // childNameCandidates returns the names an exclude pattern can match for a
@@ -1835,9 +1838,9 @@ func (s *exclusionState) filterTriggers(triggers []catalog.Trigger) []catalog.Tr
 
 func (s *exclusionState) filterRLSPolicies(policies []catalog.RLSPolicy) []catalog.RLSPolicy {
 	return keep(policies, func(policy catalog.RLSPolicy) bool {
-		schema, table := splitQualified(policy.Table)
-		named := s.matches("policy", s.childNameCandidates(schema, table, policy.Name)...)
-		if s.tableExcluded(schema, table) {
+		table := s.names.relation(policy.Table)
+		named := s.matches("policy", s.childNameCandidates(table.Schema, table.Name, policy.Name)...)
+		if s.tableExcluded(table.Schema, table.Name) {
 			return false
 		}
 		return !named
@@ -1996,7 +1999,7 @@ func (v vocabulary) objectGrantExcluded(excluded func(objectidentity.ID) bool, o
 
 func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool) []catalog.Grant {
 	return keep(grants, func(grant catalog.Grant) bool {
-		named := s.matches("grant", grantNameCandidates(grant.Role, grant.QualifiedTarget())...)
+		named := s.matches("grant", s.observedGrantNames(grant)...)
 		if strings.EqualFold(grant.ObjectType, "TABLE") && s.tableExcluded(grant.Schema, grant.ObjectName) {
 			return false
 		}
@@ -2455,15 +2458,30 @@ func (s *exclusionState) filterGeneratedEmbeddedFields(
 }
 
 // filterGeneratedEnums mirrors the database-side enum exclusion, so excluding
-// an enum removes it from both sides of a comparison. Current enum models keep
-// schema and name separately; SQL-source legacy values may still carry the
-// qualifier in Name when Schema is empty.
+// an enum removes it from both sides of a comparison.
 func (s *exclusionState) filterGeneratedEnums(enums []schemamodel.Enum) []schemamodel.Enum {
 	return keep(enums, func(enum schemamodel.Enum) bool {
-		schema, name := enumIdentity(enum.Schema, enum.Name)
+		schema, name := s.declaredEnum(enum)
 		named := s.matches("enum", s.nameCandidates(schema, name)...)
 		return !s.schemaExcluded(schema) && !named
 	})
+}
+
+// declaredEnum returns the schema and the name of a declared enum. A source can
+// write both in Name, and a SQL file writes a quoted name there without its
+// quotes: app.mood is the type mood of the schema app, or the type "app.mood"
+// of the default schema. The database says which one it is. Read as a type that
+// it does not hold, the declaration would stay where a selector leaves the type
+// out of the database side, and the plan would create the type again.
+func (s *exclusionState) declaredEnum(enum schemamodel.Enum) (schema, name string) {
+	if enum.Schema != "" {
+		return enum.Schema, enum.Name
+	}
+	if held, ok := s.liveKeys.enumWrittenAs(s, enum.Name); ok {
+		return held.schema, held.name
+	}
+	written := s.names.relation(enum.Name)
+	return written.Schema, written.Name
 }
 
 // filterGeneratedSequences is the desired-side mirror of filterSequences.
@@ -2587,7 +2605,7 @@ func (s *exclusionState) filterGeneratedGrants(
 	excluded func(objectidentity.ID) bool,
 ) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
-		named := s.matches("grant", generatedGrantTargets(grant)...)
+		named := s.matches("grant", s.declaredGrantNames(grant)...)
 		if grant.OnTable != "" && s.relationExcluded(relations.named(grant.OnTable)) {
 			return false
 		}
@@ -2877,20 +2895,14 @@ func (s *exclusionState) filterGeneratedColumnNames(table schemamodel.Table, col
 
 func (s *exclusionState) generatedForeignTableExcluded(localSchema, reference string) bool {
 	table, _, _ := strings.Cut(strings.TrimSpace(reference), "(")
-	schema, name := splitQualified(table)
-	if schema == "" {
-		schema = localSchema
-	}
-	return s.tableExcluded(schema, name)
+	written := s.names.relation(table)
+	return s.tableExcluded(cmp.Or(written.Schema, localSchema), written.Name)
 }
 
 func (s *exclusionState) generatedForeignColumnsExcluded(localSchema, reference string, columns []string) bool {
 	table, _, _ := strings.Cut(strings.TrimSpace(reference), "(")
-	schema, name := splitQualified(table)
-	if schema == "" {
-		schema = localSchema
-	}
-	return s.anyColumnExcluded(schema, name, columns)
+	written := s.names.relation(table)
+	return s.anyColumnExcluded(cmp.Or(written.Schema, localSchema), written.Name, columns)
 }
 
 func stripGeneratedFieldForeignKey(field schemamodel.Field) schemamodel.Field {
@@ -3152,11 +3164,16 @@ func distinctNames(names ...string) []string {
 // creates the table the selector meant to leave alone. Only the generated
 // side of such an engine is respelled: a read reports stored names, and on
 // another engine a stored name may hold quote characters of its own. An empty
-// part, which leaves the default schema in force, is returned as it is.
+// part, which leaves the default schema in force, is returned as it is. So is a
+// part that holds a dot: a statement can only write it in quotes, which a SQL
+// file does not keep around it.
 func storedSpelling(part string, fold identifier.Fold) string {
 	part = strings.TrimSpace(part)
 	if len(part) >= 2 && part[0] == '"' && part[len(part)-1] == '"' {
 		return sqlident.UnquoteDoubleQuoted(part)
+	}
+	if strings.Contains(part, ".") {
+		return part
 	}
 	return fold.Apply(part)
 }
@@ -3253,27 +3270,34 @@ func foreignReferenceColumns(reference string) []string {
 	return result
 }
 
-func generatedGrantTargets(grant schemamodel.Grant) []string {
-	switch {
-	case grant.OnSchema != "":
-		return grantNameCandidates(grant.Role, grant.OnSchema)
-	case grant.OnTable != "":
-		return grantNameCandidates(grant.Role, grant.OnTable)
-	case grant.OnSequence != "":
-		return grantNameCandidates(grant.Role, grant.OnSequence)
-	case grant.OnRoutine != "":
-		return grantNameCandidates(grant.Role, grant.OnRoutine)
-	case grant.OnObject != "":
-		return grantNameCandidates(grant.Role, grant.OnObject)
-	default:
-		return nil
+// declaredGrantNames returns the names a selector can name a declared grant by,
+// as [exclusionState.observedGrantNames] does for a grant of a read.
+func (s *exclusionState) declaredGrantNames(grant schemamodel.Grant) []string {
+	if grant.OnSchema != "" || grant.OnDatabase {
+		return grantNames(grant.Role, []string{grant.OnSchema})
 	}
+	object := cmp.Or(grant.OnTable, grant.OnSequence, grant.OnRoutine, grant.OnObject)
+	return grantNames(grant.Role, s.qualifiedNameCandidatesFor(object))
 }
 
-// grantNameCandidates returns the spellings a selector can name a grant by: the
-// object it is on, and that object behind the role that holds it.
-func grantNameCandidates(role, target string) []string {
-	return distinctNames(target, role+"."+target, catalog.QualifyTableName("", role)+"."+target)
+// observedGrantNames returns the names a selector can name a grant of a read by:
+// the names of the object it is on, and each of them behind the role that holds
+// the grant. A schema and a database are in no schema, and a read gives no name
+// to the database it reads.
+func (s *exclusionState) observedGrantNames(grant catalog.Grant) []string {
+	switch strings.ToUpper(grant.ObjectType) {
+	case "SCHEMA", "DATABASE":
+		return grantNames(grant.Role, []string{grant.ObjectName})
+	}
+	return grantNames(grant.Role, s.nameCandidates(grant.Schema, grant.ObjectName))
+}
+
+func grantNames(role string, objects []string) []string {
+	names := make([]string, 0, 3*len(objects))
+	for _, object := range objects {
+		names = append(names, object, role+"."+object, catalog.QualifyTableName("", role)+"."+object)
+	}
+	return distinctNames(names...)
 }
 
 // tableIdentityKey reports the identity of a table, or that the caller did not

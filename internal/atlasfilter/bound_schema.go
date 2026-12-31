@@ -194,8 +194,8 @@ func declaredObjects(db *schemamodel.Database, fold identifier.Fold) []objectNam
 		objects = append(objects, objectName{kind: kind, schema: schema, name: name})
 	}
 	qualified := func(kind, name string) {
-		schema, bare := splitQualified(name)
-		add(kind, schema, bare)
+		written := generatedViewTable(name, fold)
+		add(kind, written.Schema, written.Name)
 	}
 	for _, table := range db.Tables {
 		add("table", table.Schema, table.Name)

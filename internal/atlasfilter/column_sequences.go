@@ -180,8 +180,8 @@ func (s *exclusionState) excludeGeneratedColumnSequences(tables []schemamodel.Ta
 // names, written `schema.name` or `name`, was excluded: a sequence of its own,
 // or one that is part of a column.
 func generatedSequenceKeyExcluded(s *exclusionState, sequence string) bool {
-	schema, name := splitQualified(sequence)
-	return s.sequenceExcluded(schema, name)
+	written := s.names.relation(sequence)
+	return s.sequenceExcluded(written.Schema, written.Name)
 }
 
 // ownerExcluded answers whether the table or the column a sequence is OWNED BY
