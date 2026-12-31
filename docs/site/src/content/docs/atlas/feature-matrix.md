@@ -107,11 +107,11 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 237 capabilities below:
+Across the 238 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 218 |
+| Ptah supports it fully | 219 |
 | Ptah supports it with a stated limitation | 8 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
