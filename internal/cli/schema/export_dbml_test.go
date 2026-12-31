@@ -302,6 +302,30 @@ CREATE TABLE b (id int PRIMARY KEY, a_id int REFERENCES dbo.A(ID));
 	}
 }
 
+// Two tables have the name a key spells without a schema. Which one it means is
+// decided by the engine, so an export for no dialect moves the key to neither.
+func TestSchemaExportDBMLWithoutADialectMovesNoReference(t *testing.T) {
+	tests := []struct{ name, first, want string }{
+		{name: "one table has no schema", first: "a", want: `Ref: "app"."b"."a_id" > "a"."id"`},
+		{name: "both tables have a schema", first: "public.a", want: `Ref: "app"."b"."a_id" > "a"."id"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			schema := writeSchemaSQL(c, `CREATE SCHEMA app;
+CREATE TABLE `+test.first+` (id int PRIMARY KEY);
+CREATE TABLE app.a (id int PRIMARY KEY);
+CREATE TABLE app.b (id int PRIMARY KEY, a_id int REFERENCES a(id));
+`)
+
+			document, stderr, err := runSchemaExport("--to", "dbml", "--schema-file", schema)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			c.Assert(document, qt.Contains, test.want+"\n")
+		})
+	}
+}
+
 // assertDBMLReadsBack writes a document to a file and reads it back.
 func assertDBMLReadsBack(c *qt.C, document, dialect string) {
 	c.Helper()

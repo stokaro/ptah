@@ -36,12 +36,37 @@ func newTableScope(db *schemamodel.Database, opts Options) tableScope {
 // it, and false when it means none. The dialect decides: public.a is a table
 // PostgreSQL has without a schema in the source, and SQLite reads Users as users.
 func (s tableScope) declared(current schemamodel.Table, name string) (schemamodel.Table, bool) {
+	if ref, ok := tableref.Parse(name); s.dialect == "" && ok && !ref.Qualified {
+		return s.declaredBare(ref.Name)
+	}
 	resolved := tablelookup.ResolveReference(s.db.Tables, current, name, s.names(name))
 	position := slices.IndexFunc(s.db.Tables, func(table schemamodel.Table) bool { return table.QualifiedName() == resolved })
 	if position < 0 {
 		return schemamodel.Table{}, false
 	}
 	return s.db.Tables[position], true
+}
+
+// declaredBare returns the table a name without a schema means where no dialect
+// is known: the one declared without a schema, or the only one of that name.
+// Between two schemas the engines disagree. MySQL takes the schema of the
+// referencing table and PostgreSQL the search path, so the name stays as
+// written.
+func (s tableScope) declaredBare(name string) (schemamodel.Table, bool) {
+	var found []schemamodel.Table
+	for _, table := range s.db.Tables {
+		if table.Name != name {
+			continue
+		}
+		if table.Schema == "" {
+			return table, true
+		}
+		found = append(found, table)
+	}
+	if len(found) != 1 {
+		return schemamodel.Table{}, false
+	}
+	return found[0], true
 }
 
 // names is how the target reads name. A source read for no dialect may still
