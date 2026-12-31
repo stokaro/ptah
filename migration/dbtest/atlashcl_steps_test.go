@@ -146,6 +146,100 @@ func TestParseAtlasTestCases_StepRefusals_FailurePath(t *testing.T) {
 	}
 }
 
+// TestParseAtlasTestCases_ANullLeavesAnOptionalAttributeUnset covers the usual
+// HCL way to leave an attribute out of some instances of a for_each case. A
+// null in a conditional has the type of the other branch, and a null literal
+// has no type, so both spellings are here.
+func TestParseAtlasTestCases_ANullLeavesAnOptionalAttributeUnset(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want dbtest.Step
+	}{
+		{
+			name: "exec output and format",
+			body: "exec {\n sql = \"SELECT 1\"\n output = each.value == \"\" ? null : each.value\n format = null\n}",
+			want: dbtest.Step{Exec: "SELECT 1"},
+		},
+		{
+			name: "exec match",
+			body: "exec {\n sql = \"SELECT 1\"\n match = null\n}",
+			want: dbtest.Step{Exec: "SELECT 1"},
+		},
+		{
+			name: "catch error",
+			body: "catch {\n sql = \"SELECT 1\"\n error = each.value == \"\" ? null : each.value\n}",
+			want: dbtest.Step{Assert: &dbtest.Assertion{Query: "SELECT 1", ExpectAnyError: true}},
+		},
+		{
+			name: "assert error_message",
+			body: "assert {\n sql = \"SELECT 1\"\n error_message = null\n}",
+			want: dbtest.Step{Assert: &dbtest.Assertion{Query: "SELECT 1", True: true}},
+		},
+		{
+			name: "external working_dir and output",
+			body: "external {\n program = [\"true\"]\n working_dir = null\n output = null\n}",
+			want: dbtest.Step{Name: "external", External: &dbtest.ExternalStep{Program: []string{"true"}}},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			document := "test \"schema\" \"a\" {\n for_each = { b = \"\" }\n skip = each.value == \"\" ? null : true\n" +
+				" parallel = null\n" + test.body + "\n}\n"
+
+			cases, err := dbtest.ParseAtlasTestCases([]byte(document), "s.test.hcl", dbtest.AtlasTestKindSchema)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(cases, qt.HasLen, 1)
+			c.Assert(cases[0].Steps, qt.DeepEquals, []dbtest.Step{test.want})
+			c.Assert(cases[0].Skip, qt.IsFalse)
+			c.Assert(cases[0].Parallel, qt.IsFalse)
+		})
+	}
+}
+
+// TestParseAtlasTestCases_ANullWhereAValueIsRequired_FailurePath reads the
+// typed null of a conditional and the null literal, and expects the place and
+// the attribute in the message.
+func TestParseAtlasTestCases_ANullWhereAValueIsRequired_FailurePath(t *testing.T) {
+	for _, test := range []struct{ name, kind, body, want string }{
+		{"statement", "schema", "exec {\n sql = true ? null : \"SELECT 1\"\n}", `s\.test\.hcl:3: sql must not be null`},
+		{"cleanup statement", "schema", "cleanup {\n sql = null\n}", `s\.test\.hcl:3: sql must not be null`},
+		{"message", "schema", "log {\n message = null\n}", `s\.test\.hcl:3: message must not be null`},
+		{"version", "migrate", "migrate {\n to = null\n}", `s\.test\.hcl:3: to must not be null`},
+		{"address", "plan", "apply {\n url = null\n}", `s\.test\.hcl:3: url must not be null`},
+		{
+			"program element", "schema", "external {\n program = [\"echo\", true ? null : \"x\"]\n}",
+			`s\.test\.hcl:3: program element 2 must not be null`,
+		},
+		{
+			"program list element", "schema", "external {\n program = tolist([null, \"x\"])\n}",
+			`s\.test\.hcl:3: program element 1 must not be null`,
+		},
+		{"program", "schema", "external {\n program = null\n}", `s\.test\.hcl:3: program must not be null`},
+		{
+			"typed program", "schema", "external {\n program = true ? null : [\"x\"]\n}",
+			`s\.test\.hcl:3: program must not be null`,
+		},
+		{
+			"script variable", "script", "script \"query\" {\n file = \"q.hcl\"\n vars = { a = null }\n}",
+			`script variable "a" must be a scalar at s\.test\.hcl:4,.*`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			document := "test \"" + test.kind + "\" \"a\" {\n" + test.body + "\n}\n"
+
+			cases, err := dbtest.ParseAtlasTestCases([]byte(document), "s.test.hcl", dbtest.AtlasTestKind(test.kind))
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(cases, qt.IsNil)
+		})
+	}
+}
+
 func TestParseAtlasTestCases_NestedBlocks_FailurePath(t *testing.T) {
 	for _, tt := range []struct{ name, document, want string }{
 		{"variable", "variable \"v\" {\n default=1\n validation { condition=false }\n}\n", `3: .*validation.*`},

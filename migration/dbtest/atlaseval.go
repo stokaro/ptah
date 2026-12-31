@@ -334,7 +334,8 @@ func atlasInstanceName(base string, iteration atlasIteration) string {
 	return base + "/" + iteration.label
 }
 
-// atlasCaseBool evaluates one of a case's boolean attributes.
+// atlasCaseBool evaluates one of a case's boolean attributes. A null leaves
+// the attribute unset, as it does for a step's optional attribute.
 //
 // A skipped case is reported as skipped rather than silently dropped, which is
 // what makes the attribute readable from the outside: a run whose count of
@@ -353,7 +354,10 @@ func atlasCaseBool(
 	if diags.HasErrors() {
 		return false, fmt.Errorf("%s:%d: `%s`: %s", filename, attr.SrcRange.Start.Line, name, diags.Error())
 	}
-	if value.IsNull() || !value.IsKnown() || value.Type() != cty.Bool {
+	if value.IsNull() {
+		return false, nil
+	}
+	if !value.IsKnown() || value.Type() != cty.Bool {
 		return false, fmt.Errorf("%s:%d: `%s` must be a boolean, got %s",
 			filename, attr.SrcRange.Start.Line, name, value.Type().FriendlyName())
 	}

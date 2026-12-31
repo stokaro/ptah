@@ -85,7 +85,7 @@ func atlasScriptStep(block *hclsyntax.Block, scope atlasScope) (Step, error) {
 		for key, member := range value.AsValueMap() {
 			text, err := convert.Convert(member, cty.String)
 			if err != nil || text.IsNull() {
-				return Step{}, fmt.Errorf("script variable %q must be a scalar", key)
+				return Step{}, fmt.Errorf("script variable %q must be a scalar at %s", key, attr.NameRange)
 			}
 			s.Vars[key] = text.AsString()
 		}
