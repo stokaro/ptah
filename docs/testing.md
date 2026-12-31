@@ -485,7 +485,9 @@ ptah schema test \
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `--dir` | `./tests` | Directory containing test-case YAML files. |
-| `--root-dir` | `./models` | Go annotations, a SQL or HCL schema file, or a live database applied before test steps. |
+| `--root-dir` | `./models` | Directory of Go annotations applied before test steps. |
+| `--schema-file` | Empty | Repeatable SQL, YAML, HCL, or DBML file applied instead of `--root-dir`. |
+| `--source-db-url` | Empty | Database whose live schema is applied instead of `--root-dir`. |
 | `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for an HCL desired-schema file. |

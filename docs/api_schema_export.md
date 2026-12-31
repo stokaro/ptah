@@ -59,7 +59,7 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | Flag | Applies to | Meaning |
 | --- | --- | --- |
 | `--from` | all | Format of the `--schema-file` value: `go` (default), `yaml`, `hcl`, `sql`, or `dbml`. Checked against the file extension; unset takes the format from the extension. `db` is refused — inspect the database to a file first. |
-| `--to` | all | Target format: `hcl`, `openapi-v3`, `graphql`, [`protobuf`](./site/src/content/docs/schema/protobuf.md), `markdown`, `html`, or `dbml`. The old `atlas-hcl` value is accepted as an alias. |
+| `--to` | all | Target format: `hcl`, `openapi-v3`, `graphql`, [`protobuf`](./site/src/content/docs/schema/protobuf.md), `markdown`, `html`, or `dbml`. |
 | `--root-dir` | all | Directory scanned for Go annotations. |
 | `--schema-file` | every target except `hcl` | YAML, HCL, SQL, or DBML schema file. Repeatable; merged with `--root-dir` when both are given. Refused for `hcl`, whose export rewrites the Go files it reads. |
 | `--out` | all | Output file. Optional for `openapi-v3`/`graphql` (stdout when omitted); required for `hcl` and for [`protobuf`](./site/src/content/docs/schema/protobuf.md), where it is also the compatibility state read back on the next run. |
@@ -264,8 +264,7 @@ Treat these outputs as reviewed contract inputs:
    publication.
 
 The HCL schema target (`--to hcl`) is documented in
-[HCL Schema](atlas_hcl_schema.md). The old `--to atlas-hcl` spelling remains an
-accepted alias for existing scripts. The Protobuf target (`--to protobuf`) is
+[HCL Schema](atlas_hcl_schema.md). The Protobuf target (`--to protobuf`) is
 documented in
 [Protobuf schema export](./site/src/content/docs/schema/protobuf.md); its scope
 is narrower still, since Protobuf also has no way to express `NOT NULL` and
