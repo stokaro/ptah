@@ -100,6 +100,77 @@ func TestCompatProviderSession_HappyPath(t *testing.T) {
 	})
 }
 
+// The scan resolves a provider as the other connecting verbs do. While the
+// command is off it is unknown, and a manifest that cannot be read is not what
+// the run answers with.
+func TestCompatProviderSession_SecurityScan(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	tests := []struct {
+		name, enabled, manifest, url, want string
+	}{
+		{name: "a manifest that cannot be read", enabled: "1", manifest: missing, url: "sqlite://app.db",
+			want: "read provider manifest: open "},
+		{name: "a blank manifest", enabled: "1", url: "sqlite://app.db",
+			want: "PTAH_PROVIDER_CONFIG requires a manifest path"},
+		{name: "an engine the manifest claims", enabled: "1", manifest: missingProviderManifest(qt.New(t)), url: "fixture:///x.db",
+			want: "executable was not found"},
+		{name: "the command is off", enabled: "0", manifest: missing, url: "sqlite://app.db",
+			want: `unknown command "security" for "atlas"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Chdir(c.TempDir())
+			c.Setenv("PTAH_ATLAS_SECURITY_SCAN", test.enabled)
+			c.Setenv("PTAH_ADVISORY_SOURCE", "bundled")
+			c.Setenv("PTAH_PROVIDER_CONFIG", test.manifest)
+
+			_, stderr, err := runCompatWithPolicy(atlascompatpolicy.Full(), "security", "scan", "--url", test.url)
+
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(stderr, qt.Contains, test.want)
+			c.Assert(stderr, qt.Not(qt.Contains), "unsupported database dialect")
+		})
+	}
+}
+
+// An official provider that is not installed is named with the command that
+// installs it, as on every other connecting verb.
+func TestCompatProviderSession_SecurityScanNamesTheMissingProvider(t *testing.T) {
+	c := qt.New(t)
+	c.Chdir(c.TempDir())
+	c.Setenv("PTAH_ATLAS_SECURITY_SCAN", "1")
+	c.Setenv("PTAH_ADVISORY_SOURCE", "bundled")
+	// The store of installed providers is in the user cache directory, which
+	// these variables name on Linux, macOS and Windows.
+	cache := c.TempDir()
+	for _, name := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
+		c.Setenv(name, cache)
+	}
+
+	_, stderr, err := runCompatWithPolicy(atlascompatpolicy.Full(), "security", "scan", "--url", "duckdb://x.db")
+
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(stderr, qt.Contains, "ptah providers install duckdb")
+}
+
+// Help needs no provider, so a manifest that cannot be read does not take it
+// away, on the scan and on the verbs that forward.
+func TestCompatProviderSession_HelpReadsNoManifest(t *testing.T) {
+	for _, verb := range [][]string{{"security", "scan"}, {"migrate", "hash"}, {"schema", "test"}, {"schema", "inspect"}} {
+		t.Run(strings.Join(verb, " "), func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv("PTAH_ATLAS_SECURITY_SCAN", "1")
+			c.Setenv("PTAH_PROVIDER_CONFIG", filepath.Join(c.TempDir(), "missing.json"))
+
+			stdout, stderr, err := runCompatWithPolicy(atlascompatpolicy.Full(), append(verb, "--help")...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+			c.Assert(stdout, qt.Contains, "Usage:")
+		})
+	}
+}
+
 func TestCompatProviderSession_FailurePath(t *testing.T) {
 	t.Run("without a manifest the same URL is an unknown driver", func(t *testing.T) {
 		c := qt.New(t)

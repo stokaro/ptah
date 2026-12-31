@@ -11,6 +11,7 @@ import (
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerselect"
@@ -81,6 +82,9 @@ func providerServesScheme(ctx context.Context, scheme string) bool {
 // forwarding and project-flag hooks refresh a command's context from the root's
 // in the pre-run phase, so a value set earlier would be replaced before the
 // verb or the native command it forwards to ran.
+//
+// `security scan` connects as well and is not in the list, because its session
+// has to start after its own gate; see [newAtlasSecurityCommand].
 func installAtlasProviderSession(root *cobra.Command, policy atlascompatpolicy.Policy) {
 	if policy.IsStrictCE() {
 		return
@@ -97,6 +101,8 @@ func installAtlasProviderSession(root *cobra.Command, policy atlascompatpolicy.P
 // installProviderSession gives cmd and every command below it that runs a
 // session. The groups it starts below only print their help, so they get none,
 // and a manifest variable that fails to load does not stop them printing it. A
+// verb that forwards reads its own flags, so its help flag gets here, and it is
+// answered without a session as well. A
 // command with subcommands may run a verb of its own: `schema plan` writes a
 // plan, and connects to --from and --dev-url as its subcommands do.
 func installProviderSession(cmd *cobra.Command) {
@@ -108,6 +114,9 @@ func installProviderSession(cmd *cobra.Command) {
 		return
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if cmd.DisableFlagParsing && cmdadapter.AnswersHelp(cmd, args) {
+			return run(cmd, args)
+		}
 		session, err := providerSession()
 		if err != nil {
 			return cmdutil.Fail(cmd, err)

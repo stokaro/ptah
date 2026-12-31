@@ -69,6 +69,11 @@ func newAtlasSecurityCommand() *cobra.Command {
 	registerAtlasProjectFlags(cmd.PersistentFlags(), &atlasProjectFlagValues{})
 	scan := newAtlasAdapterCommand("security", atlasSecurityScanVerb())
 	scan.Long = atlasSecurityScanLong
+	// The scan connects, so it has a provider session as the verbs of the
+	// other groups do ([installAtlasProviderSession]). It is installed below
+	// the gate: with the variable off, the answer is the unknown command,
+	// whatever PTAH_PROVIDER_CONFIG holds.
+	installProviderSession(scan)
 	run := scan.RunE
 	scan.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := requireAtlasSecurityScan(cmd); err != nil {
