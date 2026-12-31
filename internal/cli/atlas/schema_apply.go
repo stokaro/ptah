@@ -993,6 +993,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			if err != nil {
 				return "", err
 			}
+			// Nor does it record what the statements leave out, which the review
+			// reads from the same comparison.
+			omissionnote.Report(cmd.Context(), cmd.ErrOrStderr(), plan.Omissions)
 		}
 		if plan.HasNative() || plan.HasInputReferences() {
 			if err := opts.checks.SchemaCheck(nil); err != nil {

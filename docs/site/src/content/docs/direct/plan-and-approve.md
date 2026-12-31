@@ -209,6 +209,10 @@ not carry. A plan that leaves nothing out has no such field. An older `ptah`
 binary refuses a plan that carries `omissions`, because it rejects fields it
 does not know.
 
+The Atlas `.plan.hcl` format has no field for them. `ptah-compat schema apply
+--plan` compares the database with `--to` for such a plan, and prints the same
+warnings from that comparison.
+
 An `--edit` that leaves the statements as they were, comments and whitespace
 aside, keeps every recorded verdict and effect. After any other edit, a
 statement whose text the plan recorded keeps the strongest verdict recorded for

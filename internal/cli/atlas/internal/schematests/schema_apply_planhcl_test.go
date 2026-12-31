@@ -102,6 +102,84 @@ func TestSchemaApplyAtlasPlanFileWithExplicitDevURL(t *testing.T) {
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "posts"), qt.Equals, 1)
 }
 
+// A declaration the target cannot store is left out of the statements, and the
+// person who applies the plan has to read so as the one who computed it did. The
+// JSON format records the omission, and the Atlas format has no field for it, so
+// there it comes from the comparison with --to.
+func TestSchemaApplyPlanFileWarnsAboutWhatItLeavesOut(t *testing.T) {
+	const warning = "warning: sqlite: table main.t: comment=hello was skipped (unsupported)\n"
+	for _, name := range []string{"t.plan.json", "t.plan.hcl"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			dbPath := filepath.Join(dir, "app.db")
+			seedSQLiteSchema(c, dbPath, "CREATE TABLE other (id integer NOT NULL PRIMARY KEY);")
+			desired := filepath.Join(dir, "to.hcl")
+			c.Assert(os.WriteFile(desired, []byte(`schema "main" {}
+table "other" {
+  schema = schema.main
+  column "id" { type = integer }
+  primary_key { columns = [column.id] }
+}
+table "t" {
+  schema  = schema.main
+  comment = "hello"
+  column "id" { type = integer }
+  primary_key { columns = [column.id] }
+}
+`), 0o600), qt.IsNil)
+			planPath := filepath.Join(dir, name)
+			dev := "sqlite://" + filepath.Join(dir, "dev.db")
+			out, err := atlastest.RunCompatArgs([]string{"schema", "plan", "--from", "sqlite://" + dbPath,
+				"--to", "file://" + desired, "--dev-url", dev, "--name", "t", "--output", planPath})
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(strings.Count(out, warning), qt.Equals, 1)
+
+			out, err = runSchemaApplyPlan(atlas.NewCompatCommand("atlas"), "", dbPath, planPath,
+				"--to", "file://"+desired, "--dev-url", dev, "--auto-approve")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(strings.Count(out, warning), qt.Equals, 1)
+			c.Assert(atlastest.SqliteTableCount(c, dbPath, "t"), qt.Equals, 1)
+		})
+	}
+}
+
+// The comparison that finds the omissions plans the changes, and Ptah plans none
+// for a required column without a default. The plan's author wrote the statements
+// that fill it, and those are what runs.
+func TestSchemaApplyAtlasPlanFileOfAChangePtahDoesNotPlan(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	dbPath := filepath.Join(dir, "app.db")
+	seedSQLiteSchema(c, dbPath, "CREATE TABLE t (id integer NOT NULL PRIMARY KEY, old text);")
+	desired := filepath.Join(dir, "to.sql")
+	c.Assert(os.WriteFile(desired, []byte("CREATE TABLE t (id integer NOT NULL PRIMARY KEY, code text NOT NULL);\n"), 0o600), qt.IsNil)
+	const hash = "HUxnTvpTM4bUnhYdT2OGqmFUGmBZYfDmbmGAPwKrDBU="
+	planPath := filepath.Join(dir, "fill.plan.hcl")
+	c.Assert(os.WriteFile(planPath, []byte(`plan "fill" {
+  from      = "`+hash+`"
+  to        = "`+hash+`"
+  migration = <<-SQL
+  CREATE TABLE new_t (id integer NOT NULL PRIMARY KEY, code text NOT NULL);
+  INSERT INTO new_t (id, code) SELECT id, 'x' FROM t;
+  DROP TABLE t;
+  ALTER TABLE new_t RENAME TO t;
+  SQL
+}
+`), 0o600), qt.IsNil)
+	dev := "sqlite://" + filepath.Join(dir, "dev.db")
+	out, err := atlastest.RunCompatArgs([]string{"schema", "apply", "--url", "sqlite://" + dbPath,
+		"--to", "file://" + desired, "--dev-url", dev, "--dry-run"})
+	c.Assert(err, qt.ErrorMatches, "(?s).*cannot add NOT NULL column code without a default.*", qt.Commentf("%s", out))
+
+	out, err = runSchemaApplyPlan(atlas.NewCompatCommand("atlas"), "", dbPath, planPath,
+		"--to", "file://"+desired, "--dev-url", dev, "--auto-approve")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(sqliteColumnCount(c, dbPath, "t", "code"), qt.Equals, 1)
+}
+
 func TestSchemaApplyAtlasPlanFileRequiresTo(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

@@ -233,7 +233,8 @@ type ApplyOptions struct {
 	snapshot *planSnapshot
 	// roundingsOnly skips the managed-row stage after reading and rendering
 	// schema changes. A saved plan whose format records no rounding metadata
-	// needs the rendered target types for its scans; see [ReviewPlanRoundings].
+	// needs the rendered target types for its scans, and the declarations the
+	// render leaves out for its warnings; see [ReviewPlanRoundings].
 	roundingsOnly bool
 	// naming is where a desired name written without a schema is placed; see
 	// [schemacompare.NamingFor]. Unresolved, it is decided from the connection and DevURL.
@@ -933,7 +934,7 @@ func (c *applyComputation) planStatements(
 			c.omissions = append(c.omissions, omitted.ForTarget(info.Dialect))
 		}
 	}
-	if !enumrebuild.Plans(diff) || opts.roundingsOnly && len(c.roundings) == 0 {
+	if !enumrebuild.Plans(diff) {
 		omissionnote.Report(ctx, diagnostics, c.omissions)
 		return nil
 	}
@@ -973,15 +974,24 @@ func (c *applyComputation) planStatements(
 		ctx, opts.Runtime,
 		compared, info.Dialect, planOptions,
 	)
-	if err != nil {
+	// Without a type change to read, the statements below are rendered for the
+	// declarations they leave out alone. A saved plan runs its own statements,
+	// so a change this run could not plan is no reason to refuse it.
+	warningsOnly := opts.roundingsOnly && len(c.roundings) == 0
+	if err != nil && (!warningsOnly || ctx.Err() != nil) {
 		return fmt.Errorf("generate schema apply operations: %w", err)
 	}
-	for _, omission := range plan.Result.Omissions {
-		if !slices.Contains(c.omissions, omission) {
-			c.omissions = append(c.omissions, omission)
+	if err == nil {
+		for _, omission := range plan.Result.Omissions {
+			if !slices.Contains(c.omissions, omission) {
+				c.omissions = append(c.omissions, omission)
+			}
 		}
 	}
 	omissionnote.Report(ctx, diagnostics, c.omissions)
+	if warningsOnly {
+		return nil
+	}
 	effects := planeffect.Target{
 		Current:       current,
 		DefaultSchema: schemacompare.DefaultSchemaOf(info),
