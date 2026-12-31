@@ -20,12 +20,13 @@ import (
 
 func main() {
 	err := run(context.Background(), os.Stdout, os.Args[1:])
-	if errors.Is(err, errUsage) {
-		os.Exit(1)
+	if err == nil {
+		return
 	}
-	if err != nil {
-		log.Fatal(err)
+	if !errors.Is(err, errUsage) {
+		fmt.Fprintln(os.Stderr, "error:", err)
 	}
+	os.Exit(1)
 }
 
 // errUsage reports a call without the required arguments, which run has
