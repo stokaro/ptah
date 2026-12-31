@@ -634,25 +634,17 @@ This closes
 [`stokaro/ptah#1241`](https://github.com/stokaro/ptah/issues/1241) item 5
 without weakening the retained edited-file refusal in item 6.
 
-### `migrate lint` does not require `--dev-url`
+### `migrate lint` requires `--dev-url`
 
-Found while measuring the scope selector, and left open rather than widened into
-that change. Atlas CE marks `--dev-url` required on `migrate lint`;
-`ptah-compat` registers it as an ordinary flag and lints without it.
-
-Measured 2026-08-08 in a directory holding a hashed `./migrations`, exit status
-read on its own line after a redirect:
+Atlas CE marks `--dev-url` required on `migrate lint`, and so does `ptah-compat`:
 
 | | Atlas CE v1.3.0 | Ptah |
 | --- | --- | --- |
-| `migrate lint --dir file://migrations --latest 1`, no `--dev-url` | 1, `required flag(s) "dev-url" not set` | **0**, lints and reports |
+| `migrate lint --dir file://migrations --latest 1`, no `--dev-url` | 1, `required flag(s) "dev-url" not set` | 1, the same text |
 
-This is a `ptah-compat exits 0 where Atlas CE exits 1` cell, and it predates the
-scope selector: the same two answers come back on the commit before it. It is
-recorded here rather than fixed in the same change, because the flag's
-requiredness is a separate decision from what a run's scope is — Ptah's linter
-can analyze SQL text with no dev database, so making the flag required deletes a
-capability and needs the `PTAH_*` treatment of its own.
+Ptah's linter can analyze SQL text with no dev database.
+`PTAH_ATLAS_LINT_WITHOUT_DEV_URL=1` keeps that capability reachable; see
+[the migrate commands](site/src/content/docs/atlas/migrate-commands.md).
 
 ### A relative `--to file://../schema.sql` is refused, the same file absolutely is not — closed
 
@@ -1102,12 +1094,10 @@ names in the dev database's current schema when the dev URL pins no
 and asked for its current schema. A dev URL that pins `search_path` leaves the
 names bare on both binaries.
 
-Not yet wired, and named so the gap is not mistaken for coverage:
-`migrate checkpoint`, `migrate down`, `migrate test`, `schema test`,
-`schema plan new` and `schema plan validate` register `--dev-url` and still hand
-a `docker://` value to the database connector. Atlas CE v1.3.0 answers
-`unknown flag: --dev-url` on all six — measured — so no parity cell is open on
-them and there is no wording to copy.
+`migrate checkpoint`, `migrate down`, `migrate test`, `schema test` and `schema plan
+validate` start the container of a `docker://` dev URL too. Atlas CE v1.3.0 answers
+`unknown flag: --dev-url` on them, so no parity cell is open and there is no wording
+to copy. `schema plan new` saves its plan without starting a container, and says so.
 
 ### `docker://postgis` and `docker://pgvector` start their projects' images
 
@@ -1999,9 +1989,7 @@ A declaration that leaves an attribute out is not read as asking for the
 attribute to be removed. That is the comparator's rule for every attribute a
 declaration may omit, and it is chosen rather than incidental: inverting it
 would make adopting Ptah over an existing database drop things nobody named.
-The rule is stated where it is applied, in `domainChanges`
-(`migration/schemadiff/internal/compare/usertypes.go`), and `rangeChanges`
-follows it.
+The rule is applied to domains and ranges in `feature/pgtype/typecompare`.
 
 The rule has a cost, and where it is still paid is worth stating rather than
 leaving to be discovered. For an attribute the model carries as a bare string,
