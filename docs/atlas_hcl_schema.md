@@ -237,7 +237,9 @@ current schema IR:
   `RESTRICTIVE`; any other value is refused, because permissive is the weaker
   of the two and folding a misspelling into it would grant access the policy
   withholds. `to` lists roles as references (`role.app`), names
-  (`"app"`, `app`) or keywords (`PUBLIC`). A reference to another kind of
+  (`"app"`, `app`) or keywords (`PUBLIC`). `PUBLIC` stands alone: a list that
+  names another role beside it is refused, because PostgreSQL would keep only
+  `PUBLIC`. A reference to another kind of
   object, such as `view.v`, is refused. So is a string that spells a role
   reference, such as `"role.app"`, because it is unclear whether it names
   the role `app` or a role named `role.app`
@@ -894,7 +896,7 @@ policy "users_tenant_policy" {
   on    = table.users
   as    = RESTRICTIVE
   for   = SELECT
-  to    = [role.app_user, PUBLIC]
+  to    = [role.app_user]
   using = "get_current_tenant() IS NOT NULL"
 }
 
