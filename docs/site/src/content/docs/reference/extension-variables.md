@@ -24,9 +24,8 @@ is what it is.
 They are environment variables rather than flags on purpose, and
 [Capabilities retained
 deliberately](../../atlas/strict-ce-mode/#capabilities-retained-deliberately)
-carries that argument. Most of them belong to `ptah-compat` alone. Native `ptah`
-reads the ones that decide what a database read or an HCL document leaves out, and
-the ones that waive a check; the entry of such a variable says so.
+carries that argument. Native `ptah` reads some of them too, and their entries say
+so.
 
 Every variable below is a boolean, and they all read the same way: leaving it
 unset selects the default described here, a valid boolean is honored, and
