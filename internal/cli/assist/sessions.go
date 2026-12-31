@@ -129,7 +129,7 @@ func runSessionsList(cmd *cobra.Command, opts *sessionsOptions) error {
 		fmt.Fprintf(out, "    %d request(s), %d tool call(s) via %s\n",
 			summary.Requests, summary.ToolCalls, summary.Provider)
 		if summary.First != "" {
-			fmt.Fprintf(out, "    %s\n", summary.First)
+			fmt.Fprintf(out, "    %s\n", clip(terminalText(summary.First), 72))
 		}
 	}
 	fmt.Fprintf(out, "\nContinue one with: ptah assist --resume <id>\n")

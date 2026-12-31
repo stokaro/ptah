@@ -42,6 +42,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"ptah.run/internal/aiprovider"
+	"ptah.run/internal/modelendpoint"
 )
 
 // Limits a run is bounded by when the caller states none.
@@ -453,7 +454,8 @@ func (l *Loop) callTool(ctx context.Context, call aiprovider.ToolCall) ToolRecor
 	return record
 }
 
-// renderResult turns a tool result into the text the model reads.
+// renderResult turns a tool result into the text the model reads. A long one is
+// cut at a character boundary at or below the limit.
 //
 // Structured content is preferred over the text blocks when both are present,
 // because it is the answer's own shape rather than a rendering of it. The
@@ -486,7 +488,7 @@ func (l *Loop) renderResult(answer *mcp.CallToolResult) (string, bool) {
 	if len(rendered) <= l.opts.MaxToolOutputBytes {
 		return rendered, false
 	}
-	return rendered[:l.opts.MaxToolOutputBytes] +
+	return modelendpoint.Cut(rendered, l.opts.MaxToolOutputBytes) +
 		fmt.Sprintf("\n\n[Ptah truncated this result at %d bytes. Ask for a narrower "+
 			"query rather than treating this as the whole answer.]", l.opts.MaxToolOutputBytes), true
 }
