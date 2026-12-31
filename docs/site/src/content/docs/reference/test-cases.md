@@ -258,9 +258,9 @@ trigger refuses a row before the commit. A step that fails leaves no row
 behind, and the report says whether the dataset was refused or the server
 refused a row. The step counts the rows the server stored in the table, and
 says how many it did not, as when a `BEFORE` trigger returns `NULL`. The step
-needs a PostgreSQL `--db-url`: the loader reads keys
-and types from the catalog. Without `--db-url`, or with another engine, the run
-is refused before the first case.
+needs a PostgreSQL `--db-url`: the loader reads keys and types from the
+catalog. Without `--db-url`, or with another engine, the run is refused before
+the first case.
 
 A value the server refuses is reported by its SQLSTATE, the table, column,
 constraint and type the server names, and its line or generated row. The
