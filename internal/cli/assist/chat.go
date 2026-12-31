@@ -189,7 +189,7 @@ func answerOne(
 	}
 	talk.finish(request, result, runErr)
 	if recordErr := talk.saved(); recordErr != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: the session was not saved: %v\n", recordErr)
+		fmt.Fprintln(cmd.ErrOrStderr(), unsavedNotice(recordErr))
 	}
 
 	writeTrace(out, show.records(result.Tools))

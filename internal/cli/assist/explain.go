@@ -169,7 +169,7 @@ func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error
 	if recordErr := talk.saved(); recordErr != nil {
 		// A session that could not be written is worth saying out loud and is
 		// not worth losing the answer over.
-		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: the session was not saved: %v\n", recordErr)
+		fmt.Fprintln(cmd.ErrOrStderr(), unsavedNotice(recordErr))
 	}
 	if err := writeExplain(cmd, opts, result, talk); err != nil {
 		return err
