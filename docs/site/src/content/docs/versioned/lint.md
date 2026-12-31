@@ -146,12 +146,11 @@ Useful controls:
   use SQL alone report from the text. The report lists both as unmet.
   The informational rule `rewrite/in-place-column-change` identifies
   changes applied in place and the algorithm that applied them. On MySQL and
-  MariaDB it speaks of InnoDB tables only. It stays silent where the rest of
-  the table can force a copy, such as a generated column or a key over an
-  expression beside a `CONVERT TO`. The generic warning about a blocking
-  `ALTER TABLE` then remains. For MySQL, a `COLLATE` clause can select a
-  character set even when `CHARACTER SET` is absent. Changing that character
-  set can require a table rewrite.
+  MariaDB it covers InnoDB tables only. Where another part of the table can
+  force a copy, such as a generated column beside a `CONVERT TO`, the warning
+  about a blocking `ALTER TABLE` remains. For MySQL, a `COLLATE` clause can
+  select a character set even when `CHARACTER SET` is absent. Changing that
+  character set can require a table rewrite.
 - `--disable destructive/drop-table` (a rule name, or a category such as `locking`)
   skips rules ad hoc; a committed `.ptah-lint.yaml` does it persistently and adds per-rule
   severity and path scoping — see below.
@@ -556,8 +555,7 @@ asymmetry is inside the PostgreSQL family: the rules listed under
 [postgres](../../reference/lint-rules/#postgres) apply to PostgreSQL only. A rule
 measured on CockroachDB and YugabyteDB too, such as `locking/set-not-null`,
 names them in the same reference. So those databases run the rules for every
-dialect plus the rules that name them — whether or not a policy file exists, and
-regardless of what it declares.
+dialect plus the rules that name them, whatever a policy file declares.
 
 On the standalone lint command, an explicit `--dialect` still overrides the
 policy, and `--dev-url` is checked against the policy by exactly the same
