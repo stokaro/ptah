@@ -825,7 +825,7 @@ ptah schema apply \
 Expected output includes:
 
 ```text
-error: --require-approval: approval does not verify against .ptah/allowed_signers: either the plan changed after it was approved, or it was signed by a key that file does not list
+error: --require-approval: approval does not verify against .ptah/allowed_signers: either the plan changed after it was approved, or it was signed by a key that file does not list (ssh-keygen: Signature verification failed: incorrect signature)
 ```
 
 The command exits `2` and the database is untouched: the check runs before the
@@ -909,17 +909,26 @@ error: plan has no approval signature: add_created_at.plan.json.sig
 
 ### The approval does not verify
 
-One message covers three causes:
+One message covers both causes, and ends with what `ssh-keygen` printed:
 
 ```text
-error: approval does not verify against .ptah/allowed_signers: either the plan changed after it was approved, or it was signed by a key that file does not list
+error: approval does not verify against .ptah/allowed_signers: either the plan changed after it was approved, or it was signed by a key that file does not list (ssh-keygen: No principal matched.)
 ```
 
 The plan changed after it was approved. Or a key the list does not name signed
 it — signing succeeds whatever the key is, because `approve` never reads
-`allowed_signers`. Check that the installed OpenSSH supports `ssh-keygen -Y
-find-principals` and `ssh-keygen -Y verify` before concluding that someone
-edited the plan.
+`allowed_signers`. `No principal matched.` points to the second cause and
+`incorrect signature` to the first. OpenSSH chooses these words, and it also
+names an unreadable line of `allowed_signers` there. For any other answer, check
+that the installed OpenSSH supports `ssh-keygen -Y find-principals` and
+`ssh-keygen -Y verify` before concluding that someone edited the plan.
+
+A message that begins with `ssh-keygen` instead says that the check gave no
+answer, for example because the program is not installed:
+
+```text
+error: ssh-keygen find-principals: exec: "ssh-keygen": executable file not found in $PATH
+```
 
 ### The database moved since the plan was computed
 
@@ -1002,11 +1011,7 @@ plan, so this control is worth what review of that file is worth.
   runs. To revoke a key, remove all its entries from the allowed-signers
   file. Ptah does not pass a key revocation list to OpenSSH. Key formats,
   passphrase prompts and validity windows
-  behave as OpenSSH defines them. The two halves report an `ssh-keygen` failure
-  differently: `ptah schema approve` passes OpenSSH's own wording through, as in
-  `error: ssh-keygen sign: exec: "ssh-keygen": executable file not found in
-  $PATH:`, while `ptah schema verify-approval` discards it and prints its
-  two-cause refusal instead.
+  behave as OpenSSH defines them.
 - `ptah schema verify-approval` exits `0` when the approval verifies and `2`
   for every refusal, including a plan nobody signed. A pipeline that tells
   "nobody reviewed this" apart from "this plan changed" has to read the message
