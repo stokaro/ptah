@@ -4759,7 +4759,7 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 			return err
 		}
 		if migration.downUnavailable {
-			return &AtlasDownNotImplementedError{
+			return &AtlasDownMissingError{
 				Version:         migration.Version,
 				revisionVersion: migration.versionText().label,
 				Description:     migration.Description,

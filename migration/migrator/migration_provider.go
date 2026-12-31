@@ -383,7 +383,7 @@ func (p *FSMigrationProvider) atlasRevisionDescription(migrationFile migrationfi
 // an incomplete one is an error. The provider also loads R__<identity>.sql
 // unless the caller selects [WithoutRepeatableMigrations]. In Atlas format a
 // migration without a down file is accepted, and rolling it back returns an
-// [AtlasDownNotImplementedError].
+// [AtlasDownMissingError].
 func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationProvider, error) {
 	visible, err := projectedvolume.Visible(fsys)
 	if err != nil {
@@ -724,7 +724,7 @@ func completeAtlasMigrations(partsByRevision map[string]*atlasParts) ([]*Migrati
 		if parts.downPath == "" {
 			parts.migration.downUnavailable = true
 			parts.migration.Down = func(_ context.Context, _ *dbschema.DatabaseConnection) error {
-				return &AtlasDownNotImplementedError{
+				return &AtlasDownMissingError{
 					Version:         parts.migration.Version,
 					revisionVersion: parts.migration.RevisionVersion(),
 					Description:     parts.migration.Description,

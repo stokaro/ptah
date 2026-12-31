@@ -305,7 +305,7 @@ func runAtlasMigrateDownFormat(
 		OwnTransactions:      ownTransactions,
 	})
 	if err != nil {
-		return err
+		return migratedown.WithDerivedRollbackHint(err, atlasDerivedRollbackFlags)
 	}
 	// A run that counts back stops at the version the plan read from the
 	// history, which the dev replay and the report name.
@@ -356,7 +356,7 @@ func runAtlasMigrateDownFormat(
 			MigrationsEngine:    opts.migrationsEngine,
 		})
 		if err != nil {
-			return err
+			return migratedown.WithDerivedRollbackHint(err, atlasDerivedRollbackFlags)
 		}
 	}
 
@@ -378,6 +378,7 @@ func runAtlasMigrateDownFormat(
 		DownError:        result.DownError,
 	})
 	if execErr != nil {
+		execErr = migratedown.WithDerivedRollbackHint(execErr, atlasDerivedRollbackFlags)
 		// PrepareDown reads the directory in the Atlas format and keeps the
 		// Atlas revision table in the schema the run was given, as the
 		// forwarded rollback is told to.
@@ -400,6 +401,11 @@ func runAtlasMigrateDownFormat(
 	}
 	return writeErr
 }
+
+// atlasDerivedRollbackFlags is the run that derives a rollback, as this path
+// has to name it: a report names migration files, and a derived rollback has
+// none, so --plan and --format do not combine.
+const atlasDerivedRollbackFlags = "run without --format and pass --plan with --dev-url"
 
 // withDirtyRevisionHint adds to err, when it is the refusal to roll back past
 // a dirty revision, the command that ends the revision: the hint the forwarded

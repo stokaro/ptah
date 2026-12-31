@@ -436,6 +436,22 @@ func shadowDBNames(cmd *cobra.Command) urlname.Names {
 	return urlname.Names{Target: urlname.Flag("--" + dbURLFlag), Dev: urlname.Flag("--" + shadowDBFlag)}
 }
 
+// derivedRollbackHint is [WithDerivedRollbackHint] with the flags the operator
+// spells on this surface.
+func derivedRollbackHint(cmd *cobra.Command, err error) error {
+	return WithDerivedRollbackHint(err, fmt.Sprintf("pass --%s with %s", planFlag, shadowDBNames(cmd).DevSource()))
+}
+
+// WithDerivedRollbackHint adds to err, when it refuses to roll back a migration
+// that has no down section, the run that derives the rollback instead. how
+// names the flags of that run. Any other error is returned as it is.
+func WithDerivedRollbackHint(err error, how string) error {
+	if _, missing := errors.AsType[*migrator.AtlasDownMissingError](err); !missing {
+		return err
+	}
+	return fmt.Errorf("%w; to derive the rollback from the schema difference instead, %s", err, how)
+}
+
 // checkUnusedShadowDB opens the shadow database of a run that rolls nothing
 // back, so verifies nothing: a --shadow-db given for this run that nothing
 // answers on fails this run rather than the next one that has a rollback to
@@ -712,7 +728,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			trust:            dbcli.ShadowReplayTrust(cmd.Context()),
 			migrationsEngine: resolvedOpts.migrationsEngine,
 		}, emit); err != nil {
-			return err
+			return derivedRollbackHint(cmd, err)
 		}
 
 		inputs := rollbackInputs{
@@ -934,7 +950,7 @@ func runRollback(cmd *cobra.Command, r rollbackRun) (downReport, error) {
 		runErr = executeRollback(cmd, buildRollbackExecution(r, preflightHook))
 	}
 	if runErr != nil {
-		runErr = fmt.Errorf("error running down migrations: %w", runErr)
+		runErr = derivedRollbackHint(cmd, fmt.Errorf("error running down migrations: %w", runErr))
 	}
 
 	// The final status read does not inherit the cancelation: a rollback that
