@@ -45,7 +45,8 @@ func TestCompareWithDatabaseInfo_ValidatesTargetForeignKeys_FailurePath(t *testi
 			semantics: sqlServerCascadeCycleSemantics(),
 			schema:    cascadeCycleDatabase(),
 			wantIs:    ptaherr.ErrUnsupportedFeature,
-			wantErr:   `sqlserver does not allow ON DELETE cycles or multiple cascade paths reaching table .*`,
+			wantErr: `sqlserver does not allow ON DELETE cycles or multiple cascade paths reaching table "left_nodes": a change of "left_nodes" ` +
+				`comes back to it through "fk_right_nodes_left_id" then "fk_left_nodes_right_id"`,
 		},
 		{
 			name:    "postgres incompatible types",

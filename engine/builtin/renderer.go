@@ -3276,6 +3276,7 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 			return nil, err
 		}
 		bindings = append(bindings, foreignKeyBinding{
+			name:     foreignKeyLabel(field.ForeignKeyName, *owner, []string{field.Name}),
 			owner:    owner.QualifiedName(),
 			target:   target.QualifiedName(),
 			onDelete: field.OnDelete,
@@ -3341,6 +3342,7 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 			return nil, err
 		}
 		bindings = append(bindings, foreignKeyBinding{
+			name:     foreignKeyLabel(constraint.Name, *owner, constraint.Columns),
 			owner:    owner.QualifiedName(),
 			target:   target.QualifiedName(),
 			onDelete: constraint.OnDelete,
@@ -3444,6 +3446,9 @@ func validateExplicitForeignKeyName(dialect, name string) error {
 }
 
 type foreignKeyBinding struct {
+	// name is the foreign key as a refusal names it: its name, or its table
+	// and columns where the declaration gives it none.
+	name     string
 	owner    string
 	target   string
 	onDelete string
@@ -3997,15 +4002,31 @@ func invalidSchemaForeignKeyError(dialect, message string) error {
 	}
 }
 
+// foreignKeyLabel names a foreign key of owner over columns in a refusal.
+func foreignKeyLabel(name string, owner schemamodel.Table, columns []string) string {
+	if name != "" {
+		return fmt.Sprintf("%q", name)
+	}
+	return fmt.Sprintf("the unnamed key on %q (%s)", owner.QualifiedName(), strings.Join(columns, ", "))
+}
+
+// cascadeStep is one foreign key of a cascade: a change of the table the key
+// references reaches table, which holds the key.
+type cascadeStep struct {
+	table string
+	key   string
+}
+
 func validateSQLServerCascadeGraph(dialect string, bindings []foreignKeyBinding) error {
-	deleteGraph := make(map[string][]string)
-	updateGraph := make(map[string][]string)
+	deleteGraph := make(map[string][]cascadeStep)
+	updateGraph := make(map[string][]cascadeStep)
 	for _, binding := range bindings {
+		step := cascadeStep{table: binding.owner, key: binding.name}
 		if isCascadingReferentialAction(binding.onDelete) {
-			deleteGraph[binding.target] = append(deleteGraph[binding.target], binding.owner)
+			deleteGraph[binding.target] = append(deleteGraph[binding.target], step)
 		}
 		if isCascadingReferentialAction(binding.onUpdate) {
-			updateGraph[binding.target] = append(updateGraph[binding.target], binding.owner)
+			updateGraph[binding.target] = append(updateGraph[binding.target], step)
 		}
 	}
 	if err := validateSQLServerCascadeActionGraph(dialect, "ON DELETE", deleteGraph); err != nil {
@@ -4018,36 +4039,64 @@ func isCascadingReferentialAction(action string) bool {
 	return action != "" && action != "NO ACTION"
 }
 
+// validateSQLServerCascadeActionGraph refuses a graph in which the cascades of
+// one table reach a table twice. The start tables are taken in order, so one
+// schema always gives one refusal.
 func validateSQLServerCascadeActionGraph(
 	dialect,
 	clause string,
-	graph map[string][]string,
+	graph map[string][]cascadeStep,
 ) error {
-	for start := range graph {
-		seen := map[string]struct{}{start: {}}
+	for _, start := range slices.Sorted(maps.Keys(graph)) {
+		// paths holds the steps that reach each table from start.
+		paths := map[string][]cascadeStep{start: nil}
 		queue := []string{start}
 		for len(queue) > 0 {
 			current := queue[0]
 			queue = queue[1:]
-			for _, next := range graph[current] {
-				if _, duplicatePath := seen[next]; duplicatePath {
+			for _, step := range graph[current] {
+				path := append(slices.Clone(paths[current]), step)
+				first, reached := paths[step.table]
+				if reached {
 					return &ptaherr.CapabilityError{
 						Dialect: dialect,
 						Feature: "SQL Server cascading referential actions",
 						Err:     ptaherr.ErrUnsupportedFeature,
 						Message: fmt.Sprintf(
-							"sqlserver does not allow %s cycles or multiple cascade paths reaching table %q",
-							clause,
-							next,
+							"sqlserver does not allow %s cycles or multiple cascade paths reaching table %q: %s",
+							clause, step.table, describeCascades(start, first, path),
 						),
 					}
 				}
-				seen[next] = struct{}{}
-				queue = append(queue, next)
+				paths[step.table] = path
+				queue = append(queue, step.table)
 			}
 		}
 	}
 	return nil
+}
+
+// describeCascades names the foreign keys of the two paths from start that
+// reach one table, from the table where the paths part. first is empty past
+// that table for a cycle, whose path returns to the table it left.
+func describeCascades(start string, first, second []cascadeStep) string {
+	for len(first) > 0 && len(second) > 1 && first[0] == second[0] {
+		start, first, second = first[0].table, first[1:], second[1:]
+	}
+	if len(first) == 0 {
+		return fmt.Sprintf("a change of %q comes back to it through %s", start, cascadeKeys(second))
+	}
+	return fmt.Sprintf("a change of %q reaches it through %s, and through %s", start, cascadeKeys(first), cascadeKeys(second))
+}
+
+// cascadeKeys lists the foreign keys of path in the order a change follows
+// them.
+func cascadeKeys(path []cascadeStep) string {
+	keys := make([]string, 0, len(path))
+	for _, step := range path {
+		keys = append(keys, step.key)
+	}
+	return strings.Join(keys, " then ")
 }
 
 func prepareForeignKeyConstraints(constraints []schemamodel.Constraint, dialect string, caps capability.Capabilities) (bool, error) {
