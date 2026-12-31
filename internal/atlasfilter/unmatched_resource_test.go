@@ -32,6 +32,8 @@ func TestUnmatchedResourceExcludes_HappyPath(t *testing.T) {
 		{name: "a whole kind", exclude: []string{"*[type=trigger]"}},
 		{name: "a whole kind of an owner", exclude: []string{"*[type=policy]"}},
 		{name: "a whole kind of an owner in every schema", exclude: []string{"*.*[type=policy]"}},
+		{name: "every part of a table", exclude: []string{"*[type=index]", "*[type=constraint]", "*[type=check]", "*[type=fk]", "*[type=column]"}},
+		{name: "one index", exclude: []string{"t.i[type=index]"}, want: []string{"t.i[type=index]"}},
 		{name: "one policy", exclude: []string{"t.p[type=policy]"}, want: []string{"t.p[type=policy]"}},
 		{name: "a misspelled table", exclude: []string{"tt"}, want: []string{"tt"}},
 		{name: "one of two", exclude: []string{"t", "tt,w"}, want: []string{"tt"}},

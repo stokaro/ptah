@@ -73,6 +73,10 @@ type Selection struct {
 	// synonym: excluding the object excludes a table of its name too, since
 	// both name one relation.
 	Relation bool
+	// OutlivesTable marks an object of a table that the server keeps when the
+	// table is dropped, such as a ClickHouse row policy. A run that drops the
+	// table then loses nothing an exclusion of the object was written to keep.
+	OutlivesTable bool
 	// Fields are the fields an exclusion may subtract from the object while
 	// keeping it, such as "comment" in `*[type=synonym].comment`. The owner's
 	// [Service] clears them.
