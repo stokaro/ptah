@@ -172,25 +172,39 @@ func TestLoadPathRefusesAnImportCycle_FailurePath(t *testing.T) {
 	}
 }
 
-// TestLoadPathBoundsRepeatedImports_FailurePath reads a chain in which each file
+// TestLoadPathBoundsRepeatedImports_FailurePath reads chains in which each file
 // imports the next one twice, so 32 levels are 2^32 reads. The refusal names the
-// limit.
+// limit the chain reaches first: the number of reads where the files are small,
+// and their size where the last one holds 30 KB.
 func TestLoadPathBoundsRepeatedImports_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	dir := c.TempDir()
-	for level := range 32 {
-		directive := fmt.Sprintf("-- atlas:import ./f%d.sql\n", level+1)
-		writeImportTree(c, dir, fmt.Sprintf("f%d.sql", level), directive+directive)
+	tests := []struct {
+		name    string
+		last    string
+		wantErr string
+	}{
+		{name: "small files", last: "-- end\n",
+			wantErr: `(?s).*atlas:import chain reads files it has read before more than 20000 times, the last one .*f\d+\.sql; import a file that others share once, before them`},
+		{name: "a last file of 30 KB", last: strings.Repeat("-- a line of a comment\n", 30<<10/23),
+			wantErr: `(?s).*atlas:import chain reads more than 16 MiB of files it has read before, the last one .*f32\.sql; import a file that others share once, before them`},
 	}
-	writeImportTree(c, dir, "f32.sql", "-- end\n")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			for level := range 32 {
+				directive := fmt.Sprintf("-- atlas:import ./f%d.sql\n", level+1)
+				writeImportTree(c, dir, fmt.Sprintf("f%d.sql", level), directive+directive)
+			}
+			writeImportTree(c, dir, "f32.sql", test.last)
 
-	db, err := schemafile.LoadPath(t.Context(), filepath.Join(dir, "f0.sql"), schemafile.Options{
-		Dialect: "postgres", YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(),
-	})
+			db, err := schemafile.LoadPath(t.Context(), filepath.Join(dir, "f0.sql"), schemafile.Options{
+				Dialect: "postgres", YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(),
+			})
 
-	c.Assert(err, qt.ErrorMatches,
-		`(?s).*atlas:import chain reads files it has read before more than 20000 times, the last one .*f\d+\.sql; import a file that others share once, before them`)
-	c.Assert(db, qt.IsNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(db, qt.IsNil)
+		})
+	}
 }
 
 // TestLoadPathReadsManyImports_HappyPath reads schemas split into many files:
