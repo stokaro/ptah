@@ -762,7 +762,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `rewrite/add-primary-key` | adding a primary key rebuilds the table in place around the new clustered index | both | `MY132` |
 | `rewrite/change-engine` | switching storage engines needs a copy. Rebuilding InnoDB with the current engine can run in place with writes enabled | both | `MY138` |
 | `rewrite/change-partitioning` | partitioning a table or removing its partitioning requires a copy and blocks writes on MySQL | both | `MY139` |
-| `rewrite/convert-charset` | converting a table's character set re-encodes its columns and copies the table | both | `MY136` |
+| `rewrite/convert-charset` | converting a table to another character set or collation copies the table for the columns the server cannot convert in place | both | `MY136` |
 | `rewrite/drop-primary-key` | dropping a primary key without adding one in the same statement copies the table | both | `MY133` |
 | `rewrite/insert-enum-value` | inserting an ENUM member before the end renumbers the members after it and copies the table | both | `MY112` |
 | `rewrite/insert-set-member` | inserting a SET member before the end renumbers the members after it and copies the table | both | `MY122` |
@@ -1168,7 +1168,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `MY133` (Pro) | dropping a primary key without adding one requires a table copy | `rewrite/drop-primary-key`, `integrity/drop-primary-key` (as `CD103`)<br>covered — MY133 names the copy and CD103 the lost uniqueness guarantee; the message names the MariaDB case where another NOT NULL UNIQUE key keeps the change in place |
 | `MY134` (Pro) | adding a FULLTEXT index blocks DML | `locking/add-fulltext-index`<br>covered |
 | `MY135` (Pro) | adding a SPATIAL index blocks DML | `locking/add-spatial-index`<br>covered |
-| `MY136` (Pro) | changing the table character set requires a table rebuild | `rewrite/convert-charset`<br>covered — names the columns whose re-encoding forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported |
+| `MY136` (Pro) | changing the table character set requires a table rebuild | `rewrite/convert-charset`<br>covered — names the columns whose new character set or collation forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported |
 | `MY137` (Pro) | modifying the primary key rebuilds the table and its secondary indexes | `rewrite/replace-primary-key`<br>covered — one statement that drops and adds; measured in place with writes allowed, so it subsumes MY132 rather than repeating it, and leaves CD103 to report the identity loss |
 | `MY138` (Pro) | changing the storage engine requires a table copy and blocks DML | `rewrite/change-engine`<br>covered — any ENGINE= clause, including one naming the engine the table already uses, which costs the same because it is the documented way to force a rebuild |
 | `MY139` (Pro) | partitioning or removing partitioning requires a table copy and blocks DML | `rewrite/change-partitioning`<br>covered — MySQL requires a copy and at least LOCK=SHARED. The clauses precede PARTITION BY or REMOVE PARTITIONING |

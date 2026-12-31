@@ -568,7 +568,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "dropping a primary key without adding one in the same statement copies the table",
 	},
 	"rewrite/convert-charset": {
-		Summary: "converting a table's character set re-encodes its columns and copies the table",
+		Summary: "converting a table to another character set or collation copies the table for the columns the server cannot convert in place",
 	},
 	"locking/add-fulltext-index": {
 		Summary: "adding a FULLTEXT index can rebuild the table and block writes",

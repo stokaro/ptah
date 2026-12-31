@@ -1,6 +1,7 @@
 package lint_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -272,4 +273,99 @@ func TestCharsetConversionCopyRule_MariaDBConvertsAWholeKeyedColumnInPlace(t *te
 	analysis := analyzeCostState(c, "mariadb", "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;", columns,
 		[]lintext.BaselineIndex{costKey("k_note", "note")})
 	c.Assert(costCodes(rulesOf(analysis.Findings())), qt.HasLen, 0)
+}
+
+// utf8mb4Collated is a utf8mb4 column of orders with a collation of its own.
+func utf8mb4Collated(name, columnType, collation string) lintext.BaselineColumn {
+	return costCollated(name, columnType, "utf8mb4", "utf8mb4", collation, "utf8mb4_unicode_ci")
+}
+
+// TestCharsetConversionCopyRule_ReadsTheCollation pins rewrite/convert-charset to
+// a CONVERT TO that keeps the character set and changes the collation. MySQL
+// copies the table for a column a key covers. MariaDB copies it for a TEXT a key
+// covers and for an ENUM.
+func TestCharsetConversionCopyRule_ReadsTheCollation(t *testing.T) {
+	tests := []struct {
+		name, dialect, alter string
+		column               lintext.BaselineColumn
+		index                lintext.BaselineIndex
+		want                 string
+	}{
+		{name: "MySQL, a keyed VARCHAR", dialect: "mysql", alter: "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+			column: utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci"), index: costKey("k", "note"),
+			want: "CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin on orders cannot be applied in place for 1 column: " +
+				"note (changes the collation of varchar(10) from utf8mb4_unicode_ci to utf8mb4_bin on a column a key covers; .*); MySQL refuses .*"},
+		{name: "MySQL, another spelling of the clause", dialect: "mysql", alter: "ALTER TABLE orders CONVERT TO CHARSET utf8mb4 COLLATE = 'utf8mb4_bin', ADD COLUMN x int;",
+			column: utf8mb4Collated("note", "char(10)", "utf8mb4_unicode_ci"), index: costPrefixKey("k", "note", 3),
+			want: "CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin on orders .* note (changes the collation of char(10) from .*"},
+		{name: "MySQL, a TEXT with a prefix key", dialect: "mysql", alter: "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+			column: utf8mb4Collated("body", "text", "utf8mb4_unicode_ci"), index: costPrefixKey("k", "body", 3),
+			want: ".* body (changes the collation of text from .* on a TEXT column a key covers, which both servers copy for); both MySQL and MariaDB refuse .*"},
+		{name: "MariaDB, a TEXT with a prefix key", dialect: "mariadb", alter: "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+			column: utf8mb4Collated("body", "text", "utf8mb4_unicode_ci"), index: costPrefixKey("k", "body", 3),
+			want: ".* on a TEXT column a key covers, which both servers copy for); both MySQL and MariaDB refuse .*"},
+		{name: "MariaDB, an ENUM no key covers", dialect: "mariadb", alter: "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+			column: utf8mb4Collated("kind", "enum('a','b')", "utf8mb4_unicode_ci"), index: costKey("k", "total"),
+			want: ".* kind (changes the collation of enum.* from .*, for which MariaDB copies the table on an ENUM); MariaDB refuses .*"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			analysis := analyzeCostState(c, test.dialect, test.alter, []lintext.BaselineColumn{test.column}, []lintext.BaselineIndex{test.index})
+
+			c.Assert(costCodes(rulesOf(analysis.Findings())), qt.DeepEquals, []string{"rewrite/convert-charset"})
+			c.Assert(messageOf(analysis.Findings(), "rewrite/convert-charset"), qt.Matches, strings.NewReplacer("(", "\\(", ")", "\\)").Replace(test.want))
+		})
+	}
+}
+
+// TestCharsetConversionCopyRule_StaysQuietWhereTheCollationAllows pins the
+// conversions of one character set the servers apply in place, and the one that
+// names no collation: the columns then take the set's default, which the two
+// engines spell differently.
+func TestCharsetConversionCopyRule_StaysQuietWhereTheCollationAllows(t *testing.T) {
+	const convert = "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;"
+	tests := []struct {
+		name, dialect, alter string
+		column               lintext.BaselineColumn
+		index                lintext.BaselineIndex
+	}{
+		{name: "MySQL, no key on the column", dialect: "mysql", alter: convert,
+			column: utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci"), index: costKey("k", "total")},
+		{name: "MySQL, the collation it has", dialect: "mysql", alter: convert,
+			column: utf8mb4Collated("note", "varchar(10)", "utf8mb4_bin"), index: costKey("k", "note")},
+		{name: "MySQL, a keyed ENUM", dialect: "mysql", alter: convert,
+			column: utf8mb4Collated("kind", "enum('a','b')", "utf8mb4_unicode_ci"), index: costKey("k", "kind")},
+		{name: "MySQL, no collation in the clause", dialect: "mysql", alter: "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
+			column: utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci"), index: costKey("k", "note")},
+		{name: "MariaDB, a keyed VARCHAR", dialect: "mariadb", alter: convert,
+			column: utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci"), index: costKey("k", "note")},
+		{name: "MariaDB, the collation it has without the character set", dialect: "mariadb",
+			alter:  "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE uca1400_ai_ci;",
+			column: utf8mb4Collated("kind", "enum('a','b')", "utf8mb4_uca1400_ai_ci"), index: costKey("k", "kind")},
+		{name: "no engine to judge it by", dialect: "", alter: convert,
+			column: utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci"), index: costKey("k", "note")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			analysis := analyzeCostState(c, test.dialect, test.alter, []lintext.BaselineColumn{test.column}, []lintext.BaselineIndex{test.index})
+
+			c.Assert(costCodes(rulesOf(analysis.Findings())), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestColumnTypeCopyRule_MariaDBCopiesForTheCollationOfAKeyedText pins the one
+// change of a collation a MODIFY makes that MariaDB copies the table for.
+func TestColumnTypeCopyRule_MariaDBCopiesForTheCollationOfAKeyedText(t *testing.T) {
+	c := qt.New(t)
+
+	analysis := analyzeCostState(c, "mariadb", "ALTER TABLE orders MODIFY body TEXT COLLATE utf8mb4_bin;",
+		[]lintext.BaselineColumn{utf8mb4Collated("body", "text", "utf8mb4_unicode_ci")}, []lintext.BaselineIndex{costPrefixKey("k", "body", 3)})
+
+	c.Assert(costCodes(rulesOf(analysis.Findings())), qt.DeepEquals, []string{"rewrite/alter-column-type"})
+	c.Assert(messageOf(analysis.Findings(), "rewrite/alter-column-type"), qt.Contains, "on a TEXT column a key covers, which both servers copy for")
 }
