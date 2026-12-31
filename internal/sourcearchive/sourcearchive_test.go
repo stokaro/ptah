@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -101,7 +103,7 @@ func zipOf(c *qt.C, entries ...entry) []byte {
 }
 
 func read(object []byte, o sourcearchive.Options) ([]sourcecontent.File, error) {
-	return sourcearchive.Read(bytes.NewReader(object), int64(len(object)), o)
+	return sourcearchive.Read(context.Background(), bytes.NewReader(object), int64(len(object)), o)
 }
 
 var migrations = sourcearchive.Options{Path: "db/migrations", Kind: sourcearchive.Directory}
@@ -131,6 +133,12 @@ var packedMigrations = []sourcecontent.File{
 	{Path: "0001_create.up.sql", Data: []byte("CREATE TABLE orders (id int);\r\n")},
 	{Path: "0001_create.down.sql", Data: []byte("")},
 	{Path: "seed/orders.sql", Data: []byte("INSERT INTO orders VALUES (1);\n")},
+}
+
+// deep is a path of the longest length a selected entry may have, made of
+// one-letter directories and name, which has 6 bytes.
+func deep(name string) string {
+	return strings.Repeat("d/", (sourcearchive.MaxPathBytes-6)/2) + name
 }
 
 func TestRead_HappyPath(t *testing.T) {
@@ -169,6 +177,13 @@ func TestRead_HappyPath(t *testing.T) {
 			entry{name: "db/migrations/empty/", typeflag: tar.TypeDir}, entry{name: "db/migrations/0001_a.sql", data: "a"}),
 			options: withFormat(migrations, sourcearchive.FormatTarGzip),
 			want:    []sourcecontent.File{{Path: "0001_a.sql", Data: []byte("a")}}},
+		{name: "a path of the longest length", object: tarGzip(c, entry{name: "db/migrations/" + deep("01.sql"), data: "a"}),
+			options: withFormat(migrations, sourcearchive.FormatTarGzip),
+			want:    []sourcecontent.File{{Path: deep("01.sql"), Data: []byte("a")}}},
+		{name: "a file whose name begins another's directory", object: tarGzip(c,
+			entry{name: "db/migrations/a.sql", data: "a"}, entry{name: "db/migrations/a.sql.d/b.sql", data: "b"}),
+			options: withFormat(migrations, sourcearchive.FormatTarGzip),
+			want:    []sourcecontent.File{{Path: "a.sql", Data: []byte("a")}, {Path: "a.sql.d/b.sql", Data: []byte("b")}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -229,6 +244,14 @@ func TestRead_FailurePath(t *testing.T) {
 			options: zipMigrations, is: sourcecontent.ErrPathConflict, says: `.*"0001_a.sql"`},
 		{name: "a directory entry at a file's path", object: tarGzip(c, good, entry{name: "db/migrations/0001_a.sql/", typeflag: tar.TypeDir}),
 			options: tarMigrations, is: sourcecontent.ErrPathConflict, says: `.*"0001_a.sql"`},
+		{name: "a file above a directory seen first", object: tarGzip(c, entry{name: "db/migrations/a/b/c.sql", data: "c"}, entry{name: "db/migrations/a", data: "a"}),
+			options: tarMigrations, is: sourcecontent.ErrPathConflict, says: `.*"a"`},
+		{name: "a path past its bound", object: tarGzip(c, good, entry{name: "db/migrations/" + deep("001.sql"), data: "x"}),
+			options: tarMigrations, is: sourcearchive.ErrTooLarge, says: `.*a selected path of 4097 bytes, at most 4096; it begins with "(d/){32}"`},
+		{name: "a zip path past its bound", object: zipOf(c, good, entry{name: "db/migrations/" + deep("001.sql"), data: "x"}),
+			options: zipMigrations, is: sourcearchive.ErrTooLarge, says: `.*a selected path of 4097 bytes, at most 4096; .*`},
+		{name: "a directory past the bound", object: tarGzip(c, good, entry{name: "db/migrations/" + deep("0000001") + "/", typeflag: tar.TypeDir}),
+			options: tarMigrations, is: sourcearchive.ErrTooLarge, says: `.*a selected path of \d+ bytes, at most 4096; .*`},
 		{name: "too many entries", object: tarGzip(c, append([]entry{good}, numbered("vendor/%05d.txt", sourcearchive.MaxEntries)...)...),
 			options: tarMigrations, is: sourcearchive.ErrTooLarge, says: `.*more than 10000 entries`},
 		{name: "too many zip entries", object: zipOf(c, append([]entry{good}, stored(numbered("vendor/%05d.txt", sourcearchive.MaxEntries))...)...),
@@ -290,6 +313,53 @@ func TestRead_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, test.is)
 			c.Assert(err, qt.ErrorMatches, test.says)
 			c.Assert(files, qt.IsNil)
+		})
+	}
+}
+
+// endsWaiting is an object whose first read ends the wait of its reader, as an
+// interrupt during the read does. It counts the reads.
+type endsWaiting struct {
+	io.ReaderAt
+	cancel context.CancelFunc
+	reads  int
+}
+
+func (o *endsWaiting) ReadAt(p []byte, offset int64) (int, error) {
+	defer o.cancel()
+	o.reads++
+	return o.ReaderAt.ReadAt(p, offset)
+}
+
+// Each object takes from tens to thousands of reads, so a count that stays
+// small says that the read stopped, and not only which error it returned.
+func TestRead_FailurePath_EndsWithItsContext(t *testing.T) {
+	c := qt.New(t)
+	content := make([]byte, 1<<20)
+	tests := []struct {
+		name    string
+		object  []byte
+		options sourcearchive.Options
+	}{
+		{name: "a tar.gz", object: expandsPast(c), options: withFormat(migrations, sourcearchive.FormatTarGzip)},
+		{name: "a zip", object: zipOf(c, entry{name: "db/migrations/0001_a.sql", data: string(content), zipRaw: true}),
+			options: withFormat(migrations, sourcearchive.FormatZip)},
+		{name: "a file", object: content,
+			options: sourcearchive.Options{Format: sourcearchive.FormatFile, Path: "schema.sql", Kind: sourcearchive.File}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithCancel(c.Context())
+			defer cancel()
+			object := &endsWaiting{ReaderAt: bytes.NewReader(test.object), cancel: cancel}
+
+			files, err := sourcearchive.Read(ctx, object, int64(len(test.object)), test.options)
+
+			c.Assert(err, qt.ErrorIs, context.Canceled)
+			c.Assert(err, qt.ErrorMatches, "read the download: context canceled")
+			c.Assert(files, qt.IsNil)
+			c.Assert(object.reads < 10, qt.IsTrue, qt.Commentf("%d reads", object.reads))
 		})
 	}
 }
