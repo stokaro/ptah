@@ -901,7 +901,12 @@ type EngineModeSetting struct {
 
 // MigrationConfig is the migration section of the project config IR.
 type MigrationConfig struct {
-	Dir                  string
+	Dir string
+	// DirReference is migration.dir as atlas.hcl writes it, such as
+	// file://migrations, where Dir holds what it resolves to. It is for a
+	// report to a reader; every command opens Dir. It is empty when Dir is the
+	// value the file wrote, as it is for ptah.yaml.
+	DirReference         string
 	Format               string
 	RevisionsSchema      string
 	RevisionsTable       string
@@ -1813,6 +1818,9 @@ func mergeMigration(
 	}
 	if override.Repo != nil {
 		result.Repo = override.Repo
+	}
+	if override.Dir != "" || overridePresence.has(fieldMigrationDir) {
+		result.DirReference = override.DirReference
 	}
 	result.Dir = mergeStringValue(base.Dir, override.Dir, fieldMigrationDir, overridePresence, resultPresence)
 	result.Format = mergeDefaultedStringValue(

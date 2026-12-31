@@ -146,6 +146,7 @@ func reportFor(config projectconfig.Config) Report {
 			{Name: "schemas", Value: strings.Join(config.Schemas, ", ")},
 			{Name: "exclude", Value: strings.Join(config.Exclude, ", ")},
 			{Name: "include", Value: strings.Join(config.Include, ", ")},
+			{Name: "migration dir", Value: dburldisplay.Format(migrationDirReference(config))},
 			{Name: "exporter", Value: config.ExporterName},
 		},
 	}

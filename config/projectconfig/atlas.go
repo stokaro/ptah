@@ -1775,7 +1775,7 @@ func (p atlasParser) parseMigrationAttr(
 		if err != nil {
 			return err
 		}
-		migration.Dir = resolved
+		migration.Dir, migration.DirReference = resolved, value
 		cfg.presence.mark(fieldMigrationDir)
 	case "format":
 		value, err := p.scopedEnumOrStringAttr(
