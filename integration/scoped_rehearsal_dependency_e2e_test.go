@@ -105,6 +105,11 @@ func scopedRehearsalWhoami(columns string) string {
 		"CREATE VIEW public.whoami AS SELECT rebase.uid() AS uid;\n"
 }
 
+// scopedRehearsalJoined is the tables the view rows join.
+const scopedRehearsalJoined = `CREATE TABLE public.a (id bigint PRIMARY KEY);
+CREATE TABLE public.b (id bigint PRIMARY KEY);
+`
+
 // scopedRehearsalExcludeRebase leaves rebase and everything in it out.
 var scopedRehearsalExcludeRebase = []string{"--exclude", "rebase", "--exclude", "rebase.*"}
 
@@ -158,6 +163,21 @@ var scopedRehearsalCases = []scopedRehearsalCase{
 		desired: scopedRehearsalUID + scopedRehearsalWhoami("title text, done boolean"),
 		args:    []string{"--include", "public.*"},
 		want:    `ADD COLUMN "done" boolean`,
+	},
+	{
+		name:   "a planned view lists an excluded table after a join condition",
+		target: scopedRehearsalJoined + "CREATE TABLE public.extra (n int);\n",
+		desired: scopedRehearsalJoined +
+			"CREATE VIEW public.joined AS SELECT a.id, extra.n FROM public.a JOIN public.b ON a.id = b.id, extra;\n",
+		args: []string{"--exclude", "extra", "--exclude", "public.extra"},
+		want: `CREATE VIEW "public"."joined"`,
+	},
+	{
+		name:    "a planned view reads an excluded table through ONLY with parentheses",
+		target:  scopedRehearsalJoined + "CREATE TABLE public.extra (n int);\n",
+		desired: scopedRehearsalJoined + "CREATE VIEW public.joined AS SELECT n FROM ONLY (extra);\n",
+		args:    []string{"--exclude", "extra", "--exclude", "public.extra"},
+		want:    `CREATE VIEW "public"."joined"`,
 	},
 	{
 		name:    "the Rebase document with the excludes its project passes",

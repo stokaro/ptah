@@ -167,6 +167,70 @@ func TestCodeNameUses_HappyPath(t *testing.T) {
 	}
 }
 
+// TestCodeNameUses_ReadsAListPastWhatItsItemsHold pins where the name c, or
+// "C", of each body stands. A list of relations goes on after the condition of
+// a join, the options of a function in FROM and a table hint, and the ON of a
+// GRANT and a REVOKE opens one. PostgreSQL 16.16 takes each PostgreSQL
+// statement here that names c as a relation.
+func TestCodeNameUses_ReadsAListPastWhatItsItemsHold(t *testing.T) {
+	tests := []struct {
+		name, dialect, body string
+		want                bool
+	}{
+		{"a join condition", "postgres", `SELECT 1 FROM a JOIN b ON a.id = b.id, c`, true},
+		{"a join condition with every logical operator", "postgres",
+			`SELECT 1 FROM a LEFT JOIN b ON a.id = b.id AND NOT a.gone OR b.id IS NULL, c`, true},
+		{"a condition in CASE", "postgres", `SELECT 1 FROM a JOIN b ON CASE WHEN a.id > 0 THEN true ELSE false END, c`, true},
+		{"a condition with IS DISTINCT FROM", "postgres",
+			`SELECT 1 FROM a JOIN b ON a.id = b.id AND a.n IS NOT DISTINCT FROM b.n, c`, true},
+		{"a condition on columns named like keywords", "postgres", `SELECT 1 FROM a JOIN b ON a.begin = b.limit, c`, true},
+		{"a condition on a table named like a keyword", "postgres", `SELECT 1 FROM a JOIN policy ON a.id = policy.id, c`, true},
+		{"tables named like keywords", "postgres", `SELECT 1 FROM policy, "order", delete, c`, true},
+		{"a condition with a cast to a type of several words", "postgres",
+			`SELECT 1 FROM a JOIN b ON a.at::timestamp with time zone = b.at, c`, true},
+		{"two joins", "postgres", `SELECT 1 FROM a JOIN b USING (id) JOIN d ON d.id = a.id AND d.id > 0, c`, true},
+		{"the list of an UPDATE", "postgres", `UPDATE t SET n = 1 FROM a JOIN b ON a.id = b.id, c WHERE t.id = c.n`, true},
+		{"the list of a DELETE", "postgres", `DELETE FROM t USING a JOIN b ON a.id = b.id, c WHERE t.id = c.n`, true},
+		{"a join in parentheses further along", "postgres", `SELECT 1 FROM a, (c JOIN b ON true)`, true},
+		{"a function with ordinality", "postgres", `SELECT 1 FROM unnest(ARRAY[1]) WITH ORDINALITY AS u (v, n), c`, true},
+		{"ONLY with parentheses", "postgres", `SELECT 1 FROM ONLY (c)`, true},
+		{"UPDATE ONLY with parentheses", "postgres", `UPDATE ONLY (c) SET n = 1`, true},
+		{"a later ONLY with parentheses", "postgres", `TRUNCATE a, ONLY (c)`, true},
+		{"the relations of a GRANT", "postgres", `GRANT SELECT, UPDATE (n), TRUNCATE ON a, c TO app`, true},
+		{"the relations of a REVOKE", "postgres", `REVOKE GRANT OPTION FOR INSERT ON a, c FROM app`, true},
+		{"a table hint", "sqlserver", `SELECT 1 FROM a WITH (NOLOCK), c`, true},
+		{"a bracketed column named like a keyword", "sqlserver", `SELECT 1 FROM [a] JOIN [b] ON [a].[order] = [b].[order], [C]`, true},
+
+		{"a select list in FROM", "postgres", `SELECT 1 FROM (SELECT a.id, c FROM a) s`, false},
+		{"a select list after DISTINCT ON", "postgres", `SELECT DISTINCT ON (a.id) a.id, c FROM a`, false},
+		{"a select list with logical operators", "postgres", `SELECT a.x AND NOT a.y, c FROM a`, false},
+		{"a select list with IS DISTINCT FROM", "postgres", `SELECT a.x IS DISTINCT FROM a.y, c FROM a`, false},
+		{"an assignment after ON CONFLICT", "postgres",
+			`INSERT INTO t SELECT a.n FROM a JOIN b ON true ON CONFLICT (n) DO UPDATE SET n = 1, c = 2`, false},
+		{"a grouping after a join", "postgres", `SELECT 1 FROM a JOIN b ON a.id = b.id GROUP BY a.id, c`, false},
+		{"an order after a join", "postgres", `SELECT 1 FROM a JOIN b ON a.id = b.id ORDER BY a.id, c`, false},
+		{"a returned column after a join", "postgres",
+			`DELETE FROM t USING a JOIN b ON a.id = b.id WHERE t.id = a.id RETURNING t.id, c`, false},
+		{"an argument in a condition", "postgres", `SELECT 1 FROM a JOIN b ON coalesce(a.n, c) > 0`, false},
+		{"a row in parentheses", "postgres", `INSERT INTO t VALUES (1), (c)`, false},
+		{"the columns of statistics", "postgres", `CREATE STATISTICS s ON a, c FROM t`, false},
+		{"the grantees of a GRANT", "postgres", `GRANT SELECT ON a TO b, c`, false},
+		{"the grantees of a role", "postgres", `GRANT a TO b, c`, false},
+		{"a variable in the statement after a query", "postgres", `PERFORM 1 FROM a JOIN b ON true; RAISE NOTICE '% %', a, c`, false},
+		{"a variable in the branch of a loop over a query", "postgres",
+			`FOR r IN SELECT n FROM a LOOP IF r.n > 0 THEN RAISE NOTICE '% %', r.n, c; END IF; END LOOP`, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			uses := deporder.CodeNameUses(test.body, test.dialect)
+			at := slices.IndexFunc(uses, func(use deporder.NameUse) bool { return slices.Equal(use.Parts, []string{"c"}) })
+			c.Assert(at, qt.Not(qt.Equals), -1)
+			c.Assert(uses[at].Relation, qt.Equals, test.want)
+		})
+	}
+}
+
 // TestCodeNameUses_FailurePath is a body that names nothing.
 func TestCodeNameUses_FailurePath(t *testing.T) {
 	c := qt.New(t)
