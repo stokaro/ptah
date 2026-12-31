@@ -48,11 +48,17 @@ func runMCP(c *qt.C, args ...string) (string, error) {
 func TestProviderFlags_FailurePath_NoDatabase(t *testing.T) {
 	c := qt.New(t)
 	manifest := missingProviderManifest(c)
+	exchanges := filepath.Join(c.TempDir(), "exchanges")
 	cases := []struct {
 		name string
 		args []string
 		want string
 	}{
+		{
+			name: "a recording",
+			args: []string{"--provider-exchanges", exchanges},
+			want: `--provider-exchanges needs --database-url: a provider serves the configured database, and none is configured`,
+		},
 		{
 			name: "a manifest",
 			args: []string{"--provider-config", manifest},
@@ -70,6 +76,8 @@ func TestProviderFlags_FailurePath_NoDatabase(t *testing.T) {
 			diagnostics, err := runMCP(c, tc.args...)
 			c.Assert(err, qt.ErrorMatches, tc.want)
 			c.Assert(diagnostics, qt.Contains, tc.want)
+			_, statErr := os.Stat(exchanges)
+			c.Assert(statErr, qt.ErrorIs, os.ErrNotExist, qt.Commentf("a refused start leaves nothing behind"))
 		})
 	}
 }
