@@ -126,6 +126,38 @@ func TestRedeclared_IgnoresTheSameDefinition(t *testing.T) {
 	}
 }
 
+// SQL Server builds the index of a UNIQUE constraint as NONCLUSTERED where the
+// statement writes no layout, measured on SQL Server 2022 (16.0.4335.5).
+func TestRedeclared_SQLServerKeyLayout(t *testing.T) {
+	tests := []struct {
+		name    string
+		first   string
+		later   string
+		changed []string
+	}{
+		{name: "the default layout is written out", first: "UNIQUE (a)", later: "UNIQUE NONCLUSTERED (a)"},
+		{name: "the default layout is left out", first: "UNIQUE NONCLUSTERED (a)", later: "UNIQUE (a)"},
+		{name: "the other layout is added", first: "UNIQUE (a)", later: "UNIQUE CLUSTERED (a)", changed: []string{"options"}},
+		{name: "the other layout is removed", first: "UNIQUE CLUSTERED (a)", later: "UNIQUE (a)", changed: []string{"options"}},
+		{name: "one layout replaces the other", first: "UNIQUE CLUSTERED (a)", later: "UNIQUE NONCLUSTERED (a)", changed: []string{"options"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var changed []string
+
+			_, _, err := sqlschema.ReadWith(context.Background(), []byte("CREATE TABLE t (a int);\nALTER TABLE t ADD CONSTRAINT k "+test.first+";\n"+
+				"ALTER TABLE t DROP CONSTRAINT k;\nALTER TABLE t ADD CONSTRAINT k "+test.later+";\n"), platform.SQLServer, nil, sqlschema.Options{
+				Owners:     builtintest.Runtime().SQL(),
+				Redeclared: func(r sqlschema.Redeclaration) { changed = append(changed, r.Changed...) },
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(changed, qt.DeepEquals, test.changed)
+		})
+	}
+}
+
 func TestRedeclaration_StringPointsAtTheDirectiveForNotValidAlone(t *testing.T) {
 	c := qt.New(t)
 

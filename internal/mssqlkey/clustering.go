@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
@@ -51,6 +52,23 @@ func (v *Clustering) Clone() schemaext.Value {
 func (v *Clustering) Equal(other schemaext.Value) bool {
 	w, ok := other.(*Clustering)
 	return ok && (v == nil && w == nil || v != nil && w != nil && *v == *w)
+}
+
+// ImpliedBy reports whether SQL Server gives a key of constraintType this layout
+// where the statement writes none: CLUSTERED to a primary key and NONCLUSTERED
+// to a UNIQUE constraint. A table that has a clustered index already gives its
+// primary key the other layout, and takes no second clustered one.
+func (v *Clustering) ImpliedBy(constraintType string) bool {
+	switch {
+	case v == nil:
+		return false
+	case strings.EqualFold(constraintType, "PRIMARY KEY"):
+		return v.Layout == Clustered
+	case strings.EqualFold(constraintType, "UNIQUE"):
+		return v.Layout == Nonclustered
+	default:
+		return false
+	}
 }
 
 func validate(v *Clustering) error {

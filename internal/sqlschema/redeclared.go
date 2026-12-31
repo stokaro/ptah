@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/rundiag"
 )
@@ -92,7 +93,8 @@ func (t alterTarget) noteRedeclaration(added schemamodel.Constraint) {
 // changedProperties names the properties b gives another value than a, with
 // the spellings that mean the same -- no ON DELETE clause and NO ACTION, no
 // MATCH clause and SIMPLE, DEFERRABLE with no INITIALLY clause and INITIALLY
-// IMMEDIATE, no NULLS clause and NULLS DISTINCT -- read as one.
+// IMMEDIATE, no NULLS clause and NULLS DISTINCT, no clause and the
+// [impliedOption] it stands for -- read as one.
 func changedProperties(a, b schemamodel.Constraint) []string {
 	comparisons := []struct {
 		name   string
@@ -112,7 +114,7 @@ func changedProperties(a, b schemamodel.Constraint) []string {
 		{"on update", referentialAction(a.OnUpdate) != referentialAction(b.OnUpdate)},
 		{"match", matchType(a.Match) != matchType(b.Match)},
 		{"deferrable", a.Deferrable != b.Deferrable || (a.Deferrable && initially(a.Initially) != initially(b.Initially))},
-		{"options", !a.Facets.Equal(b.Facets)},
+		{"options", !writtenOptions(a).Equal(writtenOptions(b))},
 		{"not enforced", a.NotEnforced != b.NotEnforced},
 		{"disabled", a.Disabled != b.Disabled},
 		{"not valid", a.NotValid != b.NotValid},
@@ -124,6 +126,31 @@ func changedProperties(a, b schemamodel.Constraint) []string {
 		}
 	}
 	return changed
+}
+
+// impliedOption is an option of a constraint that can be what the server takes
+// where no clause is written, as SQL Server takes NONCLUSTERED for UNIQUE.
+type impliedOption interface {
+	schemaext.Value
+	// ImpliedBy reports whether a constraint of constraintType has the option
+	// without the clause.
+	ImpliedBy(constraintType string) bool
+}
+
+// writtenOptions is the options of constraint without those it has anyway. One
+// whose value cannot be read stays, and is compared as it is.
+func writtenOptions(constraint schemamodel.Constraint) schemaext.Facets {
+	options := constraint.Facets
+	for _, kind := range constraint.Facets.Kinds() {
+		value, _, err := constraint.Facets.Get(kind)
+		if err != nil {
+			continue
+		}
+		if implied, ok := value.(impliedOption); ok && implied.ImpliedBy(constraint.Type) {
+			options = options.Without(kind)
+		}
+	}
+	return options
 }
 
 // nullsDistinct reads a UNIQUE without a NULLS clause as NULLS DISTINCT.
