@@ -86,8 +86,10 @@ type DiffOptions struct {
 	Root                 *pathguard.OpenedDirectory
 	Desired              atlassource.Set
 	SourceConnectTimeout time.Duration
-	Name                 string
-	Format               string
+	// Name goes into the names of the new files; see
+	// [migrationwrite.ComposeMigrationArtifacts], also for an empty one.
+	Name   string
+	Format string
 	// DirFormat names the directory convention this run reads the existing
 	// migrations in and writes the new ones in. The empty value is the native
 	// Atlas layout, which is what every caller outside the Atlas-compatible
@@ -707,7 +709,6 @@ func prepareDiff(
 	if err := sqlitevirtual.ValidateToggle(conn.Info().Dialect); err != nil {
 		return preparedDiff{}, err
 	}
-	opts = normalizeDiffOptions(opts)
 	schemas := schemascope.UniqueNames(opts.Schemas)
 	format := atlasreport.NormalizeMigrateDiffFormat(opts.Format)
 	if err := atlasreport.ValidateMigrateDiffTemplate(format); err != nil {
@@ -972,13 +973,6 @@ func joinFileContentSQL(contents []migrationwrite.MigrationFileContent) string {
 		sqls = append(sqls, content.SQL)
 	}
 	return strings.Join(sqls, "\n")
-}
-
-func normalizeDiffOptions(opts DiffOptions) DiffOptions {
-	if strings.TrimSpace(opts.Name) == "" {
-		opts.Name = "migration"
-	}
-	return opts
 }
 
 // replayedComparison is the answer of [compareReplayedState]: the replayed

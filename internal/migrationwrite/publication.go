@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1616,20 +1615,6 @@ func collidesWithTakenVersions(taken map[int64]struct{}, version int64, count in
 		}
 	}
 	return false
-}
-
-var migrationSlugInvalidChars = regexp.MustCompile(`[^a-z0-9_]+`)
-
-func migrationSlug(name string) string {
-	slug := strings.ToLower(strings.TrimSpace(name))
-	slug = strings.ReplaceAll(slug, "-", "_")
-	slug = strings.ReplaceAll(slug, " ", "_")
-	slug = migrationSlugInvalidChars.ReplaceAllString(slug, "")
-	slug = strings.Trim(slug, "_")
-	if slug == "" {
-		return "migration"
-	}
-	return slug
 }
 
 // A later hash or append can replace the journal's exact commit marker.

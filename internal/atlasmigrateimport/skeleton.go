@@ -74,8 +74,8 @@ type SkeletonFile struct {
 // the forwarded `ptah migrations create`, and asking for it here is a caller
 // bug rather than an unsupported combination.
 //
-// name is required and must be a single, plain path element. Both refusals are
-// narrower than the community binary, which writes `20260806071553.up.sql` for
+// name is taken without its surrounding white space. It is required and must be
+// a single, plain path element. Both refusals are narrower than the community binary, which writes `20260806071553.up.sql` for
 // an omitted name and reports `open .../20260806071901_add/col.up.sql: no such
 // file or directory` for a name holding a separator; see
 // [ErrSkeletonNameRequired] and [ErrSkeletonNameNotAnElement] for the measured
@@ -90,29 +90,20 @@ func SkeletonFiles(format Format, version, name string) ([]SkeletonFile, error) 
 	if format == FormatAtlas {
 		return nil, errNoAtlasSkeleton
 	}
-	if err := validateSkeletonName(name); err != nil {
+	up, down, err := ExternalFileNames(format, version, strings.TrimSpace(name))
+	if err != nil {
 		return nil, err
 	}
 
 	switch format {
-	case FormatGolangMigrate:
-		stem := version + "_" + name
-		return []SkeletonFile{
-			{Name: stem + ".up.sql"},
-			{Name: stem + ".down.sql"},
-		}, nil
-	case FormatFlyway:
-		stem := version + "__" + name
-		return []SkeletonFile{
-			{Name: "V" + stem + ".sql"},
-			{Name: "U" + stem + ".sql"},
-		}, nil
+	case FormatGolangMigrate, FormatFlyway:
+		return []SkeletonFile{{Name: up}, {Name: down}}, nil
 	case FormatGoose:
-		return []SkeletonFile{{Name: numberedSkeletonName(version, name), Content: gooseSkeletonBody}}, nil
+		return []SkeletonFile{{Name: up, Content: gooseSkeletonBody}}, nil
 	case FormatDBMate:
-		return []SkeletonFile{{Name: numberedSkeletonName(version, name), Content: dbmateSkeletonBody}}, nil
+		return []SkeletonFile{{Name: up, Content: dbmateSkeletonBody}}, nil
 	case FormatLiquibase:
-		return []SkeletonFile{{Name: numberedSkeletonName(version, name), Content: liquibaseSkeletonBody}}, nil
+		return []SkeletonFile{{Name: up, Content: liquibaseSkeletonBody}}, nil
 	case FormatAtlas:
 		// Unreachable: rejected above. Listed so adding a Format constant
 		// without deciding what it writes fails the exhaustiveness linter here.
@@ -127,10 +118,6 @@ func SkeletonFiles(format Format, version, name string) ([]SkeletonFile, error) 
 // surface forwards to it; a second definition in this package would be a rule
 // with two homes.
 var errNoAtlasSkeleton = errors.New("the atlas migration directory format writes no skeleton files")
-
-func numberedSkeletonName(version, name string) string {
-	return version + "_" + name + ".sql"
-}
 
 // skeletonNameError is the error kind [SkeletonFiles] rejects a migration name
 // with, so a caller can turn it into the diagnostic its surface prints without
@@ -171,11 +158,7 @@ const (
 //
 // The name is otherwise passed through verbatim, which is what the community
 // binary does: `add col`, `add.col`, `ADD-col` and `añb` all reach the file
-// name unchanged there. It differs from the sanitizing rule the native
-// atlas-format path applies (spaces become `-`, everything outside
-// [A-Za-z0-9_.-] is dropped, so `añb` becomes `ab`); that rule predates this
-// path and changing it would move the native layout's file names, which is not
-// what this is for.
+// name unchanged there.
 func validateSkeletonName(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return ErrSkeletonNameRequired
@@ -183,10 +166,8 @@ func validateSkeletonName(name string) error {
 	if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
 		return ErrSkeletonNameNotAnElement
 	}
-	for _, r := range name {
-		if r < 0x20 || r == 0x7f {
-			return ErrSkeletonNameNotAnElement
-		}
+	if !printable(name) {
+		return ErrSkeletonNameNotAnElement
 	}
 	return nil
 }

@@ -179,10 +179,7 @@ func atlasEntryName(version, description string) string {
 	if stem, ok := strings.CutSuffix(description, ".down"); ok {
 		description = stem + "_down"
 	}
-	if description == "" {
-		return version + ".sql"
-	}
-	return version + "_" + description + ".sql"
+	return AtlasFileName(version, description)
 }
 
 func renumberedVersions(source, numbered []importedMigration) []RenumberedVersion {

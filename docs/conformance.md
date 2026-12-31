@@ -2411,7 +2411,7 @@ empty-value validation. Shared format normalization is unchanged. Native
 `ptah schema inspect --format hcl|sql|json` still renders the named format,
 with exact process tests guarding SQL and JSON over empty and populated SQLite.
 
-### `migrate new` writes the name it was given
+### `migrate new` and `migrate diff` write the name they were given
 
 Findings 8.6 and 8.7 of the same register: the Atlas-layout file name is
 `<version>_<name>.sql` composed from the name verbatim on that binary, and Ptah
@@ -2423,6 +2423,10 @@ checksum for the same command. Measured, each binary in its own directory:
 | --- | --- | --- | --- |
 | `"add users table"` | `<version>_add users table.sql` | `<version>_add-users-table.sql` | matches |
 | `"add_users.sql"` | `<version>_add_users.sql.sql` | `<version>_add_userssql.sql` | matches |
+
+`migrate diff` composes its file names with the same code, in the Atlas layout
+and in each external one, so one name gives one spelling on both verbs. A plan
+split into several files adds the suffix of each part to that name.
 
 That binary reads a directory Ptah writes this way at exit 0, and Ptah reads its
 own back at exit 0.
@@ -2437,7 +2441,14 @@ Two rules survive, and both are deliberate:
   other than a new up migration is refused before anything is written. Exactly
   one suffix does that today: `migrationfile.ParseAtlasFileName` reads
   `<version>_x.down.sql` as the down half of a pair, because Atlas importers emit
-  that spelling for golang-migrate directories.
+  that spelling for golang-migrate directories. A control character is refused
+  for the same reason: `atlas.sum` holds one file on each line, so a line break
+  in a name makes the directory fail its own checksum.
+
+An omitted name leaves the version alone in the Atlas layout, `<version>.sql`,
+as on that binary. In an external layout `migrate new` refuses an omitted name,
+and `migrate diff` writes `migration` in its place, because golang-migrate and
+Goose read a version only in front of an underscore.
 
 That second rule is stricter than the pinned binary, which writes
 `<version>_x.down.sql` at exit 0 and reads it back as a pending migration at exit

@@ -119,7 +119,7 @@ exclude, schema.mode,
 format.migrate.diff, and supported
 diff policy values.` + atlasMigrateDiffExcludeHelp(policy) + atlasMigrateDiffIncludeHelp(policy),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := "migration"
+			var name string
 			if len(args) == 1 {
 				name = args[0]
 			}
