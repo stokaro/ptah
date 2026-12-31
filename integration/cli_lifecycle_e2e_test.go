@@ -78,10 +78,9 @@ func TestMigrationsLifecycleE2E(t *testing.T) {
 	c.Assert(status.Stdout, qt.Contains, "Applied Migrations: 1")
 	c.Assert(status.Stdout, qt.Contains, "Pending Migrations: 0")
 
-	// The address is a credential-bearing string, so the command has to keep it
-	// out of its own output. A status line printing the URL back would put a
-	// password into every log that captured it.
-	c.Assert(status.Stdout, qt.Not(qt.Contains), databaseURL)
+	// The report names the database it is about. This address holds no
+	// credential; TestMigrationsStatusNamesTheDatabaseE2E covers one that does.
+	c.Assert(status.Stdout, qt.Contains, "Database: "+databaseURL+"\n")
 
 	rolled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
 		"migrations", "down", "--migrations-dir", migrations, "--db-url", databaseURL,

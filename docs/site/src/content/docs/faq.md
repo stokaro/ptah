@@ -316,9 +316,9 @@ flags, which take precedence. Diagnose the connection with a read-only command
 using the same parameters before repeating a schema change. `ptah project` reports what Ptah makes of a project
 file.
 
-## Migration history {#g-history}
-
 - [Troubleshooting](../operate/troubleshooting/#database-connection-fails)
+
+## Migration history {#g-history}
 
 ### There are too many migrations and a fresh database takes too long to build. Can I squash them? {#squash-migrations}
 

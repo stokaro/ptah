@@ -96,6 +96,16 @@ func (p resourcePattern) wholeKinds() []readscope.Kind {
 	return kinds
 }
 
+// leavesOutAWholeKind reports whether this exclusion removes every object of a
+// kind, a common one or an owner's model. It says something about the run
+// whether or not the database holds an object of the kind: a read can leave the
+// kind out, and a project's list reaches targets that have none. So it counts
+// as matched wherever a selector that names nothing is refused. A run that
+// drops relations keeps nothing by it, and asks [RefuseDroppedChildren] as well.
+func (p resourcePattern) leavesOutAWholeKind(words vocabulary) bool {
+	return len(p.wholeKinds()) != 0 || len(p.wholeOwnerKinds(words)) != 0
+}
+
 // wholeOwnerKinds names the owners' models this exclusion removes every object
 // of, as [readscope.Owned] kinds: a selection whose type the pattern names, by
 // a glob of stars alone that reaches both a schema-qualified object and a

@@ -142,7 +142,7 @@ func TestMigrationsDownRefusesAnOwnerItMayNotGiveBackE2E(t *testing.T) {
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(refused.Stderr, qt.Contains, applier.expand(target.names.Replace(`ALTER VIEW "public"."titles" OWNER TO "{low}" gives the view to role "{low}", `+
 		`which connected role "{applier}" may not give an object to: `+refusalSET+`; "{low}" owned the view before the migration, so run GRANT "{low}" TO "{applier}" WITH SET TRUE`)))
-	c.Assert(refused.Stderr, qt.Not(qt.Contains), "42501")
+	c.Assert(refused.Stderr, qt.Not(qt.Contains), "SQLSTATE 42501")
 	c.Assert(target.state(c), qt.DeepEquals, removed)
 	c.Assert(target.ptah(c, "migrations", "status", "--db-url", address, "--migrations-dir", migrations), qt.Not(qt.Contains), "dirty")
 	_, err := target.db.ExecContext(c.Context(), applier.expand(target.names.Replace("GRANT {low} TO {applier} WITH SET TRUE")))

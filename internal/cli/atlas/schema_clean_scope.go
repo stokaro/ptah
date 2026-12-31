@@ -1,10 +1,16 @@
 package atlas
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
+	"github.com/spf13/cobra"
+
+	"ptah.run/catalog"
+	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/schemaclean"
@@ -156,6 +162,75 @@ type unmatchedCleanPolicy struct {
 func resolveUnmatchedCleanPolicy() (unmatchedCleanPolicy, error) {
 	allow, err := atlasfilter.AllowUnmatchedExclude()
 	return unmatchedCleanPolicy{allow: allow}, err
+}
+
+// check refuses, or warns about, the exclude selectors that do not keep what
+// they name: unmatched, which name no object of the cleanup, and those that
+// leave out a whole kind of which a relation plan drops holds an object. One
+// that leaves out parts of a table, such as every index, is only warned about.
+func (p unmatchedCleanPolicy) check(
+	cmd *cobra.Command,
+	opts atlasSchemaCleanOptions,
+	conn *dbschema.DatabaseConnection,
+	plan schemaclean.Plan,
+	unmatched []string,
+) error {
+	if err := p.handle(cmd.ErrOrStderr(), unmatched, opts.excludeSources); err != nil || len(opts.exclude) == 0 {
+		return err
+	}
+	current := atlasSchemaCleanCurrentSchema(conn.Info())
+	var relations []atlasfilter.Resource
+	var schemas []string
+	for _, object := range plan.Objects {
+		if slices.Contains(atlasSchemaCleanRelationTypes, object.Type) {
+			schema := atlasSchemaCleanObjectSchema(object, current)
+			relations = append(relations, atlasfilter.Resource{Types: []string{object.Type}, Schema: schema, Name: object.Name})
+			schemas = append(schemas, schema)
+		}
+	}
+	err := atlasfilter.RefuseDroppedChildren(opts.scope(conn), relations, func() (*catalog.Database, error) {
+		slices.Sort(schemas)
+		live, err := dbschema.ReadSchemaWithSchemasContext(cmd.Context(), conn, slices.Compact(schemas))
+		if err != nil {
+			return nil, fmt.Errorf("read what the dropped tables hold: %w", err)
+		}
+		return live, nil
+	})
+	dropped, refused := errors.AsType[*atlasfilter.DroppedChildError](err)
+	switch {
+	case refused && !p.allow:
+		return fmt.Errorf("%w; exclude the relation to keep it and what it holds, or set %s=1 to drop both",
+			dropped, atlasfilter.AllowUnmatchedExcludeEnvVar)
+	case refused:
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s.\n", dropped.Error()); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	}
+	return warnTablePartExcludes(cmd.ErrOrStderr(), opts.scope(conn), relations)
+}
+
+// warnTablePartExcludes says on diagnostics that the parts of a table scope
+// leaves out go with the tables among relations, which the run drops.
+func warnTablePartExcludes(diagnostics io.Writer, scope atlasfilter.Scope, relations []atlasfilter.Resource) error {
+	excluded, err := atlasfilter.TablePartExcludes(scope)
+	if err != nil || excluded == "" || !slices.ContainsFunc(relations, func(relation atlasfilter.Resource) bool {
+		return !slices.Equal(relation.Types, []string{schemaclean.ObjectTypeView})
+	}) {
+		return err
+	}
+	_, err = fmt.Fprintf(diagnostics, "Warning: %s.\n", excluded)
+	return err
+}
+
+// atlasSchemaCleanRelationTypes are the kinds of cleanup object that hold
+// objects of their own, which the server drops with them.
+var atlasSchemaCleanRelationTypes = []string{
+	schemaclean.ObjectTypeTable,
+	schemaclean.ObjectTypeForeignTable,
+	schemaclean.ObjectTypeView,
+	schemaclean.ObjectTypeMaterializedView,
 }
 
 // handle refuses unmatched, the selectors as written, naming where the run

@@ -143,6 +143,25 @@ func TestApplyClickHouseComputedColumnsE2E(t *testing.T) {
 	}
 }
 
+// TestApplyClickHouseAddedEphemeralColumnE2E declares an EPHEMERAL column without
+// an expression in an ALTER TABLE that a semicolon ends. The table gets the column
+// and a default that reads it, and a second apply plans nothing.
+func TestApplyClickHouseAddedEphemeralColumnE2E(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, apply := clickHouseApplyTwice(c, server.url)
+
+			applied := apply("CREATE TABLE added (a UInt8, b Int64 DEFAULT x * 2) ENGINE = MergeTree ORDER BY a;\nALTER TABLE added ADD COLUMN x Int64 EPHEMERAL;\n")
+			applyEngineFile(c, database, platform.ClickHouse, "INSERT INTO added (a, x) VALUES (1, 21);\n")
+
+			c.Assert(applied[1], qt.Equals, "Schema is synced, no changes to be made.\n")
+			c.Assert(catalogReadBack(c, database, []string{"SELECT toString(b) FROM added"}), qt.DeepEquals, [][]string{{"42"}})
+		})
+	}
+}
+
 // clickHouseComputedEntity declares the computed kinds through Go
 // annotations, with the portable VIRTUAL among them, and an EPHEMERAL column
 // declared without an expression.

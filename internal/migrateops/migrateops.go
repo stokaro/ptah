@@ -10,6 +10,7 @@ package migrateops
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,6 +209,26 @@ func Rehash(dir string, format migrationfile.DirFormat) (*Result, error) {
 	return rehash(dir, format, nil)
 }
 
+// ComputeRehash returns the name and the content of the integrity file [Rehash]
+// would write, or the error it would refuse the directory with, and writes
+// nothing. It reads fsys, so a caller can ask about files that are not on disk
+// yet, such as those of a planned change. An error names the directory dir.
+func ComputeRehash(fsys fs.FS, dir string, format migrationfile.DirFormat) (name string, contents []byte, err error) {
+	format, err = resolveFormatIn(fsys, dir, format)
+	if err != nil {
+		return "", nil, err
+	}
+	sum, err := migratesum.ComputeWithFormat(fsys, format)
+	if err != nil {
+		return "", nil, err
+	}
+	name, err = migratesum.FileNameForFormat(format)
+	if err != nil {
+		return "", nil, err
+	}
+	return name, sum.Bytes(), nil
+}
+
 // resolveFormat turns an "auto" (or empty) format into the concrete ptah/atlas
 // format for dir, so the rewritten integrity file and its reported name match. It
 // follows the same signals the rest of the integrity subsystem uses: an existing
@@ -215,6 +236,12 @@ func Rehash(dir string, format migrationfile.DirFormat) (*Result, error) {
 // verification requires), otherwise the format is detected from the migration
 // files' content — keeping rm/edit/rebase consistent with hash and validate.
 func resolveFormat(dir string, format migrationfile.DirFormat) (migrationfile.DirFormat, error) {
+	return resolveFormatIn(os.DirFS(dir), dir, format)
+}
+
+// resolveFormatIn is [resolveFormat] over the file system fsys, which an error
+// names dir.
+func resolveFormatIn(fsys fs.FS, dir string, format migrationfile.DirFormat) (migrationfile.DirFormat, error) {
 	normalized, err := migrationfile.ParseDirFormat(string(format))
 	if err != nil {
 		return "", err
@@ -222,8 +249,8 @@ func resolveFormat(dir string, format migrationfile.DirFormat) (migrationfile.Di
 	if normalized != migrationfile.DirFormatAuto {
 		return normalized, nil
 	}
-	hasPtah := fileExists(filepath.Join(dir, migratesum.FileName))
-	hasAtlas := fileExists(filepath.Join(dir, migratesum.AtlasFileName))
+	hasPtah := fileExists(fsys, migratesum.FileName)
+	hasAtlas := fileExists(fsys, migratesum.AtlasFileName)
 	switch {
 	case hasPtah && hasAtlas:
 		return "", fmt.Errorf("both %s and %s exist in %s; choose --dir-format ptah or --dir-format atlas", migratesum.FileName, migratesum.AtlasFileName, dir)
@@ -233,7 +260,7 @@ func resolveFormat(dir string, format migrationfile.DirFormat) (migrationfile.Di
 		return migrationfile.DirFormatPtah, nil
 	}
 	// No sum file yet: detect from the files themselves, as discovery does.
-	files, err := migrationfile.Reading{Format: migrationfile.DirFormatAuto, AnyMigrationFormat: true}.Discover(os.DirFS(dir))
+	files, err := migrationfile.Reading{Format: migrationfile.DirFormatAuto, AnyMigrationFormat: true}.Discover(fsys)
 	if err != nil {
 		return "", err
 	}
@@ -245,8 +272,8 @@ func resolveFormat(dir string, format migrationfile.DirFormat) (migrationfile.Di
 	return migrationfile.DirFormatPtah, nil
 }
 
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
+func fileExists(fsys fs.FS, name string) bool {
+	_, err := fs.Stat(fsys, name)
 	return err == nil
 }
 

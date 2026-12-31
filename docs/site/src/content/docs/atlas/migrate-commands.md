@@ -870,7 +870,8 @@ statement it would execute through its run log; that narration is selected by
 the native `--log-level` and `--log-format` flags. The Atlas surface does not
 model those flags, but a forwarded verb passes through any flag its native
 target registers, so `ptah-compat migrate down --log-level info` is accepted and
-restores the full narration. See [Apply migrations](../../versioned/apply/).
+restores the full narration. `PTAH_LOG_LEVEL` sets the level of `migrate down`
+too, and `--log-level` wins over it. See [Apply migrations](../../versioned/apply/).
 
 The apply path executes every Atlas OSS migration directory format selected by
 `migration.format` or the directory URL `?format=` parameter: `atlas`,
@@ -1716,6 +1717,13 @@ ptah-compat migrate diff add_users \
   --dev-url "sqlite://dev.db" \
   --dry-run
 ```
+
+A dry run needs no write access. A `--dir` that does not exist is read as an
+empty history, and the directory stays missing. A `--dir` that is a symbolic link
+to nothing is refused, as a writing run refuses it. The run waits for the
+migration-directory lock as a writing run does. Where it may not create the lock
+file it goes on without the lock, and refuses a directory that changes while it
+plans.
 
 In the full compatibility profile, combine `--dry-run` with
 `--format '{{ json . }}'` to receive the planned migration files and directory.
@@ -3255,8 +3263,8 @@ is rewritten, on a directory the gate refuses. A `--dir` naming a directory that
 does not exist yet is not a checksum error on either tool — both verbs create
 it, which is how the first migration of a project gets written.
 
-The six shared scheme-hint consumers — `hash`, `validate`, `status`, `lint`,
-`new`, and `diff` — require their command-line `--dir` to name a scheme:
+`apply`, `set`, `hash`, `validate`, `status`, `lint`, `new` and `diff` require
+their command-line `--dir` to name a scheme:
 
 ```bash
 ptah-compat migrate new add_users --dir migrations
@@ -3264,8 +3272,8 @@ ptah-compat migrate new add_users --dir migrations
 ```
 
 The stderr line ends with the bytes `20 0a`: one ASCII space followed by the
-line feed. Nothing is created. The requirement applies to `PTAH_DIR` as well as
-the flag.
+line feed. Nothing is created, and no database is opened. The requirement applies
+to `PTAH_DIR` as well as the flag.
 
 For `migration.dir` in `atlas.hcl`, use `file://migrations`. The project
 loader [also accepts a bare path](../retained-divergences/#a-directory-without-a-scheme-in-a-project-file).
@@ -3553,6 +3561,8 @@ arguments as plain text. On `migrate lint`, use `lower`, `join`, `maxWidth`,
 
 - Top level: `.Env.Driver`, `.Env.URL`, `.Env.Dir`, `.Available`, `.Applied`,
   `.Pending`, `.Current`, `.Next`, and `.Status`.
+- `.Env.Dir` is the directory URL. When the URL has no `format`, it carries the
+  layout of `--dir-format` or of `migration.format`.
 - Each available and pending migration file entry: `.Name`, `.Version`, and
   `.Description`. In an Atlas-format directory, files are listed by name, byte
   for byte, which is the order they run in: `10_b.sql` comes before `1_a.sql`,

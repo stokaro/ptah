@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/sqlident"
 )
 
@@ -51,7 +52,10 @@ func NewRowPolicy(before *chschema.ObservedRowPolicy, after *chschema.DesiredRow
 // Two transitions are established from the combination rule alone, because
 // they keep the policy's filter and the users it applies to: making a
 // permissive policy restrictive moves its filter from an OR into an AND and
-// can only narrow, and the reverse can only widen.
+// can only narrow, and the reverse can only widen. A policy restated with the
+// filter, the composition and the users it has changes nothing: ClickHouse keeps
+// a policy when its table is dropped, and the plan that creates the table again
+// alters the kept policy to the declaration, which can be the same.
 func AssessRowPolicyAccess(before *chschema.ObservedRowPolicy, after *chschema.DesiredRowPolicy) schemaext.AccessEffect {
 	const depends = "whether that widens or narrows depends on the other policies on the table and on the server's " +
 		"users_without_row_policies_can_read_rows setting"
@@ -67,9 +71,15 @@ func AssessRowPolicyAccess(before *chschema.ObservedRowPolicy, after *chschema.D
 	if err != nil {
 		return schemaext.AccessEffect{Access: schemaext.AccessUnknown, Reason: "the declared row policy is invalid, so its effect is not established"}
 	}
-	sameFilter := filterText(declared.Filter) == filterText(before.Filter)
+	// The comparison decides by the same two functions whether to plan a change:
+	// the server stores a filter with parentheses or without them, by how it was
+	// written, and either is the filter the other one states.
+	sameFilter := sameFilter(declared.Filter, before.Filter)
 	sameRoles := declared.Roles.Equal(before.Roles)
 	switch {
+	case chsql.SameRowPolicy(after, before):
+		return schemaext.AccessEffect{Access: schemaext.AccessUnchanged,
+			Reason: "the row policy keeps its filter, its composition and its users, so its users see the rows they saw before"}
 	case sameFilter && sameRoles && before.Composition == chschema.Permissive && declared.Composition == chschema.Restrictive:
 		return schemaext.AccessEffect{Access: schemaext.AccessNarrows,
 			Reason: "a permissive policy made restrictive keeps its filter and users; its filter now restricts every other policy for them instead of adding rows"}
@@ -91,11 +101,13 @@ func AssessRowPolicyAccess(before *chschema.ObservedRowPolicy, after *chschema.D
 		Reason: "changing a row policy's " + strings.Join(changed, " and ") + " changes the rows its users see; " + depends}
 }
 
-func filterText(filter *string) string {
-	if filter == nil {
-		return ""
+// sameFilter reports whether two filters admit the same rows, a missing one
+// being every row.
+func sameFilter(declared, held *string) bool {
+	if declared == nil || held == nil {
+		return declared == nil && held == nil
 	}
-	return *filter
+	return chsql.SameFilter(*declared, *held)
 }
 
 // Kind returns the owned change identity.
@@ -120,6 +132,8 @@ func (v *RowPolicy) Effect() schemaext.Effect {
 		return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "creating a row policy changes the rows its users read; it deletes no data"}
 	case v.After == nil:
 		return schemaext.Effect{Impact: schemaext.Destructive, Reason: "dropping a row policy removes a protection; it deletes no data"}
+	case v.Access.Access == schemaext.AccessUnchanged:
+		return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "restating a row policy as it is keeps the rows its users read; it deletes no data"}
 	default:
 		return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "changing a row policy in place changes the rows its users read; it deletes no data"}
 	}

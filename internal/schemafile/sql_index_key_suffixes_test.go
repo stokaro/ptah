@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS "i_siglen" ON "t" USING gist ("tsv" tsvector_ops(sigl
 // had already committed, so the index was gone and nothing replaced it.
 //
 // The values on the right are the reader's spellings, because these are the
-// values the comparator holds against what the currentCatalog reports.
+// values the comparator holds against what the catalog reports.
 func TestToDBSchema_SQLDocumentCarriesIndexKeySuffixes(t *testing.T) {
 	c := qt.New(t)
 

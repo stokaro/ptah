@@ -893,7 +893,7 @@ func (m *Migrator) WithExecOrder(execOrder ExecOrder) *Migrator {
 // placed below every migration it squashes. On a database that already has
 // migrations recorded it therefore sorts below all of them and trips a guard
 // that has nothing to guard against. Exempting that one version is what this
-// method is for; see atlasmigrateimport.FlywaySurvivingBaseline.
+// method is for.
 //
 // HOW TO MISUSE IT. The exempt list is taken on trust. Supplying a version that
 // IS chronological — an ordinary migration that really was authored late —
@@ -938,9 +938,7 @@ func (m *Migrator) WithOutOfOrderExempt(versions []int64) *Migrator {
 //
 // Passing tokens for a NATIVE Atlas directory would be a mistake rather than a
 // no-op: there the int64 is the version, not a projection of one, and comparing
-// its decimal spelling as text would refuse ordinary sequences. Only the
-// converted apply path sets this; see
-// atlasmigrateimport.FlywaySourceVersions.
+// its decimal spelling as text would refuse ordinary sequences.
 //
 // Versions absent from the map are governed by the numeric comparison alone, so
 // a partial map narrows what the guard can see rather than corrupting it.

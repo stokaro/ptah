@@ -115,7 +115,7 @@ The outcome of a write may be unknown. Inspect the files before retrying.
 | `artifact` | string | Required: `migrations`, `schema`, or `tests`. |
 | `path` | string | A file inside the configured directory; omit to list it. |
 
-In contract `2026-12-30`, `entries` appears only in a directory listing.
+In contract `2026-12-31`, `entries` appears only in a directory listing.
 A file response includes the path, content, content digest, artifact digest
 and notice. The 1 MiB file limit applies to agent content reads and writes.
 A listing includes larger files. If a listing fails, `describe_session`
@@ -131,7 +131,13 @@ The other classes, permissions and database targets remain available.
 | `expected_digest` | string | The artifact digest this patch was composed against. Required for a later apply. |
 | `summary` | string | The model's untrusted description shown in approval and audit output. |
 
-Paths are relative to the artifact directory and use forward slashes.
+Paths are relative to the artifact directory and use forward slashes. A new file
+needs a directory that exists, a name Windows allows and, for `migrations`, a name
+Ptah reads and a version the directory does not have yet. Other names are refused
+with `invalid_patch` or `unsafe_path`.
+
+If `apply_patch` would refuse the preview whatever the gates say, the answer has
+an `apply_refusal` with the code, the actor and the message of that refusal.
 
 `apply_patch` accepts:
 
@@ -140,7 +146,8 @@ Paths are relative to the artifact directory and use forward slashes.
 | `preview_token` | string | Required; returned by `preview_patch`. |
 | `patch_id` | string | Required; must belong to the same preview. |
 
-The token is single-use and expires after fifteen minutes. Apply compares the
+The token is single-use and expires after fifteen minutes. A session keeps the
+last 32 previews. Apply refuses a preview made without `expected_digest`, compares the
 artifact digest again, runs the configured gates, and either keeps the result or
 restores the prior bytes.
 

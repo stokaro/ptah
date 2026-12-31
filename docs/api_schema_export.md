@@ -63,10 +63,16 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | `--root-dir` | all | Directory scanned for Go annotations. |
 | `--schema-file` | every target except `hcl` | YAML, HCL, SQL, or DBML schema file. Repeatable; merged with `--root-dir` when both are given. Refused for `hcl`, whose export rewrites the Go files it reads. |
 | `--out` | all | Output file. Optional for `openapi-v3`/`graphql` (stdout when omitted); required for `hcl` and for [`protobuf`](./site/src/content/docs/schema/protobuf.md), where it is also the compatibility state read back on the next run. |
-| `--include-tables` | `openapi-v3`, `graphql`, `protobuf` | Comma-separated allowlist of tables. |
-| `--exclude-tables` | `openapi-v3`, `graphql`, `protobuf` | Comma-separated denylist, applied after the allowlist. |
-| `--title` | `openapi-v3` | Value for `info.title` (default `Ptah Exported Schema`). |
+| `--include-tables` | every target except `hcl` | Comma-separated allowlist of tables. |
+| `--exclude-tables` | every target except `hcl` | Comma-separated denylist, applied after the allowlist. |
+| `--api-field-policy` | `openapi-v3`, `graphql`, `protobuf` | What an undeclared column means: `all` (default) or `allowlist`. |
+| `--title` | `openapi-v3`, `markdown`, `html` | Value for `info.title` (default `Ptah Exported Schema`), or the heading of a document. |
 | `--graphql-operations` | `graphql` | Comma-separated operation shapes to generate: `none` (the default), `list`, `by-id`, `create-input`, `update-input`. Unset means `none`. `none` cannot be combined with another value, and an unrecognized value is refused. |
+
+A flag that shapes the file is refused for a target that does not use it.
+`--title` and `--open` say nothing about what the file holds, so such a target
+ignores them with a warning. With `--out`, the command prints how many tables,
+fields and enums the written file holds.
 
 Export warnings — such as an enum whose values cannot be resolved, or a foreign
 key to a filtered-out table — are written to stderr. A schema piped from stdout
@@ -83,6 +89,11 @@ The document is minimal but valid — `paths` is empty and a placeholder `server
 entry is emitted so the recommended redocly ruleset reports no errors. The
 `components.schemas` block can be `$ref`'d from, or merged into, a hand-authored
 specification.
+
+OpenAPI allows only ASCII letters, digits, `.`, `-` and `_` in a component key.
+When a table name has any other character, its key has `_` in that place, and a
+number when another table already has the key. The export warns and names the
+table and the key. Declare an `openapi_name` on the table to choose the key.
 
 ## GraphQL output
 

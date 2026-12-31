@@ -300,12 +300,11 @@ func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error
 //
 // The predicate is a migrate_to step, which is exactly what dbtest builds a
 // migrator for; every other step kind touches the desired schema, raw SQL or
-// the seed directory instead.
+// the seed directory instead. A skipped case runs no step.
 func requireMigrationsDirForCases(cases []dbtest.Case, migrationsDir string) error {
+	migrates := func(step dbtest.Step) bool { return strings.TrimSpace(step.MigrateTo) != "" }
 	needsMigrations := slices.ContainsFunc(cases, func(testCase dbtest.Case) bool {
-		return slices.ContainsFunc(testCase.Steps, func(step dbtest.Step) bool {
-			return strings.TrimSpace(step.MigrateTo) != ""
-		})
+		return !testCase.Skip && slices.ContainsFunc(slices.Concat(testCase.Steps, testCase.Cleanup), migrates)
 	})
 	if !needsMigrations {
 		return nil

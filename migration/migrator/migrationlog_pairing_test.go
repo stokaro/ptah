@@ -124,6 +124,29 @@ func TestMigrationLog_PairsEntriesIntoAttempts(t *testing.T) {
 			},
 		},
 		{
+			name: "the clock steps back between a start and its outcome",
+			rows: []logRow{
+				{run: "a", seq: 1, version: 1, state: "started", second: 9},
+				{run: "a", seq: 2, version: 1, state: "applied", second: 7},
+			},
+			want: []string{"start=1/started@9 outcome=1/applied@7 lost=false undetermined=false"},
+		},
+		{
+			name: "the clock steps back between two migrations of one run",
+			rows: []logRow{
+				{run: "a", seq: 1, version: 1, state: "started", second: 9},
+				{run: "a", seq: 2, version: 1, state: "applied", second: 10},
+				{run: "a", seq: 3, version: 2, state: "started", second: 7},
+				{run: "a", seq: 4, version: 2, state: "applied", second: 8},
+				{run: "b", seq: 1, version: 3, state: "applied", second: 8},
+			},
+			want: []string{
+				"start=2/started@7 outcome=2/applied@8 lost=false undetermined=false",
+				"start=1/started@9 outcome=1/applied@10 lost=false undetermined=false",
+				"start=0/@0 outcome=3/applied@8 lost=true undetermined=false",
+			},
+		},
+		{
 			name: "attempts of two runs keep the order they started in",
 			rows: []logRow{
 				{run: "a", seq: 1, version: 1, state: "started", second: 1},

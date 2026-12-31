@@ -19,53 +19,13 @@ import (
 	"ptah.run/internal/tablelookup"
 )
 
-// Constraints compares constraint definitions between generated and database schemas.
+// Constraints compares the constraints of both schemas under the offline
+// identifier rules of opts.Dialect, and records the result on diff. It is
+// [ConstraintsWithSemantics] for a caller without a connection.
 //
-// This function identifies differences in common table constraints:
-// CHECK, UNIQUE, PRIMARY KEY, and FOREIGN KEY. It compares constraints
-// defined through Go struct annotations with constraints that exist in the database.
-//
-// # Constraint Types Supported
-//
-//   - CHECK: Table-level CHECK constraints for data validation
-//   - UNIQUE: Table-level UNIQUE constraints spanning multiple columns
-//   - PRIMARY KEY: Composite primary key constraints
-//   - FOREIGN KEY: Table-level foreign key constraints
-//
-// # Comparison Logic
-//
-// The function performs constraint comparison by:
-//  1. **Constraint Discovery**: Creates lookup maps for efficient constraint comparison
-//  2. **Addition Detection**: Identifies constraints in generated schema but not in database
-//  3. **Removal Detection**: Identifies constraints in database but not in generated schema
-//
-// # Database Schema Constraints
-//
-// The function currently focuses on constraints defined through schema annotations.
-// Database-introspected constraints are not yet fully supported, so this function
-// primarily detects constraint additions from the generated schema.
-//
-// # Example Usage
-//
-//	// Compare constraints between schemas
-//	compare.Constraints(generated, database, diff)
-//
-//	// Check for constraint changes
-//	if len(diff.ConstraintsAdded) > 0 {
-//		log.Printf("Found %d new constraints to add", len(diff.ConstraintsAdded))
-//	}
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from database introspection
-//   - diff: Schema difference structure to populate with constraint changes
-//
-// # Limitations
-//
-//   - Database constraint introspection is not yet fully implemented
-//   - Currently focuses on constraint additions from generated schema
-//   - Constraint modifications are not yet detected
+// An added constraint goes to ConstraintsAdded and a removed one to
+// ConstraintsRemoved. One whose definition changed goes to both, so the plan
+// drops it and adds it again. A nil opts compares under no dialect's rules.
 func Constraints(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
 	dialect := ""
 	if opts != nil {

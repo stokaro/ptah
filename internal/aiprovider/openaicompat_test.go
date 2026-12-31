@@ -196,6 +196,37 @@ func TestOpenAICompatible_UsesTheAzureHeaderWhenConfigured(t *testing.T) {
 	c.Assert(stub.auth[0], qt.Equals, "|not-a-real-key|")
 }
 
+// Header names have no letter case, so each spelling in a profile selects the
+// same thing.
+func TestOpenAICompatible_ReadsAConfiguredHeaderInAnyLetterCase(t *testing.T) {
+	tests := []struct {
+		header string
+		value  string
+		want   string
+	}{
+		{header: "Authorization", value: "Custom abc", want: "Custom abc||"},
+		{header: "authorization", value: "Custom abc", want: "Custom abc||"},
+		{header: "AUTHORIZATION", value: "Custom abc", want: "Custom abc||"},
+		{header: "api-key", value: "", want: "|not-a-real-key|"},
+		{header: "Api-Key", value: "", want: "|not-a-real-key|"},
+		{header: "API-KEY", value: "a placeholder", want: "|not-a-real-key|"},
+		{header: "X-Team", value: "schema", want: "Bearer not-a-real-key||"},
+	}
+	for _, test := range tests {
+		t.Run(test.header, func(t *testing.T) {
+			c := qt.New(t)
+			stub := &recorder{body: `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`}
+			cfg := openAIConfig(serve(c, stub.handler()))
+			cfg.Headers = map[string]string{test.header: test.value}
+
+			_, err := aiprovider.NewOpenAICompatible(cfg).Chat(t.Context(), hello())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(stub.auth, qt.DeepEquals, []string{test.want})
+		})
+	}
+}
+
 func TestOpenAICompatible_ReadsAToolCallWithNoFinishReason(t *testing.T) {
 	// A local server that returns tool calls and no finish reason is a real
 	// shape. Reporting that turn as a complete answer would make the loop drop

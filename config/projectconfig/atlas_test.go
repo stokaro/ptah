@@ -757,7 +757,8 @@ env "local" {
 
 	_, err := projectconfig.ParseAtlas(raw, "atlas.hcl", "local")
 
-	c.Assert(err, qt.ErrorMatches, `unsupported atlas\.hcl construct "default" at atlas\.hcl:2`)
+	c.Assert(err, qt.ErrorMatches,
+		`cannot evaluate atlas\.hcl "default" at atlas\.hcl:2: atlas\.hcl:2,.*missing\.txt.*`)
 }
 
 func TestParseAtlasProjectConfigRepeatedVariableOverrideBecomesList(t *testing.T) {

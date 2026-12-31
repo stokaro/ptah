@@ -33,6 +33,7 @@ func answerTypesOfTwoSchemas(query string, _ []driver.NamedValue) (dbtest.QueryR
 			{"public", "c", "many", `"Mood"[]`, "ext", "", int64(1), ""},
 			{"public", "c", "n", "numeric(4,2)", "", "", int64(2), ""},
 			{"public", "c", "s", "text", "", `"app"."de"`, int64(3), ""},
+			{"public", "none", "", "", "", "", int64(0), ""},
 		}}, nil
 	default:
 		return dbtest.QueryResult{Columns: typeColumns("r"), Rows: [][]driver.Value{
@@ -56,7 +57,7 @@ func TestReadTypes_NamesWhatABareNameDoesNot(t *testing.T) {
 
 	domains, err := reader.readDomainsForSchema(t.Context(), "public")
 	c.Assert(err, qt.IsNil)
-	composites, err := reader.readCompositesForSchema(t.Context(), "public")
+	composites, empty, err := reader.readCompositesForSchema(t.Context(), "public")
 	c.Assert(err, qt.IsNil)
 	ranges, err := reader.readRangesForSchema(t.Context(), "public")
 	c.Assert(err, qt.IsNil)
@@ -66,6 +67,9 @@ func TestReadTypes_NamesWhatABareNameDoesNot(t *testing.T) {
 	c.Assert(composites[0].Value, qt.DeepEquals, &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{
 		{Name: "many", Type: `ext."Mood"[]`}, {Name: "n", Type: "numeric(4,2)"}, {Name: "s", Type: "text", Collate: `"app"."de"`},
 	}})
+	c.Assert(composites, qt.HasLen, 1)
+	c.Assert(empty, qt.DeepEquals, []catalog.UnmodeledObject{{Kind: "composite type", Name: "none", PropertyOf: "composite",
+		Reason: "the type holds no attribute, and Ptah describes a composite type that holds at least one"}})
 	c.Assert(ranges[0].Value, qt.DeepEquals, &pgtype.ObservedRange{Subtype: "ext.mood", SubtypeOpClass: "enum_ops"})
 	c.Assert(ranges[1].Value, qt.DeepEquals, &pgtype.ObservedRange{Subtype: "integer", SubtypeOpClass: "int4_ops", MultirangeTypeName: `"Many"`})
 	c.Assert(ranges[2].Value, qt.DeepEquals, &pgtype.ObservedRange{Subtype: "integer", SubtypeOpClass: "int4_ops", MultirangeTypeName: "ext.placed_multirange"})

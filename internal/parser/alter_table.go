@@ -605,7 +605,6 @@ func (p *Parser) readAddedNotNull(name string) error {
 	return nil
 }
 
-// parseDropOperation parses DROP COLUMN operations.
 // parseDropOperation parses the DROP forms of ALTER TABLE: a column, a named
 // constraint, and the MySQL family's DROP PRIMARY KEY, DROP FOREIGN KEY,
 // DROP CHECK and DROP INDEX or KEY.
@@ -772,14 +771,6 @@ func (p *Parser) refuseModify() error {
 	}
 }
 
-// parseAlterColumnOperation parses ALTER [COLUMN] name.
-//
-// Two grammars share the words. PostgreSQL, and MySQL for its default, follow
-// the name with one action -- SET DEFAULT, DROP NOT NULL, TYPE -- that changes
-// one property. SQL Server follows it with a whole new definition, which is
-// what MODIFY states on MySQL. A document read without a dialect takes the
-// action form when an action keyword follows the name, and the definition
-// otherwise.
 // parseAlterIndexVisibility reads `ALTER INDEX name VISIBLE | INVISIBLE`, as
 // MySQL spells it, or `ALTER INDEX name [NOT] IGNORED`, as MariaDB does; each
 // engine answers ERROR 1064 to the other's words. MariaDB takes KEY for INDEX.

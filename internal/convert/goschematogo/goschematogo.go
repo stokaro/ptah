@@ -593,7 +593,7 @@ func (ctx *renderContext) writeEnums(w *sourceWriter) {
 	for _, enum := range sortedEnums(ctx.db.Enums) {
 		w.writeComment(annotation("ptah:schema:enum",
 			attr{name: "name", value: ctx.enumName(enum), set: true},
-			attr{name: "values", value: strings.Join(enum.Values, ","), set: len(enum.Values) > 0},
+			attr{name: "values", value: strings.Join(enum.Values, ","), set: true},
 			attr{name: "comment", value: enum.Comment, set: enum.Comment != ""},
 		))
 	}
@@ -605,6 +605,9 @@ func (ctx *renderContext) writeEnums(w *sourceWriter) {
 		typeName := ctx.enumTypes[ctx.enumName(enum)]
 		w.writeLine("type " + typeName + " string")
 		w.writeLine("")
+		if len(enum.Values) == 0 {
+			continue
+		}
 		w.writeLine("const (")
 		for i, value := range enum.Values {
 			constName := ctx.enumConstants[ctx.enumName(enum)][i]

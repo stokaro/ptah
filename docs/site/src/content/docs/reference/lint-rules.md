@@ -376,6 +376,8 @@ holds, and it follows the file's statements in order from there:
   reported;
 - `DROP EXTENSION` takes what it names out of the held set, and with `CASCADE`,
   which may drop more than it names, the held set is emptied;
+- `DROP SCHEMA ... CASCADE` and `DROP OWNED` empty it as well, since an extension
+  goes with its schema or its owner;
 - a `DO` block empties the held set too, since it may have dropped anything.
 
 Lint does not read a `DO` block or a routine body, so an extension installed
@@ -760,7 +762,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `rewrite/add-primary-key` | adding a primary key rebuilds the table in place around the new clustered index | both | `MY132` |
 | `rewrite/change-engine` | switching storage engines needs a copy. Rebuilding InnoDB with the current engine can run in place with writes enabled | both | `MY138` |
 | `rewrite/change-partitioning` | partitioning a table or removing its partitioning requires a copy and blocks writes on MySQL | both | `MY139` |
-| `rewrite/convert-charset` | converting a table's character set re-encodes its columns and copies the table | both | `MY136` |
+| `rewrite/convert-charset` | converting a table to another character set or collation copies the table for the columns the server cannot convert in place | both | `MY136` |
 | `rewrite/drop-primary-key` | dropping a primary key without adding one in the same statement copies the table | both | `MY133` |
 | `rewrite/insert-enum-value` | inserting an ENUM member before the end renumbers the members after it and copies the table | both | `MY112` |
 | `rewrite/insert-set-member` | inserting a SET member before the end renumbers the members after it and copies the table | both | `MY122` |
@@ -798,7 +800,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `online/unproven` | the statement is outside the set measured to take no lock that conflicts with reads and writes: on PostgreSQL it is unmeasured, and on MySQL and MariaDB it does not ask the server to apply it without blocking writes, so the server was never given the chance to refuse | both | — |
 | `rewrite/add-stored-generated-column` | adding a STORED generated column computes and stores a value for every row; on MySQL and MariaDB it copies the table and blocks writes | both | `MY140`, `PG309` |
 | `rewrite/alter-column-type` | a column type change the engine cannot apply in place rewrites the table: PostgreSQL rewrites it and its indexes when it cannot prove the change safe, and InnoDB copies it and blocks writes | both | `MY130`, `PG301` |
-| `rewrite/in-place-column-change` | the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. Excludes column moves and the loss of AUTO_INCREMENT or a generated expression | both | — |
+| `rewrite/in-place-column-change` | the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. Excludes a table whose keys, generated columns or partitioning can force a copy, and the loss of AUTO_INCREMENT or a generated expression | both | — |
 
 </div>
 
@@ -809,7 +811,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
 | `coverage/unassessed-extension` | an install the advisory data cannot call clean on the dev database's server: no data covers it, the data is stale or unreadable, the server is a vendor build or outside the data, or lint cannot read the statement | native only | — |
-| `design/column-alignment` | the declared column order can waste tuple padding | both | `PG110` |
+| `design/column-alignment` | the columns of a new table take more bytes in each row in the declared order than with the widest alignment first | both | `PG110` |
 | `design/disable-autovacuum` | disabling autovacuum leaves dead rows for nothing to reclaim; the statement is cheap and the cost is paid later | both | `PG320` |
 | `locking/add-exclusion-constraint` | adding an EXCLUDE constraint holds an ACCESS EXCLUSIVE lock while it builds the index and validates every row | both | `PG109` |
 | `locking/add-primary-key` | adding a primary key takes an ACCESS EXCLUSIVE lock and can scan existing rows | both | `PG104` |
@@ -875,7 +877,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `rewrite/set-not-null` | declaring a column NOT NULL rebuilds the table: SQLite cannot enforce it on existing nullable data without a rebuild, and MySQL and MariaDB rebuild in place; whether an existing NULL fails the statement is the question data-dependent/set-not-null answers | both | `MY147`, `LT101` |
+| `rewrite/set-not-null` | declaring a column NOT NULL rebuilds the table: SQLite cannot enforce it on existing nullable data without a rebuild, and MySQL and MariaDB rebuild in place, or copy the table where its engine, a key or a generated column forces it; whether an existing NULL fails the statement is the question data-dependent/set-not-null answers | both | `MY147`, `LT101` |
 
 </div>
 
@@ -1166,7 +1168,7 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `MY133` (Pro) | dropping a primary key without adding one requires a table copy | `rewrite/drop-primary-key`, `integrity/drop-primary-key` (as `CD103`)<br>covered — MY133 names the copy and CD103 the lost uniqueness guarantee; the message names the MariaDB case where another NOT NULL UNIQUE key keeps the change in place |
 | `MY134` (Pro) | adding a FULLTEXT index blocks DML | `locking/add-fulltext-index`<br>covered |
 | `MY135` (Pro) | adding a SPATIAL index blocks DML | `locking/add-spatial-index`<br>covered |
-| `MY136` (Pro) | changing the table character set requires a table rebuild | `rewrite/convert-charset`<br>covered — names the columns whose re-encoding forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported |
+| `MY136` (Pro) | changing the table character set requires a table rebuild | `rewrite/convert-charset`<br>covered — names the columns whose new character set or collation forces the copy; a conversion that touches no column, or only utf8mb3 to utf8mb4 on short VARCHAR and CHAR columns no key covers, is not reported |
 | `MY137` (Pro) | modifying the primary key rebuilds the table and its secondary indexes | `rewrite/replace-primary-key`<br>covered — one statement that drops and adds; measured in place with writes allowed, so it subsumes MY132 rather than repeating it, and leaves CD103 to report the identity loss |
 | `MY138` (Pro) | changing the storage engine requires a table copy and blocks DML | `rewrite/change-engine`<br>covered — any ENGINE= clause, including one naming the engine the table already uses, which costs the same because it is the documented way to force a rebuild |
 | `MY139` (Pro) | partitioning or removing partitioning requires a table copy and blocks DML | `rewrite/change-partitioning`<br>covered — MySQL requires a copy and at least LOCK=SHARED. The clauses precede PARTITION BY or REMOVE PARTITIONING |

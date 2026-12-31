@@ -114,10 +114,11 @@ type Profile struct {
 	// api-version.
 	Query map[string]string `yaml:"query"`
 	// TimeoutSeconds bounds one request. Zero takes the package default, which
-	// is generous because a local model's first request includes loading it.
+	// is generous because a local model's first request includes loading it. A
+	// negative value is refused.
 	TimeoutSeconds int `yaml:"timeout_seconds"`
-	// MaxRetries bounds retries of a retryable failure. A negative value
-	// disables retrying; zero takes the default.
+	// MaxRetries bounds retries of a retryable failure. A missing key takes the
+	// default; zero and a negative value disable retrying.
 	MaxRetries *int `yaml:"max_retries"`
 }
 
@@ -399,6 +400,10 @@ func (p Profile) validate() error {
 		return errors.New(
 			"an openai-compatible profile needs a base_url: there is no default that suits " +
 				"both a hosted API and a model on this machine")
+	}
+	if p.TimeoutSeconds < 0 {
+		return fmt.Errorf("timeout_seconds is %d: write a positive number, or 0 for the default of %s",
+			p.TimeoutSeconds, aiprovider.DefaultTimeout)
 	}
 	if p.Credential != "" {
 		if _, err := parseCredentialRef(p.Credential); err != nil {

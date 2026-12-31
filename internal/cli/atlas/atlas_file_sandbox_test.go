@@ -111,6 +111,79 @@ func TestCompatCommand_AtlasHCLFileReadsInsideTheConfigDirectory(t *testing.T) {
 	c.Assert(out.String(), qt.Contains, "Migration Status: OK")
 }
 
+// The project file itself may not be a link out of its directory. An empty
+// PTAH_ENV makes the command list the envs of the file before it selects one,
+// which is a second way to read it.
+func TestCompatCommand_ProjectFileLinkOutOfItsDirectory(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		env  string
+		args []string
+	}{
+		{name: "selected env", env: "local", args: []string{"migrate", "status"}},
+		{name: "empty env variable", env: "", args: []string{"migrate", "status"}},
+		{name: "empty env variable of a forwarding command", env: "", args: []string{"migrate", "down"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			base := t.TempDir()
+			dir := filepath.Join(base, "project")
+			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(base, "shared.hcl"), []byte(compatOutsideMarker+" x\n"), 0o600), qt.IsNil)
+			c.Assert(os.Symlink("../shared.hcl", filepath.Join(dir, "atlas.hcl")), qt.IsNil)
+			t.Chdir(dir)
+			t.Setenv("PTAH_ENV", tt.env)
+
+			cmd := atlas.NewCompatCommand("atlas")
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(tt.args)
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.ErrorMatches,
+				`failed to read atlas config atlas\.hcl: atlas\.hcl is a symbolic link, and Ptah follows a link .*`)
+			c.Assert(out.String(), qt.Not(qt.Contains), compatOutsideMarker)
+		})
+	}
+}
+
+// An empty PTAH_ENV beside such a link stops a command that does not use the
+// project file only where the file behind the link declares an env, the one the
+// variable could have been meant to name. Nothing of the file is printed.
+func TestCompatCommand_EmptyEnvBesideAProjectFileLink(t *testing.T) {
+	run := func(c *qt.C, target string) (string, error) {
+		base := c.TempDir()
+		dir := filepath.Join(base, "project")
+		c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(base, "shared.hcl"), []byte(target), 0o600), qt.IsNil)
+		c.Assert(os.Symlink("../shared.hcl", filepath.Join(dir, "atlas.hcl")), qt.IsNil)
+		t.Chdir(dir)
+		t.Setenv("PTAH_ENV", "")
+		cmd := atlas.NewCompatCommand("atlas")
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"schema", "inspect", "-u", "sqlite://y.db"})
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	t.Run("no env", func(t *testing.T) {
+		c := qt.New(t)
+		out, err := run(c, "variable \"x\" {}\n")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+		c.Assert(out, qt.Contains, `schema "main"`)
+	})
+	t.Run("an env", func(t *testing.T) {
+		c := qt.New(t)
+		out, err := run(c, "env \"secret-name\" {}\n")
+		c.Assert(err, qt.ErrorMatches, `failed to read atlas config atlas\.hcl: atlas\.hcl is a symbolic link, and .*`)
+		c.Assert(out, qt.Not(qt.Contains), "secret-name")
+	})
+}
+
 func writeCompatSandboxConfig(c *qt.C, dir, argument string) {
 	c.Helper()
 

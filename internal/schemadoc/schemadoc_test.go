@@ -1,6 +1,7 @@
 package schemadoc_test
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -411,4 +412,97 @@ func TestRender_MarksAPrimaryKeyColumnNotNullable(t *testing.T) {
 			c.Assert(key, qt.Equals, test.wantKey)
 		})
 	}
+}
+
+// tangledNames is a schema whose names reduce to equal identifiers when only
+// ASCII letters and digits are kept, and whose names are the identifiers of the
+// page's own elements.
+func tangledNames() *schemamodel.Database {
+	names := []string{"заказы", "клиент", "tables", "diagram", "enums", "a", "a-b", "a_b", "a b 2", "enum_x", "Users", "users"}
+	db := &schemamodel.Database{Enums: []schemamodel.Enum{
+		{Name: "x", Values: []string{"one"}},
+		{Schema: "s1", Name: "mood", Values: []string{"happy"}},
+		{Schema: "s2", Name: "mood", Values: []string{"sad"}},
+	}}
+	for _, name := range names {
+		db.Tables = append(db.Tables, schemamodel.Table{StructName: name, Name: name})
+		db.Fields = append(db.Fields, schemamodel.Field{StructName: name, Name: "id", Type: "INTEGER", Primary: true})
+	}
+	db.Tables = append(db.Tables, schemamodel.Table{StructName: "links", Name: "links"})
+	for i, name := range names {
+		db.Fields = append(db.Fields, schemamodel.Field{
+			StructName: "links", Name: fmt.Sprintf("r%d", i), Type: "INTEGER", Foreign: name + "(id)",
+		})
+	}
+	db.Fields = append(db.Fields,
+		schemamodel.Field{StructName: "links", Name: "e", Type: "x"},
+		schemamodel.Field{StructName: "links", Name: "m1", Type: "s1.mood"},
+		schemamodel.Field{StructName: "links", Name: "m2", Type: "s2.mood"},
+	)
+	return db
+}
+
+// sectionsByAnchor reads the heading and the content of every section of the
+// page, and fails on an id that two elements have.
+func sectionsByAnchor(c *qt.C, page string) map[string]string {
+	c.Helper()
+	ids := make(map[string]int)
+	for _, match := range regexp.MustCompile(` id="([^"]*)"`).FindAllStringSubmatch(page, -1) {
+		ids[match[1]]++
+	}
+	for id, count := range ids {
+		c.Assert(count, qt.Equals, 1, qt.Commentf("id %q", id))
+	}
+	sections := make(map[string]string)
+	for _, match := range regexp.MustCompile(`<section id="([^"]*)"[^>]*>(.*?)</section>`).FindAllStringSubmatch(page, -1) {
+		sections[match[1]] = match[2]
+	}
+	return sections
+}
+
+func TestRender_EveryLinkOpensTheObjectItNames(t *testing.T) {
+	c := qt.New(t)
+	page := render(c, tangledNames(), schemadoc.Options{})
+	sections := sectionsByAnchor(c, page)
+
+	navigation := regexp.MustCompile(`<a href="#([^"]*)">([^<]*)</a>`).FindAllStringSubmatch(page[:strings.Index(page, "</nav>")], -1)
+	c.Assert(navigation, qt.HasLen, 16)
+	for _, link := range navigation {
+		c.Assert(sections[link[1]], qt.Contains, "<h3>"+link[2]+"</h3>")
+	}
+	references := regexp.MustCompile(`<a class="ref" href="#([^"]*)">→ ([^<(]*)\(id\)</a>`).FindAllStringSubmatch(page, -1)
+	c.Assert(references, qt.HasLen, 12)
+	for _, link := range references {
+		c.Assert(sections[link[1]], qt.Contains, "<h3>"+link[2]+"</h3>")
+	}
+}
+
+// Two enums of one name are told apart by their values, which the section of
+// the enum lists.
+func TestRender_AnEnumColumnOpensItsOwnEnum(t *testing.T) {
+	tests := []struct{ column, value string }{
+		{column: "e", value: "one"},
+		{column: "m1", value: "happy"},
+		{column: "m2", value: "sad"},
+	}
+	for _, test := range tests {
+		t.Run(test.column, func(t *testing.T) {
+			c := qt.New(t)
+			page := render(c, tangledNames(), schemadoc.Options{})
+
+			link := regexp.MustCompile(`<td class="name">` + test.column + `</td><td class="type"><a href="#([^"]*)">`).FindStringSubmatch(page)
+
+			c.Assert(link, qt.HasLen, 2)
+			c.Assert(sectionsByAnchor(c, page)[link[1]], qt.Contains, "<span>"+test.value+"</span>")
+		})
+	}
+}
+
+func TestRender_AReferenceToATableLeftOutIsPlainText(t *testing.T) {
+	c := qt.New(t)
+
+	page := render(c, tangledNames(), schemadoc.Options{ExcludeTables: []string{"a_b"}})
+
+	c.Assert(page, qt.Contains, `<span class="ref">→ a_b(id)</span>`)
+	c.Assert(page, qt.Contains, `">→ a-b(id)</a>`)
 }

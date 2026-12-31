@@ -21,6 +21,8 @@ func TestParseReference_HappyPath(t *testing.T) {
 		{name: "https", raw: "git+https://git.example.com/acme/app.git", dial: "https://git.example.com/acme/app.git"},
 		{name: "https with a port", raw: "git+https://git.example.com:8443/app.git", dial: "https://git.example.com:8443/app.git"},
 		{name: "ssh with a user", raw: "git+ssh://git@git.example.com/acme/app.git", dial: "ssh://git@git.example.com/acme/app.git"},
+		{name: "https in another letter case", raw: "GIT+HTTPS://git.example.com/acme/App.git", dial: "https://git.example.com/acme/App.git"},
+		{name: "ssh in another letter case", raw: "Git+SSH://git@git.example.com/acme/App.git", dial: "ssh://git@git.example.com/acme/App.git"},
 		{name: "an IDNA form", raw: "git+https://xn--github-qyd.com/acme/app.git", dial: "https://xn--github-qyd.com/acme/app.git"},
 	}
 	for _, test := range tests {

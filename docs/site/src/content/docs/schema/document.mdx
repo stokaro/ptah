@@ -123,6 +123,9 @@ The diagram is the one difference in content: the `markdown` target emits no
 diagram. For a diagram you can commit on its own, in Mermaid, Graphviz DOT or
 SVG, use [`ptah viz`](../visualize/).
 
+Both targets list a PostgreSQL partition with the columns and the primary key of
+its parent table, also when the filter leaves the parent out.
+
 ## Write a Markdown reference
 
 Leave `--out` off and the document goes to stdout, which is where you want it
@@ -186,7 +189,7 @@ Expected output includes:
 
 ```text
 Exported schema documentation to .../SCHEMA.md
-Found 2 table(s), 6 field(s), 1 enum(s)
+Exported 2 table(s), 6 field(s), 1 enum(s)
 ```
 
 The receipt names an absolute path even when `--out` is relative.
@@ -201,7 +204,7 @@ Expected output includes:
 
 ```text
 Exported schema documentation to .../schema.html
-Found 2 table(s), 6 field(s), 1 enum(s)
+Exported 2 table(s), 6 field(s), 1 enum(s)
 ```
 
 For the two tables and six columns above, that file is about 14 KB.
@@ -385,11 +388,11 @@ See [Exit codes](../../reference/exit-codes/) for the codes
 
 :::caution[Field-level exposure controls do not reach these targets]
 Both documents show every column of every selected table.
-`api_expose="none"` on a field and `--api-field-policy allowlist` change what
-the [API targets](../export/#field-level-exposure) emit; passing either one
-here changes nothing and reports nothing. Do not rely on them to keep a column
-out of a document you publish. Filter whole tables with `--exclude-tables`, or
-document a schema source that does not declare the column.
+`api_expose="none"` on a field changes what the
+[API targets](../export/#field-level-exposure) emit. Here it changes nothing and
+reports nothing, and `--api-field-policy` is refused. To keep a column out of a
+document you publish, filter the whole table with `--exclude-tables`, or document
+a schema source that does not declare the column.
 :::
 
 ## Next steps

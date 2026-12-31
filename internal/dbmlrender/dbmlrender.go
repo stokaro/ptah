@@ -59,14 +59,24 @@ type Result struct {
 	// "views (2)", or a property of a key the export does write, such as
 	// "DEFERRABLE on keys (1)".
 	Omitted []string
+	// FilteredReferences names the foreign keys of the document's tables that
+	// point to a table the include and exclude lists leave out, sorted. A
+	// reference to a table the document does not define makes it unreadable, so
+	// none of them is written.
+	FilteredReferences []string
+	// Contents counts the tables, columns and enums the document defines.
+	Contents schemaexport.Contents
 }
 
 // Warnings are the lines a command writes to its diagnostics stream, one per
-// entry in Omitted, so every command that writes DBML says the same thing about
-// what it left out. A command writes them before the document, not after: a
-// caller reading the output has the document by then.
+// entry in FilteredReferences and in Omitted, so every command that writes DBML
+// says the same thing about what it left out. A command writes them before the
+// document, not after: a caller reading the output has the document by then.
 func (r Result) Warnings() []string {
-	warnings := make([]string, 0, len(r.Omitted))
+	warnings := make([]string, 0, len(r.FilteredReferences)+len(r.Omitted))
+	for _, reference := range r.FilteredReferences {
+		warnings = append(warnings, fmt.Sprintf("warning: %s; the table filter leaves that table out, so the export leaves the key out", reference))
+	}
 	for _, omitted := range r.Omitted {
 		warnings = append(warnings, fmt.Sprintf("warning: DBML cannot express %s; the export leaves them out", omitted))
 	}
@@ -81,7 +91,7 @@ func Render(ctx context.Context, db *schemamodel.Database, opts Options, runtime
 	if db == nil {
 		return Result{}, fmt.Errorf("schema database is nil")
 	}
-	b := &builder{db: db, opts: opts, indexes: schemaexport.IndexesByTable(db)}
+	b := &builder{db: db, opts: opts, indexes: schemaexport.IndexesByTable(db), scope: newTableScope(db, opts)}
 	if metadata := b.selectedExportMetadata(); len(metadata) > 0 {
 		return Result{}, exportMetadataError(metadata)
 	}
@@ -93,15 +103,21 @@ func Render(ctx context.Context, db *schemamodel.Database, opts Options, runtime
 	if err != nil {
 		return Result{}, err
 	}
-	omitted := append(schemaexportloss.CommonFamilies(db), b.omittedKeys()...)
+	omitted := append(schemaexportloss.CommonFamilies(b.scope.families(db)), b.omittedKeys()...)
 	omitted = append(omitted, schemaexportloss.Descriptions(featureCounts)...)
 	omitted = append(omitted, b.omittedStorage()...)
 	sort.Strings(omitted)
-	document := b.render()
+	references, filtered := b.references()
+	tables := b.selected()
+	contents := schemaexport.Contents{Tables: len(tables), Enums: len(db.Enums)}
+	for _, table := range tables {
+		contents.Fields += len(b.fieldsOf(table))
+	}
+	result := Result{DBML: b.render(references), Omitted: omitted, FilteredReferences: filtered, Contents: contents}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	return Result{DBML: document, Omitted: omitted}, nil
+	return result, nil
 }
 
 func exportMetadataError(metadata []schemamodel.ExportMetadata) error {
@@ -125,6 +141,7 @@ type builder struct {
 	db      *schemamodel.Database
 	opts    Options
 	indexes map[string][]schemamodel.Index
+	scope   tableScope
 }
 
 func (b *builder) selectedExportMetadata() []schemamodel.ExportMetadata {
@@ -135,11 +152,11 @@ func (b *builder) selectedExportMetadata() []schemamodel.ExportMetadata {
 	return schemamodel.ExportMetadataIn(selected)
 }
 
-func (b *builder) render() string {
+func (b *builder) render(references []string) string {
 	blocks := make([]string, 0, 8)
 	blocks = append(blocks, b.enums()...)
 	blocks = append(blocks, b.tables()...)
-	blocks = append(blocks, b.references()...)
+	blocks = append(blocks, references...)
 	if len(blocks) == 0 {
 		return ""
 	}

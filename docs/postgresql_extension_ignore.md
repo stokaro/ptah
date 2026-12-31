@@ -173,9 +173,18 @@ if err != nil {
 
 ### CompareOptions
 
+`IgnoredExtensions` is the field this page is about. The
+[package documentation](https://pkg.go.dev/ptah.run/config#CompareOptions) lists
+the other fields. Set `Dialect` as well: it selects the target engine whose rules
+the comparison applies.
+
 ```go
 type CompareOptions struct {
+    // ...
     IgnoredExtensions []string
+    // ...
+    Dialect string
+    // ...
 }
 ```
 

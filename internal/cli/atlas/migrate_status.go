@@ -2,6 +2,7 @@ package atlas
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -127,16 +128,10 @@ func runAtlasMigrateStatus(
 	// `missing scheme for dir url. Did you mean "file://mig"?`; the control
 	// `--dir file://mig --dir-format nosuchfmt` prints `unknown dir format
 	// "nosuchfmt"`, so the dir-format diagnostic is reachable and only the
-	// scheme outranks it. Ptah answered `database URL is required` here.
-	//
-	// Only the flag preserves the original scheme. The project loader strips it.
-	dirFromProject := loaded &&
-		!cmd.Flags().Changed("dir") &&
-		projectCfg.StringValue(projectconfig.StringMigrationDir).Present
-	if !dirFromProject {
-		if err := atlasargs.RequireDirScheme(opts.dir); err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
+	// scheme outranks it.
+	dirFromProject, err := migrationDirFromProject(cmd, loaded, projectCfg, opts.dir)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	if err := validateAtlasMigrateStatusOptions(opts); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -267,7 +262,7 @@ func runAtlasMigrateStatus(
 	reportOpts := atlasreport.MigrateStatusOptions{
 		Driver:           conn.Info().Dialect,
 		URL:              opts.url,
-		Dir:              atlasStatusDirURL(opts.dir),
+		Dir:              atlasStatusDirURL(opts.dir, opts.dirFormat),
 		FS:               migrationFS,
 		Status:           result.Status,
 		AppliedRevisions: result.AppliedRevisions,
@@ -337,13 +332,20 @@ func writeAtlasMigrateStatusDefault(cmd *cobra.Command, opts atlasreport.Migrate
 	return atlasreport.WriteMigrateStatusText(cmd.OutOrStdout(), opts)
 }
 
-func atlasStatusDirURL(raw string) string {
+// atlasStatusDirURL is the directory URL a status report carries in .Env.Dir:
+// the URL as given, with the layout of --dir-format or migration.format added
+// when the URL names none. The pinned community binary v1.4.0 writes the same,
+// with the query keys in order, and adds nothing for an empty --dir-format.
+func atlasStatusDirURL(raw, dirFormat string) string {
 	value := raw
 	if !strings.Contains(value, "://") {
 		value = "file://" + value
 	}
-	if strings.Contains(value, "?") {
-		return value + "&format=atlas"
+	base, rawQuery, _ := strings.Cut(value, "?")
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil || dirFormat == "" || query.Has(atlasmigrate.DirFormatQueryKey) {
+		return value
 	}
-	return value + "?format=atlas"
+	query.Set(atlasmigrate.DirFormatQueryKey, dirFormat)
+	return base + "?" + query.Encode()
 }

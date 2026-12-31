@@ -190,16 +190,15 @@
 //
 // # Cross-Database Support
 //
-// The migrator carries dialect-specific handling for eight dialects. Every
+// The migrator carries dialect-specific handling for the engines below. Every
 // branch is reachable from a zero-value Migrator, which is how the guard tests
 // assert the statement each target is sent without a live server of that
 // engine:
 //
 //   - PostgreSQL, CockroachDB, YugabyteDB: the default revision table DDL with
 //     a TIMESTAMP column, and read-only pre-migration check transactions
-//   - MySQL, MariaDB: backtick identifier quoting, the InnoDB revision-row
-//     witness on file transactions, and the version-column type migration
-//     described above
+//   - MySQL, MariaDB: backtick identifier quoting and the InnoDB revision-row
+//     witness on file transactions
 //   - SQL Server: its own IF OBJECT_ID revision table DDL with NVARCHAR columns
 //     and TOP (1) selection (see ptahRevisionsTableDDL)
 //   - SQLite: sqlite_schema for metadata presence, one physical connection for
@@ -209,6 +208,12 @@
 //     metadata presence, and no multi-row transaction -- which is why an Atlas
 //     checksum reconciliation that cannot be done atomically is refused there
 //     rather than done in pieces
+//   - Oracle: its own revision table DDL, and a ptah_locks table whose row is
+//     the migration lock
+//
+// On the PostgreSQL family, MySQL and MariaDB the migrator also widens the
+// version column of a revision table that an older layout created too narrow for
+// a timestamp version.
 //
 // # Integration with Ptah
 //

@@ -63,7 +63,8 @@ import (
 //
 // Roles are considered modified if any of the following differ:
 //   - Login capability (can the role login)
-//   - Password (encrypted password hash)
+//   - Password, only where the declaration has one and the server reports
+//     that the role has none; a changed password is not detected
 //   - Superuser status (administrative privileges)
 //   - CreateDB capability (can create databases)
 //   - CreateRole capability (can create other roles)
@@ -247,7 +248,7 @@ func roleKey(name string, semantics identifier.Semantics) string {
 //
 // Changes are recorded in "old_value -> new_value" format for clarity:
 //   - Boolean attributes: "false -> true" or "true -> false"
-//   - Password: "no_password -> password_set" or similar safe representation
+//   - Password: "password_update_required", which names no value
 //
 // # Parameters
 //
@@ -267,7 +268,7 @@ func roleKey(name string, semantics identifier.Semantics) string {
 //		Changes: map[string]string{
 //			"login": "false -> true",
 //			"createdb": "false -> true",
-//			"password": "no_password -> password_set",
+//			"password": "password_update_required",
 //		},
 //	}
 func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.RoleDiff {

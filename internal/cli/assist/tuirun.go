@@ -131,21 +131,17 @@ type loopSession struct {
 	maxToolCalls int
 }
 
-func (s *loopSession) ask(
-	ctx context.Context,
-	request string,
-	onText func(string),
-) (*assistloop.Result, error) {
+func (s *loopSession) ask(ctx context.Context, request string, onText func(string)) doneMsg {
 	loop, err := newLoop(s.provider, s.tools, s.talk, s.maxToolCalls, nil, onText)
 	if err != nil {
-		return nil, err
+		return doneMsg{err: err}
 	}
 	s.talk.begin(request)
 	result, runErr := loop.Run(ctx, request)
 	if result != nil {
 		s.talk.finish(request, result, runErr)
 	}
-	return result, runErr
+	return doneMsg{result: result, err: runErr, unsaved: s.talk.saved()}
 }
 
 // runTUI holds the conversation at a terminal.

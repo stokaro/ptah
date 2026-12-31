@@ -209,21 +209,24 @@ func (p bodyParser) afterReturnStatus(idx int) int {
 }
 
 // lastNamePart reads the possibly qualified name that starts at idx and
-// returns its last part without quotes.
+// returns its last part without quotes. A name may leave a part out between its
+// dots, as master..sp_executesql leaves out the schema.
 //
 // The lexer reads a bracketed name as one identifier, brackets included, and
 // a double-quoted one as a string, which T-SQL reads as a name under its
 // default QUOTED_IDENTIFIER ON. Trimming either leaves the name; a
 // single-quoted string keeps its quotes and names nothing.
 func (p bodyParser) lastNamePart(idx int) string {
-	last := ""
-	for idx != -1 {
-		last = strings.Trim(p.tokens[idx].Value, `[]"`)
-		dot := p.nextSignificant(idx + 1)
-		if dot == -1 || p.tokens[dot].Value != "." {
+	last, afterName := "", false
+	for ; idx != -1; idx = p.nextSignificant(idx + 1) {
+		switch {
+		case p.tokens[idx].Value == ".":
+			afterName = false
+		case afterName:
 			return last
+		default:
+			last, afterName = strings.Trim(p.tokens[idx].Value, `[]"`), true
 		}
-		idx = p.nextSignificant(dot + 1)
 	}
 	return last
 }

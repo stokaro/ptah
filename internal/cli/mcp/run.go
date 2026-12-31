@@ -58,7 +58,7 @@ func refuseProviderWithoutADatabase(cmd *cobra.Command, opts *agentflags.Options
 	if opts.DatabaseURL != "" {
 		return nil
 	}
-	for _, name := range []string{providercommand.ConfigFlag, providercommand.EngineFlag} {
+	for _, name := range providercommand.FlagNames() {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("--%s needs --%s: a provider serves the configured database, and none is configured",
 				name, agentflags.DatabaseURLFlag)

@@ -76,7 +76,6 @@ func EnumConversions(desired *schemamodel.Database, database *catalog.Database, 
 	}
 }
 
-// heldEnum is the enum of database called name, in schema where that is known.
 // namesakeSchemas are the schemas of the types of either side that have the name
 // of enum and are not it.
 func namesakeSchemas(desired *schemamodel.Database, database *catalog.Database, enum pgtypename.Declaration, semantics identifier.Semantics) []string {
@@ -98,6 +97,7 @@ func namesakeSchemas(desired *schemamodel.Database, database *catalog.Database, 
 	return schemas
 }
 
+// heldEnum is the enum of database called name, in schema where that is known.
 func heldEnum(database *catalog.Database, schema, name string, semantics identifier.Semantics) (catalog.Enum, bool) {
 	index := slices.IndexFunc(database.Enums, func(enum catalog.Enum) bool {
 		heldSchema, heldName := enumParts(enum.Schema, enum.Name)

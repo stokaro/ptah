@@ -300,7 +300,7 @@ var (
 		return names, err
 	}
 	readCompositeNames = func(ctx context.Context, r *Reader) ([]string, error) {
-		composites, err := r.readComposites(ctx)
+		composites, _, err := r.readComposites(ctx)
 		names := make([]string, 0, len(composites))
 		for _, composite := range composites {
 			names = append(names, composite.Ref.Name.Source)

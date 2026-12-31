@@ -368,7 +368,8 @@ func TestRunMigrationTest_ApplySchemaRequiresRootDir(t *testing.T) {
 	}}
 
 	report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{Runtime: selectedRuntime(c), Cases: cases})
-	c.Assert(err, qt.ErrorMatches, "apply_schema requires a desired schema root directory")
+	c.Assert(err, qt.ErrorMatches,
+		`test case "missing desired schema", step 1: apply_schema requires a desired schema root directory`)
 	c.Assert(report, qt.IsNil)
 }
 
@@ -581,7 +582,8 @@ func TestRunMigrationTest_MigrateToWithoutDir(t *testing.T) {
 		Steps: []dbtest.Step{{Name: "migrate", MigrateTo: "latest"}},
 	}}
 	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{Runtime: selectedRuntime(c), Cases: cases})
-	c.Assert(err, qt.ErrorMatches, "migrate_to requires a migrations directory")
+	c.Assert(err, qt.ErrorMatches,
+		`test case "migrate without dir", step 1: migrate_to requires a migrations directory`)
 	c.Assert(report, qt.IsNil)
 }
 

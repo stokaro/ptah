@@ -10,6 +10,7 @@ package inference
 import (
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/providercommand"
 )
 
@@ -66,7 +67,7 @@ generations; Ptah keeps every lifecycle decision.`,
 	cmd.AddCommand(withProvider(newDescribeCommand()))
 	// probe asks the embedding endpoint and reaches no database, so it has no
 	// engine for a provider to serve.
-	cmd.AddCommand(newProbeCommand())
+	cmd.AddCommand(withoutArguments(newProbeCommand()))
 	for _, verb := range []*cobra.Command{
 		newPlanCommand(), newPrepareCommand(), newBackfillCommand(), newCatchUpCommand(), newIndexCommand(),
 		newPauseCommand(), newResumeCommand(), newAbandonCommand(), newVerifyCommand(), newEvaluateCommand(),
@@ -82,5 +83,13 @@ generations; Ptah keeps every lifecycle decision.`,
 // and, for describe, the engine the target objects are described for. A
 // failure to select or start one is the verb's own error.
 func withProvider(verb *cobra.Command) *cobra.Command {
-	return providercommand.Configure(verb, func(_ *cobra.Command, err error) error { return err })
+	return providercommand.Configure(withoutArguments(verb), func(_ *cobra.Command, err error) error { return err })
+}
+
+// withoutArguments makes a verb refuse a positional argument. Every verb reads
+// its input from flags, so an argument is a value the caller believes was used,
+// such as a specification path without --spec.
+func withoutArguments(verb *cobra.Command) *cobra.Command {
+	verb.Args = cmdutil.NoPositionalArgs
+	return verb
 }

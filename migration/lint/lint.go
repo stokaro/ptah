@@ -310,12 +310,11 @@ type Options struct {
 	// see [ChangeCount] for the counts that match the community Atlas
 	// binary's summary.
 	ChangeCount ChangeCount
-	// Dialect gates dialect-specific rules — "postgres" enables PG rules,
-	// "mysql"/"mariadb" enable MY rules, "ydb" enables YD rules — and selects
-	// the dialect's lexing behavior (comment forms, string escape rules,
-	// dollar quotes). Empty runs every rule under a hybrid lexer — maximum
-	// visibility when the target is unknown — except the YD rules, which
-	// read YQL and say nothing about text the hybrid lexer read.
+	// Dialect names the target. It enables the rules whose [Rule.Dialects]
+	// hold it, beside the rules that name no dialect, and selects the
+	// dialect's lexing behavior (comment forms, string escape rules, dollar
+	// quotes). Empty runs every rule under a hybrid lexer, for maximum
+	// visibility when the target is unknown.
 	//
 	// An alias such as "postgresql" selects the canonical dialect and its rules.
 	Dialect string
@@ -526,10 +525,11 @@ type Options struct {
 	// [Analysis.UnmetInputs].
 	Extensions *ExtensionAssessments
 
-	// Naming is the naming convention the NM rules enforce, normally the
-	// `naming` section of .ptah-lint.yaml or the `lint { naming { } }` block
-	// of a project file. Nil leaves the six rules silent: a convention is the
-	// project's to state, and the rules carry none of their own.
+	// Naming is the convention the naming rules enforce, such as
+	// `naming/table-name`, normally the `naming` section of .ptah-lint.yaml or the
+	// `lint { naming { } }` block of a project file. Nil leaves those rules
+	// silent: a convention is the project's to state, and the rules carry none
+	// of their own.
 	Naming *NamingConfig
 
 	// Complexity is the most each measure of a routine body may reach,
@@ -1075,11 +1075,11 @@ func parseNoLintMarker(
 //
 // A word is refused when it is clearly meant as a name and is wrong: its first
 // segment is a declared category (`locking/typo`), or it is one lower-case word
-// ending in a slash (`lockin/`). A word spelled as a rule code, such as
-// `destructive/drop-column` or `destructive/drop-table/DS102`, is refused too: Ptah rules are named, and a code
-// is not a rule name. Any other word holding a slash, such as a URL or
-// `and/or`, is free text. A directive with no selector and no text suppresses
-// every rule; one with text and no selector suppresses none.
+// ending in a slash (`lockin/`). A word spelled as a rule code, such as `DS102`
+// or `DS102/DS103`, is refused too: Ptah rules are named, and a code is not a
+// rule name. Any other word holding a slash, such as a URL or `and/or`, is free
+// text. A directive with no selector and no text suppresses every rule; one
+// with text and no selector suppresses none.
 func parsePtahNoLint(rest string, known lintnames.Set) ([]noLintTarget, error) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {

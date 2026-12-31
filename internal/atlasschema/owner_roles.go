@@ -309,7 +309,8 @@ func refuseOwnerTransfers(ctx context.Context, dialect string, checker ownerTran
 // for each one the roles the statements before it create and the memberships
 // they grant; see [objectowner.ReadRoleStatements]. An ownership statement the
 // parser of dialect does not read is not one Ptah plans, and is left to the
-// server.
+// server. So is one that gives the object to CURRENT_USER or another word for
+// the session's role, which no list of the server's roles holds.
 func plannedOwners(dialect string, statements []string) []plannedOwner {
 	var owners []plannedOwner
 	var created, removed []string
@@ -320,7 +321,7 @@ func plannedOwners(dialect string, statements []string) []plannedOwner {
 			if strings.Contains(strings.ToUpper(role.Text), "OWNER") {
 				parsed, err := parser.NewParser(role.Text, parser.WithDialect(dialect), parser.WithRoutineOwners()).Parse()
 				for _, node := range parsedStatements(parsed, err) {
-					if n, ok := node.(*ast.AlterOwnerNode); ok {
+					if n, ok := node.(*ast.AlterOwnerNode); ok && !objectowner.NamesSession(n.Owner) {
 						owners = append(owners, plannedOwner{statement: statement, kind: n.Kind, name: ownedName(n), role: objectowner.StoredRole(dialect, n.Owner),
 							created: slices.Clone(created), granted: slices.Clone(granted), removed: slices.Clone(removed), opaque: opaque})
 					}

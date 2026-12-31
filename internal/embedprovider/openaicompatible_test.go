@@ -3,6 +3,7 @@ package embedprovider_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -362,6 +363,108 @@ func TestOpenAICompatible_AQuotedBodyNeverCarriesTheCredential(t *testing.T) {
 	}
 }
 
+// A provider may indent its JSON, and a proxy in front of it may answer with a
+// page. The operator reads the reason on one line either way.
+func TestOpenAICompatible_ARefusalIsReadWhateverItsLayout(t *testing.T) {
+	// #nosec G101 -- a fixture the test takes out of the quoted body.
+	const secret = "sk-a-key-nobody-should-read"
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "indented JSON", want: "You exceeded your current quota for project X.", body: `{
+    "error": {
+        "message": "You exceeded your current quota for project X.",
+        "type": "insufficient_quota"
+    }
+}`},
+		{name: "indented JSON with the key", want: "Incorrect API key provided: \\[redacted\\]", body: `{
+    "error": {
+        "message": "Incorrect API key provided: ` + secret + `"
+    }
+}`},
+		{name: "a message of several lines", want: "first second", body: `{"message": "first\n  second"}`},
+		{name: "a page", want: "<html> <h1>502 Bad Gateway</h1> </html>", body: "<html>\r\n  <h1>502 Bad Gateway</h1>\r\n</html>\r\n"},
+		{name: "a long text in Cyrillic", want: "ая{99}…", body: "а" + strings.Repeat("я", 300)},
+		{name: "a long text with the limit inside a character", want: "xя{99}…", body: "x" + strings.Repeat("я", 300)},
+		{name: "an empty body", want: "the provider gave no reason", body: ""},
+	}
+	for _, test := range tests {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusBadRequest} {
+			t.Run(test.name+", "+http.StatusText(status), func(t *testing.T) {
+				c := qt.New(t)
+				c.Setenv("PTAH_2641_TOKEN", secret)
+				provider := credentialledEndpoint(c, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(test.body))
+				})
+
+				_, err := provider.Embed(c.Context(), []string{"first"})
+
+				c.Assert(err, qt.ErrorMatches, `embed.*: 127\.0\.0\.1:\d+ answered \d+: `+test.want)
+			})
+		}
+	}
+}
+
+// The endpoint decides how long its answer is, and this process pays for it.
+func TestOpenAICompatible_AnAnswerWithoutEndIsRefusedAtALimit(t *testing.T) {
+	tests := []struct {
+		name      string
+		dimension int
+		inputs    int
+		want      string
+	}{
+		{name: "one input", dimension: 1024, inputs: 1, want: "4160 KiB"},
+		{name: "a batch", dimension: 1024, inputs: 64, want: "8 MiB"},
+		{name: "a width nobody declared", dimension: 0, inputs: 4, want: "8 MiB"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			const end = 300 << 20
+			var sent atomic.Int64
+			provider := endpoint(c, test.dimension, func(w http.ResponseWriter, _ *http.Request) {
+				_, err := w.Write([]byte(`{"model":"`))
+				chunk := []byte(strings.Repeat("x", 64<<10))
+				for err == nil && sent.Load() < end {
+					sent.Add(int64(len(chunk)))
+					_, err = w.Write(chunk)
+				}
+			})
+
+			_, err := provider.Embed(c.Context(), make([]string, test.inputs))
+
+			c.Assert(err, qt.ErrorIs, embedprovider.ErrInvalidResponse)
+			c.Assert(err, qt.ErrorMatches, `embedding response failed validation: 127\.0\.0\.1:\d+: `+
+				`the answer is larger than `+test.want+`, the most this client reads`)
+			c.Assert(sent.Load() < end, qt.IsTrue, qt.Commentf("the client read the answer to its end"))
+		})
+	}
+}
+
+// The control for the limit: the widest vectors, at full precision and in an
+// indented document, stay below it.
+func TestOpenAICompatible_AWideIndentedAnswerIsReadWhole(t *testing.T) {
+	c := qt.New(t)
+	const inputs, dimension = 256, 4096
+	component := strings.Repeat(`
+                    -0.012345678901234567e-05,`, dimension)
+	vector := strings.TrimSuffix(component, ",")
+	entries := make([]string, inputs)
+	for index := range entries {
+		entries[index] = fmt.Sprintf(`{"object": "embedding", "index": %d, "embedding": [%s]}`, index, vector)
+	}
+	body := `{"object": "list", "data": [` + strings.Join(entries, ",\n") + `]}`
+	provider := endpoint(c, dimension, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+
+	result, err := provider.Embed(c.Context(), make([]string, inputs))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Vectors, qt.HasLen, inputs)
+}
+
 // An error object inside a success is quoted like an error body: on one line
 // and up to the same length.
 func TestOpenAICompatible_AnErrorInsideASuccessIsOneShortLine(t *testing.T) {
@@ -441,25 +544,25 @@ func TestOpenAICompatible_AQuotedBodyKeepsTheWordsOfAShortToken(t *testing.T) {
 			name:  "one character after Bearer",
 			token: "x",
 			body:  `{"error":{"message":"Authorization: Bearer x is expired"}}`,
-			want:  `{"error":{"message":"Authorization: Bearer [redacted] is expired"}}`,
+			want:  "Authorization: Bearer [redacted] is expired",
 		},
 		{
 			name:  "two characters as the value of a key",
 			token: "ab",
-			body:  `{"error":{"message":"key rejected by the lab gateway","api_key":"ab"}}`,
-			want:  `{"error":{"message":"key rejected by the lab gateway","api_key":"[redacted]"}}`,
+			body:  `{"reason":"key rejected by the lab gateway","api_key":"ab"}`,
+			want:  `{"reason":"key rejected by the lab gateway","api_key":"[redacted]"}`,
 		},
 		{
 			name:  "two characters as the gateway's name",
 			token: "gw",
 			body:  `{"error":{"message":"gateway gw refused token=gw"}}`,
-			want:  `{"error":{"message":"gateway gw refused token=[redacted]"}}`,
+			want:  "gateway gw refused token=[redacted]",
 		},
 		{
 			name:  "a longer token as the gateway's name",
 			token: "llmgateway01",
 			body:  `{"error":{"message":"llmgateway01 refused the key"}}`,
-			want:  `{"error":{"message":"[redacted] refused the key"}}`,
+			want:  "[redacted] refused the key",
 		},
 	}
 	for _, test := range tests {

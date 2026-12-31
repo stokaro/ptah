@@ -2155,7 +2155,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--refresh` | `duration` | `30s` | `PTAH_REFRESH` | — |
-| `--root-dir` | `stringSlice` | `[]` | `PTAH_ROOT_DIR` | — |
+| `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--title` | `string` | — | `PTAH_TITLE` | — |

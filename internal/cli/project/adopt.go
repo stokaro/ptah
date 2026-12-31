@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -351,20 +352,29 @@ func projectSettingConstruct(setting string) Construct {
 	return Construct{Name: setting, Class: classUnsupported, Detail: "native behavior has no adoption classification"}
 }
 
+// migrationDirReference returns the migration directory as the project file
+// names it, and an empty string when the file sets none. A registry or a
+// template directory is read back from its registered source, since its value is
+// the in-memory URL the rest of the tree opens.
+func migrationDirReference(config projectconfig.Config) string {
+	if strings.TrimSpace(config.Migration.Dir) == "" {
+		return ""
+	}
+	if source, registered := config.MigrationDirectorySource(config.Migration.Dir); registered {
+		return source.Path
+	}
+	return cmp.Or(config.Migration.DirReference, config.Migration.Dir)
+}
+
 // migrationDirConstruct classifies `migration.dir`, which is the one carried
 // setting that can be compat-only.
 //
 // An `atlas://` reference names a directory in a registry, and native Ptah
-// addresses the same artifact through `oci://`. The reference the PROJECT wrote
-// is read back from the registered source rather than from Migration.Dir, which
-// by this point holds the in-memory URL the rest of the tree opens.
+// addresses the same artifact through `oci://`.
 func migrationDirConstruct(config projectconfig.Config) (Construct, bool) {
-	if strings.TrimSpace(config.Migration.Dir) == "" {
+	reference := migrationDirReference(config)
+	if reference == "" {
 		return Construct{}, false
-	}
-	reference := config.Migration.Dir
-	if source, registered := config.MigrationDirectorySource(reference); registered {
-		reference = source.Path
 	}
 	if !atlasregistry.IsReference(reference) {
 		return Construct{Name: "migration dir", Class: classExact}, true

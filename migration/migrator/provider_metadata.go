@@ -118,9 +118,6 @@ func (m *Migrator) readProviderLog(ctx context.Context, store dbschema.Migration
 			State: MigrationLogState(record.State), Actor: record.Actor, ActorSource: ActorSource(record.ActorSource), Checksum: record.Checksum, At: record.At, Error: record.Error,
 			Repeatable: record.Repeatable}
 	}
-	slices.SortFunc(entries, func(left, right MigrationLogEntry) int {
-		return cmp.Or(right.At.Compare(left.At), cmp.Compare(right.RunID, left.RunID), cmp.Compare(right.Seq, left.Seq))
-	})
 	attempts := pairMigrationLogEntries(entries)
 	if limit > 0 && len(attempts) > limit {
 		attempts = attempts[:limit]

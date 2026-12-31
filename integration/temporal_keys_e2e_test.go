@@ -94,6 +94,30 @@ func TestSchemaApplyBuildsTemporalKeysE2E(t *testing.T) {
 	c.Assert(catalogReadBack(c, database, []string{temporalKeysReadBack}), qt.DeepEquals, [][]string{temporalKeysHeld})
 }
 
+// TestSchemaApplyKeepsTheNameOfATemporalKeyBesideAPlainOneE2E declares a plain
+// and a temporal key over the same columns. The server builds an index for each,
+// so a guarded table of the second key's name is one the server skips, and the
+// plan holds no statement for it.
+func TestSchemaApplyKeepsTheNameOfATemporalKeyBesideAPlainOneE2E(t *testing.T) {
+	c := qt.New(t)
+	const file = "CREATE EXTENSION IF NOT EXISTS btree_gist;\nCREATE TABLE t (a int, p int4range,\n" +
+		"  CONSTRAINT k1 UNIQUE (a, p), CONSTRAINT k2 UNIQUE (a, p WITHOUT OVERLAPS));\nCREATE TABLE IF NOT EXISTS k2 (a int);\n"
+	const relations = "SELECT relname || ' ' || relkind::text FROM pg_class WHERE relname IN ('t', 'k1', 'k2')"
+	server := temporalKeysDatabase(c, file)
+	database := temporalKeysDatabase(c, "")
+	schema := writeTemporalSchema(c, file)
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
+	again := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--dry-run")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Not(qt.Contains), `CREATE TABLE "k2"`)
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+	held := catalogReadBack(c, database, []string{relations})
+	c.Assert(held, qt.DeepEquals, [][]string{{"k1 i", "k2 i", "t r"}})
+	c.Assert(held, qt.DeepEquals, catalogReadBack(c, server, []string{relations}))
+}
+
 // TestTemporalKeysRefuseWhatTheyAreMeantToRefuseE2E builds the keys through
 // Ptah and then writes rows: an overlapping room row is refused by the primary
 // key, a booking not covered by the room's ranges is refused by the foreign key,

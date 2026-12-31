@@ -51,6 +51,15 @@ ptah mcp --workspace . --migrations-dir ./migrations --dialect postgres \
 requires its directory flag. A class you do not name cannot be written,
 regardless of the model's request.
 
+A flag that would do nothing stops the server, so a forgotten partner flag does
+not go unnoticed. The directory, `--dialect`, `--server-version`, grant,
+`--auto-approve` and `--audit-log` flags need `--workspace`. The same rule holds
+for a value from a `PTAH_*` variable:
+
+```text
+error: PTAH_DIALECT: --dialect needs --workspace: without a workspace only the reading tools are served
+```
+
 Deletion needs a separate grant. For example, `--allow-write migrations
 --allow-delete migrations` lets the agent request deletion of a migration.
 An update to empty or whitespace-only content needs that same permission.
@@ -106,7 +115,8 @@ Without an explicit override, database classes resolve as follows:
 | `production` | deny; no flag on this surface widens it |
 | `unclassified` | deny |
 
-Ptah refuses to start with `--allow-database-inspect ask` or
+`--database-class`, `--database-name` and `--allow-database-inspect` need
+`--database-url`. Ptah refuses to start with `--allow-database-inspect ask` or
 `--allow-database-inspect allow` for a `production` or `unclassified`
 database. Omitting `--database-class` selects `unclassified`.
 
@@ -139,8 +149,9 @@ installed, and `--provider-engine ydb` asks for it explicitly.
 provider](../../extend/executable-providers/) describes both. Ptah selects the
 provider for the `--database-url` address, verifies and starts it before the
 client connects, and stops it when the session ends. A provider flag without
-`--database-url` is refused, because no tool would use the process. Neither
-flag reads an environment variable.
+`--database-url` is refused, because no tool would use the process.
+`--provider-exchanges`, which records each comparison with the provider, is
+refused the same way. No provider flag reads an environment variable.
 
 `read_database`, `inference_plan` and `inference_status` then reach the
 database through the provider. The inference tools read the run state from its
@@ -176,7 +187,9 @@ artifact.write:tests deny
 
 Repository policy can only remove authority. A rule that tries to grant more
 than the process flags is ignored and reported by `describe_session` under
-`ignored_policy_rules`.
+`ignored_policy_rules`. A rule that repeats the verdict of the process flags
+changes nothing, and `decided_by` goes on to name the flags as the place to
+change.
 
 ## Run non-interactively
 

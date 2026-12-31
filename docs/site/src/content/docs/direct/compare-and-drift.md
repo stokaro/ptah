@@ -198,6 +198,9 @@ These flags shape the check:
   reference rows and triggers. An enum stays in the comparison if either
   side needs it outside the ignored tables. A PostgreSQL table also matches by the name a finding gives
   it, as `public.notes` ([PostgreSQL](../../databases/postgresql/#connecting)).
+  An entry is a table name and not a pattern. The report lists the tables that
+  were left out (`ignored_tables` in JSON). An entry that names no table gives a
+  warning on standard error, and stands in `unmatched_ignore` of the JSON report.
 - `--ignore-extension` names a database extension the comparison leaves alone; see
   [below](#an-extension-the-schema-does-not-describe).
 - `--format` selects `text`, `json` (the findings, the

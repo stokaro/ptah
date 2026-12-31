@@ -102,8 +102,9 @@ const (
 	CodeApprovalRefused Code = "approval_refused"
 	// CodeUnsafePath is a location this session will not open: a path that is
 	// absolute, one that escapes its configured scope, one that is not in the
-	// plain form the contract accepts, or a source that would be fetched over
-	// a network rather than read from disk.
+	// plain form the contract accepts, a new file with a name Windows does not
+	// allow, or a source that would be fetched over a network rather than read
+	// from disk.
 	CodeUnsafePath Code = "unsafe_path"
 	// CodeArtifactTooLarge is a file, a patch or a directory over one of the
 	// contract's stated limits.
@@ -124,8 +125,9 @@ const (
 	// CodeGateFailed is a patch that was written, failed Ptah's verification,
 	// and was undone. The response carries what the gates said.
 	CodeGateFailed Code = "gate_failed"
-	// CodeVerificationUnavailable is verification that could not run at all, so
-	// nothing was written. It is not CodeGateFailed: no gate reached a verdict.
+	// CodeVerificationUnavailable is verification that could not run at all, or a
+	// migration directory that nobody can hash as it is, so nothing was written.
+	// It is not CodeGateFailed: no gate reached a verdict.
 	CodeVerificationUnavailable Code = "verification_unavailable"
 	// CodeWriteFailed is a filesystem write that did not complete. What the
 	// operation managed to write is undone before the error is returned.
@@ -223,14 +225,14 @@ var meaning = map[Code]struct {
 	CodeCapabilityDenied:           {ActorOperator, false, "The policy refuses the capability the operation needs."},
 	CodeApprovalUnavailable:        {ActorOperator, false, "The operation needs a human approval this client cannot be asked for."},
 	CodeApprovalRefused:            {ActorPerson, false, "A human was asked and refused."},
-	CodeUnsafePath:                 {ActorCaller, false, "The location is absolute, leaves its configured scope, is not in plain form, or would be fetched rather than read."},
+	CodeUnsafePath:                 {ActorCaller, false, "The location is absolute, leaves its configured scope, is not in plain form, has a name Windows does not allow, or would be fetched rather than read."},
 	CodeArtifactTooLarge:           {ActorCaller, false, "A file, patch or directory is over one of the contract's stated limits."},
 	CodeNotRegularFile:             {ActorCaller, false, "The path names a directory, symlink or device rather than a file."},
 	CodeUnknownPreview:             {ActorCaller, false, "The preview token is unknown, expired, spent, or for another patch."},
 	CodeDigestMismatch:             {ActorCaller, false, "The artifact changed between the preview and the apply."},
 	CodeInvalidPatch:               {ActorCaller, false, "The patch is not one this contract accepts."},
 	CodeGateFailed:                 {ActorCaller, false, "The patch was written, failed verification, and was undone."},
-	CodeVerificationUnavailable:    {ActorOperator, false, "Verification could not run, so nothing was written."},
+	CodeVerificationUnavailable:    {ActorOperator, false, "Verification could not run or the directory cannot be read as it is, so nothing was written."},
 	CodeWriteFailed:                {ActorEnvironment, true, "A filesystem write did not complete; what was written was undone."},
 	CodeRollbackFailed:             {ActorEnvironment, false, "Rollback failed. Inspect the artifact before retrying."},
 	CodeInternal:                   {ActorPtah, false, "A failure with no better code, which is a defect rather than a decision."},

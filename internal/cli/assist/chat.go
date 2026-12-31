@@ -60,6 +60,9 @@ func registerChatFlags(cmd *cobra.Command, opts *chatOptions) {
 
 // runChat holds a conversation until the person leaves.
 func runChat(cmd *cobra.Command, opts *chatOptions) error {
+	if err := validateMaxToolCalls(cmd, opts.maxToolCalls); err != nil {
+		return err
+	}
 	provider, err := resolveProvider(cmd, opts.profile, opts.model)
 	if err != nil {
 		return err
@@ -186,7 +189,7 @@ func answerOne(
 	}
 	talk.finish(request, result, runErr)
 	if recordErr := talk.saved(); recordErr != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: the session was not saved: %v\n", recordErr)
+		fmt.Fprintln(cmd.ErrOrStderr(), unsavedNotice(recordErr))
 	}
 
 	writeTrace(out, show.records(result.Tools))

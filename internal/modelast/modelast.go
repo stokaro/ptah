@@ -120,87 +120,6 @@ func handleEnumTypes(field schemamodel.Field, enums []schemamodel.Enum, targetPl
 	return schemaprep.LowerInlineEnumForDDL(field, enums, targetPlatform)
 }
 
-// FromField converts a schemamodel.Field to an ast.ColumnNode with comprehensive attribute mapping.
-//
-// This function transforms a high-level field definition into a concrete column AST node,
-// handling all supported column attributes including constraints, defaults, foreign keys,
-// enum validation, and platform-specific overrides.
-//
-// # Parameters
-//
-//   - field: The schema field definition containing all column metadata
-//   - enums: Global enum definitions used for enum type validation (can be nil)
-//   - targetPlatform: Target database platform for applying platform-specific overrides (e.g., "postgres", "mysql", "mariadb")
-//
-// # Supported Attributes
-//
-//   - Basic properties: name, type, nullable
-//   - Constraints: primary key, unique, auto-increment
-//   - Defaults: literal values and function calls
-//   - Validation: check constraints
-//   - Relationships: foreign key references
-//   - Documentation: column comments
-//   - Platform overrides: dialect-specific type mappings
-//
-// # Examples
-//
-// Basic field with constraints:
-//
-//	field := schemamodel.Field{
-//		Name:     "email",
-//		Type:     "VARCHAR(255)",
-//		Nullable:    false,
-//		Unique:     true,
-//		Comment:  "User email address",
-//	}
-//	column := FromField(field, nil)
-//	// Results in: email VARCHAR(255) NOT NULL UNIQUE COMMENT 'User email address'
-//
-// Field with foreign key:
-//
-//	field := schemamodel.Field{
-//		Name:           "user_id",
-//		Type:           "INTEGER",
-//		Nullable:    false,
-//		Foreign:        "users(id)",
-//		ForeignKeyName: "fk_posts_user",
-//	}
-//	column := FromField(field, nil)
-//	// Results in: user_id INTEGER NOT NULL REFERENCES users(id)
-//
-// Field with default values:
-//
-//	field := schemamodel.Field{
-//		Name:        "created_at",
-//		Type:        "TIMESTAMP",
-//		Nullable:    false,
-//		DefaultExpr: "NOW()",
-//	}
-//	column := FromField(field, nil)
-//	// Results in: created_at TIMESTAMP NOT NULL DEFAULT NOW()
-//
-// # Platform-Specific Overrides
-//
-// The function supports platform-specific overrides through the field.Overrides map.
-// These overrides allow different database platforms to use different configurations:
-//
-//	field := schemamodel.Field{
-//		Name: "data",
-//		Type: "JSONB",
-//		Overrides: map[string]map[string]string{
-//			"mysql":   {"type": "JSON"},
-//			"mariadb": {"type": "LONGTEXT", "check": "JSON_VALID(data)"},
-//		},
-//	}
-//	// For MySQL: data JSON
-//	// For MariaDB: data LONGTEXT CHECK (JSON_VALID(data))
-//	// For PostgreSQL: data JSONB (default)
-//
-// # Return Value
-//
-// Returns a fully configured *ast.ColumnNode ready for SQL generation by dialect-specific visitors.
-// The returned node contains all the attributes specified in the input field, with platform-specific
-// overrides applied when a matching platform is specified.
 // typeIsDeclaredTextSurvives reports whether the column still carries the type
 // a catalog stored verbatim, or one its source named for this target.
 //
@@ -213,6 +132,39 @@ func typeIsDeclaredTextSurvives(field schemamodel.Field, effectiveType string) b
 	return field.TypeIsDeclaredText && field.Type == effectiveType
 }
 
+// FromField converts a schemamodel.Field to an ast.ColumnNode.
+//
+// field holds the declared column. Its overrides for targetPlatform replace the
+// declared values before anything is converted, so one field can be JSONB on
+// PostgreSQL and LONGTEXT with a CHECK on MariaDB. enums holds every enum the
+// schema declares and can be nil; a column whose type names one of them is
+// written the way targetPlatform stores an enum.
+//
+// The node carries the type, nullability, PRIMARY KEY, UNIQUE, identity,
+// default, CHECK, generated expression, collation, comment and foreign key of
+// the field. A foreign key the field does not name stays unnamed here;
+// [FromTable] is where it gets its default name.
+//
+// A column with a default:
+//
+//	field := schemamodel.Field{
+//		Name:        "created_at",
+//		Type:        "TIMESTAMP",
+//		DefaultExpr: "NOW()",
+//	}
+//	column := FromField(field, nil, platform.Postgres)
+//
+// A column with a different type on one target:
+//
+//	field := schemamodel.Field{
+//		Name:     "data",
+//		Type:     "JSONB",
+//		Nullable: true,
+//		Overrides: map[string]map[string]string{
+//			"mariadb": {"type": "LONGTEXT", "check": "JSON_VALID(data)"},
+//		},
+//	}
+//	column := FromField(field, nil, platform.MariaDB)
 func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform string) *ast.ColumnNode {
 	declared := field
 	field = schemaprep.EffectiveFieldForPlatform(field, targetPlatform)
@@ -437,43 +389,19 @@ func isKnownTablePlatformOverride(key string) bool {
 
 type fieldConverter func(schemamodel.Field, []schemamodel.Enum, string) *ast.ColumnNode
 
-// FromTable converts a schemamodel.Table to an ast.CreateTableNode with all associated columns and constraints.
+// FromTable converts a schemamodel.Table and its fields to an
+// ast.CreateTableNode.
 //
-// This function creates a complete table definition by combining table metadata with its associated
-// field definitions. It handles table-level properties, adds all matching columns, creates
-// composite constraints, and applies platform-specific overrides.
+// fields can hold the columns of the whole schema: only those whose StructName
+// is the table's are added, in the order given. The overrides of the table and
+// of each field for targetPlatform replace the declared values first. enums is
+// passed to [FromField] and can be nil.
 //
-// # Parameters
-//
-//   - table: The table directive containing table-level metadata
-//   - fields: All schema fields; only those matching table.StructName are included
-//   - enums: Global enum definitions passed to field conversion (can be nil)
-//   - targetPlatform: Target database platform for applying platform-specific overrides
-//
-// # Table Features
-//
-//   - Table naming and comments
-//   - Database-specific options (e.g., MySQL ENGINE)
-//   - Composite primary keys
-//   - Column definitions with full attribute support
-//   - Automatic field filtering by struct name
-//
-// # Examples
-//
-// Basic table with simple primary key:
-//
-//	table := schemamodel.Table{
-//		StructName: "User",
-//		Name:       "users",
-//		Comment:    "Application users",
-//	}
-//	fields := []schemamodel.Field{
-//			{StructName: "User", Name: "id", Type: "SERIAL", Primary: true},
-//		{StructName: "User", Name: "email", Type: "VARCHAR(255)", Nullable: false, Unique: true},
-//	}
-//	createTable := FromTable(table, fields, nil)
-//
-// Table with composite primary key:
+// A primary key that a column cannot carry on its own, such as one of several
+// columns or a named one, becomes a table constraint. The table's own checks
+// are added as named constraints; a caller that also has the schema's
+// constraint list uses [FromTableWithConstraints], so that no two of them share
+// a name.
 //
 //	table := schemamodel.Table{
 //		StructName: "UserRole",
@@ -484,34 +412,7 @@ type fieldConverter func(schemamodel.Field, []schemamodel.Enum, string) *ast.Col
 //		{StructName: "UserRole", Name: "user_id", Type: "INTEGER", Foreign: "users(id)"},
 //		{StructName: "UserRole", Name: "role_id", Type: "INTEGER", Foreign: "roles(id)"},
 //	}
-//	createTable := FromTable(table, fields, nil)
-//
-// MySQL table with engine specification:
-//
-//	table := schemamodel.Table{
-//		StructName: "Product",
-//		Name: "products",
-//		Engine:     "InnoDB",
-//		Comment:    "Product catalog",
-//	}
-//	createTable := FromTable(table, fields, nil)
-//
-// # Platform-Specific Overrides
-//
-// The function supports platform-specific table overrides through the table.Overrides map:
-//
-//	table := schemamodel.Table{
-//		Name: "products",
-//		Overrides: map[string]map[string]string{
-//			"mysql":   {"engine": "InnoDB", "comment": "Product catalog"},
-//			"mariadb": {"engine": "InnoDB", "charset": "utf8mb4"},
-//		},
-//	}
-//
-// # Return Value
-//
-// Returns a fully configured *ast.CreateTableNode ready for SQL generation.
-// The node contains the table definition with all columns, constraints, and platform-specific options.
+//	createTable := FromTable(table, fields, nil, platform.Postgres)
 func FromTable(table schemamodel.Table, fields []schemamodel.Field, enums []schemamodel.Enum, targetPlatform string) *ast.CreateTableNode {
 	return fromTableWithFieldConverter(table, fields, enums, targetPlatform, FromField)
 }
@@ -1655,10 +1556,10 @@ func withGrantPath(node *ast.GrantPrivilegeNode, name grantName) *ast.GrantPrivi
 //			{StructName: "User", Mode: "inline", EmbeddedTypeName: "Timestamps"},
 //		},
 //		Indexes: []schemamodel.Index{
-//			{Name: "idx_users_status", StructName: "users", Fields: []string{"status"}},
+//			{Name: "idx_users_status", StructName: "User", Fields: []string{"status"}},
 //		},
 //	}
-//	statements := CollectDatabase(database, platform.Postgres)
+//	statements, err := CollectDatabase(database, platform.Postgres, Lowering{Context: ctx})
 //
 // # Platform-Specific Processing
 //

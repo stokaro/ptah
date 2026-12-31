@@ -426,7 +426,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "DROP INDEX without CONCURRENTLY blocks writes while the index is removed",
 	},
 	"design/column-alignment": {
-		Summary: "the declared column order can waste tuple padding",
+		Summary: "the columns of a new table take more bytes in each row in the declared order than with the widest alignment first",
 	},
 	"rewrite/volatile-default": {
 		Summary: "volatile defaults such as nextval(), serial and identity columns fill existing rows. Stable defaults such as now() do not require a rewrite",
@@ -556,7 +556,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"rewrite/in-place-column-change": {
 		Summary: "the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. " +
-			"Excludes column moves and the loss of AUTO_INCREMENT or a generated expression",
+			"Excludes a table whose keys, generated columns or partitioning can force a copy, and the loss of AUTO_INCREMENT or a generated expression",
 	},
 	"locking/add-foreign-key": {
 		Summary: "adding a foreign key validates existing rows and can copy or lock the table and block writes, on both tables on PostgreSQL",
@@ -568,7 +568,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "dropping a primary key without adding one in the same statement copies the table",
 	},
 	"rewrite/convert-charset": {
-		Summary: "converting a table's character set re-encodes its columns and copies the table",
+		Summary: "converting a table to another character set or collation copies the table for the columns the server cannot convert in place",
 	},
 	"locking/add-fulltext-index": {
 		Summary: "adding a FULLTEXT index can rebuild the table and block writes",
@@ -578,7 +578,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"rewrite/set-not-null": {
 		Summary: "declaring a column NOT NULL rebuilds the table: SQLite cannot enforce it on existing nullable data without a rebuild, and MySQL and MariaDB rebuild " +
-			"in place; whether an existing NULL fails the statement is the question data-dependent/set-not-null answers",
+			"in place, or copy the table where its engine, a key or a generated column forces it; whether an existing NULL fails the statement is the question data-dependent/set-not-null answers",
 	},
 	"transaction/mixed-statements": {
 		Summary: "the migration mixes statements that cannot share one transaction",

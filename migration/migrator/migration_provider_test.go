@@ -308,6 +308,42 @@ func TestNewFSMigrationProvider_IncompleteMigrations(t *testing.T) {
 	c.Assert(err.Error(), qt.Contains, "incomplete migrations found")
 }
 
+// The provider groups files by version in a map, so a directory is loaded
+// several times: a message built in map order differs between the loads.
+func TestNewFSMigrationProvider_IncompleteMigrationsInVersionOrder(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"0000000010_j.up.sql":   &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"0000000002_b.up.sql":   &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"0000000003_c.sql.txt":  &fstest.MapFile{Data: []byte("not a migration")},
+		"0000000004_d.down.sql": &fstest.MapFile{Data: []byte("SELECT 1;")},
+		"0000000001_a.up.sql":   &fstest.MapFile{Data: []byte("SELECT 1;")},
+	}
+
+	for range 20 {
+		provider, err := migrator.NewFSMigrationProvider(fsys)
+		c.Assert(provider, qt.IsNil)
+		c.Assert(err, qt.ErrorMatches, "incomplete migrations found for "+
+			`version 1 \(missing down file\), version 2 \(missing down file\), `+
+			`version 4 \(missing up file\), version 10 \(missing down file\)`)
+	}
+}
+
+func TestNewFSMigrationProvider_AtlasDownWithoutUpNamesTheFirstVersion(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{"1_a.sql": &fstest.MapFile{Data: []byte("SELECT 1;")}}
+	for _, name := range []string{"2_b", "3_c", "4_d", "5_e", "6_f", "7_g"} {
+		fsys[name+".down.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	}
+
+	for range 20 {
+		provider, err := migrator.NewFSMigrationProvider(fsys,
+			migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
+		c.Assert(provider, qt.IsNil)
+		c.Assert(err, qt.ErrorMatches, "Atlas migration version 2 has down migration but no up migration")
+	}
+}
+
 func TestNewFSMigrationProvider_AtlasFormat(t *testing.T) {
 	c := qt.New(t)
 

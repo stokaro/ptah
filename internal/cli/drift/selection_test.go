@@ -370,3 +370,70 @@ func TestRunDrift_ATableBothFlagsNameIsNoUnmatchedSelector(t *testing.T) {
 	c.Assert(stdout, qt.Equals, "No schema drift detected.\n")
 	c.Assert(stderr, qt.Equals, "")
 }
+
+// TestRunDrift_TheIgnoredTablesAreTheOnesLeftOut gives --ignore a table the
+// database has, one the schema declares, a pattern and a name nobody has. The
+// report lists the tables the check did not look at, and the entries that named
+// none are a warning, since the check then fails over the table they were
+// written for.
+func TestRunDrift_TheIgnoredTablesAreTheOnesLeftOut(t *testing.T) {
+	const (
+		live     = "CREATE TABLE users (id INTEGER PRIMARY KEY);\nCREATE TABLE audit_log (id INTEGER PRIMARY KEY);\nCREATE TABLE extra (id INTEGER PRIMARY KEY);\n"
+		declared = "CREATE TABLE users (id INTEGER PRIMARY KEY);\nCREATE TABLE planned (id INTEGER PRIMARY KEY);\n"
+	)
+	tests := []struct {
+		name          string
+		ignore        []string
+		wantIgnored   []string
+		wantUnmatched []string
+		wantStderr    string
+	}{
+		{
+			name: "every entry names a table", ignore: []string{"tables=planned", "tables=audit_log"},
+			wantIgnored: []string{"audit_log", "planned"},
+		},
+		{
+			name: "a pattern and an unknown name", ignore: []string{"tables=nosuch,audit_log,audit*"},
+			wantIgnored: []string{"audit_log"}, wantUnmatched: []string{"audit*", "nosuch"},
+			wantStderr: "Warning: the --ignore selection matched no tables: \"audit*\", \"nosuch\".\n",
+		},
+		{
+			name: "no entry names a table", ignore: []string{"tables=nosuch"}, wantUnmatched: []string{"nosuch"},
+			wantStderr: "Warning: the --ignore selection matched no tables: \"nosuch\".\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			url, schemaFile := selectionFixture(c, live, declared)
+			args := []string{"--db-url", url, "--schema-file", schemaFile}
+			for _, entry := range test.ignore {
+				args = append(args, "--ignore", entry)
+			}
+
+			code, stdout, stderr := runDriftCommand(c, append(args, "--format", "json")...)
+
+			c.Assert(code, qt.Equals, 1, qt.Commentf("stderr:\n%s", stderr))
+			c.Assert(stderr, qt.Equals, test.wantStderr)
+			var report struct {
+				IgnoredTables   []string `json:"ignored_tables"`
+				UnmatchedIgnore []string `json:"unmatched_ignore"`
+			}
+			c.Assert(json.Unmarshal([]byte(stdout), &report), qt.IsNil)
+			c.Assert(report.IgnoredTables, qt.DeepEquals, test.wantIgnored)
+			c.Assert(report.UnmatchedIgnore, qt.DeepEquals, test.wantUnmatched)
+		})
+	}
+}
+
+func TestRunDrift_TheTextReportNamesNoTableItChecked(t *testing.T) {
+	c := qt.New(t)
+	url, schemaFile := selectionFixture(c, "CREATE TABLE audit_log (id INTEGER PRIMARY KEY);\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		"CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
+
+	code, stdout, _ := runDriftCommand(c, "--db-url", url, "--schema-file", schemaFile, "--ignore", "tables=audit*")
+
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(stdout, qt.Contains, "- tables_removed: 1 (destructive)")
+	c.Assert(stdout, qt.Not(qt.Contains), "Ignored tables")
+}

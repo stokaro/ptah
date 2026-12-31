@@ -94,7 +94,8 @@ type Entry struct {
 	Database   DatabaseClass `json:"database,omitempty"`
 	Verdict    string        `json:"verdict"`
 	// DecidedBy names the layer whose rule produced the verdict, so an operator
-	// asking "why can it not write" is answered with a place to edit.
+	// asking "why can it not write" is answered with a place to edit. A later
+	// rule that repeats the verdict does not take its place.
 	DecidedBy string `json:"decided_by"`
 	Source    string `json:"source,omitempty"`
 }
@@ -187,8 +188,13 @@ func (p *Policy) applyRule(layer LayerRules, rule Rule) {
 			p.decided[target] = layer
 			continue
 		}
+		if rule.Verdict == current {
+			// The verdict stands with or without this rule, so the layer that
+			// set it stays the one to edit.
+			continue
+		}
 		narrowed := atMost(current, rule.Verdict)
-		if narrowed == current && rule.Verdict != current {
+		if narrowed == current {
 			p.ignored = append(p.ignored, Ignored{
 				Layer:   layer.Layer.String(),
 				Source:  layer.Source,

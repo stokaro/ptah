@@ -7,9 +7,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
-	"net/url"
 	"os"
 	"time"
 
@@ -18,30 +19,49 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 4 {
-		fmt.Println("Usage: go run main.go <entities_dir> <database_url> <output_dir> [migration_name]")
-		fmt.Println("")
-		fmt.Println("Examples:")
-		fmt.Println("  go run main.go ./entities sqlite:///path/to/app.db ./migrations")
-		fmt.Println("  go run main.go ./entities postgres://user:pass@localhost/db ./migrations add_users_table")
-		fmt.Println("")
-		fmt.Println("The database URL takes any scheme dbschema.ConnectToDatabase accepts,")
-		fmt.Println("for example sqlite://, postgres://, mysql://, or mariadb://.")
-		os.Exit(1)
+	err := run(context.Background(), os.Stdout, os.Args[1:])
+	if err == nil {
+		return
+	}
+	if !errors.Is(err, errUsage) {
+		fmt.Fprintln(os.Stderr, "error:", err)
+	}
+	os.Exit(1)
+}
+
+// errUsage reports a call without the required arguments, which run has
+// answered with the usage text.
+var errUsage = errors.New("missing arguments")
+
+// run generates the migration and writes the report to out.
+//
+// It never writes the database URL. A URL can carry a password in the user
+// information, in a query parameter or in a driver address that no URL parser
+// reads, so leaving the whole value out is the one rule that hides it in all of
+// them. The suggested commands read it from an environment variable instead.
+func run(ctx context.Context, out io.Writer, args []string) error {
+	if len(args) < 3 {
+		fmt.Fprintln(out, "Usage: go run main.go <entities_dir> <database_url> <output_dir> [migration_name]")
+		fmt.Fprintln(out, "")
+		fmt.Fprintln(out, "Examples:")
+		fmt.Fprintln(out, "  go run main.go ./entities sqlite:///path/to/app.db ./migrations")
+		fmt.Fprintln(out, "  go run main.go ./entities postgres://user:pass@localhost/db ./migrations add_users_table")
+		fmt.Fprintln(out, "")
+		fmt.Fprintln(out, "The database URL takes any scheme dbschema.ConnectToDatabase accepts,")
+		fmt.Fprintln(out, "for example sqlite://, postgres://, mysql://, or mariadb://.")
+		return errUsage
 	}
 
-	entitiesDir := os.Args[1]
-	databaseURL := os.Args[2]
-	outputDir := os.Args[3]
+	entitiesDir, databaseURL, outputDir := args[0], args[1], args[2]
 
 	migrationName := "migration" // default
-	if len(os.Args) > 4 {
-		migrationName = os.Args[4]
+	if len(args) > 3 {
+		migrationName = args[3]
 	}
 
 	runtime, err := builtin.New()
 	if err != nil {
-		log.Fatalf("Error selecting schema services: %v", err)
+		return fmt.Errorf("select schema services: %w", err)
 	}
 	opts := generator.GenerateMigrationOptions{
 		Runtime:       runtime,
@@ -51,83 +71,67 @@ func main() {
 		OutputDir:     outputDir,
 	}
 
-	fmt.Printf("Generating migration...\n")
-	fmt.Printf("  Entities directory: %s\n", entitiesDir)
-	fmt.Printf("  Database URL: %s\n", maskPassword(databaseURL))
-	fmt.Printf("  Output directory: %s\n", outputDir)
-	fmt.Printf("  Migration name: %s\n", migrationName)
-	fmt.Println()
+	fmt.Fprintf(out, "Generating migration...\n")
+	fmt.Fprintf(out, "  Entities directory: %s\n", entitiesDir)
+	fmt.Fprintf(out, "  Output directory: %s\n", outputDir)
+	fmt.Fprintf(out, "  Migration name: %s\n", migrationName)
+	fmt.Fprintln(out)
 
 	// Bound database access, planning, lock acquisition, and publication.
-	//
-	// We cancel synchronously rather than via `defer` because the failure
-	// path below uses log.Fatalf, which calls os.Exit and skips deferreds.
-	// The OS reclaims the timer when the process exits, so this is safe.
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
 	files, err := generator.GenerateMigration(ctx, opts)
-	cancel()
 	if err != nil {
-		log.Fatalf("Error generating migration: %v", err)
+		return fmt.Errorf("generate migration: %w", err)
 	}
 
 	// Nil files with a nil error means the comparison found no changes.
 	if files == nil {
-		fmt.Println("No schema changes detected - no migration needed.")
-		fmt.Println("The database schema is already in sync with your Go entities.")
-		return
+		fmt.Fprintln(out, "No schema changes detected - no migration needed.")
+		fmt.Fprintln(out, "The database schema is already in sync with your Go entities.")
+		return nil
 	}
 
-	fmt.Println("Migration generated successfully.")
+	fmt.Fprintln(out, "Migration generated successfully.")
 	for _, pair := range files.Files {
-		fmt.Printf("  Version: %d\n", pair.Version)
-		fmt.Printf("  UP file:   %s\n", pair.UpFile)
-		fmt.Printf("  DOWN file: %s\n", pair.DownFile)
+		fmt.Fprintf(out, "  Version: %d\n", pair.Version)
+		fmt.Fprintf(out, "  UP file:   %s\n", pair.UpFile)
+		fmt.Fprintf(out, "  DOWN file: %s\n", pair.DownFile)
 		if pair.ReportFile != "" {
-			fmt.Printf("  Report:    %s\n", pair.ReportFile)
+			fmt.Fprintf(out, "  Report:    %s\n", pair.ReportFile)
 		}
 		if pair.NoTransaction {
-			fmt.Println("  Transaction: disabled")
+			fmt.Fprintln(out, "  Transaction: disabled")
 		}
 	}
-	fmt.Println()
+	fmt.Fprintln(out)
 
 	for _, pair := range files.Files {
-		fmt.Printf("=== UP MIGRATION %d ===\n", pair.Version)
+		fmt.Fprintf(out, "=== UP MIGRATION %d ===\n", pair.Version)
 		upContent, err := os.ReadFile(pair.UpFile)
 		if err != nil {
 			log.Printf("Warning: Could not read UP migration file: %v", err)
 		} else {
-			fmt.Println(string(upContent))
+			fmt.Fprintln(out, string(upContent))
 		}
 
-		fmt.Printf("=== DOWN MIGRATION %d ===\n", pair.Version)
+		fmt.Fprintf(out, "=== DOWN MIGRATION %d ===\n", pair.Version)
 		downContent, err := os.ReadFile(pair.DownFile)
 		if err != nil {
 			log.Printf("Warning: Could not read DOWN migration file: %v", err)
 		} else {
-			fmt.Println(string(downContent))
+			fmt.Fprintln(out, string(downContent))
 		}
 	}
 
-	fmt.Println("Review the generated SQL carefully before applying the migration.")
-	fmt.Println()
-	fmt.Println("To apply the migration:")
-	fmt.Printf("  ptah migrations up --db-url %s --migrations-dir %s\n", maskPassword(databaseURL), outputDir)
-	fmt.Println()
-	fmt.Println("To roll back the migration:")
-	fmt.Printf("  ptah migrations down --db-url %s --migrations-dir %s --target <previous_version>\n", maskPassword(databaseURL), outputDir)
-}
-
-// maskPassword masks the password component of a database URL for display, so
-// the program never echoes a credential into a terminal or a log.
-func maskPassword(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.User == nil {
-		return rawURL
-	}
-	if _, hasPassword := parsed.User.Password(); !hasPassword {
-		return rawURL
-	}
-	parsed.User = url.UserPassword(parsed.User.Username(), "****")
-	return parsed.String()
+	fmt.Fprintln(out, "Review the generated SQL carefully before applying the migration.")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "The commands below read the database URL from DATABASE_URL.")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "To apply the migration:")
+	fmt.Fprintf(out, "  ptah migrations up --db-url \"$DATABASE_URL\" --migrations-dir %s\n", outputDir)
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "To roll back the migration:")
+	fmt.Fprintf(out, "  ptah migrations down --db-url \"$DATABASE_URL\" --migrations-dir %s --target <previous_version>\n", outputDir)
+	return nil
 }

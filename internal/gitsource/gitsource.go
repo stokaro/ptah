@@ -99,9 +99,11 @@ type Reference struct {
 }
 
 // IsReference reports whether s is a Git reference rather than another kind
-// of source.
+// of source. A URL scheme matches without regard to case, as it does in
+// [ParseReference].
 func IsReference(s string) bool {
-	return strings.HasPrefix(s, schemeHTTPS+"://") || strings.HasPrefix(s, schemeSSH+"://")
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(lower, schemeHTTPS+"://") || strings.HasPrefix(lower, schemeSSH+"://")
 }
 
 // ParseReference reads a git+https:// or git+ssh:// reference. It names a

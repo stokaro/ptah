@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	qt "github.com/frankban/quicktest"
 )
@@ -99,6 +100,52 @@ func TestSessionsDelete_RemovesOne(t *testing.T) {
 	c.Assert(out, qt.Contains, "Deleted")
 	_, statErr := os.Stat(filepath.Join(root, ".ptah", "sessions", id+".jsonl"))
 	c.Assert(os.IsNotExist(statErr), qt.IsTrue)
+}
+
+func TestSessionsDelete_JSONNamesWhatItRemoved(t *testing.T) {
+	c := qt.New(t)
+	root := workspace(c)
+	id := recordOne(c, root, "a question", "an answer")
+
+	out, err := execute(c, configHome(c, profileFor("https://example.invalid/v1")),
+		"sessions", "delete", id[:len(id)-2], "--workspace", root, "--format", "json")
+
+	c.Assert(err, qt.IsNil)
+	var document map[string][]string
+	c.Assert(json.Unmarshal([]byte(out), &document), qt.IsNil)
+	c.Assert(document, qt.DeepEquals, map[string][]string{"removed": {id}})
+	c.Assert(sessionFiles(c, root), qt.HasLen, 0)
+}
+
+func TestSessionsDelete_AnUnknownFormatRemovesNothing(t *testing.T) {
+	c := qt.New(t)
+	root := workspace(c)
+	id := recordOne(c, root, "a question", "an answer")
+
+	_, err := execute(c, configHome(c, profileFor("https://example.invalid/v1")),
+		"sessions", "delete", id, "--workspace", root, "--format", "bogus")
+
+	c.Assert(err, qt.ErrorMatches, `--format: unknown format "bogus"; want text or json`)
+	c.Assert(sessionFiles(c, root), qt.DeepEquals, []string{id + ".jsonl"})
+}
+
+// The width of a listing counts characters, and the document carries the whole
+// line for a program to shorten.
+func TestSessionsList_ShortensALongQuestionAtACharacter(t *testing.T) {
+	c := qt.New(t)
+	root := workspace(c)
+	question := "a" + strings.Repeat("я", 90)
+	recordOne(c, root, question, "an answer")
+	home := configHome(c, profileFor("https://example.invalid/v1"))
+
+	text, err := execute(c, home, "sessions", "list", "--workspace", root)
+	c.Assert(err, qt.IsNil)
+	document, err := execute(c, home, "sessions", "list", "--workspace", root, "--format", "json")
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(utf8.ValidString(text), qt.IsTrue)
+	c.Assert(text, qt.Contains, "    a"+strings.Repeat("я", 71)+"...\n")
+	c.Assert(document, qt.Contains, `"first_request": "`+question+`"`)
 }
 
 func TestSessionsPrune_KeepsWhatIsRecent(t *testing.T) {

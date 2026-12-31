@@ -142,6 +142,12 @@ func GenerateSchemaDiffAST(ctx context.Context, runtime PlanningRuntime, diff *d
 //     errors.Is against ptaherr.ErrInvalidSchemaDiff: the statement would
 //     state no condition, and the trigger would fire on every row. A change
 //     of status alone is planned, since ALTER TRIGGER keeps the condition
+//   - a diff that drops a table and creates one of the same name in another
+//     schema, or drops a table or a column and adds one whose name differs only
+//     in case, fails with an error satisfying errors.Is against [ErrMovedTable]
+//     and not against ptaherr.ErrInvalidSchemaDiff: the drop would lose the rows
+//     a move or a rename keeps. opts.RecreateMovedTables plans the drop and the
+//     create
 //   - a plan in which an owner operation shares a node with other work fails
 //     with an error satisfying errors.Is against [ErrInvalidPlan]: each owner
 //     operation is planned as a node of its own, so its verdict belongs to

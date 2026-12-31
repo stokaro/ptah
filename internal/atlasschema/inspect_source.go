@@ -187,15 +187,6 @@ func ValidateInspectOptions(opts InspectSourceOptions) error {
 	return atlasfilter.ValidateIncludeSelectors(opts.Include, selections)
 }
 
-// ValidateNonDatabaseInspectPreconditions is [ValidateInspectOptions] plus the
-// dev-database requirement, for a source already known not to be a database
-// URL.
-//
-// A non-database source is materialized on --dev-url, so an absent one is an
-// argument error rather than something to discover later. Callers that must
-// fetch the source before it can be classified use this to answer that error
-// without fetching anything. [InspectSource] reaches the same predicate through
-// its own path, so the two cannot disagree about the message.
 // sourceFlag is the flag name a refusal quotes. The Atlas-compatible surface
 // reads its source from --url and says so; the native command reads repeated
 // --schema-file values and has to name that flag instead, or the operator is
@@ -213,6 +204,15 @@ func (o InspectSourceOptions) urlNames() urlname.Names {
 	return urlname.Names{Target: urlname.Flag(o.sourceFlag()), Dev: o.DevSource}
 }
 
+// ValidateNonDatabaseInspectPreconditions is [ValidateInspectOptions] plus the
+// dev-database requirement, for a source already known not to be a database
+// URL.
+//
+// A non-database source is materialized on --dev-url, so an absent one is an
+// argument error rather than something to discover later. Callers that must
+// fetch the source before it can be classified use this to answer that error
+// without fetching anything. [InspectSource] reaches the same predicate through
+// its own path, so the two cannot disagree about the message.
 func ValidateNonDatabaseInspectPreconditions(ctx context.Context, opts InspectSourceOptions) error {
 	if err := ValidateInspectOptions(opts); err != nil {
 		return err
@@ -818,16 +818,18 @@ func roleNames(roles []schemamodel.Role) []string {
 	return names
 }
 
-// readInspectDevSchema reads back a source that was materialized on the dev
-// database. It resolves scope exactly the way a database source does, so
-// `schema inspect -u file://…` describes the same set of schemas the same URL
-// would describe as a target.
+// inspectDevReadOptions says how a source that was materialized on the dev
+// database is read back.
 type inspectDevReadOptions struct {
 	baseline        devclean.Baseline
 	inspect         InspectOptions
 	withoutRevision bool
 }
 
+// readValidatedInspectDevSchema reads back a source that was materialized on
+// the dev database. It resolves scope exactly the way a database source does,
+// so `schema inspect -u file://…` describes the same set of schemas the same
+// URL would describe as a target.
 func readValidatedInspectDevSchema(
 	ctx context.Context,
 	devConn *dbschema.DatabaseConnection,

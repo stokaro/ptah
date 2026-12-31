@@ -177,11 +177,9 @@ func securityAnnotations(
 	db *schemamodel.Database,
 	opts options,
 ) (map[string]schemaviz.Annotation, []string, error) {
-	if !opts.security {
-		return nil, nil, nil
-	}
 	// The named server is resolved rather than ignored, and a version naming no
-	// server is refused rather than planned under the dialect default.
+	// server is refused rather than planned under the dialect default. That holds
+	// without --security too: a typo in the version is an error on every run.
 	//
 	// Measured on this tree, row_level_security -- the only capability a rule
 	// reads today -- varies by dialect and not within any release ladder, so
@@ -191,7 +189,10 @@ func securityAnnotations(
 	// dialect default without saying so.
 	target, err := servertarget.Resolve(opts.dialect, opts.serverVersion)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("invalid --%s: %w", serverversion.FlagName, err)
+	}
+	if !opts.security {
+		return nil, nil, nil
 	}
 	// No memberships: a diagram is drawn from a desired schema with no server
 	// behind it, and the role graph is something only a live target can answer

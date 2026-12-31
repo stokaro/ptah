@@ -95,8 +95,9 @@ func (p *MigrationPlan) Close() {
 	p.release()
 }
 
-// WriteFiles publishes the migration artifacts represented by the plan. A plan
-// is single-use after a successful publication.
+// WriteFiles is [MigrationPlan.WriteFilesContext] without a deadline. One call
+// is one use of the plan, whether it succeeds or fails: a retry needs a new
+// [PlanMigration].
 func (p *MigrationPlan) WriteFiles() (*MigrationFiles, error) {
 	return p.WriteFilesContext(context.Background())
 }

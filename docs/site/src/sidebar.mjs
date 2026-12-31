@@ -358,6 +358,7 @@ export const sidebar = [
         label: 'Format reference',
         items: [
           { slug: 'reference/configuration' },
+          { slug: 'reference/oci-variables' },
           { slug: 'reference/rollout-definition' },
           { slug: 'reference/go-annotations' },
           { slug: 'reference/hcl-schema' },

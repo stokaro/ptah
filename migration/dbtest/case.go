@@ -88,6 +88,7 @@ package dbtest
 
 import (
 	"fmt"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -127,6 +128,42 @@ type Case struct {
 	// that quietly disappeared from a report is indistinguishable from one that
 	// was never written.
 	Skip bool `yaml:"skip"`
+}
+
+// allSteps yields every step the case can run, with the words a message names
+// it by: "step 1" for the first step of the body and "cleanup step 1" for the
+// first step of the cleanup. A check before a run reads a case through it,
+// because a case keeps its steps in two lists.
+func (c *Case) allSteps() iter.Seq2[string, *Step] {
+	return func(yield func(string, *Step) bool) {
+		for i := range c.Steps {
+			if !yield(fmt.Sprintf("step %d", i+1), &c.Steps[i]) {
+				return
+			}
+		}
+		for i := range c.Cleanup {
+			if !yield(fmt.Sprintf("cleanup step %d", i+1), &c.Cleanup[i]) {
+				return
+			}
+		}
+	}
+}
+
+// firstStepOfKind finds the first step of the wanted kind in the cases that
+// run and returns the words that name its place in a message. A skipped case
+// runs no step, so it needs nothing a step reads.
+func firstStepOfKind(cases []Case, want stepKind) (place string, found bool) {
+	for i := range cases {
+		if cases[i].Skip {
+			continue
+		}
+		for label, step := range cases[i].allSteps() {
+			if kind, _ := step.kind(); kind == want {
+				return fmt.Sprintf("test case %q, %s", cases[i].Name, label), true
+			}
+		}
+	}
+	return "", false
 }
 
 // Step performs exactly one action against the test database.
@@ -426,14 +463,16 @@ func validateCasesForRun(cases []Case, seedDir string) error {
 		return nil
 	}
 	for caseIndex := range cases {
-		for stepIndex := range cases[caseIndex].Steps {
-			seed := cases[caseIndex].Steps[stepIndex].Seed
-			if seed != nil && strings.TrimSpace(seed.Dir) == "" {
+		if cases[caseIndex].Skip {
+			continue
+		}
+		for label, step := range cases[caseIndex].allSteps() {
+			if step.Seed != nil && strings.TrimSpace(step.Seed.Dir) == "" {
 				return fmt.Errorf(
-					"case %d: test case %q, step %d: seed requires a dir or a run-level seed directory",
+					"case %d: test case %q, %s: seed requires a dir or a run-level seed directory",
 					caseIndex+1,
 					cases[caseIndex].Name,
-					stepIndex+1,
+					label,
 				)
 			}
 		}

@@ -16,6 +16,7 @@ import (
 
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/httpguard"
+	"ptah.run/internal/modelendpoint"
 	"ptah.run/internal/secretmask"
 )
 
@@ -28,10 +29,10 @@ const (
 	DefaultTimeout = 5 * time.Minute
 	// DefaultMaxRetries is how many times a retryable failure is retried.
 	DefaultMaxRetries = 2
-	// maxErrorBodyBytes bounds what is read from a failed response, so a
-	// provider answering with a web page does not become a diagnostic nobody
-	// can read.
-	maxErrorBodyBytes = 4 << 10
+	// maxAnswerBytes bounds one answer: the body of an answer that arrives
+	// whole, and the text and tool calls kept from a stream. The longest answer
+	// a model writes is well below it.
+	maxAnswerBytes = 16 << 20
 )
 
 // Config is one configured endpoint, with its credential already resolved.
@@ -122,22 +123,20 @@ func (c Config) endpoint(path string) (string, error) {
 	return base.String(), nil
 }
 
-// call decodes a JSON response unless the caller only needs the status.
+// call sends one request whose answer is one JSON document. The decode function
+// runs once per attempt, so it starts from an empty value each time.
 func (c Config) call(
 	ctx context.Context,
 	method, path string,
 	body any,
 	auth func(*http.Request),
-	out any,
+	decode func(*json.Decoder) error,
 ) error {
 	return c.request(ctx, method, path, body, auth, responseReader{
 		accept:  "application/json",
 		failure: "the endpoint answered with something this client could not read: ",
 		consume: func(r io.Reader) (bool, error) {
-			if out == nil {
-				return false, nil
-			}
-			return false, json.NewDecoder(r).Decode(out)
+			return false, decode(json.NewDecoder(modelendpoint.LimitReader(r, "the endpoint's answer", maxAnswerBytes)))
 		},
 	})
 }
@@ -152,7 +151,11 @@ func (c Config) waitToRetry(ctx context.Context, attempt int, lastErr error) err
 	if c.OnRetry != nil {
 		c.OnRetry(delay)
 	}
-	if err := c.Sleep(ctx, delay); err != nil {
+	err := c.Sleep(ctx, delay)
+	if errors.Is(err, context.Canceled) {
+		return canceledError{profile: c.Profile, cause: err}
+	}
+	if err != nil {
 		return c.wrap(KindTimeout, 0, "waiting to retry: "+err.Error(), err)
 	}
 	return nil
@@ -175,7 +178,8 @@ func backoff(attempt int, lastErr error) time.Duration {
 }
 
 // streamCall accepts event streams. The consumer reports whether a fragment
-// reached the caller before a failure.
+// reached the caller before a failure. It runs once per attempt, so it starts
+// from an empty answer each time.
 func (c Config) streamCall(
 	ctx context.Context,
 	method, path string,
@@ -275,8 +279,7 @@ func (c Config) attempt(
 
 	delivered, err := reader.consume(response.Body)
 	if err != nil {
-		return delivered, c.wrap(KindMalformedResponse, response.StatusCode,
-			reader.failure+err.Error(), err)
+		return delivered, c.readError(response.StatusCode, reader.failure, err)
 	}
 	return delivered, nil
 }
@@ -284,21 +287,58 @@ func (c Config) attempt(
 // transportError classifies a failure that produced no HTTP answer. A refused
 // redirect is the endpoint's answer and not an outage, so it is not retried.
 func (c Config) transportError(err error) error {
-	if errors.Is(err, httpguard.ErrRedirect) {
+	switch {
+	case errors.Is(err, httpguard.ErrRedirect):
 		return c.wrap(KindProvider, 0, "the endpoint sent the request elsewhere: "+errors.Unwrap(err).Error(), err)
-	}
-	if errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
+	case errors.Is(err, context.Canceled):
+		return canceledError{profile: c.Profile, cause: err}
+	case isTimeout(err):
 		return c.wrap(KindTimeout, 0, "the endpoint did not answer in time: "+err.Error(), err)
-	}
-	if errors.Is(err, context.Canceled) {
-		return c.wrap(KindTimeout, 0, "canceled: "+err.Error(), err)
 	}
 	return c.wrap(KindUnreachable, 0, "the endpoint could not be reached: "+err.Error(), err)
 }
 
-// isTimeout reports a net.Error timeout without naming the package's concrete
-// types, which vary by transport.
+// readError classifies a failure to read an answer whose status was a success.
+//
+// An error the endpoint reported inside the answer is classified already. The
+// rest is told apart by who ended the read: the caller, the clock, or an answer
+// this client cannot read.
+func (c Config) readError(status int, failure string, err error) error {
+	if reported, is := errors.AsType[*Error](err); is {
+		return reported
+	}
+	if errors.Is(err, context.Canceled) {
+		return canceledError{profile: c.Profile, cause: err}
+	}
+	if isTimeout(err) {
+		return c.wrap(KindTimeout, status, "the endpoint did not finish its answer in time: "+err.Error(), err)
+	}
+	if tooLarge, is := errors.AsType[*modelendpoint.TooLargeError](err); is {
+		return c.wrap(KindMalformedResponse, status, tooLarge.Error(), err)
+	}
+	return c.wrap(KindMalformedResponse, status, failure+err.Error(), err)
+}
+
+// canceledError is a request the caller stopped.
+//
+// It is not an [Error]: that type says what an endpoint did wrong, and an
+// interrupt says nothing about the endpoint. Nothing retries it. The cause
+// stays reachable, so errors.Is finds [context.Canceled].
+type canceledError struct {
+	profile string
+	cause   error
+}
+
+func (e canceledError) Error() string { return "the request to " + e.profile + " was canceled" }
+
+func (e canceledError) Unwrap() error { return e.cause }
+
+// isTimeout reports an expired deadline, or a net.Error timeout without naming
+// the package's concrete types, which vary by transport.
 func isTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
 	var timeout interface{ Timeout() bool }
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
@@ -306,65 +346,93 @@ func isTimeout(err error) bool {
 // statusError classifies an HTTP failure and keeps the provider's own words,
 // with the credential taken out of them.
 func (c Config) statusError(response *http.Response) error {
-	message := c.errorMessage(response.Body)
-	retryAfter := retryAfter(response.Header.Get("Retry-After"))
-
-	kind := KindProvider
-	switch {
-	case response.StatusCode == http.StatusUnauthorized,
-		response.StatusCode == http.StatusForbidden:
-		kind = KindAuth
-	case response.StatusCode == http.StatusNotFound:
-		// A 404 from a chat endpoint is usually the model, and sometimes the
-		// base URL. The message says both rather than guessing, because the two
-		// remedies are different and the provider's own text distinguishes them
-		// more often than the status does.
-		kind = KindUnknownModel
-	case response.StatusCode == http.StatusTooManyRequests:
-		kind = KindRateLimited
-	case response.StatusCode == http.StatusRequestEntityTooLarge:
-		kind = KindTooLarge
-	case response.StatusCode == http.StatusRequestTimeout,
-		response.StatusCode == http.StatusGatewayTimeout:
-		kind = KindTimeout
-	case response.StatusCode >= http.StatusInternalServerError:
-		kind = KindUnavailable
-	case response.StatusCode == http.StatusBadRequest:
-		kind = classifyBadRequest(message)
-	}
+	message := firstNonEmpty(modelendpoint.ErrorText(response.Body, c.secrets(), c.masked),
+		"the endpoint answered with an error and no message")
 	return &Error{
-		Kind:       kind,
+		Kind:       statusKind(response.StatusCode, message),
 		Profile:    c.Profile,
 		Model:      c.Model,
 		Status:     response.StatusCode,
 		Message:    message,
-		RetryAfter: retryAfter,
+		RetryAfter: retryAfter(response.Header.Get("Retry-After")),
 	}
 }
 
-// errorMessage reads the provider's message from the body of a failed answer.
+// statusKind classifies an HTTP error status. The message decides only for a
+// 400, which covers failures a caller acts on in different ways.
+func statusKind(status int, message string) ErrorKind {
+	switch {
+	case status == http.StatusUnauthorized, status == http.StatusForbidden:
+		return KindAuth
+	case status == http.StatusNotFound:
+		// A 404 from a chat endpoint is usually the model, and sometimes the
+		// base URL. The message says both rather than guessing, because the two
+		// remedies are different and the provider's own text distinguishes them
+		// more often than the status does.
+		return KindUnknownModel
+	case status == http.StatusTooManyRequests:
+		return KindRateLimited
+	case status == http.StatusRequestEntityTooLarge:
+		return KindTooLarge
+	case status == http.StatusRequestTimeout, status == http.StatusGatewayTimeout:
+		return KindTimeout
+	case status >= http.StatusInternalServerError:
+		return KindUnavailable
+	case status == http.StatusBadRequest:
+		return classifyBadRequest(message)
+	}
+	return KindProvider
+}
+
+// statusOverloaded is the status the Messages API uses for an overload. It is
+// not a registered one, so net/http has no name for it.
+const statusOverloaded = 529
+
+// reportedStatus gives an error that arrives inside a successful answer the
+// status the same error has as an answer of its own. The names are the error
+// types of the Messages API and the types and codes of the OpenAI API.
+var reportedStatus = map[string]int{
+	"invalid_request_error":   http.StatusBadRequest,
+	"authentication_error":    http.StatusUnauthorized,
+	"invalid_api_key":         http.StatusUnauthorized,
+	"permission_error":        http.StatusForbidden,
+	"not_found_error":         http.StatusNotFound,
+	"model_not_found":         http.StatusNotFound,
+	"request_too_large":       http.StatusRequestEntityTooLarge,
+	"context_length_exceeded": http.StatusRequestEntityTooLarge,
+	"rate_limit_error":        http.StatusTooManyRequests,
+	"rate_limit_exceeded":     http.StatusTooManyRequests,
+	"insufficient_quota":      http.StatusTooManyRequests,
+	"api_error":               http.StatusInternalServerError,
+	"server_error":            http.StatusInternalServerError,
+	"timeout_error":           http.StatusGatewayTimeout,
+	"overloaded_error":        statusOverloaded,
+}
+
+// reported is the failure an endpoint put inside a successful answer, or nil
+// when it reported none.
 //
-// A body cut at the limit can end inside the credential it quotes, and the
-// part that is left is no longer the text a mask looks for. So the read goes
-// past the limit by the longest spelling of a secret, and what it read past
-// the limit goes once the secrets are out.
-func (c Config) errorMessage(body io.Reader) string {
-	margin := 0
-	for _, secret := range c.secrets() {
-		margin = max(margin, len(secret)*longestEscape)
+// The code is read before the type, because an endpoint that sends both puts
+// the more exact name there. A gateway sends the status it received from
+// upstream as the code. An error that states neither stays [KindProvider].
+func (c Config) reported(failure *modelendpoint.Reported) error {
+	if failure == nil {
+		return nil
 	}
-	limit := maxErrorBodyBytes + margin
-	read, _ := io.ReadAll(io.LimitReader(body, int64(limit)))
-	message := c.masked(providerMessage(read))
-	if len(read) == limit && !json.Valid(read) {
-		message = strings.ToValidUTF8(message[:max(0, len(message)-margin)], "")
+	message := firstNonEmpty(failure.Message, "the endpoint reported an error without a message")
+	kind := KindProvider
+	for _, name := range []string{failure.Code, failure.Type} {
+		status, known := reportedStatus[name]
+		if number, err := strconv.Atoi(name); err == nil && number >= http.StatusBadRequest && number < 600 {
+			status, known = number, true
+		}
+		if known {
+			kind = statusKind(status, message)
+			break
+		}
 	}
-	return message
+	return c.wrap(kind, 0, message, nil)
 }
-
-// longestEscape is the most bytes one byte of a secret takes in a quoted
-// spelling: JSON writes "&" as \u0026.
-const longestEscape = 6
 
 // classifyBadRequest reads the provider's own words for the two 400s that mean
 // something a caller can act on.
@@ -377,6 +445,8 @@ func classifyBadRequest(message string) ErrorKind {
 	switch {
 	case strings.Contains(lower, "context length"),
 		strings.Contains(lower, "context window"),
+		strings.Contains(lower, "context limit"),
+		strings.Contains(lower, "prompt is too long"),
 		strings.Contains(lower, "too many tokens"),
 		strings.Contains(lower, "maximum context"):
 		return KindTooLarge
@@ -387,36 +457,6 @@ func classifyBadRequest(message string) ErrorKind {
 		return KindUnknownModel
 	}
 	return KindProvider
-}
-
-// providerMessage extracts the human part of an error body.
-//
-// Three shapes cover what endpoints actually send: OpenAI's nested error
-// object, a flat message, and plain text from a proxy that never got to the
-// provider. The raw body is the fallback rather than a generic sentence,
-// because the raw body is the only thing that says what happened.
-func providerMessage(body []byte) string {
-	trimmed := strings.TrimSpace(string(body))
-	if trimmed == "" {
-		return "the endpoint answered with an error and no message"
-	}
-	var envelope struct {
-		Error struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-			Code    any    `json:"code"`
-		} `json:"error"`
-		Message string `json:"message"`
-		Detail  string `json:"detail"`
-	}
-	if err := json.Unmarshal(body, &envelope); err == nil {
-		for _, candidate := range []string{envelope.Error.Message, envelope.Message, envelope.Detail} {
-			if candidate != "" {
-				return candidate
-			}
-		}
-	}
-	return trimmed
 }
 
 // retryAfter reads the header in both the forms the specification allows.

@@ -189,6 +189,11 @@ Test expressions use the schema HCL functions. They include `format`,
 `urluserinfo(self.dev_url, "testing_user", "pass")` selects a test account.
 Use a `log` step to write to the report.
 
+A null leaves an optional attribute unset, so an instance of a `for_each` case
+can go without one: `output = each.value == "" ? null : each.value`. A null in a
+required attribute such as `sql` or `program`, or as an element of `program`, is
+refused with the file, the line and the attribute.
+
 Inside a case the following references also resolve.
 
 | Reference | Resolves to |

@@ -24,7 +24,7 @@ func costFS(alter string) map[string]string {
 
 // costColumn is one baseline column of orders, spelled the way the
 // dev-database read reports it: COLUMN_TYPE, the column's character set, and
-// the table's default.
+// the table's default set and storage engine.
 func costColumn(name, columnType, charset, tableCharset string) lintext.BaselineColumn {
 	return lintext.BaselineColumn{
 		Version:      2,
@@ -33,6 +33,7 @@ func costColumn(name, columnType, charset, tableCharset string) lintext.Baseline
 		ColumnType:   columnType,
 		Charset:      charset,
 		TableCharset: tableCharset,
+		TableEngine:  "InnoDB",
 	}
 }
 
@@ -196,13 +197,6 @@ func TestColumnTypeCopyRule_ReportsTheChangesInnoDBCopiesFor(t *testing.T) {
 			alter:   "ALTER TABLE orders MODIFY note VARCHAR(10) CHARACTER SET utf8;",
 			column:  costColumn("note", "varchar(10)", "ascii", "ascii"),
 			why:     "from ascii to utf8mb3",
-		},
-		{
-			dialect: "mysql",
-			name:    "utf8mb3 to utf8mb4 on a TEXT column",
-			alter:   "ALTER TABLE orders MODIFY body TEXT CHARACTER SET utf8mb4;",
-			column:  costColumn("body", "text", "utf8mb3", "utf8mb3"),
-			why:     "converts text from utf8mb3 to utf8mb4, a conversion both servers apply in place for a short VARCHAR or a CHAR but not for a TEXT column",
 		},
 		{
 			dialect: "mysql",

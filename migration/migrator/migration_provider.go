@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlashash"
+	"ptah.run/internal/migrationversion"
 	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrationfile"
@@ -21,7 +22,11 @@ import (
 
 // MigrationProvider provides a list of migrations
 type MigrationProvider interface {
-	// Migrations provides a list of migrations sorted by version in ascending order
+	// Migrations returns the migrations in the order they run. For Ptah files
+	// and for migrations registered in code that is ascending version order.
+	// For an Atlas directory it is the order of the file names, so version 10
+	// of 10_b.sql comes before version 9 of 9_a.sql, and the last element is
+	// not always the highest version.
 	Migrations() []*Migration
 }
 
@@ -108,7 +113,7 @@ func (p *RegisteredMigrationProvider) Register(migration *Migration) {
 	p.sorted = false
 }
 
-// Migrations returns the list of migrations sorted by version in ascending order
+// Migrations returns the registered migrations in ascending version order.
 func (p *RegisteredMigrationProvider) Migrations() []*Migration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -117,7 +122,8 @@ func (p *RegisteredMigrationProvider) Migrations() []*Migration {
 	return slices.Clone(p.migrations)
 }
 
-// maybeSort sorts the migrations if they haven't been sorted yet
+// maybeSortLocked sorts the migrations if they are not sorted yet. The caller
+// holds p.mu.
 func (p *RegisteredMigrationProvider) maybeSortLocked() {
 	if p.sorted {
 		return
@@ -371,10 +377,13 @@ func (p *FSMigrationProvider) atlasRevisionDescription(migrationFile migrationfi
 }
 
 // NewFSMigrationProvider creates a new filesystem-based migration provider.
-// It scans the provided filesystem for migration files and validates that all migrations
-// have both up and down files. Returns an error if the filesystem cannot be scanned
-// or if any migrations are incomplete. In Ptah format it loads R__<identity>.sql
-// unless the caller selects [WithoutRepeatableMigrations].
+// It returns an error if the filesystem cannot be scanned.
+//
+// In Ptah format every versioned migration needs both an up and a down file, and
+// an incomplete one is an error. The provider also loads R__<identity>.sql
+// unless the caller selects [WithoutRepeatableMigrations]. In Atlas format a
+// migration without a down file is accepted, and rolling it back returns an
+// [AtlasDownNotImplementedError].
 func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationProvider, error) {
 	visible, err := projectedvolume.Visible(fsys)
 	if err != nil {
@@ -445,7 +454,9 @@ func (p *FSMigrationProvider) refuseAtlasRepeatablesFormat() error {
 // history.
 func (p *FSMigrationProvider) DescribesWholeHistory() bool { return true }
 
-// Migrations returns the list of migrations loaded from the filesystem, sorted by version in ascending order.
+// Migrations returns the migrations loaded from the filesystem in the order they
+// run: ascending version order for Ptah files, and file-name order for an Atlas
+// directory; see [MigrationProvider].
 func (p *FSMigrationProvider) Migrations() []*Migration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -584,7 +595,7 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 
 	// Validate that all migrations have both up and down files
 	var incomplete []string
-	for version := range foundFiles {
+	for _, version := range slices.Sorted(maps.Keys(foundFiles)) {
 		for _, direction := range []string{"up", "down"} {
 			if !foundFiles[version][direction] {
 				incomplete = append(incomplete, fmt.Sprintf("version %d (missing %s file)", version, direction))
@@ -592,7 +603,6 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 		}
 	}
 	if len(incomplete) > 0 {
-		slices.Sort(incomplete)
 		return fmt.Errorf("incomplete migrations found for %s", strings.Join(incomplete, ", "))
 	}
 
@@ -683,7 +693,6 @@ func (p *FSMigrationProvider) loadAtlas(files []migrationfile.File) error {
 		return err
 	}
 	p.migrations = migrations
-	sortMigrations(p.migrations)
 	p.atlasPositions = positions
 	p.atlasSpellings = make(map[int64]string, len(spellings))
 	if positions {
@@ -698,12 +707,17 @@ func (p *FSMigrationProvider) loadAtlas(files []migrationfile.File) error {
 	return nil
 }
 
-// completeAtlasMigrations returns the migration each revision's files make,
-// refusing a revision with a down file and no up file, and giving one with no
-// down file a rollback that reports it has none.
+// completeAtlasMigrations returns the migration each revision's files make, in
+// execution order, refusing a revision with a down file and no up file, and
+// giving one with no down file a rollback that reports it has none. The refusal
+// names the first such revision in execution order.
 func completeAtlasMigrations(partsByRevision map[string]*atlasParts) ([]*Migration, error) {
-	migrations := make([]*Migration, 0, len(partsByRevision))
-	for _, parts := range partsByRevision {
+	ordered := slices.Collect(maps.Values(partsByRevision))
+	sort.Slice(ordered, func(i, j int) bool {
+		return migrationLess(ordered[i].migration, ordered[j].migration)
+	})
+	migrations := make([]*Migration, 0, len(ordered))
+	for _, parts := range ordered {
 		if parts.upPath == "" {
 			return nil, fmt.Errorf("Atlas migration version %s has down migration but no up migration", parts.migration.RevisionVersion())
 		}
@@ -751,12 +765,11 @@ func recordAtlasSpelling(spellings map[int64]migrationfile.File, file migrationf
 	if previous.RevisionVersion() == file.RevisionVersion() {
 		return nil
 	}
-	return fmt.Errorf(
-		"Atlas migration files %s and %s spell version %d two ways, %q and %q: "+
-			"the revision table records the spelling and migrations run in numeric order, "+
-			"so one version needs one spelling",
-		previous.Path, file.Path, file.Version, previous.RevisionVersion(), file.RevisionVersion(),
-	)
+	return &migrationversion.SpellingError{
+		Version:   file.Version,
+		Files:     [2]string{previous.Path, file.Path},
+		Spellings: [2]string{previous.RevisionVersion(), file.RevisionVersion()},
+	}
 }
 
 // recordAtlasHashes attaches the two checksums a converted migration can carry,

@@ -2,12 +2,15 @@ package assistconfig_test
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/aiprovider"
 	"ptah.run/internal/assistconfig"
 )
 
@@ -126,6 +129,69 @@ func TestLoad_DerivesProfilesFromTheEnvironment(t *testing.T) {
 			wantType:    assistconfig.TypeOpenAICompatible,
 			wantBase:    "http://box.local:11434/v1",
 		},
+		{
+			name:        "every interface, on Ollama's own port",
+			environment: map[string]string{"OLLAMA_HOST": "0.0.0.0"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://0.0.0.0:11434/v1",
+		},
+		{
+			name:        "a host without a port",
+			environment: map[string]string{"OLLAMA_HOST": "127.0.0.1"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://127.0.0.1:11434/v1",
+		},
+		{
+			name:        "a host with an empty port",
+			environment: map[string]string{"OLLAMA_HOST": "box.local:"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://box.local:11434/v1",
+		},
+		{
+			name:        "an IPv6 address without a port",
+			environment: map[string]string{"OLLAMA_HOST": "::1"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://[::1]:11434/v1",
+		},
+		{
+			name:        "an IPv6 address in brackets",
+			environment: map[string]string{"OLLAMA_HOST": "[::1]"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://[::1]:11434/v1",
+		},
+		{
+			name:        "an IPv6 address with a port",
+			environment: map[string]string{"OLLAMA_HOST": "[::1]:8080"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://[::1]:8080/v1",
+		},
+		{
+			name:        "a host with the version segment",
+			environment: map[string]string{"OLLAMA_HOST": "box.local/v1/"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://box.local:11434/v1",
+		},
+		{
+			name:        "a URL that ends in the version segment and a slash",
+			environment: map[string]string{"OLLAMA_HOST": "https://gpu.lan/v1/"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "https://gpu.lan/v1",
+		},
+		{
+			name:        "a URL without a port keeps the port of its scheme",
+			environment: map[string]string{"OLLAMA_HOST": "http://gpu.lan/ollama/"},
+			wantProfile: "ollama",
+			wantType:    assistconfig.TypeOpenAICompatible,
+			wantBase:    "http://gpu.lan/ollama/v1",
+		},
 	}
 
 	for _, test := range tests {
@@ -190,6 +256,11 @@ func TestLoad_FailurePath(t *testing.T) {
 			name:    "a credential reference that names nothing",
 			content: "profiles:\n  x:\n    type: anthropic\n    credential: \"env:\"\n",
 			wantErr: `.*profile "x": .*credential is env: and names nothing; write env:NAME or file:PATH`,
+		},
+		{
+			name:    "a negative timeout",
+			content: "profiles:\n  x:\n    type: anthropic\n    timeout_seconds: -5\n",
+			wantErr: `.*profile "x": timeout_seconds is -5: write a positive number, or 0 for the default of 5m0s`,
 		},
 		{
 			// A misspelled key that is silently ignored is a setting the
@@ -391,6 +462,21 @@ func TestProvider_FailurePath(t *testing.T) {
 			environment: map[string]string{"WORK_KEY": ""},
 			wantErr:     `profile "work": .*WORK_KEY is set to an empty value`,
 		},
+		{
+			name:        "a credential variable that holds a newline only",
+			content:     twoProfiles,
+			profile:     "work",
+			environment: map[string]string{"WORK_KEY": "\n"},
+			wantErr:     `profile "work": .*WORK_KEY is set to an empty value`,
+		},
+		{
+			name:        "a credential variable with a line break inside",
+			content:     twoProfiles,
+			profile:     "work",
+			environment: map[string]string{"WORK_KEY": "sk-first\nsk-second"},
+			wantErr: `profile "work": provider credential could not be resolved: WORK_KEY holds a line break ` +
+				`or another control character, which an HTTP header cannot carry`,
+		},
 	}
 
 	for _, test := range tests {
@@ -410,25 +496,44 @@ func TestProvider_FailurePath(t *testing.T) {
 	}
 }
 
-func TestProvider_ReadsACredentialFromAFile(t *testing.T) {
-	c := qt.New(t)
-	dir := c.TempDir()
-	keyPath := filepath.Join(dir, "key")
-	// The trailing newline every editor adds: sent as part of the key it
-	// becomes an invalid-credential error that points at the wrong thing.
-	c.Assert(os.WriteFile(keyPath, []byte("not-a-real-key\n"), 0o600), qt.IsNil)
+// A variable and a file give the endpoint the same key for the same bytes. The
+// trailing newline is the one every editor adds: sent as a part of the key it
+// stops the request before it leaves, and that reads as an endpoint that is not
+// there.
+func TestProvider_SendsTheSameKeyFromEverySource(t *testing.T) {
+	for _, raw := range []string{"not-a-real-key", "not-a-real-key\n", "not-a-real-key\r\n"} {
+		t.Run(raw, func(t *testing.T) {
+			c := qt.New(t)
+			var received []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				received = append(received, request.Header.Get("x-api-key"))
+				_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`))
+			}))
+			c.Cleanup(server.Close)
+			keyPath := filepath.Join(c.TempDir(), "key")
+			c.Assert(os.WriteFile(keyPath, []byte(raw), 0o600), qt.IsNil)
+			profile := func(credential string) string {
+				return "{type: anthropic, model: m, base_url: '" + server.URL + "', credential: '" + credential + "'}\n"
+			}
+			opts := writeConfig(c, "profiles:\n  file: "+profile("file:"+keyPath)+"  variable: "+profile("env:KEY"),
+				map[string]string{"KEY": raw})
+			config, err := assistconfig.Load(opts)
+			c.Assert(err, qt.IsNil)
 
-	content := "profiles:\n  work:\n    type: anthropic\n    model: m\n    credential: file:" + keyPath + "\n"
-	opts := writeConfig(c, content, nil)
-	config, err := assistconfig.Load(opts)
-	c.Assert(err, qt.IsNil)
-	profile, err := config.Profile("work")
-	c.Assert(err, qt.IsNil)
+			for _, name := range config.Names() {
+				selected, err := config.Profile(name)
+				c.Assert(err, qt.IsNil)
+				provider, err := config.Provider(selected, opts)
+				c.Assert(err, qt.IsNil)
+				_, err = provider.Chat(c.Context(), aiprovider.Request{
+					Messages: []aiprovider.Message{{Role: aiprovider.RoleUser, Content: "hello"}},
+				})
+				c.Assert(err, qt.IsNil)
+			}
 
-	provider, err := config.Provider(profile, opts)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(provider, qt.IsNotNil)
+			c.Assert(received, qt.DeepEquals, []string{"not-a-real-key", "not-a-real-key"})
+		})
+	}
 }
 
 func TestDefaultPath_IsTheSameDotPtahThisTreeUsesBesideAProject(t *testing.T) {

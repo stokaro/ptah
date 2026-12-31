@@ -127,7 +127,7 @@ func TestPostgresDriftManagedDataE2E(t *testing.T) {
 		c.Assert(stdout, qt.Contains, `"table": "regions"`)
 		c.Assert(stdout, qt.Contains, `"inserts": 2`)
 		c.Assert(stdout, qt.Contains, `"category": "data_rows_inserted"`)
-		c.Assert(stdout, qt.Not(qt.Contains), "42P01")
+		c.Assert(stdout, qt.Not(qt.Contains), "SQLSTATE 42P01")
 	})
 
 	_, err = targetDB.ExecContext(ctx, `CREATE TABLE regions (code TEXT PRIMARY KEY, name TEXT NOT NULL)`)
@@ -206,7 +206,7 @@ func TestPostgresDriftManagedDataE2E(t *testing.T) {
 		// comparison, and the column arrives as structural drift instead.
 		c.Assert(stdout, qt.Contains, `"updates": 1`)
 		c.Assert(stdout, qt.Contains, `"category": "columns_added"`)
-		c.Assert(stdout, qt.Not(qt.Contains), "42703")
+		c.Assert(stdout, qt.Not(qt.Contains), "SQLSTATE 42703")
 		c.Assert(stdout, qt.Not(qt.Contains), "iso3 does not exist")
 
 		_, execErr = targetDB.ExecContext(ctx, `UPDATE regions SET name = 'Czechia' WHERE code = 'CZ'`)

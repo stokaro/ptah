@@ -35,9 +35,9 @@ owns:
 
 Ptah can store migration directories and desired schemas as OCI 1.1 artifacts
 in GHCR, ECR, GAR, Harbor, Docker Hub, a local `registry:2`, another
-OCI-compliant registry, or [object storage](../object-storage/). Registry
-authentication comes from the Docker credential store; there is no Ptah
-account or Ptah-specific registry token.
+OCI-compliant registry, or [object storage](../object-storage/). A registry
+credential comes from the environment, from `ptah oci login` or from the Docker
+credential store. There is no Ptah account.
 
 This is a native Ptah workflow. It does not implement Atlas Cloud or the
 `atlas://` scheme.
@@ -80,6 +80,11 @@ whitespace, or uppercase repository components.
 
 ## Authenticate securely
 
+Ptah asks three sources for a registry credential, in this order: the
+[environment](../../reference/oci-variables/#registry-credentials), its own
+store, and Docker's configuration. A later source answers only when the earlier
+ones hold nothing for that registry.
+
 Log in with the registry's normal Docker flow:
 
 ```bash
@@ -105,6 +110,11 @@ under `~/.ptah`.
 
 `ptah oci logout` removes only credentials that Ptah stored. Credentials
 from `docker login` stay in place.
+
+A CI job needs no login step: set `PTAH_OCI_TOKEN`, or `PTAH_OCI_USERNAME` and
+`PTAH_OCI_PASSWORD`. For a registry with a private certificate authority or
+mutual TLS, set the
+[TLS variables](../../reference/oci-variables/#tls) first.
 
 HTTPS is the default. `--plain-http` disables transport encryption and is only
 for an explicitly trusted local registry used for development or tests. Do not
@@ -348,7 +358,9 @@ attachments through one shared fallback tag.
 The content-derived tags are a Ptah extension. A different client that reads
 only the standard tag-schema index can miss an entry after concurrent
 cross-process publication. Use a registry with the native Referrers API for
-complete cross-client audit discovery.
+complete cross-client audit discovery. `PTAH_OCI_REFERRER_POLICY=required-api`
+[refuses to publish](../../reference/oci-variables/#referrer-publication) to a
+registry without it.
 
 ## List referrer metadata
 

@@ -382,6 +382,9 @@ table "customers" {
 }
 ```
 
+The command stops at the first file it cannot parse. It prints the files it has
+rewritten by then, and `--check` the files it has found, before the error.
+
 Ptah writes each changed file beside its destination and replaces it only
 after the write succeeds. It preserves the file mode and follows a symbolic
 link to its target. The parent directory must be writable. A hard link to

@@ -116,8 +116,6 @@ func applyDropTable(
 	return nil
 }
 
-// refuseDropOfRenameDeclaration checks the table and its columns, including
-// declarations from earlier files, before any part of the table is removed.
 // withDroppedPartitions includes descendants before checking references. A
 // reference between partitions of the same dropped tree leaves with the tree,
 // but a view of one leaf still prevents the drop.
@@ -156,6 +154,8 @@ func withDroppedPartitions(targets []alterTarget) []alterTarget {
 	return targets
 }
 
+// refuseDropOfRenameDeclaration checks the table and its columns, including
+// declarations from earlier files, before any part of the table is removed.
 func refuseDropOfRenameDeclaration(target alterTarget) error {
 	if target.table.RenamedFrom != "" {
 		return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration",

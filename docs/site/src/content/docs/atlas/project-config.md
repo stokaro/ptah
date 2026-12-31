@@ -979,9 +979,9 @@ with the reason named:
 | `file("link.txt")` where `link.txt` points outside the directory | symbolic link leaving the directory |
 | `fileset("*.hcl")` where one match points outside the directory | the whole call fails; escaping entries are never dropped silently |
 
-A symbolic link that stays inside the directory is read normally, including one
-that walks up and back down inside it. The rule is about where the path goes,
-not about links.
+A relative symbolic link that stays inside the directory is read normally,
+including one that walks up and back down inside it. An absolute link is refused
+wherever it points.
 
 Pass a value that genuinely lives elsewhere through the environment instead:
 
@@ -1000,6 +1000,13 @@ arbitrary-file read on the machine running the migration. Both measured runs
 exit 1, so no working configuration changes; Ptah's refusal names its reason.
 See
 [`stokaro/ptah#1042`](https://github.com/stokaro/ptah/issues/1042).
+
+`atlas.hcl` itself is confined the same way. When it is an absolute symbolic link,
+or a relative one to a file outside its own directory, Ptah refuses it and names
+the link. To share one
+project file between services, give its own path with `--config`; its relative
+paths then resolve from the directory that holds it. `ptah.yaml` is read through
+a link wherever it points, because it evaluates no expression.
 
 The confinement covers what `file()` and `fileset()` read. It is not a claim
 that `atlas.hcl` cannot name a path outside its directory at all: a schema
@@ -1895,7 +1902,9 @@ ptah-compat migrate hash --env local --var dir=migrations
 ```
 
 `--config` and `-c` select a local project config path. `file://` config URLs
-are accepted; other URL schemes fail explicitly. `--var name=value` can be
+are accepted; other URL schemes fail explicitly. In a `file://` URL a percent
+escape stands for its character, so `file://my%20dir/atlas.hcl` names the file in
+`my dir`. A path without a scheme is used as it is written. `--var name=value` can be
 repeated. Repeating the same variable name produces a string list for supported
 Atlas HCL expressions.
 
@@ -2045,7 +2054,9 @@ a failure policy and a resumable record across many databases are the native
 drifted or failed; see
 [Report every target of an env](../../versioned/drift/#report-every-target-of-an-env).
 Commands that require one project instance reject a multi-instance selection
-instead of choosing one.
+instead of choosing one. Several env blocks with the selected name are such a
+selection too. When `for_each` is empty, the env has no instance and every
+command that selects it fails.
 
 ## Structural validation and ignored names
 

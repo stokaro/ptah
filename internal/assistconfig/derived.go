@@ -1,6 +1,9 @@
 package assistconfig
 
-import "strings"
+import (
+	"net"
+	"strings"
+)
 
 // Environment variables the whole ecosystem already uses.
 //
@@ -25,6 +28,10 @@ const (
 	// defaultOpenAIBaseURL is the hosted endpoint, used only when a key is
 	// exported and no base URL is.
 	defaultOpenAIBaseURL = "https://api.openai.com/v1"
+
+	// defaultOllamaPort is the port Ollama listens on when OLLAMA_HOST names a
+	// host and no port.
+	defaultOllamaPort = "11434"
 )
 
 // derivedProfiles builds the profiles the environment already describes.
@@ -51,7 +58,7 @@ func derivedProfiles(opts Options) []Profile {
 			Credential: "env:" + AnthropicKeyEnvVar,
 		})
 	}
-	if host, set := opts.lookup(OllamaHostEnvVar); set && host != "" {
+	if host, set := opts.lookup(OllamaHostEnvVar); set && strings.TrimSpace(host) != "" {
 		profiles = append(profiles, Profile{
 			Name:    "ollama",
 			Type:    TypeOpenAICompatible,
@@ -71,15 +78,28 @@ func envOr(opts Options, name, fallback string) string {
 
 // ollamaBaseURL turns that project's host convention into a URL.
 //
-// It accepts what people actually export: a bare `host:port`, a host with a
-// scheme, and a URL that already ends in the version segment.
+// It accepts what people actually export: a host with or without a port, a host
+// with a scheme, and a URL that already ends in the version segment. A host
+// without a port means Ollama's own port. A URL without one keeps the default
+// port of its scheme, as every other URL does.
 func ollamaBaseURL(host string) string {
-	url := host
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		url = "http://" + url
+	url := strings.TrimSpace(host)
+	if !strings.Contains(url, "://") {
+		authority, path, _ := strings.Cut(url, "/")
+		url = "http://" + withOllamaPort(authority) + "/" + path
 	}
-	if strings.HasSuffix(url, "/v1") {
-		return url
+	return strings.TrimSuffix(strings.TrimRight(url, "/"), "/v1") + "/v1"
+}
+
+// withOllamaPort adds Ollama's port to a host that states none. An IPv6 address
+// is written with brackets or without.
+func withOllamaPort(authority string) string {
+	host, port, err := net.SplitHostPort(authority)
+	if err == nil && port != "" {
+		return authority
 	}
-	return strings.TrimSuffix(url, "/") + "/v1"
+	if err != nil {
+		host = strings.Trim(authority, "[]")
+	}
+	return net.JoinHostPort(host, defaultOllamaPort)
 }

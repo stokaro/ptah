@@ -644,7 +644,7 @@ func RecoverBoundPublication(w *WriterDir) error {
 // RecoverPendingPublicationLocked resolves an interrupted artifact publication.
 // The caller must hold the migration-directory lock for dir.
 func RecoverPendingPublicationLocked(dir string) error {
-	w, err := openMigrationWriterDir(nil, dir)
+	w, err := OpenMigrationWriterDir(nil, dir)
 	if err != nil {
 		return err
 	}
@@ -1672,7 +1672,7 @@ func publicationCovered(w *WriterDir, journal publicationJournal, contents []byt
 // RecoverBeforeChecksum resolves a pending batch before the CLI reads a
 // directory it will publish to. An ordinary preflight needs no lock or writes.
 func RecoverBeforeChecksum(ctx context.Context, root *pathguard.OpenedDirectory, dir string, timeout time.Duration) (resultErr error) {
-	w, err := openMigrationWriterDir(root, dir)
+	w, err := OpenMigrationWriterDir(root, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

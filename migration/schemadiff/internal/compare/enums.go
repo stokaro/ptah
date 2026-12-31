@@ -13,89 +13,18 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// Enums performs comprehensive enum type comparison between generated and database schemas.
-//
-// This function handles the comparison of enum type definitions, which is particularly
-// complex due to database-specific enum implementations and the challenges of enum
-// value modification across different database systems.
-//
-// # Database-Specific Enum Handling
-//
-// **PostgreSQL**:
-//   - Native ENUM types with CREATE TYPE statements
-//   - Adds a value at a place in the type's order, and has no statement that
-//     removes or moves one; see [difftypes.EnumDiff.Rebuilds]
-//   - Enum values are stored in system catalogs
-//
-// **MySQL/MariaDB**:
-//   - Inline ENUM syntax in column definitions
-//   - Supports both adding and removing enum values
-//   - Enum values are part of column type definition
-//
-// **SQLite**:
-//   - No native enum support
-//   - Uses CHECK constraints for enum-like behavior
-//
-// # Comparison Algorithm
-//
-// The function performs comparison in three phases:
-//  1. **Enum Discovery**: Creates lookup maps for efficient enum comparison
-//  2. **Addition/Removal Detection**: Identifies new and removed enum types
-//  3. **Value Modification Analysis**: Compares enum values for existing types
-//
-// # Example Scenarios
-//
-// **New enum detection**:
-//   - Generated schema defines "status_type" enum
-//   - Database doesn't have "status_type" enum
-//   - Result: "status_type" added to diff.EnumsAdded
-//
-// **Enum value addition**:
-//   - Both have "priority_level" enum
-//   - Generated: ["low", "medium", "high", "critical"]
-//   - Database: ["low", "medium", "high"]
-//   - Result: EnumDiff with ValuesAdded=["critical"]
-//
-// **Enum value removal**:
-//   - Generated: ["active", "inactive"]
-//   - Database: ["active", "inactive", "deprecated"]
-//   - Result: EnumDiff with ValuesRemoved=["deprecated"]
-//
-// **Enum value order**:
-//   - Generated: ["low", "high"]
-//   - Database: ["high", "low"]
-//   - Result: EnumDiff with Reordered set
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from executor introspection
-//   - diff: SchemaDiff structure to populate with discovered differences
-//
-// # Side Effects
-//
-// Modifies the provided diff parameter by populating:
-//   - diff.EnumsAdded: Enum types that need to be created
-//   - diff.EnumsRemoved: Enum types that exist in database but not in target schema
-//   - diff.EnumsModified: Enum types with value differences
-//
-// # Migration Considerations
-//
-// Enum modifications can be complex:
-//   - Adding values is generally safe
-//   - Removing values may require data migration
-//   - PostgreSQL enum removal requires recreating the enum type
-//   - MySQL enum changes require ALTER TABLE statements
-//
-// # Output Consistency
-//
-// Results are sorted alphabetically for consistent output across multiple runs.
 // Enums compares enum types under the connection's default schema.
 //
 // It delegates to [EnumsWithSemantics] with zero semantics, which is the
 // no-default-schema rule: a blank schema stays blank and only matches a blank
 // one. Callers that have a live connection have a default schema and should
 // pass it.
+//
+// It records new and dropped types in EnumsAdded and EnumsRemoved, and a type
+// whose values were added, removed or reordered in EnumsModified, each list
+// sorted. It reads enum types only: on an engine that keeps an enum in the
+// column type, the declared enums are lowered into the columns before this
+// runs.
 func Enums(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
 	EnumsWithSemantics(desired, current, diff, identifier.Semantics{})
 }

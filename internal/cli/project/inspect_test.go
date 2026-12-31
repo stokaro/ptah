@@ -309,3 +309,106 @@ env "local" {
 
 	c.Assert(err, qt.ErrorMatches, `.*unsupported --format "yaml".*`)
 }
+
+// TestProjectInspect_ReportsTheMigrationDirectory expects the reference the
+// file wrote. A registry reference is resolved into an internal address while
+// the file is read, and that address would tell the reader nothing.
+func TestProjectInspect_ReportsTheMigrationDirectory(t *testing.T) {
+	tests := []struct {
+		name string
+		file string
+		body string
+		flag string
+		want project.Setting
+		text string
+	}{
+		{
+			name: "atlas.hcl", file: "atlas.hcl", flag: "--atlas-config",
+			body: "env \"local\" {\n  migration {\n    dir = \"file://migrations\"\n  }\n}\n",
+			want: project.Setting{Name: "migration dir", Value: "file://migrations", Carried: true},
+			text: "  migration dir    file://migrations\n",
+		},
+		{
+			name: "a registry reference", file: "atlas.hcl", flag: "--atlas-config",
+			body: "env \"local\" {\n  migration {\n    dir = \"atlas://acme-migrations\"\n  }\n}\n",
+			want: project.Setting{Name: "migration dir", Value: "atlas://acme-migrations", Carried: true},
+			text: "  migration dir    atlas://acme-migrations\n",
+		},
+		{
+			name: "no migration block", file: "atlas.hcl", flag: "--atlas-config",
+			body: "env \"local\" {\n  url = \"sqlite://app.db\"\n}\n",
+			want: project.Setting{Name: "migration dir"},
+			text: "  migration dir    (not set)\n",
+		},
+		{
+			name: "ptah.yaml", file: "ptah.yaml", flag: "--config",
+			body: "env:\n  local:\n    migration:\n      dir: ./migrations\n",
+			want: project.Setting{Name: "migration dir", Value: "./migrations", Carried: true},
+			text: "  migration dir    ./migrations\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile(test.file, []byte(test.body), 0o600), qt.IsNil)
+
+			text, _, err := runInspect(c, "inspect", test.flag, test.file, "--env", "local")
+			c.Assert(err, qt.IsNil)
+			c.Assert(text, qt.Contains, test.text)
+
+			document, _, err := runInspect(c, "inspect", test.flag, test.file, "--env", "local", "--format", "json")
+			c.Assert(err, qt.IsNil)
+			var report project.Report
+			c.Assert(json.Unmarshal([]byte(document), &report), qt.IsNil)
+			c.Assert(report.Carried, qt.Contains, test.want)
+		})
+	}
+}
+
+// TestProjectInspect_ReportsTheMigrationDirectoryThatWins gives both project
+// files a directory. atlas.hcl wins until --config names ptah.yaml, and the
+// report names the directory Ptah opens, as its own file spells it.
+func TestProjectInspect_ReportsTheMigrationDirectoryThatWins(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "both files found", want: "  migration dir    file://from-atlas\n"},
+		{name: "ptah.yaml named", args: []string{"--config", "ptah.yaml"}, want: "  migration dir    ./from-ptah\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("atlas.hcl", []byte("env \"local\" {\n  migration {\n    dir = \"file://from-atlas\"\n  }\n}\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("ptah.yaml", []byte("migration:\n  dir: ./from-ptah\n"), 0o600), qt.IsNil)
+
+			text, _, err := runInspect(c, append([]string{"inspect", "--env", "local"}, test.args...)...)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(text, qt.Contains, test.want)
+		})
+	}
+}
+
+// TestProjectInspect_RepeatsNoPasswordOfTheMigrationDirectory names a directory
+// in a registry, with a credential in the address.
+func TestProjectInspect_RepeatsNoPasswordOfTheMigrationDirectory(t *testing.T) {
+	const password = "pw123"
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("ptah.yaml",
+				[]byte("migration:\n  dir: oci://user:"+password+"@registry.internal/shop/migrations:1\n"), 0o600), qt.IsNil)
+
+			stdout, _, err := runInspect(c, "inspect", "--config", "ptah.yaml", "--format", format)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(stdout, qt.Not(qt.Contains), password)
+			c.Assert(stdout, qt.Contains, "oci://user:***@registry.internal/shop/migrations:1")
+		})
+	}
+}

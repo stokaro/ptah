@@ -33,9 +33,9 @@ default in the Ptah format. Each `R__<identity>.sql` file has no version
 or down half. `MigrateUpWithOptions` runs it after the versioned migrations
 and again whenever its content changes. Pass `WithoutRepeatableMigrations()`
 to work with versioned files alone. The record of each sits in a table beside the
-revision table, `<revision table>_repeatable`. They run on PostgreSQL and
-SQLite; the user guide is
-[Repeatable migrations](../../docs/site/src/content/docs/versioned/repeatable.md).
+revision table, `<revision table>_repeatable`. The user guide,
+[Repeatable migrations](../../docs/site/src/content/docs/versioned/repeatable.md),
+lists the engines they run on.
 
 `WithMigrationsTable` keeps an explicit table name across changes of
 revision format. Only an unnamed table follows the format default. A
@@ -736,7 +736,7 @@ keeping a failed or not-yet-deleted rollback dirty and recoverable.
 
 ### Migration Advisory Locks
 
-PostgreSQL, YugabyteDB 2025.1 and later, MySQL, MariaDB, SQL Server and YDB
+PostgreSQL, YugabyteDB 2025.1 and later, MySQL, MariaDB, SQL Server, Oracle and YDB
 migrators acquire a session-level lock around the planning and apply window for `MigrateUp`,
 `MigrateDown`, `MigrateDownTo`, `MigrateTo`, and `RepairMigration`. Repair holds
 the lock across revision inspection, resumed SQL, safety checks, and its final
@@ -744,7 +744,9 @@ metadata write. This prevents concurrent runners from acting on the same
 migration state.
 
 YugabyteDB 2024.x is refused before migration work because its server cannot
-take this lock. YDB has no SQL advisory lock, so there the lock is an
+take this lock. On Oracle the lock is a row in the table `ptah_locks`. A session of
+its own holds it, because a commit in the session of the run would give it back.
+YDB has no SQL advisory lock, so there the lock is an
 exclusive, ephemeral semaphore on the coordination node `ptah_locks` at the
 database root, which Ptah creates on first use. A coordination session of its
 own holds it, so the server can take it away while the run goes on; the

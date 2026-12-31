@@ -68,7 +68,7 @@ func (v *AlterStorage) Validate() error {
 	if v == nil {
 		return fmt.Errorf("%w: expected a ClickHouse storage operation", schemaext.ErrInvalidValue)
 	}
-	if err := chsql.ValidateStorageChange(&v.Change); err != nil {
+	if err := chsql.ValidateStorageChange(v.Change.Before, v.Change.After); err != nil {
 		return err
 	}
 	if len(v.Columns) == 0 {

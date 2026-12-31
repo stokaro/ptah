@@ -222,7 +222,8 @@ wrong format. Leave `--from` unset and the extension decides.
 | `--proto-on-type-move` | no | `error` (default) or `relocate`. |
 | `--proto-comments` | no | `none` (default) or `all`. See [Control what the contract says](#control-what-the-contract-says). |
 
-`--title` belongs to `openapi-v3` and is ignored here with a warning. Setting
+`--title` belongs to `openapi-v3` and the documents, and is ignored here with a
+warning. Setting
 `--proto-package`, `--go-package`, or a policy flag to a value that would do
 something is an error on any other target, not a silent no-op:
 
@@ -290,6 +291,10 @@ SQL and HCL produce an enum named for the table and column.
 
 An unrecognized column type maps to `string` and emits a warning, so an
 unresolved custom type is visible rather than silently wrong.
+
+In a package with a later segment named `google`, such as `acme.google.v1`, the
+two `google.protobuf` types are written with a leading dot. Without it, Protobuf
+looks for them inside `acme.google`.
 
 The three lossy rows are lossy because the stored type does not say enough. A
 `TIMESTAMP` gets `string` rather than `google.protobuf.Timestamp` because

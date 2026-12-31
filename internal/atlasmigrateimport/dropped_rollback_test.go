@@ -17,6 +17,7 @@ func importedRollbackReport(c *qt.C, format string, files map[string]string) []a
 	from := filepath.Join(c.TempDir(), "src")
 	c.Assert(os.MkdirAll(from, 0o755), qt.IsNil)
 	for name, body := range files {
+		c.Assert(os.MkdirAll(filepath.Dir(filepath.Join(from, name)), 0o755), qt.IsNil)
 		c.Assert(os.WriteFile(filepath.Join(from, name), []byte(body), 0o600), qt.IsNil)
 	}
 	result, err := atlasmigrateimport.Import(c.Context(), atlasmigrateimport.Options{
@@ -67,6 +68,17 @@ func TestImport_NamesTheRollbacksItCannotCarry(t *testing.T) {
 				"U1__create_users.sql": "DROP TABLE users;\n",
 			},
 			want: []atlasmigrateimport.DroppedRollback{{Path: "U1__create_users.sql"}},
+		},
+		{
+			name:   "flyway reads the undo file of a subdirectory",
+			format: "flyway",
+			files: map[string]string{
+				"V1__create_users.sql":     "CREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+				"U1__create_users.sql":     "DROP TABLE users;\n",
+				"sub/V2__create_posts.sql": "CREATE TABLE posts (id INTEGER PRIMARY KEY);\n",
+				"sub/U2__create_posts.sql": "DROP TABLE posts;\n",
+			},
+			want: []atlasmigrateimport.DroppedRollback{{Path: "U1__create_users.sql"}, {Path: "sub/U2__create_posts.sql"}},
 		},
 		{
 			name:   "goose keeps it in a Down section",

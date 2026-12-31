@@ -47,7 +47,8 @@ type conversation struct {
 	// writeErr is the first failure to record something, kept until the run
 	// ends. Records are written as the run happens, and a tool hook has nowhere
 	// to return an error to; losing the answer over a failed write would be the
-	// wrong trade, so it is reported beside the answer instead.
+	// wrong trade, so it is reported beside the answer instead. Every surface
+	// asks [conversation.saved] after an answer.
 	writeErr error
 }
 
@@ -195,6 +196,12 @@ func (c *conversation) saved() error {
 	err := c.writeErr
 	c.writeErr = nil
 	return err
+}
+
+// unsavedNotice says that the record of an answer is incomplete. The answer
+// itself was given, so every surface prints this beside it.
+func unsavedNotice(err error) string {
+	return "ptah: the session was not saved: " + err.Error()
 }
 
 // announce tells the person where the conversation is being kept, once.

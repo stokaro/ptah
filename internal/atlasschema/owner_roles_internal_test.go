@@ -146,9 +146,9 @@ func TestRefuseOwnerTransfers_RefusesAViewsSchema_FailurePath(t *testing.T) {
 
 // TestRefuseMissingRoles_HappyPath pins the roles an ownership statement may
 // name: one the server holds, one a statement before creates, the new name of
-// a role a statement before renames, and a role the plan drops where a
+// a role a statement before renames, a role the plan drops where a
 // statement the reader does not read may create it again, which the server
-// decides.
+// decides, and a word for the role of the session.
 func TestRefuseMissingRoles_HappyPath(t *testing.T) {
 	for _, statements := range [][]string{
 		{`ALTER VIEW "v" OWNER TO "rv_a"`},
@@ -156,6 +156,9 @@ func TestRefuseMissingRoles_HappyPath(t *testing.T) {
 		{"ALTER ROLE rv_a RENAME TO renamed", `ALTER VIEW "v" OWNER TO "renamed"`},
 		{"DROP ROLE rv_a", "CREATE ROLE rv_a", `ALTER VIEW "v" OWNER TO "rv_a"`},
 		{"DROP ROLE rv_a", "DO $$ BEGIN CREATE ROLE rv_a; END $$", `ALTER VIEW "v" OWNER TO "rv_a"`},
+		{"ALTER VIEW v OWNER TO CURRENT_USER"},
+		{"ALTER VIEW v OWNER TO current_role"},
+		{"ALTER MATERIALIZED VIEW v OWNER TO SESSION_USER"},
 	} {
 		t.Run(strings.Join(statements, "; "), func(t *testing.T) {
 			c := qt.New(t)
@@ -166,12 +169,14 @@ func TestRefuseMissingRoles_HappyPath(t *testing.T) {
 }
 
 // TestRefuseMissingRoles_FailurePath pins that a role a statement before the
-// ownership statement renames or drops away is one the server will not hold.
+// ownership statement renames or drops away is one the server will not hold,
+// and that a quoted "current_user" is the name of a role.
 func TestRefuseMissingRoles_FailurePath(t *testing.T) {
 	for _, statements := range [][]string{
 		{"ALTER ROLE rv_a RENAME TO renamed", `ALTER VIEW "v" OWNER TO "rv_a"`},
 		{"DROP ROLE rv_a", `ALTER VIEW "v" OWNER TO "rv_a"`},
 		{"CREATE USER fresh", "ALTER ROLE fresh RENAME TO other", `ALTER VIEW "v" OWNER TO "fresh"`},
+		{`ALTER VIEW v OWNER TO "current_user"`},
 	} {
 		t.Run(strings.Join(statements, "; "), func(t *testing.T) {
 			c := qt.New(t)

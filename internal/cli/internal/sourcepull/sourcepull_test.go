@@ -23,6 +23,8 @@ func TestSourceOf(t *testing.T) {
 		{reference: "registry.example.com/app/schema:1.4.0", want: sourcepull.OCI},
 		{reference: "git+https://git.example.com/app.git", want: sourcepull.Git},
 		{reference: "git+ssh://git@git.example.com/app.git", want: sourcepull.Git},
+		{reference: "GIT+HTTPS://git.example.com/app.git", want: sourcepull.Git},
+		{reference: "Git+SSH://git@git.example.com/app.git", want: sourcepull.Git},
 		{reference: "https://artifacts.example.com/app/schema.hcl", want: sourcepull.HTTPS},
 		{reference: "HTTPS://artifacts.example.com/app/schema.hcl", want: sourcepull.HTTPS},
 		// http:// reaches the HTTPS parser, which refuses it by name.

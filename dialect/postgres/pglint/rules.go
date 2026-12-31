@@ -1,6 +1,7 @@
 package pglint
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -286,10 +287,12 @@ func postgresDropIndexRule() lintkit.Rule {
 
 func postgresColumnAlignmentRule() lintkit.Rule {
 	return postgresStatementRule("design/column-alignment", "non-optimal column alignment", func(stmt *lintext.Statement) (bool, string) {
-		if !scanCreateTableMixedAlignment(stmt.Words) {
+		declared, aligned := columnOrderCost(stmt.Words)
+		if declared == aligned {
 			return false, ""
 		}
-		return true, "this PostgreSQL column order can waste tuple padding; place wider fixed-size columns before narrow columns when creating large tables"
+		return true, fmt.Sprintf("the fixed-size columns take %d bytes of each row in this order and %d with the widest alignment first; "+
+			"in a large table, place 8-byte columns such as bigint and timestamptz first, then 4-byte ones such as integer and date, then the rest", declared, aligned)
 	})
 }
 
@@ -511,50 +514,4 @@ func scanSetAccessMethod(w []string) bool {
 		}
 	}
 	return false
-}
-
-func scanCreateTableMixedAlignment(w []string) bool {
-	if !lintkit.HasWordPrefix(w, "CREATE", "TABLE") {
-		return false
-	}
-	open := slices.Index(w, "(")
-	closeIndex := len(w) - 1
-	for closeIndex > open && w[closeIndex] != ")" {
-		closeIndex--
-	}
-	if open < 0 || closeIndex <= open {
-		return false
-	}
-	seenNarrow := false
-	for i := open + 1; i < closeIndex; i++ {
-		if w[i] == "," {
-			continue
-		}
-		if !lintkit.IdentLike(w[i]) || i+1 >= closeIndex {
-			continue
-		}
-		width := postgresTypeWidthClass(w[i+1])
-		if width == 0 {
-			continue
-		}
-		if width == 1 {
-			seenNarrow = true
-			continue
-		}
-		if seenNarrow && width > 1 {
-			return true
-		}
-	}
-	return false
-}
-
-func postgresTypeWidthClass(word string) int {
-	switch strings.Trim(word, "\"`") {
-	case "BOOL", "BOOLEAN", "CHAR", "SMALLINT", "INT2":
-		return 1
-	case "BIGINT", "INT8", "BIGSERIAL", "DOUBLE", "TIMESTAMP", "TIMESTAMPTZ", "UUID":
-		return 2
-	default:
-		return 0
-	}
 }

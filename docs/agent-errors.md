@@ -92,14 +92,14 @@ completed.
 | `capability_denied` | operator | no | The policy refuses the capability the operation needs. |
 | `approval_unavailable` | operator | no | The operation needs a human approval this client cannot be asked for. |
 | `approval_refused` | person | no | A human was asked and refused. |
-| `unsafe_path` | caller | no | The location is absolute, leaves its configured scope, is not in plain form, or would be fetched rather than read. |
+| `unsafe_path` | caller | no | The location is absolute, leaves its configured scope, is not in plain form, has a name Windows does not allow, or would be fetched rather than read. |
 | `artifact_too_large` | caller | no | A file, patch or directory is over one of the contract's stated limits. |
 | `not_regular_file` | caller | no | The path names a directory, symlink or device rather than a file. |
 | `unknown_preview` | caller | no | The preview token is unknown, expired, spent, or for another patch. |
 | `digest_mismatch` | caller | no | The artifact changed between the preview and the apply. |
 | `invalid_patch` | caller | no | The patch is not one this contract accepts. |
 | `gate_failed` | caller | no | The patch was written, failed verification, and was undone. |
-| `verification_unavailable` | operator | no | Verification could not run, so nothing was written. |
+| `verification_unavailable` | operator | no | Verification could not run or the directory cannot be read as it is, so nothing was written. |
 | `write_failed` | environment | yes | A filesystem write did not complete; what was written was undone. |
 | `rollback_failed` | environment | no | Rollback failed. Inspect the artifact before retrying. |
 | `internal` | ptah | no | A failure with no better code, which is a defect rather than a decision. |

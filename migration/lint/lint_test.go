@@ -1176,12 +1176,13 @@ ALTER TABLE users MODIFY COLUMN email VARCHAR(64);
 		"0000000001_mixed.down.sql": "-- restore\n",
 	})
 
-	// postgres: PG rules fire, MY rules do not (data-dependent/alter-column-type is generic and stays).
+	// postgres: its own rules fire and the MySQL rules do not
+	// (data-dependent/alter-column-type names no dialect and stays).
 	findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{Dialect: "postgres"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(rulesOf(findings), qt.DeepEquals, []string{"locking/create-index", "data-dependent/alter-column-type"})
 
-	// mariadb: MY rules fire, PG rules do not.
+	// mariadb: the MySQL rules fire and the PostgreSQL rules do not.
 	findings, err = lint.LintFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{Dialect: "mariadb"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(rulesOf(findings), qt.DeepEquals, []string{"data-dependent/alter-column-type", "locking/blocking-alter-table"})

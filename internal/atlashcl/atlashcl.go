@@ -694,7 +694,9 @@ func (p *parser) parseEnum(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
-	if len(values) == 0 {
+	// An empty list declares a type whose values are added later. A block that
+	// leaves the list out says nothing about them.
+	if values == nil {
 		return p.blockError(block, "enum %q requires values", labels.name)
 	}
 	comment, err := p.stringAttr(block, "comment", "enum")

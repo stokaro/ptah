@@ -363,6 +363,14 @@ func parseLogLevel(value string) (slog.Level, error) {
 	}
 }
 
+// EnvironmentLogLevelSet reports whether PTAH_LOG_LEVEL names a level. An
+// empty value names none, and neither does one the --log-level flag refuses.
+func EnvironmentLogLevelSet() bool {
+	value := os.Getenv(LogLevelEnvVar)
+	_, err := parseLogLevel(value)
+	return err == nil && strings.TrimSpace(value) != ""
+}
+
 func newCorrelationID() string {
 	var bytes [8]byte
 	if _, err := rand.Read(bytes[:]); err != nil {

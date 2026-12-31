@@ -43,7 +43,7 @@ func (p *Parser) parseCommentStatement() (ast.Node, error) {
 	start := p.current.Start
 	depth := 0
 	for {
-		if p.isAtEnd() || p.current.MatchOperatorValue(";") {
+		if p.isAtEnd() || p.current.Type == lexer.TokenSemicolon {
 			return nil, ptaherr.At(start, fmt.Errorf("expected IS and the comment text after the object"))
 		}
 		switch {

@@ -476,7 +476,7 @@ var directives = []Directive{
 		AllowPlatform: true,
 		Attributes: []Attribute{
 			attr("name", "Index name.", valueString, false, false),
-			attr("fields", "Comma-separated Go field or column names.", valueList, false, false),
+			attr("fields", "Comma-separated column names. A Go field name is not translated to its column.", valueList, false, false),
 			alias("columns", "fields", "Legacy synonym for fields.", valueList, false),
 			attr(
 				"include",
@@ -560,7 +560,7 @@ var directives = []Directive{
 		Scopes:      []Scope{ScopeStruct},
 		Attributes: []Attribute{
 			attr("name", "Enum type name.", valueString, true, false),
-			attr("values", "Comma-separated enum values.", valueList, true, false),
+			emptyAttr("values", "Comma-separated enum values. An empty list declares a type whose values are added later.", valueList),
 			attr("comment", "Enum type comment.", valueString, false, false),
 		},
 	},
@@ -920,6 +920,13 @@ func attr(name, description, value string, required, boolean bool) Attribute {
 		Required:    required,
 		Boolean:     boolean,
 	}
+}
+
+// emptyAttr is attr for a required attribute whose empty value says something.
+func emptyAttr(name, description, value string) Attribute {
+	a := attr(name, description, value, true, false)
+	a.AllowEmpty = true
+	return a
 }
 
 // retiredAttr is attr for an attribute Ptah recognizes and refuses.

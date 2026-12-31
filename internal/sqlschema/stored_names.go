@@ -982,10 +982,10 @@ func (s *storedNames) createTable(node *ast.CreateTableNode) error {
 
 // foldedKey is the keys of one CREATE TABLE the server builds one index for.
 // transformIndexConstraints puts the primary key first and folds each later
-// key whose columns, INCLUDE columns, NULLS clause and deferral equal an
-// earlier one's into it; when the earlier key has no name, it takes the later
-// key's. Measured on PostgreSQL 15.19 and 18.6: `id int PRIMARY KEY, CONSTRAINT
-// k UNIQUE (id)` builds one index, the primary key named k, and `CONSTRAINT k1
+// key whose columns, INCLUDE columns and [keyClauses] equal an earlier one's
+// into it; when the earlier key has no name, it takes the later key's.
+// Measured on PostgreSQL 15.19 and 18.6: `id int PRIMARY KEY, CONSTRAINT k
+// UNIQUE (id)` builds one index, the primary key named k, and `CONSTRAINT k1
 // UNIQUE (a), CONSTRAINT k2 UNIQUE (a)` builds k1 alone. ALTER TABLE folds no
 // keys: `ADD UNIQUE (a), ADD UNIQUE (a)` builds t_a_key and t_a_key1.
 type foldedKey struct {
@@ -1072,12 +1072,16 @@ func (s *storedNames) tableKeys(node *ast.CreateTableNode) foldedKeys {
 }
 
 // keyClauses is what a key writes beyond its columns that keeps it apart from
-// an equal one: its NULLS clause and its deferral. A column's own key writes
-// neither.
+// an equal one: its NULLS clause, WITHOUT OVERLAPS, which builds a GiST index,
+// and its deferral. A column's own key writes none of them.
+// [schemaprep.FoldedIndexConstraints] holds the same rule for the model.
 func keyClauses(constraint *ast.ConstraintNode) string {
 	var clauses []string
 	if constraint.NullsDistinct != nil && !*constraint.NullsDistinct {
 		clauses = append(clauses, "nulls not distinct")
+	}
+	if constraint.WithoutOverlaps {
+		clauses = append(clauses, "without overlaps")
 	}
 	if constraint.Deferrable {
 		clauses = append(clauses, "deferrable "+strings.ToLower(cmp.Or(constraint.Initially, "immediate")))

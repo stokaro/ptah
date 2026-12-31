@@ -32,3 +32,22 @@ func TestRender_EnumCommentRoundTrip(t *testing.T) {
 	c.Assert(parsed.Enums, qt.HasLen, 1)
 	c.Assert(parsed.Enums[0].Comment, qt.Equals, "how it went")
 }
+
+// An enum with no values is written with an empty list, which the annotation
+// requires, and without a constant block.
+func TestRender_AnEnumWithoutValuesRoundTrips(t *testing.T) {
+	c := qt.New(t)
+	database := &schemamodel.Database{Enums: []schemamodel.Enum{{Name: "mood"}}}
+
+	files, err := goschematogo.Render(c.Context(), database, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true})
+	c.Assert(err, qt.IsNil)
+	var source strings.Builder
+	for _, file := range files {
+		source.Write(file.Data)
+	}
+	parsed, err := goschema.ParseSource(builtintest.Annotations(), "schema.go", source.String())
+
+	c.Assert(err, qt.IsNil, qt.Commentf("the exported source does not parse:\n%s", source.String()))
+	c.Assert(parsed.Enums, qt.DeepEquals, []schemamodel.Enum{{Name: "mood"}})
+	c.Assert(source.String(), qt.Not(qt.Contains), "const (")
+}

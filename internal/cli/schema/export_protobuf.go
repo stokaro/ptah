@@ -77,33 +77,6 @@ func validateProtobufExportOptions(opts exportOptions) error {
 	return nil
 }
 
-// rejectProtobufOnlyFlags keeps the protobuf-only flags from being silently
-// accepted on another target, where they would have no effect.
-func rejectProtobufOnlyFlags(opts exportOptions) error {
-	for flag, value := range map[string]string{
-		protoPackageFlag:   opts.protoPackage,
-		protoGoPackageFlag: opts.protoGoPackage,
-	} {
-		if strings.TrimSpace(value) != "" {
-			return fmt.Errorf("--%s is only supported with --%s %s", flag, exportToFlag, exportFormatProtobuf)
-		}
-	}
-	for flag, spec := range map[string][2]string{
-		protoTypeRemovalFlag:          {opts.protoTypeRemoval, string(protobufrender.RemovalError)},
-		protoOnIncompatibleChangeFlag: {opts.protoOnIncompatibleChange, string(protobufrender.ChangeError)},
-		protoOnNameReuseFlag:          {opts.protoOnNameReuse, string(protobufrender.NameReuseError)},
-		protoOnFieldRemovalFlag:       {opts.protoOnFieldRemoval, string(protobufrender.FieldRemovalError)},
-		protoSplitFlag:                {opts.protoSplit, string(protobufrender.SplitNone)},
-		protoOnTypeMoveFlag:           {opts.protoOnTypeMove, string(protobufrender.MoveError)},
-		protoCommentsFlag:             {opts.protoComments, string(protobufrender.CommentsNone)},
-	} {
-		if value := strings.TrimSpace(spec[0]); value != "" && value != spec[1] {
-			return fmt.Errorf("--%s is only supported with --%s %s", flag, exportToFlag, exportFormatProtobuf)
-		}
-	}
-	return nil
-}
-
 func parseRemovalPolicy(value string) (protobufrender.RemovalPolicy, error) {
 	switch policy := protobufrender.RemovalPolicy(strings.TrimSpace(value)); policy {
 	case "", protobufrender.RemovalError:

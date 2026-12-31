@@ -834,7 +834,7 @@
               "type": "string"
             },
             "values": {
-              "description": "Comma-separated enum values.",
+              "description": "Comma-separated enum values. An empty list declares a type whose values are added later.",
               "type": "string"
             }
           },
@@ -1646,7 +1646,7 @@
               "type": "string"
             },
             "fields": {
-              "description": "Comma-separated Go field or column names.",
+              "description": "Comma-separated column names. A Go field name is not translated to its column.",
               "type": "string"
             },
             "filter_length_max": {

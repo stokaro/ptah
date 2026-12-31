@@ -951,8 +951,6 @@ func (t alterTarget) renamesIndex(name string) bool {
 	return false
 }
 
-// renameIndex renames the index, or the UNIQUE constraint, of the table named
-// from.
 // applyIndexVisibility shows or hides an index the schema declares by name.
 // A UNIQUE constraint of that name is an index on the MySQL family, where the
 // statement is read, and it becomes the unique index the server holds, which
@@ -996,6 +994,8 @@ func (t alterTarget) setIndexVisibility(name string, invisible bool) bool {
 	return false
 }
 
+// renameIndex renames the index, or the UNIQUE constraint, of the table named
+// from.
 func (t alterTarget) renameIndex(from, to string) {
 	for _, database := range t.databases {
 		for i := range database.Indexes {

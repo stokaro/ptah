@@ -142,6 +142,37 @@ func TestApplyClickHouseColumnStorageE2E(t *testing.T) {
 	}
 }
 
+// TestApplyClickHouseCodecLevelBackToTheDefaultE2E takes the level of a codec out
+// of a schema file. A column that holds another level is set back to the one the
+// server gives a new column of the file, and a width the server filled in stays.
+func TestApplyClickHouseCodecLevelBackToTheDefaultE2E(t *testing.T) {
+	c := qt.New(t)
+	const codecs = "SELECT concat(name, ' ', compression_codec) FROM system.columns WHERE database = currentDatabase() AND table = 'levels' AND name != 'id'"
+	schema := func(columns string) string {
+		return "CREATE TABLE levels (id UInt8, " + columns + ") ENGINE = MergeTree ORDER BY id;\n"
+	}
+	bare := schema("z Int64 CODEC(ZSTD), l Int64 CODEC(Delta, LZ4HC), f Float64 CODEC(FPC), d Int64 CODEC(Delta, LZ4)")
+	for _, server := range clickHouseServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, apply := clickHouseApplyTwice(c, server.url)
+			fresh, applyFresh := clickHouseApplyTwice(c, server.url)
+
+			apply(schema("z Int64 CODEC(ZSTD(19)), l Int64 CODEC(Delta(4), LZ4HC(12)), f Float64 CODEC(FPC(5)), d Int64 CODEC(Delta(8), LZ4)"))
+			held := catalogReadBack(c, database, []string{codecs})
+			changed := apply(bare)
+			applyFresh(bare)
+
+			c.Assert(held, qt.DeepEquals, [][]string{{"d CODEC(Delta(8), LZ4)", "f CODEC(FPC(5))", "l CODEC(Delta(4), LZ4HC(12))", "z CODEC(ZSTD(19))"}})
+			c.Assert(changed[0], qt.Not(qt.Contains), "`d`")
+			c.Assert(changed[1], qt.Equals, "Schema is synced, no changes to be made.\n")
+			after := catalogReadBack(c, database, []string{codecs})
+			c.Assert(after, qt.DeepEquals, [][]string{{"d CODEC(Delta(8), LZ4)", "f CODEC(FPC(12))", "l CODEC(Delta(8), LZ4HC(0))", "z CODEC(ZSTD(1))"}})
+			c.Assert(after, qt.DeepEquals, catalogReadBack(c, fresh, []string{codecs}))
+		})
+	}
+}
+
 // gorilla is how a release line prints a Gorilla codec declared without its
 // width on a Float32: 24.10 keeps it as written, and later lines fill in the
 // width.

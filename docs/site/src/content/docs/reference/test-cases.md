@@ -76,6 +76,11 @@ sets exactly one action:
 | `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
 
+A case can also hold a `cleanup` list, which takes the same actions and runs
+after the steps in reverse order. A cleanup step uses `--migrations-dir`,
+`--root-dir` and `--seed-dir` as a step of the case does. A step that needs one
+of them is refused before the first case runs when the directory is missing.
+
 Assertion conditions are `row_count` (a non-negative integer), `scalar`, and
 `error_contains`. Unknown fields, unnamed cases, empty step lists, and steps
 with zero or multiple actions are errors.

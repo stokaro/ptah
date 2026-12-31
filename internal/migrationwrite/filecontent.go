@@ -256,28 +256,18 @@ func renderMigrationFileContent(
 	return MigrationFileContent{SQL: sql, Statements: statements}, nil
 }
 
-// validateForeignTransactionMode refuses a foreign artifact unless its source
-// format can represent the planned execution requirement. Goose is the one
-// proven foreign format here: `-- +goose NO TRANSACTION` governs its whole file,
-// which contains both the up and down sections. The other formats remain
-// fail-closed until their directional metadata is measured and implemented.
 // formatExpressesNoTransaction reports the layouts that have a marker of their
-// own for a migration that must not run inside a transaction.
+// own for a migration that must not run inside a transaction:
 //
-// Goose publishes a whole-file `-- +goose NO TRANSACTION`; dbmate takes
-// `transaction:false` on each direction's own directive line. The layouts left
-// out are left out for a measured reason and not for want of trying:
-// Liquibase takes `runInTransaction:false` as an attribute on the changeset
-// line, and this layout writes one changeset per migration, so the attribute
-// covers both directions.
+//   - Goose: a `-- +goose NO TRANSACTION` line, which covers the whole file;
+//   - dbmate: `transaction:false` on the directive line of each direction;
+//   - Liquibase: `runInTransaction:false` on the changeset line, which covers
+//     both directions, since this layout writes one changeset per migration;
+//   - Flyway: `executeInTransaction=false` in a `<script>.conf` file beside each
+//     script.
 //
-// The layouts left out are left out for a measured reason and not for want of
-// trying. golang-migrate documents no per-file mechanism at all -- its own
-// guidance for CREATE INDEX CONCURRENTLY is to put the statement in a separate
-// migration -- so writing one would be inventing syntax the tool that owns the
-// format would not read. Flyway does have one, a `<script>.conf` sidecar
-// carrying `executeInTransaction=false`, but it is a second FILE rather than a
-// line, which this artifact set does not yet model (stokaro/ptah#1630).
+// golang-migrate has no marker. [validateGolangMigrateTransactionMode] says which
+// of its files run outside a transaction.
 func formatExpressesNoTransaction(format atlasmigrateimport.Format) bool {
 	switch format {
 	case atlasmigrateimport.FormatGoose, atlasmigrateimport.FormatDBMate,
@@ -360,6 +350,12 @@ func SplitNoTransactionStatements(contents []MigrationFileContent, dialect strin
 	return split, nil
 }
 
+// validateForeignTransactionMode refuses a file that must run outside a
+// transaction where the layout cannot say so. A native Atlas directory and the
+// layouts [formatExpressesNoTransaction] accepts have a marker for it.
+// golang-migrate runs a file of one statement without a transaction, which
+// [validateGolangMigrateTransactionMode] checks. Every other layout is refused,
+// for the forward file and for the rollback.
 func validateForeignTransactionMode(
 	format atlasmigrateimport.Format,
 	content MigrationFileContent,

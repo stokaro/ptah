@@ -156,7 +156,6 @@ Safety classification:
 === MIGRATION SQL ===
 
 -- Migration generated from schema differences
--- Generated on: now
 -- Source: ./models
 -- Target: sqlite://app.db
 
@@ -257,13 +256,18 @@ counterparts, and the three `_EXIT_CODE` variables pointing at that run.
 | `version` | `latest` | Ptah release tag to download. |
 | `binary-path` | empty | Existing Ptah binary path. Skips release download. |
 | `setup-go` | `true` | Set up the Go toolchain before running Ptah. |
-| `go-version` | empty | Go version passed to `actions/setup-go`. Empty reads the toolchain from `go-version-file` instead. |
-| `go-version-file` | `go.mod` | Go module file the toolchain is read from, relative to the calling repository. |
-| `dir` | empty | Root directory scanned for Go schema entities, repeatable one per line. Empty selects no Go source unless nothing else is selected, in which case it falls back to the current directory. |
-| `db-url` | required | Target database URL used to read the current schema. |
+| `go-version` | empty | Go version passed to `actions/setup-go`. Empty reads the toolchain from `go-version-file` instead; set it only to override. |
+| `go-version-file` | `go.mod` | Go module file the toolchain is read from, relative to the calling repository. Used when `go-version` is empty. |
+| `dir` | empty | Root directories scanned for Go schema entities, one per line. |
+| `schema-file` | empty | SQL, YAML, HCL, DBML, or `oci://` sources, one per line. |
+| `schema-cmd` | empty | External program whose standard output is the desired schema. |
+| `schema-format` | empty | Format of the `schema-cmd` output: `sql`, `hcl`, or `yaml`. |
+| `db-url` | empty | Inspect an existing database. Set exactly one of `db-url` and `dev-url`. |
+| `dev-url` | empty | Replay `migration-dir` on a disposable database before each plan, safety check and generation. |
 | `dialect` | empty | Dialect passed to `ptah migrations lint`. |
-| `migration-dir` | `migrations` | Migration directory passed to lint. |
+| `migration-dir` | `migrations` | Migration directory for lint, replay and generation. |
 | `schemas` | unset | Comma-separated database schemas to inspect. Left out, `db-url` decides which schemas are read. A value that names no schema, such as an unset repository variable or `,` between two of them, is refused. |
+| `name` | empty | Give each database its own comment and check. Use 1 to 80 ASCII letters, digits, dots, underscores or dashes. Start with a letter or digit. |
 | `comment` | `true` | Whether to write a sticky PR comment. |
 | `lint` | `true` | Whether to run `ptah migrations lint`. |
 | `lint-fail-on` | `error` | Lint failure threshold: `error`, `any`, or `none`. |
@@ -272,10 +276,35 @@ counterparts, and the three `_EXIT_CODE` variables pointing at that run.
 | `allow-destructive` | `false` | Allows destructive plans after review. |
 | `allow-value-rounding` | `false` | Plans and generates a column type change that rounds or cuts the values it converts without reading the stored values. |
 | `output-dir` | temporary | Directory for generated reports. |
+| `generate` | `false` | Write the migration files the plan describes into `migration-dir`. |
+| `generate-name` | empty | Name passed to `ptah migrations generate`. Empty lets Ptah name it. |
 
-The outputs `plan-path`, `safety-path`, `lint-path`, their captured stderr
-paths, and the `destructive` verdict (`true`, `false`, or `unknown`) let later
-workflow steps consume the generated reports.
+### Outputs
+
+Later workflow steps read the reports and the verdict from these outputs.
+
+| Output | Description |
+| --- | --- |
+| `plan-path` | Text migration plan report. |
+| `safety-path` | JSON safety report. |
+| `safety-error-path` | Text stderr captured from the safety report command. |
+| `lint-path` | JSON lint report. |
+| `generate-path` | Path to the combined output of validation, generation and hashing, or empty when disabled. |
+| `generate-exit-code` | Exit code of validation, generation or hashing, or `0` when `generate` is off. |
+| `generated-sum-path` | Path to the refreshed `ptah.sum`, empty if unchanged. |
+| `generated-list-path` | File listing the migration files generation wrote, one per line. |
+| `generated-count` | How many migration files generation wrote. |
+| `lint-error-path` | Text stderr captured from the lint command. |
+| `destructive` | `true`, `false`, or `unknown`. |
+
+### Write the missing migration files
+
+With `generate: "true"` the Action runs `ptah migrations generate` into
+`migration-dir` and shows the new files in the pull request comment. It does not
+commit them. The Action's
+[README](https://github.com/stokaro/ptah-action#generating-the-migration)
+has the workflow step that commits them. That step needs `contents: write`, so
+it does not work on a pull request from a fork.
 
 ### Lint the changeset, not all of history
 

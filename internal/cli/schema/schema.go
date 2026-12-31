@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/schemamodel"
 	"ptah.run/internal/annotationmeta"
 	"ptah.run/internal/annotationschema"
 	"ptah.run/internal/cli/compare"
@@ -113,9 +112,7 @@ func exportTargetList() string {
 // written out, because the written-out version named three of the six and sent
 // a reader who wanted markdown, html or dbml looking for another command.
 func exportSchemaFileTargets() string {
-	return orList(slices.DeleteFunc(slices.Clone(exportTargetFormats), func(format string) bool {
-		return format == exportFormatHCL
-	}))
+	return orList(exportTargetsExcept(exportFormatHCL))
 }
 
 // orList renders values as "a, b, or c".
@@ -330,9 +327,12 @@ laid out left to right by dependency, so reading it that way reads the order the
 tables can be created in. It follows the reader's light or dark preference
 rather than choosing one.
 
-For openapi-v3, graphql, markdown and html, --out is optional; the schema is
-written to stdout when omitted. Use --include-tables / --exclude-tables to select which tables are
-exported.
+For openapi-v3, graphql, markdown, html and dbml, --out is optional; the schema
+is written to stdout when omitted. Use --include-tables / --exclude-tables to
+select which tables are exported, for every target except hcl.
+
+A flag that shapes the file is refused for a target that does not use it.
+--title and --open are ignored there with a warning.
 
 The graphql target emits data types only. Operation shapes are opt-in through
 --graphql-operations, which takes any combination of list, by-id, create-input
@@ -399,13 +399,13 @@ part of the compatibility state, so all of them must be committed together.`,
 			"not supported for --to hcl)")
 	flags.StringVar(&dialect, exportDialectFlag, "",
 		"Source dialect for SQL parsing and API type mapping. SQL Server BIT is boolean. Without a dialect BIT is binary")
-	flags.StringVar(&outPath, exportOutFlag, "", "Output file (optional for openapi-v3/graphql; required for protobuf)")
-	flags.StringSliceVar(&includeTables, exportIncludeTablesFlag, nil, "Only export these tables (comma-separated); applies to openapi-v3/graphql/protobuf")
+	flags.StringVar(&outPath, exportOutFlag, "", "Output file (required for hcl and protobuf; the other targets write to stdout without it)")
+	flags.StringSliceVar(&includeTables, exportIncludeTablesFlag, nil, "Only export these tables (comma-separated); refused for --to hcl")
 	flags.StringVar(&fieldPolicy, exportFieldPolicyFlag, string(schemaexport.FieldPolicyAll),
 		"What an undeclared column means: all (export it) or allowlist (export only columns declaring api_expose); "+
-			"applies to openapi-v3/graphql/protobuf")
-	flags.StringSliceVar(&excludeTables, exportExcludeTablesFlag, nil, "Exclude these tables (comma-separated); applies to openapi-v3/graphql/protobuf")
-	flags.StringVar(&title, exportTitleFlag, "", "OpenAPI info.title (openapi-v3 only)")
+			"for openapi-v3, graphql and protobuf only")
+	flags.StringSliceVar(&excludeTables, exportExcludeTablesFlag, nil, "Exclude these tables (comma-separated); refused for --to hcl")
+	flags.StringVar(&title, exportTitleFlag, "", "Title of the document: info.title for openapi-v3, the heading for markdown and html")
 	flags.StringSliceVar(&graphqlOperations, graphqlOperationsFlag, nil,
 		"Operation shapes to generate (comma-separated): none, list, by-id, create-input, "+
 			"or update-input; the default is a types-only schema (graphql only)")
@@ -497,16 +497,16 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 	if err := validateExportOptions(opts); err != nil {
 		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, exportFromFlag, exportToFlag))
 	}
-	if opts.to == exportFormatHCL &&
-		(len(opts.includeTables) > 0 || len(opts.excludeTables) > 0 || strings.TrimSpace(opts.title) != "") {
-		fmt.Fprintf(cmd.ErrOrStderr(),
-			"warning: --%s/--%s/--%s are ignored for --%s %s\n",
-			exportIncludeTablesFlag, exportExcludeTablesFlag, exportTitleFlag, exportToFlag, exportFormatHCL)
+	if flag, err := refuseUnusedTargetFlag(opts); err != nil {
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, flag))
 	}
-	if opts.to == exportFormatProtobuf && strings.TrimSpace(opts.title) != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(),
-			"warning: --%s is ignored for --%s %s\n", exportTitleFlag, exportToFlag, exportFormatProtobuf)
+	// Parsed once, for every target, so an unknown value is refused with the
+	// same message whichever format was asked for.
+	policy, err := schemaexport.ParseFieldPolicy(opts.fieldPolicy)
+	if err != nil {
+		return cmdutil.Fail(cmd, fmt.Errorf("--%s: %w", exportFieldPolicyFlag, err))
 	}
+	warnUnusedTargetFlags(cmd.ErrOrStderr(), opts)
 	if opts.to == exportFormatHCL {
 		rootDir, err := exportGoRootDir(opts)
 		if err != nil {
@@ -519,8 +519,6 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	// Parsed once, before any target runs, so an unknown value is refused with
-	// the same message whichever format was asked for.
 	// The API renderers share a field model. Resolve the meaning of BIT
 	// here, before applying explicit API type overrides. Documentation
 	// and database exports must keep the original spelling.
@@ -534,10 +532,6 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 			}
 		}
 	}
-	policy, err := schemaexport.ParseFieldPolicy(opts.fieldPolicy)
-	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("--%s: %w", exportFieldPolicyFlag, err))
-	}
 	switch opts.to {
 	case exportFormatOpenAPI:
 		rendered, err := openapirender.Render(db, openapirender.Options{
@@ -549,7 +543,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, rendered.Diagnostics, "OpenAPI schema"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, rendered.Diagnostics, "OpenAPI schema"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	case exportFormatHTML:
@@ -565,7 +559,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		for _, diagnostic := range rendered.Diagnostics {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", diagnostic)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, nil, "schema documentation"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, nil, "schema documentation"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 		if err := openExportedDocument(cmd, opts, rendered.Data); err != nil {
@@ -583,7 +577,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		for _, diagnostic := range rendered.Diagnostics {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", diagnostic)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, nil, "schema documentation"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, nil, "schema documentation"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	case exportFormatGraphQL:
@@ -600,7 +594,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		if err := emitAPISchema(cmd, opts, db, rendered.Data, rendered.Diagnostics, "GraphQL schema"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, rendered.Data, rendered.Diagnostics, "GraphQL schema"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	case exportFormatProtobuf:
@@ -612,7 +606,12 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
+		db, err = ownedTableOptions(cmd.Context(), db, opts.dialect, runtime)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 		rendered, err := dbmlrender.Render(cmd.Context(), db, dbmlrender.Options{
+			Target:        opts.dialect,
 			IncludeTables: opts.includeTables,
 			ExcludeTables: opts.excludeTables,
 		}, runtime)
@@ -625,7 +624,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 		for _, warning := range rendered.Warnings() {
 			fmt.Fprintln(cmd.ErrOrStderr(), warning)
 		}
-		if err := emitAPISchema(cmd, opts, db, []byte(rendered.DBML), nil, "DBML schema"); err != nil {
+		if err := emitAPISchema(cmd, opts, rendered.Contents, []byte(rendered.DBML), nil, "DBML schema"); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	default:
@@ -690,9 +689,12 @@ func runHCLExport(cmd *cobra.Command, opts exportOptions, rootDir string) error 
 
 // emitAPISchema writes an OpenAPI or GraphQL export. With no --out the schema is
 // written verbatim to stdout (for piping to a validator); with --out it is
-// written to the file and a human-readable summary is printed. Diagnostics always
-// go to stderr so they never corrupt a piped schema.
-func emitAPISchema(cmd *cobra.Command, opts exportOptions, db *schemamodel.Database, data []byte, diagnostics []schemaexport.Diagnostic, label string) error {
+// written to the file and a human-readable summary is printed, which counts what
+// the file holds and not what the source declared. Diagnostics always go to
+// stderr so they never corrupt a piped schema.
+func emitAPISchema(
+	cmd *cobra.Command, opts exportOptions, contents schemaexport.Contents, data []byte, diagnostics []schemaexport.Diagnostic, label string,
+) error {
 	errOut := cmd.ErrOrStderr()
 	for _, diagnostic := range diagnostics {
 		fmt.Fprintf(errOut, "%s: %s: %s\n", diagnostic.Severity, diagnostic.Path, diagnostic.Message)
@@ -713,7 +715,7 @@ func emitAPISchema(cmd *cobra.Command, opts exportOptions, db *schemamodel.Datab
 
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "Exported %s to %s\n", label, outPath)
-	fmt.Fprintf(out, "Found %d table(s), %d field(s), %d enum(s)\n", len(db.Tables), len(db.Fields), len(db.Enums))
+	fmt.Fprintf(out, "Exported %d table(s), %d field(s), %d enum(s)\n", contents.Tables, contents.Fields, contents.Enums)
 	if len(diagnostics) > 0 {
 		fmt.Fprintf(out, "%d export warning(s) reported\n", len(diagnostics))
 	}
@@ -745,25 +747,16 @@ func validateExportOptions(opts exportOptions) error {
 		if err := validateProtobufExportOptions(opts); err != nil {
 			return err
 		}
-	} else if err := rejectProtobufOnlyFlags(opts); err != nil {
-		return err
 	}
 	// The operation selector is resolved here as well as at render time, so an
-	// invalid or misplaced value is refused before the schema is loaded rather
-	// than after.
+	// invalid value is refused before the schema is loaded rather than after.
 	if opts.to == exportFormatGraphQL {
 		if _, err := graphqlrender.ParseOperations(opts.graphqlOperations); err != nil {
 			return fmt.Errorf("--%s: %w", graphqlOperationsFlag, err)
 		}
-	} else if len(opts.graphqlOperations) > 0 {
-		return fmt.Errorf("--%s is only supported with --%s %s",
-			graphqlOperationsFlag, exportToFlag, exportFormatGraphQL)
 	}
 	if (opts.cleanupDryRun || opts.cleanupDiff) && !opts.cleanupAnnotations {
 		return fmt.Errorf("--cleanup-dry-run and --cleanup-diff require --cleanup-go-annotations")
-	}
-	if opts.cleanupAnnotations && opts.to != exportFormatHCL {
-		return fmt.Errorf("--%s is only supported with --%s %s", cleanupGoAnnotationsFlag, exportToFlag, exportFormatHCL)
 	}
 	return nil
 }

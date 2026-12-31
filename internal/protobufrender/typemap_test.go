@@ -256,3 +256,46 @@ func TestTypeMapNeverEmitsPresenceModifiers(t *testing.T) {
 	c.Assert(section(text, "message Thing {"), qt.Equals,
 		"message Thing {\n  string a = 1;\n  string b = 2;\n}")
 }
+
+// A segment named google below the first one hides the package of the
+// well-known types from a relative name. The render parses its own output, so a
+// name that resolves to nothing fails it. The second render reads the first
+// file as its baseline, and every type in it has to mean the same type.
+func TestWellKnownTypesResolveInEveryPackage(t *testing.T) {
+	tests := []struct {
+		pkg  string
+		want string
+	}{
+		{
+			pkg:  "acme.google.v1",
+			want: "  .google.protobuf.Timestamp at = 1;\n  .google.protobuf.Value body = 2;\n  repeated .google.protobuf.Value tags = 3;",
+		},
+		{
+			pkg:  "google.google.v1",
+			want: "  .google.protobuf.Timestamp at = 1;\n  .google.protobuf.Value body = 2;\n  repeated .google.protobuf.Value tags = 3;",
+		},
+		{
+			pkg:  "google.acme.v1",
+			want: "  google.protobuf.Timestamp at = 1;\n  google.protobuf.Value body = 2;\n  repeated google.protobuf.Value tags = 3;",
+		},
+		{
+			pkg:  "acme.googleapis.v1",
+			want: "  google.protobuf.Timestamp at = 1;\n  google.protobuf.Value body = 2;\n  repeated google.protobuf.Value tags = 3;",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.pkg, func(t *testing.T) {
+			c := qt.New(t)
+			db := oneTable(column("at", "TIMESTAMPTZ"), column("body", "JSONB"), column("tags", "JSONB[]"))
+			opts := baseOptions()
+			opts.Package = test.pkg
+
+			first := mustRender(c, db, opts)
+			opts.Previous, opts.HasPrevious = first.Data, true
+			second := mustRender(c, db, opts)
+
+			c.Assert(section(string(first.Data), "message Thing {"), qt.Equals, "message Thing {\n"+test.want+"\n}")
+			c.Assert(string(second.Data), qt.Equals, string(first.Data))
+		})
+	}
+}

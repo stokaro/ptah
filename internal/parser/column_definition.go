@@ -855,8 +855,8 @@ func (p *Parser) handleComputed(column *ast.ColumnNode, kind descriptor.Computed
 // `x UInt8 EPHEMERAL comment + 1`, and the parser refuses it as well.
 func (p *Parser) computedExpressionFollows(kind descriptor.ComputedKind) bool {
 	switch {
-	case p.current.Type == lexer.TokenEOF,
-		p.current.MatchOperatorValue(","), p.current.MatchOperatorValue(")"), p.current.MatchOperatorValue(";"):
+	case p.current.Type == lexer.TokenEOF, p.current.Type == lexer.TokenSemicolon,
+		p.current.MatchOperatorValue(","), p.current.MatchOperatorValue(")"):
 		return false
 	default:
 		return !kind.ExpressionOptional || !p.current.MatchIdentifierValue("COMMENT")

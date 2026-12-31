@@ -94,7 +94,7 @@ func TestProviderErrors_AStreamedErrorHasNoCredential(t *testing.T) {
 
 	_, err = aiprovider.NewAnthropic(cfg).Chat(context.Background(), request)
 
-	c.Assert(err, qt.ErrorMatches, `local \(provider_error\): Incorrect API key provided: \[redacted\]`)
+	c.Assert(err, qt.ErrorMatches, `local \(auth\): Incorrect API key provided: \[redacted\]`)
 }
 
 // A transport error names the request's address, which carries the configured

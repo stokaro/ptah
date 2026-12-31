@@ -101,6 +101,9 @@ for `ptah migrations up --json` would turn every plan preview and apply
 transcript in that environment into a JSON document. A caller that parses the
 document types the flag.
 
+A registry credential, the TLS files and the provenance of a push have variables
+and no flag at all. [OCI registry variables](../oci-variables/) lists them.
+
 ## Variables that hold a list
 
 The variable of a repeatable flag holds the flag's values as one line separated
@@ -120,8 +123,8 @@ list: `PTAH_VAR`, `PTAH_ATLAS_PROJECT_VAR`, the paths and URLs of
 `PTAH_URL`, `PTAH_DB_URL` and `PTAH_BACKUP`, the free text of
 `PTAH_ACCEPT_FINDING` and `PTAH_DIRECTIVE`, and `PTAH_IGNORE` on
 `ptah schema drift`, where one scope lists its names with commas. A flag that
-splits each value it is given at commas, such as `--root-dir` on
-`ptah schema serve`, splits its variable the same way. A flag given on the
+splits each value it is given at commas, such as `--to` on
+`ptah-compat schema diff`, splits its variable the same way. A flag given on the
 command line still replaces the variable.
 
 ## Schema-selecting variables

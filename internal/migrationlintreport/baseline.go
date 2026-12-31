@@ -230,7 +230,9 @@ func baselineHypertablesOf(schema *catalog.Database, version int64) []lintext.Ba
 // version starts from.
 func baselineColumnsOf(schema *catalog.Database, version int64) []lintext.BaselineColumn {
 	var columns []lintext.BaselineColumn
+	partitioned := mysqlPartitionedTables(schema)
 	for _, table := range schema.Tables {
+		engine := mysqlTableEngine(table)
 		for _, column := range table.Columns {
 			// The character set is the MySQL owner's observation of the
 			// column; a column whose type carries none has none.
@@ -247,7 +249,8 @@ func baselineColumnsOf(schema *catalog.Database, version int64) []lintext.Baseli
 				Collation:        column.EffectiveCollate,
 				TableCollation:   table.Collate,
 				OwnCollation:     column.Collate != "",
-				TablePartitioned: table.Partitioned,
+				TablePartitioned: table.Partitioned || partitioned[catalog.QualifyTableName(table.Schema, table.Name)],
+				TableEngine:      engine,
 				NotNull:          strings.EqualFold(strings.TrimSpace(column.IsNullable), "NO"),
 				HasDefault:       strings.TrimSpace(columnDefault(column)) != "",
 				Default:          columnDefault(column),
@@ -257,6 +260,36 @@ func baselineColumnsOf(schema *catalog.Database, version int64) []lintext.Baseli
 		}
 	}
 	return columns
+}
+
+// mysqlPartitionedTables names the MySQL and MariaDB tables with a PARTITION BY
+// clause: the ones the reader observed the partitions of, and the ones it could
+// only record as partitioned in a form the model does not hold.
+func mysqlPartitionedTables(schema *catalog.Database) map[string]bool {
+	partitioned := make(map[string]bool)
+	for _, table := range schema.Tables {
+		if slices.Contains(table.Facets.Kinds(), mysqlschema.PartitionKind) {
+			partitioned[catalog.QualifyTableName(table.Schema, table.Name)] = true
+		}
+	}
+	for _, record := range schema.FeatureCoverage.SubjectRecords() {
+		if record.Kind == mysqlschema.PartitionKind && record.Subject.Kind == objectidentity.KindTable {
+			partitioned[catalog.QualifyTableName(record.Subject.Schema.Authored(), record.Subject.Name.Source)] = true
+		}
+	}
+	return partitioned
+}
+
+// mysqlTableEngine is the storage engine the MySQL reader observed for the
+// table, and empty for a table of another kind than an ordinary one, such as a
+// MariaDB system-versioned table, which refuses most changes an ordinary table of
+// its engine takes.
+func mysqlTableEngine(table catalog.Table) string {
+	observed, found, err := schemaext.FacetAs[*mysqlschema.ObservedTable](table.Facets, mysqlschema.TableKind)
+	if err != nil || !found || table.Type != "BASE TABLE" {
+		return ""
+	}
+	return observed.Engine
 }
 
 // columnDefault is the column's DEFAULT expression as the reader read it,
@@ -287,6 +320,7 @@ func baselineIndexesOf(schema *catalog.Database, version int64) []lintext.Baseli
 			Parts:      baselineIndexParts(index),
 			Unique:     index.IsUnique || index.IsPrimary,
 			Primary:    index.IsPrimary,
+			Method:     index.Method,
 			Partial:    strings.TrimSpace(index.Condition) != "",
 			Incomplete: index.KeyPartsIncomplete,
 		})

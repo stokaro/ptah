@@ -125,10 +125,25 @@ func TestPostgreSQLProbeIgnoresUnrelatedCatalogObjects(t *testing.T) {
 	for _, row := range report.Rows {
 		rows[row.Capability] = row
 	}
+	c.Assert(rows[capability.AdvisoryLocks].ServerDoes, qt.IsTrue)
 	c.Assert(rows[capability.ForeignKeyMatchFull].ServerDoes, qt.IsTrue)
 	c.Assert(rows[capability.ExtensionComments].Outcome, qt.Equals, capabilityprobe.Undecidable)
 	c.Assert(rows[capability.ExtensionComments].Reason, qt.Contains, "fuzzystrmatch already exists")
 	var comment string
 	c.Assert(db.QueryRowContext(c.Context(), "SELECT obj_description(oid, 'pg_extension') FROM pg_extension WHERE extname='fuzzystrmatch'").Scan(&comment), qt.IsNil)
 	c.Assert(comment, qt.Equals, "untouched")
+}
+
+// CockroachDB accepts the try and unlock calls but refuses pg_advisory_lock.
+// A probe that asks only the first pair reports support for the missing function.
+func TestCockroachDBProbeRequiresAdvisoryLock(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.CockroachDB), "DROP DATABASE IF EXISTS %s CASCADE", renameInPath)
+	report, err := capabilityprobe.Run(c.Context(), target)
+	c.Assert(err, qt.IsNil)
+	i := slices.IndexFunc(report.Rows, func(row capabilityprobe.Row) bool { return row.Capability == capability.AdvisoryLocks })
+	c.Assert(i >= 0, qt.IsTrue)
+	row := report.Rows[i]
+	c.Assert(row.Observed, qt.IsTrue, qt.Commentf("%s", row.Reason))
+	c.Assert(row.ServerDoes, qt.IsFalse, qt.Commentf("%v", row.Attempts))
 }

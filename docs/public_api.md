@@ -1592,6 +1592,11 @@ belongs to that table and is named through it, as an index is: an exclusion
 matches `table.object` and `schema.table.object`, and an include keeps the
 object with its table.
 
+`Selection.OutlivesTable` says that the server keeps such an object when its
+table is dropped, as ClickHouse keeps a row policy. A cleanup that drops the
+table refuses an exclusion of every other object of a table, which it would
+lose.
+
 `Selection.Aliases` are further selector types that name an object the way its
 type does, for an object that is also one of a common type under its own name:
 a PostgreSQL exclusion constraint is a `constraint`, and the index that

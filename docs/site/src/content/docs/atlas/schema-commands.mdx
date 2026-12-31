@@ -575,10 +575,26 @@ command filtered. Naming an object that exists on only one side of a comparison
 is ordinary — that is what a CREATE or a DROP looks like — so only a selector
 empty on every side is reported.
 
-A selector that excludes a whole reader kind, such as `*[type=event]`, also
-counts as applied when that kind was not read. The reader may have no objects
-to offer to the filter. A selector naming one object still needs that object
-to count as matched.
+A selector that excludes a whole kind, such as `*[type=event]` or
+`*[type=policy]`, also counts as matched when the database holds no object of
+that kind, or when the kind was not read. A selector naming one object still
+needs that object to count as matched.
+
+`schema clean` accepts such a selector too, but it cannot keep every object the
+selector names, because a dropped table takes some of them with it:
+
+- A column, an index, a constraint and an extended property are parts of their
+  table. `*[type=index]` or `*[type=constraint]` does not stop the run, which
+  warns once that these objects go with each table it drops.
+- A trigger and a row-level security policy are objects of their own. When a
+  table or view the run drops holds one, `*[type=trigger]` or `*[type=policy]`
+  is refused and nothing is dropped. Exclude the table as well, or set
+  `PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1` to drop both with a warning.
+- ClickHouse keeps a row policy when it drops the table, so `*[type=policy]` is
+  not refused there and the policy stays.
+
+A setting such as `triggers = false` in `schema.mode` causes neither the warning
+nor the refusal.
 
 A selector is only ever called empty by a filter that asked it. That is why
 this diagnostic is tied to the coverage above: an object kind that is read but

@@ -117,10 +117,17 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 			want:    []string{"converts varchar(10) from utf8mb3 to utf8mb4", "in place with writes allowed"},
 		},
 		{
+			name:    "utf8mb3 to utf8mb4 on a TEXT no key covers",
+			dialect: "mysql",
+			alter:   "ALTER TABLE orders MODIFY body TEXT CHARACTER SET utf8mb4;",
+			columns: []lintext.BaselineColumn{costColumn("body", "text", "utf8mb3", "utf8mb3")},
+			want:    []string{"converts text from utf8mb3 to utf8mb4", "in place with writes allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB)"},
+		},
+		{
 			name:    "a CONVERT whose every column converts in place",
 			dialect: "mysql",
 			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
-			columns: []lintext.BaselineColumn{costColumn("note", "varchar(10)", "utf8mb3", "utf8mb3"), costColumn("body", "char(10)", "utf8mb3", "utf8mb3")},
+			columns: []lintext.BaselineColumn{costColumn("note", "varchar(10)", "utf8mb3", "utf8mb3"), costColumn("body", "varchar(20)", "utf8mb3", "utf8mb3")},
 			want:    []string{"CONVERT TO CHARACTER SET utf8mb4 on orders converts 2 columns in place, with writes allowed", "note (converts varchar(10) from utf8mb3 to utf8mb4"},
 		},
 		{
@@ -128,7 +135,7 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 			dialect: "mariadb",
 			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
 			columns: []lintext.BaselineColumn{nullableTotal()},
-			want:    []string{"re-encodes no column, so both servers apply it as a metadata change (ALGORITHM=INSTANT)"},
+			want:    []string{"re-encodes no column, so nothing is copied and writes are allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB)"},
 		},
 	}
 
@@ -152,6 +159,7 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 // kind, a keyed conversion, an engine-dependent answer with no engine, and
 // no state.
 func TestInPlaceRule_StaysQuietWhereTheStatementIsNotJudged(t *testing.T) {
+	fullTextKey := lintext.BaselineIndex{Version: 2, Table: "orders", Name: "k", Parts: []lintext.BaselineIndexPart{{Column: "note"}}, Method: "FULLTEXT"}
 	autoTotal := notNullTotal()
 	autoTotal.AutoIncrement = true
 	generatedTotal := nullableTotal()
@@ -235,6 +243,45 @@ func TestInPlaceRule_StaysQuietWhereTheStatementIsNotJudged(t *testing.T) {
 			dialect: "mysql",
 			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
 			columns: []lintext.BaselineColumn{costColumn("note", "varchar(10)", "utf8mb3", "utf8mb3"), costColumn("body", "text", "utf8mb3", "utf8mb3")},
+		},
+		{
+			name:    "a CONVERT of a CHAR, for which MySQL refuses LOCK=NONE",
+			dialect: "mysql",
+			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
+			columns: []lintext.BaselineColumn{costColumn("note", "varchar(10)", "utf8mb3", "utf8mb3"), costColumn("body", "char(10)", "utf8mb3", "utf8mb3")},
+		},
+		{
+			name:    "a CONVERT of a TEXT to another collation, for which MySQL refuses LOCK=NONE",
+			dialect: "mysql",
+			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+			columns: []lintext.BaselineColumn{utf8mb4Collated("body", "text", "utf8mb4_unicode_ci")},
+		},
+		{
+			name:    "a CONVERT of a CHAR with no engine to judge it by",
+			dialect: "",
+			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+			columns: []lintext.BaselineColumn{utf8mb4Collated("body", "char(10)", "utf8mb4_unicode_ci")},
+		},
+		{
+			name:    "a collation change under a FULLTEXT key, for which MariaDB refuses LOCK=NONE",
+			dialect: "mariadb",
+			alter:   "ALTER TABLE orders MODIFY note VARCHAR(10) COLLATE utf8mb4_bin;",
+			columns: []lintext.BaselineColumn{utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci")},
+			indexes: []lintext.BaselineIndex{fullTextKey},
+		},
+		{
+			name:    "a keyed VARCHAR widened with another collation, for which MySQL copies",
+			dialect: "mysql",
+			alter:   "ALTER TABLE orders MODIFY note VARCHAR(20) COLLATE utf8mb4_bin;",
+			columns: []lintext.BaselineColumn{utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci")},
+			indexes: []lintext.BaselineIndex{costKey("k_note", "note")},
+		},
+		{
+			name:    "utf8mb3 to the default collation of utf8mb4 in the primary key",
+			dialect: "mariadb",
+			alter:   "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4;",
+			columns: []lintext.BaselineColumn{costCollated("note", "varchar(10)", "utf8mb3", "utf8mb3", "utf8mb3_general_ci", "utf8mb3_general_ci")},
+			indexes: []lintext.BaselineIndex{costPrimaryKey("note")},
 		},
 		{
 			name:    "a keyed collation change with no engine to judge it by",

@@ -76,6 +76,9 @@ to bind an apply to a preview a person saw, and a token that outlives the
 conversation it was shown in has stopped doing that. The bound exists because a
 caller that previews in a loop without applying should not grow the process.
 
+A preview without `expected_digest` is live, and an apply of it gets
+`invalid_patch` before anyone is asked and without spending the token.
+
 The token is consumed **atomically**, so two applies racing on one token produce
 one apply and one `unknown_preview` rather than two applies.
 

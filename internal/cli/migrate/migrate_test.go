@@ -45,6 +45,28 @@ type User struct {
 	c.Assert(out.String(), qt.Not(qt.Contains), "&{")
 }
 
+// The header names the source and the target of the plan and nothing that
+// differs from run to run, so the same difference gives the same text.
+func TestMigratePlanTextHeader(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("schema.sql", []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+
+	var out bytes.Buffer
+	cmd := migrate.NewMigrateCommand()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--schema-file", "schema.sql", "--db-url", "sqlite://ptah.db"})
+
+	err := cmd.Execute()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(out.String(), qt.Contains, "=== MIGRATION SQL ===\n\n"+
+		"-- Migration generated from schema differences\n"+
+		"-- Source: schema.sql\n"+
+		"-- Target: sqlite://ptah.db\n\n")
+}
+
 func TestMigratePlanJSONReportEmitsStructuredSafetyOnStdout(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

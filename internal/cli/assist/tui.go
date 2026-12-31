@@ -52,7 +52,7 @@ import (
 // interface so the model can be driven without a provider or a running server.
 type tuiSession interface {
 	// ask runs one request to completion, streaming text to onText.
-	ask(ctx context.Context, request string, onText func(string)) (*assistloop.Result, error)
+	ask(ctx context.Context, request string, onText func(string)) doneMsg
 }
 
 // approvalRequest is one elicitation waiting for a person.
@@ -74,9 +74,13 @@ const (
 
 type (
 	fragmentMsg struct{ text string }
-	doneMsg     struct {
+	// doneMsg is a question that ran to its end, canceled or not.
+	doneMsg struct {
 		result *assistloop.Result
 		err    error
+		// unsaved is why the session file misses a part of this exchange, nil
+		// when it holds all of it.
+		unsaved error
 	}
 	// printedMsg acknowledges that the previous scrollback line reached the
 	// event loop, so the next may go. One print is in flight at a time:
@@ -247,10 +251,9 @@ func (m *tuiModel) startCall(request string) {
 	m.answer.Reset()
 
 	go func() {
-		result, err := m.session.ask(ctx, request, func(fragment string) {
+		m.send(m.session.ask(ctx, request, func(fragment string) {
 			m.send(fragmentMsg{text: fragment})
-		})
-		m.send(doneMsg{result: result, err: err})
+		}))
 	}()
 }
 
@@ -443,14 +446,21 @@ func (m *tuiModel) finish(msg doneMsg) tea.Cmd {
 		m.cancel()
 		m.cancel = nil
 	}
+	var unsaved []string
+	if msg.unsaved != nil {
+		unsaved = []string{noticeStyle.Render("  " + terminalText(unsavedNotice(msg.unsaved)))}
+	}
 	if m.dropDone {
+		// The person saw the call end when they canceled it. What they did not
+		// see is that its record is incomplete.
 		m.dropDone = false
-		return m.pump()
+		return m.say(unsaved...)
 	}
 
 	// Flush the last partial line or block before printing the footer.
 	lines := renderAnswer(m.answer.String(), m.width)
 	m.answer.Reset()
+	lines = append(lines, unsaved...)
 	lines = append(lines, tuiReport(msg.result, msg.err, traced(m.trace))...)
 	// And a blank line after the footer, so the next question does not start
 	// on the line under it.

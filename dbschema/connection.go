@@ -586,6 +586,7 @@ func serviceFor(dialect string) connector.Service {
 func (dc *DatabaseConnection) Info() catalog.ServerInfo {
 	info := dc.info
 	info.IdentifierSemantics = info.IdentifierSemantics.Clone()
+	info.CollationNames = slices.Clone(info.CollationNames)
 	return info
 }
 

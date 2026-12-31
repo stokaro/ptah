@@ -23,7 +23,7 @@ import (
 // the read records the policies as not described rather than as none.
 func Selections() selectext.Extension {
 	return selectext.Extension{Owner: chschema.Owner, Selections: []selectext.Selection{
-		{Kind: chschema.RowPolicyKind, Type: "policy", Aliases: []string{"row_policy"}, Naming: selectext.InSchema},
+		{Kind: chschema.RowPolicyKind, Type: "policy", Aliases: []string{"row_policy"}, Naming: selectext.InSchema, OutlivesTable: true},
 		{Kind: chschema.WorkloadEntityKind, Type: "workload_entity", Naming: selectext.DatabaseWide},
 	}}
 }

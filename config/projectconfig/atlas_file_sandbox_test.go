@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -502,4 +503,65 @@ func plantEscapingNestedFilesetEntry(dir, outside string) error {
 // where the other two rows write theirs.
 func plantSiblingSchema(_, _ string) error {
 	return nil
+}
+
+// The project file is confined to its directory as the files it names are. An
+// error about it can quote it, so a link to a file outside is refused before
+// that file is read. A rooted filesystem follows no absolute link, not even one
+// to a file beside it.
+func TestAtlasProjectFileLinkOutOfItsDirectory_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		links map[string]string
+		want  string
+	}{
+		{"a relative link", map[string]string{"atlas.hcl": "../shared.hcl"}, `atlas\.hcl`},
+		{"an absolute link to a file beside it", map[string]string{"atlas.hcl": "ABSOLUTE"}, `atlas\.hcl`},
+		{
+			"a link through a link that leaves",
+			map[string]string{"atlas.hcl": "real.hcl", "real.hcl": "../shared.hcl"},
+			`real\.hcl`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			base := t.TempDir()
+			dir := filepath.Join(base, "project")
+			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(base, "shared.hcl"), []byte(outsideFileMarker+" x\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "beside.hcl"), []byte("env \"local\" {}\n"), 0o600), qt.IsNil)
+			for link, target := range test.links {
+				symlink(c, strings.ReplaceAll(target, "ABSOLUTE", filepath.Join(dir, "beside.hcl")), filepath.Join(dir, link))
+			}
+			path := filepath.Join(dir, "atlas.hcl")
+
+			_, err := projectconfig.LoadAtlasFile(path, "local")
+
+			c.Assert(err, qt.ErrorMatches, `failed to read atlas config .*atlas\.hcl: `+test.want+
+				` is a symbolic link, and Ptah follows a link to a project file only when it is relative and stays `+
+				`inside the directory that holds the project file; give the path of the file itself with --config`)
+			c.Assert(err.Error(), qt.Not(qt.Contains), outsideFileMarker)
+
+			t.Chdir(dir)
+			_, err = projectconfig.Load(projectconfig.LoadOptions{EnvName: "local"})
+			c.Assert(err, qt.ErrorMatches, `failed to read atlas config atlas\.hcl: `+test.want+` is a symbolic link, and .*`)
+		})
+	}
+}
+
+// A link that stays inside the directory is read. So is the target of a
+// refused link, when --config names it.
+func TestAtlasProjectFileLinkInsideItsDirectory_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	c.Assert(os.Mkdir(filepath.Join(dir, "conf"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "conf", "atlas.hcl"), []byte("env \"local\" {\n  url = \"sqlite://a.db\"\n}\n"), 0o600), qt.IsNil)
+	symlink(c, "conf/atlas.hcl", filepath.Join(dir, "atlas.hcl"))
+
+	for _, name := range []string{"atlas.hcl", "conf/atlas.hcl"} {
+		cfg, err := projectconfig.LoadAtlasFile(filepath.Join(dir, name), "local")
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(cfg.DatabaseURL, qt.Equals, "sqlite://a.db")
+	}
 }

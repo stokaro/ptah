@@ -186,6 +186,73 @@ func TestMigrationsTestCommand_RefusesMissingMigrationsDirectory(t *testing.T) {
 	c.Assert(out, qt.Not(qt.Contains), "1 passed")
 }
 
+// A migrate_to step in the cleanup reads the directory as one in the body does.
+func TestMigrationsTestCommand_RefusesMissingMigrationsDirectoryForCleanup(t *testing.T) {
+	c := qt.New(t)
+	testsDir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(testsDir, "cases.yaml"), []byte(
+		"cases:\n"+
+			"  - name: teardown migrates back\n"+
+			"    steps:\n"+
+			"      - exec: SELECT 1\n"+
+			"    cleanup:\n"+
+			"      - migrate_to: \"0\"\n"), 0o600), qt.IsNil)
+	missingDir := filepath.Join(t.TempDir(), "migrations")
+
+	out, err := runTestCommand("--dir", testsDir, "--migrations-dir", missingDir, "--dir-format", "ptah")
+
+	c.Assert(err, qt.ErrorMatches, "read migration directory .*", qt.Commentf("%s", out))
+	c.Assert(out, qt.Not(qt.Contains), "case ")
+}
+
+// A skipped case reads no directory, in its steps or in its cleanup.
+func TestMigrationsTestCommand_ASkippedCaseNeedsNoMigrationsDirectory(t *testing.T) {
+	c := qt.New(t)
+	testsDir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(testsDir, "cases.yaml"), []byte(
+		"cases:\n"+
+			"  - name: later\n"+
+			"    skip: true\n"+
+			"    steps:\n"+
+			"      - migrate_to: latest\n"+
+			"    cleanup:\n"+
+			"      - migrate_to: \"0\"\n"+
+			"  - name: now\n"+
+			"    steps:\n"+
+			"      - exec: SELECT 1\n"), 0o600), qt.IsNil)
+
+	out, err := runTestCommand("--dir", testsDir, "--migrations-dir", filepath.Join(t.TempDir(), "migrations"))
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "2 cases, 1 passed, 0 failed, 1 skipped")
+}
+
+// apply_schema and seed in the cleanup use --root-dir and --seed-dir although
+// no step of the body does.
+func TestMigrationsTestCommand_CleanupUsesTheRootAndSeedDirectories(t *testing.T) {
+	c := qt.New(t)
+	testsDir, seedsDir, modelsDir := t.TempDir(), t.TempDir(), t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(modelsDir, "user.go"), []byte(
+		"package models\n\n//ptah:schema:table name=\"users\"\ntype User struct {\n"+
+			"\t//ptah:schema:field name=\"id\" type=\"INTEGER\" primary=\"true\"\n\tID int64\n}\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(seedsDir, "001_users.dev.sql"),
+		[]byte("INSERT INTO users (id) VALUES (1);"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(testsDir, "cases.yaml"), []byte(
+		"cases:\n"+
+			"  - name: c\n"+
+			"    steps:\n"+
+			"      - exec: SELECT 1\n"+
+			"    cleanup:\n"+
+			"      - assert: {query: SELECT id FROM users, row_count: 1}\n"+
+			"      - seed: {env: dev}\n"+
+			"      - apply_schema: true\n"), 0o600), qt.IsNil)
+
+	out, err := runTestCommand("--dir", testsDir, "--root-dir", modelsDir, "--seed-dir", seedsDir)
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "1 cases, 1 passed")
+}
+
 func TestMigrationsTestCommand_RejectsUnsupportedReport(t *testing.T) {
 	c := qt.New(t)
 	_, err := runTestCommand("--dir", t.TempDir(), "--report", "xml")

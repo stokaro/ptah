@@ -310,7 +310,17 @@ type settings struct {
 	generatedColumns string
 }
 
-// options reads `(option = value [, ...])`, with the cursor on "(".
+// optionValue is the value a statement gives an option. constant reports a
+// string constant, and missing an option with no value.
+type optionValue struct {
+	text              string
+	constant, missing bool
+}
+
+// viaPartitionRoot is the one option a statement may name without a value.
+const viaPartitionRoot = "publish_via_partition_root"
+
+// options reads `(option [= value] [, ...])`, with the cursor on "(".
 func (t *statementTokens) options(publication string) (settings, error) {
 	var result settings
 	if !t.operator("(") {
@@ -319,26 +329,27 @@ func (t *statementTokens) options(publication string) (settings, error) {
 	t.pos++
 	seen := make(map[string]bool)
 	for {
-		token := t.current()
-		if token.Type != lexer.TokenIdentifier {
-			return settings{}, t.errorf("expected a publication option name, got %s", token.Type)
-		}
-		option := strings.ToLower(token.Value)
-		if seen[option] {
-			return settings{}, t.errorf("publication %s names option %s twice", publication, option)
-		}
-		seen[option] = true
-		t.pos++
-		if !t.operator("=") {
-			return settings{}, t.errorf("expected = after publication option %s", option)
-		}
-		t.pos++
-		value, err := t.optionValue(option)
+		start := t.offset + t.current().Start
+		option, err := t.name("a publication option name")
 		if err != nil {
 			return settings{}, err
 		}
+		if seen[option] {
+			return settings{}, ptaherr.At(start, fmt.Errorf("publication %s names option %s twice", publication, option))
+		}
+		seen[option] = true
+		value := optionValue{missing: true}
+		switch {
+		case t.operator("="):
+			t.pos++
+			if value, err = t.optionValue(option); err != nil {
+				return settings{}, err
+			}
+		case option != viaPartitionRoot:
+			return settings{}, t.errorf("expected = after publication option %s", option)
+		}
 		if err := result.set(publication, option, value); err != nil {
-			return settings{}, ptaherr.At(t.offset+token.Start, err)
+			return settings{}, ptaherr.At(start, err)
 		}
 		switch {
 		case t.operator(","):
@@ -353,45 +364,48 @@ func (t *statementTokens) options(publication string) (settings, error) {
 }
 
 // optionValue reads an option's value: a string constant, or a word such as
-// true or stored.
-func (t *statementTokens) optionValue(option string) (string, error) {
+// true or stored, in double quotes or not.
+func (t *statementTokens) optionValue(option string) (optionValue, error) {
 	token := t.current()
 	switch {
 	case token.Type == lexer.TokenString && !strings.HasPrefix(token.Value, `"`):
 		text, ok := lexer.StringValue(token.Value, t.lexing)
 		if !ok {
-			return "", t.errorf("the value of publication option %s is not a string the server reads", option)
+			return optionValue{}, t.errorf("the value of publication option %s is not a string the server reads", option)
 		}
 		t.pos++
-		return text, nil
+		return optionValue{text: text, constant: true}, nil
+	case token.Type == lexer.TokenString:
+		text, err := t.name("the value of publication option " + option)
+		return optionValue{text: text, constant: true}, err
 	case token.Type == lexer.TokenIdentifier:
 		t.pos++
-		return token.Value, nil
+		return optionValue{text: token.Value}, nil
 	default:
-		return "", t.errorf("expected the value of publication option %s", option)
+		return optionValue{}, t.errorf("expected the value of publication option %s", option)
 	}
 }
 
 // set records one option. publish is a comma-separated list of operations,
 // and an empty one publishes none.
-func (s *settings) set(publication, option, value string) error {
+func (s *settings) set(publication, option string, value optionValue) error {
 	switch option {
 	case "publish":
 		s.publishSet = true
 		s.publish = make([]string, 0)
-		for operation := range strings.SplitSeq(value, ",") {
+		for operation := range strings.SplitSeq(value.text, ",") {
 			if operation = strings.ToLower(strings.TrimSpace(operation)); operation != "" {
 				s.publish = append(s.publish, operation)
 			}
 		}
-	case "publish_via_partition_root":
-		enabled, ok := boolean(value)
+	case viaPartitionRoot:
+		enabled, ok := value.boolean()
 		if !ok {
-			return fmt.Errorf("publication %s: publish_via_partition_root requires a Boolean value, got %q", publication, value)
+			return fmt.Errorf("publication %s: publish_via_partition_root requires a Boolean value, got %q", publication, value.text)
 		}
 		s.viaPartitionRoot = &enabled
 	case "publish_generated_columns":
-		s.generatedColumns = strings.ToLower(value)
+		s.generatedColumns = strings.ToLower(value.text)
 	default:
 		return fmt.Errorf("publication %s: unsupported publication option %q; the options are publish, publish_via_partition_root and "+
 			"publish_generated_columns", publication, option)
@@ -412,12 +426,14 @@ func (s settings) apply(declared *pgpublication.DesiredPublication) {
 	}
 }
 
-// boolean reads a Boolean option value as PostgreSQL does.
-func boolean(value string) (parsed, valid bool) {
-	switch strings.ToLower(value) {
-	case "true", "on", "yes", "1":
+// boolean reads a Boolean option value as PostgreSQL does. An option with no
+// value is true, the words are true, false, on and off, and 1 and 0 are numbers:
+// PostgreSQL 13 and 18 refuse '1', as they refuse yes and no.
+func (v optionValue) boolean() (parsed, valid bool) {
+	switch word := strings.ToLower(v.text); {
+	case v.missing, word == "true", word == "on", word == "1" && !v.constant:
 		return true, true
-	case "false", "off", "no", "0":
+	case word == "false", word == "off", word == "0" && !v.constant:
 		return false, true
 	default:
 		return false, false

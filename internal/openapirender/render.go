@@ -23,7 +23,10 @@ const (
 	defaultVersion = "1.0.0"
 )
 
-var openAPIComponentNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var (
+	openAPIComponentNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	openAPIComponentNameInvalid = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+)
 
 // withheldOnly keeps the diagnostics whose column reached neither shape.
 func withheldOnly(diagnostics []schemaexport.Diagnostic, emitted []schemamodel.Field) []schemaexport.Diagnostic {
@@ -93,10 +96,16 @@ type Options struct {
 type Result struct {
 	Data        []byte
 	Diagnostics []schemaexport.Diagnostic
+	// Contents counts the component schemas, their properties, and the enum
+	// types the properties list the values of.
+	Contents schemaexport.Contents
 }
 
 type tableSchemaResult struct {
-	name        string
+	properties int
+	// enums identifies the enum type of every property that has one. A type
+	// with inline values has no name to share, so it counts per column.
+	enums       []string
 	schema      *schemaObject
 	diagnostics []schemaexport.Diagnostic
 }
@@ -123,20 +132,28 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 	}
 	enums := schemaexport.EnumIndex(db)
 
-	var diagnostics []schemaexport.Diagnostic
+	names, diagnostics := componentNames(tables)
 	policy := opts.FieldPolicy
 	if policy == "" {
 		policy = schemaexport.FieldPolicyAll
 	}
 	schemas := newOrderedMap()
+	contents := schemaexport.Contents{Tables: len(tables)}
+	usedEnums := make(map[string]bool)
 	for _, table := range tables {
-		result, err := renderTableSchema(db, table, policy, enums)
+		result, err := renderTableSchema(db, table, names[table.QualifiedName()], policy, enums)
 		if err != nil {
 			return Result{}, err
 		}
 		diagnostics = append(diagnostics, result.diagnostics...)
-		schemas.set(result.name, result.schema)
+		contents.Fields += result.properties
+		for _, enum := range result.enums {
+			usedEnums[enum] = true
+		}
+		schemas.set(names[table.QualifiedName()], result.schema)
 	}
+
+	contents.Enums = len(usedEnums)
 
 	doc := document{
 		OpenAPI: openAPIVersion,
@@ -158,7 +175,7 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 	if err := enc.Close(); err != nil {
 		return Result{}, fmt.Errorf("finalize OpenAPI document: %w", err)
 	}
-	return Result{Data: buf.Bytes(), Diagnostics: diagnostics}, nil
+	return Result{Data: buf.Bytes(), Diagnostics: diagnostics, Contents: contents}, nil
 }
 
 func validateComponentNames(tables []schemamodel.Table) error {
@@ -181,9 +198,50 @@ func validateComponentNames(tables []schemamodel.Table) error {
 	return nil
 }
 
+// componentNames gives every table its key under components.schemas, by
+// qualified table name.
+//
+// A key takes only the characters OpenAPI allows. A declared name is refused
+// before this point when it has any other, but a table name is not a contract
+// the author wrote, so it is adjusted and the export says so. The adjusted keys
+// are given last and step aside with a number, so a table whose name is a valid
+// key never loses it to one whose name is not.
+func componentNames(tables []schemamodel.Table) (map[string]string, []schemaexport.Diagnostic) {
+	names := make(map[string]string, len(tables))
+	taken := make(map[string]bool, len(tables))
+	var adjusted []schemamodel.Table
+	for _, table := range tables {
+		name := schemaexport.TableAPIName(table, schemaexport.TargetOpenAPI)
+		if !openAPIComponentNamePattern.MatchString(name) {
+			adjusted = append(adjusted, table)
+			continue
+		}
+		names[table.QualifiedName()] = name
+		taken[name] = true
+	}
+	var diagnostics []schemaexport.Diagnostic
+	for _, table := range adjusted {
+		base := openAPIComponentNameInvalid.ReplaceAllString(table.Name, "_")
+		name := base
+		for number := 2; taken[name]; number++ {
+			name = fmt.Sprintf("%s_%d", base, number)
+		}
+		names[table.QualifiedName()] = name
+		taken[name] = true
+		diagnostics = append(diagnostics, schemaexport.Diagnostic{
+			Severity: schemaexport.SeverityWarning,
+			Path:     "components.schemas." + name,
+			Message: fmt.Sprintf("the name of table %q is not a valid OpenAPI component name, so its key is %q; "+
+				"declare an openapi_name to choose the key", table.Name, name),
+		})
+	}
+	return names, diagnostics
+}
+
 func renderTableSchema(
 	db *schemamodel.Database,
 	table schemamodel.Table,
+	name string,
 	policy schemaexport.FieldPolicy,
 	enums map[string][]string,
 ) (tableSchemaResult, error) {
@@ -218,7 +276,7 @@ func renderTableSchema(
 	pk := schemaexport.PrimaryKeySet(table, fields)
 	obj := &schemaObject{Type: "object", Description: table.Comment}
 	properties := newOrderedMap()
-	var required []string
+	var required, enumTypes []string
 	for _, field := range fields {
 		// The API type is substituted once here, so the mapping, the array
 		// detection and the enum lookup below all read one answer.
@@ -229,9 +287,16 @@ func renderTableSchema(
 		); err != nil {
 			return tableSchemaResult{}, err
 		}
-		property, diag := columnSchema(table, projected, enums, pk)
+		property, diag := columnSchema(name, projected, enums, pk)
 		if diag != nil {
 			diagnostics = append(diagnostics, *diag)
+		}
+		element, _ := schemaexport.ElementType(projected.Type)
+		if len(property.Enum) > 0 || property.Items != nil && len(property.Items.Enum) > 0 {
+			if _, named := enums[element]; !named {
+				element = name + "." + field.Name
+			}
+			enumTypes = append(enumTypes, element)
 		}
 		// readOnly and writeOnly are OpenAPI's own words for the two
 		// directions, so the shape is declared on the property rather than
@@ -254,7 +319,8 @@ func renderTableSchema(
 		obj.Properties = properties
 	}
 	return tableSchemaResult{
-		name:        schemaexport.TableAPIName(table, schemaexport.TargetOpenAPI),
+		properties:  properties.len(),
+		enums:       enumTypes,
 		schema:      obj,
 		diagnostics: diagnostics,
 	}, nil
@@ -263,7 +329,7 @@ func renderTableSchema(
 // columnSchema builds the Schema Object for one column, resolving enums and
 // mapping the SQL type. It returns a diagnostic when a type could not be
 // resolved and was defaulted to string.
-func columnSchema(table schemamodel.Table, field schemamodel.Field, enums map[string][]string, pk map[string]bool) (*schemaObject, *schemaexport.Diagnostic) {
+func columnSchema(component string, field schemamodel.Field, enums map[string][]string, pk map[string]bool) (*schemaObject, *schemaexport.Diagnostic) {
 	nullable := schemaexport.Nullable(field, pk)
 
 	// An array column maps to an array schema whose items are the element type.
@@ -271,7 +337,7 @@ func columnSchema(table schemamodel.Table, field schemamodel.Field, enums map[st
 		elementField := field
 		elementField.Type = element
 		elementField.Nullable = false // the items schema carries its own (non-null) shape
-		items, diag := columnSchema(table, elementField, enums, pk)
+		items, diag := columnSchema(component, elementField, enums, pk)
 		return &schemaObject{
 			Type:        "array",
 			Items:       items,
@@ -304,7 +370,7 @@ func columnSchema(table schemamodel.Table, field schemamodel.Field, enums map[st
 		// the property; the source names would point at nothing there.
 		return obj, &schemaexport.Diagnostic{
 			Severity: schemaexport.SeverityWarning,
-			Path: "components.schemas." + schemaexport.TableAPIName(table, schemaexport.TargetOpenAPI) +
+			Path: "components.schemas." + component +
 				".properties." + schemaexport.FieldAPIName(field, schemaexport.TargetOpenAPI),
 			Message: fmt.Sprintf("unknown column type %q mapped to string", field.Type),
 		}

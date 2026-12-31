@@ -22,8 +22,8 @@ Prerequisites: a migration directory and a lint policy file (see
 
 ## Enforce a naming convention
 
-A `naming` section makes the six `NM` rules check every name a migration
-introduces against the patterns the project chooses: a schema or table it
+A `naming` section makes the naming rules, such as `naming/table-name`, check every
+name a migration introduces against the patterns the project chooses: a schema or table it
 creates or renames to, a column it declares, adds or renames to, an index or
 unique key it names, and a foreign key or check constraint it names. Without
 the section the rules stay silent, because the convention is the project's to
@@ -59,7 +59,7 @@ naming:
   reads as a convention enforced while checking nothing.
 
 The same convention in `atlas.hcl`, where it is the Atlas naming analyzer's
-block and reaches the same six rules; `error = true` is the block's severity
+block and reaches the same rules; `error = true` is the block's severity
 switch:
 
 ```hcl

@@ -53,3 +53,38 @@ func TestRender_NamesTheOwnTypesItLoses(t *testing.T) {
 		})
 	}
 }
+
+// TestRender_NamesTableOptionsNoOwnerReports covers the options a source keeps
+// as text: an engine, and a property of a platform group. The comment of a
+// group is the comment of the table, which the document has.
+func TestRender_NamesTableOptionsNoOwnerReports(t *testing.T) {
+	tests := []struct {
+		name  string
+		table schemamodel.Table
+		want  []string
+	}{
+		{name: "an engine", table: schemamodel.Table{Engine: "MyISAM"}, want: []string{"table options (1)"}},
+		{
+			name:  "a property of one platform",
+			table: schemamodel.Table{Overrides: map[string]map[string]string{"mysql": {"charset": "latin1", "row_format": "DYNAMIC"}}},
+			want:  []string{"table options (1)"},
+		},
+		{
+			name:  "a comment",
+			table: schemamodel.Table{Comment: "x", Overrides: map[string]map[string]string{"mysql": {"comment": "x"}}},
+			want:  make([]string, 0),
+		},
+		{name: "no option", table: schemamodel.Table{Overrides: map[string]map[string]string{"mysql": {"charset": ""}}}, want: make([]string, 0)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.table.StructName, test.table.Name = "T", "t"
+
+			result, err := renderDBML(c, &schemamodel.Database{Tables: []schemamodel.Table{test.table}}, dbmlrender.Options{})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Omitted, qt.DeepEquals, test.want)
+		})
+	}
+}

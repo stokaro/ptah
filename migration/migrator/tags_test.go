@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
 
@@ -190,6 +191,69 @@ func TestMigrationTagNamespaceWorksUnderTheAtlasRevisionFormat(t *testing.T) {
 		"SELECT count(*) FROM pragma_table_info('atlas_schema_revisions') WHERE name = 'tag'",
 	).Scan(&count), qt.IsNil)
 	c.Assert(count, qt.Equals, 0)
+}
+
+// The migrator that records the tag loads no directory, as `ptah migrations
+// tag` does, so the history alone tells it that a number names no migration.
+func TestMigrationTagRefusedOverAPositionedHistory_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, "sqlite://"+filepath.Join(c.TempDir(), "tags.db"))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { _ = conn.Close() })
+	applied, err := migrator.NewFSMigrator(conn, fstest.MapFS{
+		"1_a.sql":  &fstest.MapFile{Data: []byte("CREATE TABLE a (id INTEGER PRIMARY KEY);\n")},
+		"v2_b.sql": &fstest.MapFile{Data: []byte("CREATE TABLE b (id INTEGER PRIMARY KEY);\n")},
+	}, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
+	c.Assert(err, qt.IsNil)
+	c.Assert(applied.WithRevisionTableFormat(migrator.RevisionTableFormatAtlas).MigrateUp(ctx), qt.IsNil)
+	bare, err := migrator.NewFSMigrator(conn, fstest.MapFS{})
+	c.Assert(err, qt.IsNil)
+	bare = bare.WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
+	const refusal = `a migration tag records a version number, and this history holds the version "v2": ` +
+		`an Atlas directory with such a file runs its files under their positions in file-name order, .*`
+
+	err = bare.RecordMigrationTag(ctx, "rel", 2)
+	c.Assert(err, qt.ErrorMatches, refusal)
+	version, err := bare.RecordCurrentMigrationTag(ctx, "rel")
+	c.Assert(err, qt.ErrorMatches, refusal)
+	c.Assert(version, qt.Equals, int64(0))
+
+	tags, err := bare.MigrationTags(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(tags, qt.HasLen, 0)
+}
+
+// The row Atlas keeps for its own metadata has a version that is no number, and
+// names no file, so a tag can be recorded beside it.
+func TestMigrationTagRecordedBesideTheAtlasMetadataRow(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, m := newTagMigrator(c, migrator.RevisionTableFormatAtlas)
+	c.Assert(m.MigrateUp(ctx), qt.IsNil)
+	insertAtlasMetadataDotRow(t, conn)
+
+	c.Assert(m.RecordMigrationTag(ctx, "rel", 1), qt.IsNil)
+	version, err := m.ResolveMigrationTag(ctx, "rel")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(version, qt.Equals, int64(1))
+}
+
+// TestRecordCurrentMigrationTag points the tag at what the database reached.
+func TestRecordCurrentMigrationTag_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	_, m := newTagMigrator(c, migrator.RevisionTableFormatAtlas)
+	c.Assert(m.MigrateUp(ctx), qt.IsNil)
+
+	version, err := m.RecordCurrentMigrationTag(ctx, "rel")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(version, qt.Equals, int64(2))
+	resolved, err := m.ResolveMigrationTag(ctx, "rel")
+	c.Assert(err, qt.IsNil)
+	c.Assert(resolved, qt.Equals, int64(2))
 }
 
 // TestMigrationTagRefusesUnusableNames pins the tag shapes every tag entry

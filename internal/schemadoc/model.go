@@ -34,7 +34,9 @@ type document struct {
 
 // tableDoc is one table as the page presents it.
 type tableDoc struct {
-	Name        string
+	Name string
+	// Anchor is the identifier of the table's section, unique in the document.
+	Anchor      string
 	Comment     string
 	Columns     []columnDoc
 	Indexes     []indexDoc
@@ -52,8 +54,15 @@ type columnDoc struct {
 	Key      string
 	Default  string
 	Foreign  string
-	Target   string
 	Comment  string
+	// Target is the table of this document the column references, and
+	// TargetAnchor the section of that table. Both are empty for a reference to
+	// a table that is not in the document.
+	Target       string
+	TargetAnchor string
+	// EnumAnchor is the section of the declared enum the column's type names,
+	// or empty when it names none.
+	EnumAnchor string
 }
 
 type indexDoc struct {
@@ -64,7 +73,10 @@ type indexDoc struct {
 
 type enumDoc struct {
 	Name   string
+	Anchor string
 	Values []string
+
+	schema string
 }
 
 // relation is one foreign key, table to table. The diagram draws these; the
@@ -76,6 +88,7 @@ type relation struct {
 
 // build resolves the document model from a declared schema.
 func build(db *schemamodel.Database, opts Options) document {
+	columnEnums := columnEnumsOf(db)
 	db = declaredenum.NameColumns(db)
 	selected := schemaexport.SelectTables(db, schemaexport.Options{
 		IncludeTables: opts.IncludeTables,
@@ -88,10 +101,13 @@ func build(db *schemamodel.Database, opts Options) document {
 		byStruct[table.StructName] = table
 	}
 
-	fields := schemamodel.ProcessEmbeddedFields(db.EmbeddedFields, db.Fields)
-	primaryKeys := primaryKeysOf(byStruct, fields)
+	fields := schemaexport.DocumentColumns(db)
+	primaryKeys := primaryKeysOf(db.Tables, byStruct, fields)
 	columns := make(map[string][]columnDoc, len(selected))
 	var relations []relation
+	anchors := newAnchors()
+	tableAnchors := tableAnchorsOf(anchors, selected)
+	enums, enumAnchors := enumsOf(anchors, db)
 	for _, field := range fields {
 		table, known := byStruct[field.StructName]
 		if !known {
@@ -99,7 +115,11 @@ func build(db *schemamodel.Database, opts Options) document {
 		}
 		name := table.QualifiedName()
 		col := columnOf(field, primaryKeys[name])
+		if enum := columnEnums[columnIdentity{owner: field.StructName, name: field.Name}]; enum.name == field.Type {
+			col.EnumAnchor = enumAnchors[enum]
+		}
 		col.Target = schemaexport.ResolveReferenceTable(selected, included, table, field.Foreign)
+		col.TargetAnchor = tableAnchors[col.Target]
 		columns[name] = append(columns[name], col)
 		if col.Target != "" {
 			relations = append(relations, relation{From: name, To: col.Target})
@@ -116,11 +136,12 @@ func build(db *schemamodel.Database, opts Options) document {
 			}
 		}
 	}
-	doc := document{Title: opts.Title, Source: opts.Source, Relations: dedupeRelations(relations)}
+	doc := document{Title: opts.Title, Source: opts.Source, Relations: dedupeRelations(relations), Enums: enums}
 	indexes := schemaexport.IndexesByTable(db)
 	for _, table := range selected {
 		doc.Tables = append(doc.Tables, tableDoc{
 			Name:        table.QualifiedName(),
+			Anchor:      tableAnchors[table.QualifiedName()],
 			Constraints: schemaexport.DocumentConstraints(db, table),
 			Comment:     table.Comment,
 			Columns:     columns[table.QualifiedName()],
@@ -129,14 +150,30 @@ func build(db *schemamodel.Database, opts Options) document {
 		})
 	}
 	sort.Slice(doc.Tables, func(i, j int) bool { return doc.Tables[i].Name < doc.Tables[j].Name })
-	doc.Enums = enumsOf(db)
 	return doc
+}
+
+// tableAnchorsOf assigns the sections of the selected tables, in the order the
+// document shows them, by qualified name.
+func tableAnchorsOf(anchors anchorSet, selected []schemamodel.Table) map[string]string {
+	names := make([]string, 0, len(selected))
+	for _, table := range selected {
+		names = append(names, table.QualifiedName())
+	}
+	sort.Strings(names)
+	assigned := make(map[string]string, len(names))
+	for _, name := range names {
+		if _, done := assigned[name]; !done {
+			assigned[name] = anchors.assign(name)
+		}
+	}
+	return assigned
 }
 
 // primaryKeysOf resolves each selected table's effective primary key over the
 // same field set the columns are drawn from, so a table-level PRIMARY KEY marks
 // its columns as a column flag would.
-func primaryKeysOf(byStruct map[string]schemamodel.Table, fields []schemamodel.Field) map[string]map[string]bool {
+func primaryKeysOf(tables []schemamodel.Table, byStruct map[string]schemamodel.Table, fields []schemamodel.Field) map[string]map[string]bool {
 	byTable := make(map[string][]schemamodel.Field, len(byStruct))
 	for _, field := range fields {
 		if table, known := byStruct[field.StructName]; known {
@@ -145,7 +182,7 @@ func primaryKeysOf(byStruct map[string]schemamodel.Table, fields []schemamodel.F
 	}
 	keys := make(map[string]map[string]bool, len(byStruct))
 	for _, table := range byStruct {
-		keys[table.QualifiedName()] = schemaexport.PrimaryKeySet(table, byTable[table.QualifiedName()])
+		keys[table.QualifiedName()] = schemaexport.DocumentPrimaryKey(tables, table, byTable[table.QualifiedName()])
 	}
 	return keys
 }
@@ -200,13 +237,44 @@ func indexDocs(declared []schemamodel.Index) []indexDoc {
 	return indexes
 }
 
-func enumsOf(db *schemamodel.Database) []enumDoc {
+// enumIdentity tells apart two enums of one name in two schemas.
+type enumIdentity struct{ schema, name string }
+
+// columnIdentity names a column by the struct of its table.
+type columnIdentity struct{ owner, name string }
+
+// columnEnumsOf returns the enum each column of db is typed by. It reads the
+// types as the source spells them: after the columns are typed by the bare name
+// of their enum, two enums of one name are one word.
+func columnEnumsOf(db *schemamodel.Database) map[columnIdentity]enumIdentity {
+	declared := declaredenum.Of(db.Enums)
+	enums := make(map[columnIdentity]enumIdentity)
+	for _, field := range schemaexport.DocumentColumns(db) {
+		if enum := declared.Named(field); enum != nil {
+			enums[columnIdentity{owner: field.StructName, name: field.Name}] = enumIdentity{schema: enum.Schema, name: enum.Name}
+		}
+	}
+	return enums
+}
+
+// enumsOf describes the declared enums and assigns their sections.
+func enumsOf(anchors anchorSet, db *schemamodel.Database) ([]enumDoc, map[enumIdentity]string) {
 	var enums []enumDoc
 	for _, enum := range db.Enums {
-		enums = append(enums, enumDoc{Name: enum.Name, Values: enum.Values})
+		enums = append(enums, enumDoc{Name: enum.Name, Values: enum.Values, schema: enum.Schema})
 	}
-	sort.Slice(enums, func(i, j int) bool { return enums[i].Name < enums[j].Name })
-	return enums
+	sort.SliceStable(enums, func(i, j int) bool {
+		if enums[i].Name != enums[j].Name {
+			return enums[i].Name < enums[j].Name
+		}
+		return enums[i].schema < enums[j].schema
+	})
+	assigned := make(map[enumIdentity]string, len(enums))
+	for i := range enums {
+		enums[i].Anchor = anchors.assign("enum-" + enums[i].Name)
+		assigned[enumIdentity{schema: enums[i].schema, name: enums[i].Name}] = enums[i].Anchor
+	}
+	return enums, assigned
 }
 
 func dedupeRelations(relations []relation) []relation {

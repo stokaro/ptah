@@ -28,8 +28,8 @@ func WriteWithFormat(dir string, format migrationfile.DirFormat) (*SumFile, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := writeAtomicSumFile(filepath.Join(dir, name), sum.Bytes()); err != nil {
-		return nil, fmt.Errorf("failed to write %s: %w", name, err)
+	if err := WriteNamed(dir, name, sum); err != nil {
+		return nil, err
 	}
 	return sum, nil
 }
@@ -48,6 +48,13 @@ func WritePrecomputedWithFormat(
 	if err != nil {
 		return err
 	}
+	return WriteNamed(dir, name, sum)
+}
+
+// WriteNamed replaces the integrity file called name in dir with sum. The file
+// is replaced as a whole, so a failed write leaves the one that was there. An
+// error [IsCommitUncertain] matches follows a completed replacement.
+func WriteNamed(dir, name string, sum *SumFile) error {
 	if err := writeAtomicSumFile(filepath.Join(dir, name), sum.Bytes()); err != nil {
 		return fmt.Errorf("failed to write %s: %w", name, err)
 	}

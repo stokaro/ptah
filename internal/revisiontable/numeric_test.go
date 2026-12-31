@@ -54,3 +54,51 @@ func TestNumericTableRefuses_Kept(t *testing.T) {
 		})
 	}
 }
+
+// Each history is what a directory whose files run under their positions
+// leaves in the table.
+func TestPositionedVersion_Found(t *testing.T) {
+	tests := []struct {
+		name     string
+		versions []string
+		want     string
+	}{
+		{name: "a version with a letter", versions: []string{"1", "v2"}, want: "v2"},
+		{name: "zero", versions: []string{"00", "1"}, want: "00"},
+		{name: "a signed number", versions: []string{"1", "+2"}, want: "+2"},
+		{name: "a number too large for an int64", versions: []string{"99999999999999999999"}, want: "99999999999999999999"},
+		{name: "a repeatable beside its number", versions: []string{"001", "1R"}, want: "1R"},
+		{name: "a word that ends like a repeatable", versions: []string{"vR"}, want: "vR"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			version, found := revisiontable.PositionedVersion(test.versions)
+
+			c.Assert(found, qt.IsTrue)
+			c.Assert(version, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestPositionedVersion_NotFound(t *testing.T) {
+	tests := []struct {
+		name     string
+		versions []string
+	}{
+		{name: "no version"},
+		{name: "numbers", versions: []string{"1", "002", "20240101120000"}},
+		{name: "repeatables beside other numbers", versions: []string{"1", "2R", "R"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			version, found := revisiontable.PositionedVersion(test.versions)
+
+			c.Assert(found, qt.IsFalse)
+			c.Assert(version, qt.Equals, "")
+		})
+	}
+}

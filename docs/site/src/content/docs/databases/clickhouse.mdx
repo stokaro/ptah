@@ -1736,12 +1736,16 @@ server holds before the type change and sets the declared codec after it. A code
 changes on a sorting key or partition key column too; both release lines accept
 it.
 
-The server fills in the parameters a codec leaves out, by the column's type and
-by its release line: `ZSTD` is stored as `ZSTD(1)`, `Delta` on an `Int32` as
+The server fills in the parameters a codec leaves out. For most codecs they
+follow the column's type and the release line: `Delta` on an `Int32` is stored as
 `Delta(4)`, and `Gorilla` on a `Float32` as `Gorilla` on 24.10 and as
-`Gorilla(4)` on 26.11. So a codec written without parameters matches whatever
-the server filled in, and one written with parameters matches only those. A TTL
-matches the expression the server stores: `d + INTERVAL 1 DAY` is stored as
+`Gorilla(4)` on 26.11. So such a codec written without parameters matches whatever
+the server filled in, and one written with parameters matches only those. A
+compression level does not follow the type: `ZSTD` is `ZSTD(1)`, `LZ4HC` is
+`LZ4HC(0)` and `FPC` is `FPC(12)`. A column that holds another level differs from
+a file that writes none, and the plan sets the level back.
+
+A TTL matches the expression the server stores: `d + INTERVAL 1 DAY` is stored as
 `d + toIntervalDay(1)`.
 
 A TTL on a column the sorting key, the primary key or the partition key reads is
