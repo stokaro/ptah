@@ -603,6 +603,11 @@ Oracle folds bare names of domains, object types and attributes to uppercase.
 An object type can declare `"id"` beside `ID`. Declaring `id` beside `ID`
 repeats the same attribute and Ptah refuses it.
 
+Ptah models the attributes of an object type and not its methods. A SQL schema
+file whose attribute list holds a `MEMBER`, `STATIC`, `MAP`, `ORDER` or
+`CONSTRUCTOR` method is refused at the method. A database read reports a type
+with methods as one it cannot describe. An attribute may be named `member`.
+
 Ptah compares attributes in order, by their stored names and the types
 the catalog reports. So `NUMERIC(5,2)` and
 `DECIMAL(5,2)`, `VARCHAR(10)` and `VARCHAR2(10)`, or `TIMESTAMP` and
