@@ -133,6 +133,9 @@ func isISO(text string) bool {
 func parseVerbose(text string) (Value, error) {
 	var value Value
 	fields := strings.Fields(text)
+	if len(fields) == 1 {
+		fields[0] = withoutPointAtEnd(fields[0])
+	}
 	for i := 0; i < len(fields); i++ {
 		field := fields[i]
 		if strings.Contains(field, ":") {
@@ -264,11 +267,37 @@ func toMicros(amount *big.Rat, micros int64) (int64, bool) {
 	return count.Int64(), count.IsInt64()
 }
 
+// withoutPointAtEnd drops the point behind the seconds of a clock time that is
+// the whole literal. Measured on CockroachDB v26.4.3, `01:00:01.` is stored as
+// `01:00:01`, and `1 day 01:00:01.` and `01:00:01.5.` are refused.
+func withoutPointAtEnd(clock string) string {
+	if strings.Count(clock, ":") != 2 || strings.Count(clock, ".") != 1 || strings.HasSuffix(clock, ":.") {
+		return clock
+	}
+	return strings.TrimSuffix(clock, ".")
+}
+
 // parseClock reads `HH:MM:SS[.f]`, and the two-part `HH:MM` the server also
 // accepts. The hour field is not bounded by 24: the catalog stores `72:00:00`
 // for three days' worth of hours rather than folding them into days.
+//
+// A sign in front counts for the whole time, and no part has a minus of its
+// own: measured on CockroachDB v26.4.3, `-01:30` is stored as `-01:30:00`, and
+// `01:30:-5` is refused.
 func parseClock(field string) (int64, error) {
-	parts := strings.Split(field, ":")
+	clock, negative := strings.CutPrefix(field, "-")
+	if strings.Contains(clock, "-") {
+		return 0, unreadable(field, "a minus stands in front of a clock time")
+	}
+	micros, err := parseClockParts(field, strings.Split(clock, ":"))
+	if negative {
+		micros = -micros
+	}
+	return micros, err
+}
+
+// parseClockParts reads the parts of a clock time that field writes.
+func parseClockParts(field string, parts []string) (int64, error) {
 	if len(parts) < 2 || len(parts) > 3 {
 		return 0, unreadable(field, "a clock time is HH:MM or HH:MM:SS")
 	}

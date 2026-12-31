@@ -60,6 +60,9 @@ func TestEqual_AgreesWithWhatTheServerStored(t *testing.T) {
 		{declared: "2562047.123456789 hours", stored: "2562047:07:24.44444"},
 		{declared: "00:00:01.0000015", stored: "00:00:01.000002"},
 		{declared: ".5 hours", stored: "00:30:00"},
+		{declared: "01:00:01.", stored: "01:00:01"},
+		{declared: "-90 minutes", stored: "-01:30:00"},
+		{declared: "1 day -90.5 seconds", stored: "1 day -00:01:30.5"},
 	}
 
 	for _, test := range tests {
@@ -205,6 +208,27 @@ func TestParse_RefusesWhatItCannotRead(t *testing.T) {
 			name:    "a point with no fraction",
 			text:    "1. hours",
 			wantErr: `(?s).*"1." is not a number.*`,
+		},
+		{
+			// The server takes the point only where nothing stands beside the time.
+			name:    "a clock time after a day that ends in a point",
+			text:    "1 day 01:00:01.",
+			wantErr: `(?s).*"01." is not a second count.*`,
+		},
+		{
+			name:    "a clock time with two points",
+			text:    "01:00:01.5.",
+			wantErr: `(?s).*"01.5." is not a second count.*`,
+		},
+		{
+			name:    "a clock time with no digit in its seconds",
+			text:    "01:00:.",
+			wantErr: `(?s).*"." is not a second count.*`,
+		},
+		{
+			name:    "a minus inside a clock time",
+			text:    "01:30:-5",
+			wantErr: `(?s).*a minus stands in front of a clock time.*`,
 		},
 		{
 			name:    "more microseconds than fit",
