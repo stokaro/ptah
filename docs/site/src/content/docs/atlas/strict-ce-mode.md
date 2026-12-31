@@ -93,6 +93,10 @@ surface verifies the server against the named bundle, as
 [MySQL and MariaDB](../../databases/mysql/#tls-with-a-private-certificate-authority)
 describes.
 
+Strict mode also refuses `ssl-cert` and `ssl-key` on MySQL and MariaDB URLs.
+The default mode uses the pair for client authentication and verifies the
+server against the system authorities or the bundle in `ssl-ca`.
+
 Strict mode refuses a PostgreSQL `search_path` that the pinned binary and the
 server read as different schemas. The pinned binary reads the whole value as
 one schema name, byte for byte, so a space around it, a capital letter and a

@@ -78,7 +78,7 @@ func (a *Authority) Pool() *x509.CertPool {
 	return pool
 }
 
-// Leaf is a server certificate and its key.
+// Leaf is a server or client certificate and its key.
 type Leaf struct {
 	// Certificate is the parsed certificate.
 	Certificate *x509.Certificate
@@ -86,7 +86,7 @@ type Leaf struct {
 	CertificatePEM []byte
 	// KeyPEM is the private key in PKCS #8 PEM.
 	KeyPEM []byte
-	// TLS is the pair as a TLS server presents it.
+	// TLS is the pair as a TLS peer presents it.
 	TLS tls.Certificate
 }
 
@@ -98,9 +98,18 @@ func (a *Authority) Issue(hosts ...string) (Leaf, error) {
 	if len(hosts) == 0 {
 		return Leaf{}, errors.New("issue a server certificate: name at least one host")
 	}
+	return a.issue(hosts[0], x509.ExtKeyUsageServerAuth, hosts)
+}
+
+// IssueClient signs a certificate for client authentication only.
+func (a *Authority) IssueClient(name string) (Leaf, error) {
+	return a.issue(name, x509.ExtKeyUsageClientAuth, nil)
+}
+
+func (a *Authority) issue(name string, usage x509.ExtKeyUsage, hosts []string) (Leaf, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return Leaf{}, fmt.Errorf("generate server key: %w", err)
+		return Leaf{}, fmt.Errorf("generate leaf key: %w", err)
 	}
 	serial, err := serialNumber()
 	if err != nil {
@@ -109,11 +118,11 @@ func (a *Authority) Issue(hosts ...string) (Leaf, error) {
 	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: hosts[0]},
+		Subject:      pkix.Name{CommonName: name},
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.Add(validity),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		ExtKeyUsage:  []x509.ExtKeyUsage{usage},
 	}
 	for _, host := range hosts {
 		if ip := net.ParseIP(host); ip != nil {
@@ -124,15 +133,15 @@ func (a *Authority) Issue(hosts ...string) (Leaf, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, a.certificate, &key.PublicKey, a.key)
 	if err != nil {
-		return Leaf{}, fmt.Errorf("create server certificate: %w", err)
+		return Leaf{}, fmt.Errorf("create leaf certificate: %w", err)
 	}
 	certificate, err := x509.ParseCertificate(der)
 	if err != nil {
-		return Leaf{}, fmt.Errorf("parse server certificate: %w", err)
+		return Leaf{}, fmt.Errorf("parse leaf certificate: %w", err)
 	}
 	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return Leaf{}, fmt.Errorf("encode server key: %w", err)
+		return Leaf{}, fmt.Errorf("encode leaf key: %w", err)
 	}
 	return Leaf{
 		Certificate:    certificate,

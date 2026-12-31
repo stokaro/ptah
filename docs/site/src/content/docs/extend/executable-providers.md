@@ -956,7 +956,7 @@ installed provider changes nothing.
 A provider of an engine Ptah also builds in is handed the URL as text. A TLS
 parameter that Ptah's own connector applies has no meaning the contract carries
 to the provider, so the host refuses a URL with one before any request names the
-address. For a MySQL-family URL that parameter is `ssl-ca` (see
+address. MySQL and MariaDB URLs reserve `ssl-ca`, `ssl-cert` and `ssl-key` (see
 [MySQL and MariaDB](../../databases/mysql/#tls-with-a-private-certificate-authority)).
 
 Rule 2 builds the installation in memory from the catalog and the install

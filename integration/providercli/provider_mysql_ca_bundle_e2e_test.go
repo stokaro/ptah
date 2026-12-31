@@ -104,6 +104,18 @@ func TestProviderOfMySQLRefusesACABundle_FailurePath(t *testing.T) {
 	}
 }
 
+func TestProviderOfMySQLRefusesAClientCertificate_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := mysqlProviderCLI(c)
+	address := f.address + "?ssl_cert=client.pem&ssl-key=key.pem"
+	_, stderr, code := executeProviderCLI(c.Context(),
+		[]string{"db", "read", "--provider-config", f.manifestPath, "--db-url", address})
+	c.Assert(code, qt.Equals, 2, qt.Commentf("%s", stderr))
+	c.Assert(stderr, qt.Contains, "the provider cannot apply ssl-cert and ssl-key")
+	_, err := os.Stat(f.databasePath)
+	c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+}
+
 // mysqlContextRuntime is a runtime over the value-context program serving the
 // engine name mysql. Its provider interprets the database a mysql:// URL
 // names and reads none of the URL's parameters, so it would bind a context

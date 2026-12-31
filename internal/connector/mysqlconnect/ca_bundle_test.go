@@ -57,10 +57,14 @@ func startFakeServer(c *qt.C, certificate tls.Certificate) *fakeServer {
 // certificate until the test ends.
 func startFakeServerOn(c *qt.C, ip string, certificate tls.Certificate) *fakeServer {
 	c.Helper()
+	return startTLSServer(c, ip, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+}
+
+func startTLSServer(c *qt.C, ip string, config *tls.Config) *fakeServer {
+	c.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
 	c.Assert(err, qt.IsNil)
 	server := &fakeServer{address: listener.Addr().String()}
-	config := &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
 	var served sync.WaitGroup
 	served.Go(func() {
 		for {
