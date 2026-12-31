@@ -18,7 +18,7 @@ func TestHint(t *testing.T) {
 	const (
 		profile         = "the settings profile of the connection's user"
 		readSettings    = "the server refuses or empties every query of a session whose URL query string or settings profile sets dialect to anything but clickhouse, use_query_cache, offset, page or additional_result_filter: remove the setting from the URL or the profile"
-		unknownURLLimit = "a limit in the URL's query string or in " + profile + " stopped the read"
+		unknownURLLimit = "a limit in the URL's query string, in " + profile + " or in the server's default stopped the read"
 	)
 	tests := []struct {
 		name   string
@@ -30,37 +30,37 @@ func TestHint(t *testing.T) {
 			name:   "a query memory limit on 26.11, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 1.13 MiB (attempt to allocate chunk of 0.00 B)"},
 			origin: clickhousereadfailure.UnknownURL(),
-			want:   "max_memory_usage in the URL's query string or in " + profile + " stopped the read",
+			want:   "max_memory_usage in the URL's query string, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a query memory limit on 24.10, its setting in the URL",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "Memory limit (for query) exceeded: would use 6.52 MiB (attempt to allocate chunk of 6833680 bytes)"},
 			origin: clickhousereadfailure.FromURL([]string{"max_memory_usage", "max_rows_to_read"}),
-			want:   "a limit in the URL's settings max_memory_usage or in " + profile + " stopped the read",
+			want:   "a limit in the URL's settings max_memory_usage, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a user memory limit on 26.11, its setting in the URL",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "User memory limit exceeded: would use 1.13 MiB (attempt to allocate chunk of 0.00 B)"},
 			origin: clickhousereadfailure.FromURL([]string{"max_memory_usage", "max_memory_usage_for_user"}),
-			want:   "a limit in the URL's settings max_memory_usage_for_user or in " + profile + " stopped the read",
+			want:   "a limit in the URL's settings max_memory_usage_for_user, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a user memory limit on 24.10, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "Memory limit (for user) exceeded: would use 6.51 MiB (attempt to allocate chunk of 6821136 bytes)"},
 			origin: clickhousereadfailure.UnknownURL(),
-			want:   "max_memory_usage_for_user in the URL's query string or in " + profile + " stopped the read",
+			want:   "max_memory_usage_for_user in the URL's query string, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "the server's memory limit on 26.11, a memory limit in the URL",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "(total) memory limit exceeded: would use 1.75 GiB (attempt to allocate chunk of 512.00 MiB)"},
 			origin: clickhousereadfailure.FromURL([]string{"max_memory_usage"}),
-			want:   "the server's memory limit, max_server_memory_usage in its configuration, stopped the read: no setting of the dev session raises it",
+			want:   "the server's memory limit, max_server_memory_usage in its configuration, stopped the read: no setting of the session raises it",
 		},
 		{
 			name:   "the server's memory limit on 24.10, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "Memory limit (total) exceeded: would use 1.50 GiB (attempt to allocate chunk of 268435456 bytes)"},
 			origin: clickhousereadfailure.UnknownURL(),
-			want:   "the server's memory limit, max_server_memory_usage in its configuration, stopped the read: no setting of the dev session raises it",
+			want:   "the server's memory limit, max_server_memory_usage in its configuration, stopped the read: no setting of the session raises it",
 		},
 		{
 			name:   "a memory limit of another spelling, the URL unknown",
@@ -84,19 +84,19 @@ func TestHint(t *testing.T) {
 			name:   "a set limit, its setting in the URL",
 			err:    &clickhousedriver.Exception{Code: 191, Message: "Limit for rows or bytes in set exceeded, max rows: 1.00, current rows: 2.00"},
 			origin: clickhousereadfailure.FromURL([]string{"max_rows_in_set"}),
-			want:   "a limit in the URL's settings max_rows_in_set or in " + profile + " stopped the read",
+			want:   "a limit in the URL's settings max_rows_in_set, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a temporary column limit, its setting in the URL",
 			err:    &clickhousedriver.Exception{Code: 166, Message: "Too many temporary non-const columns:\nname. Maximum: 1"},
 			origin: clickhousereadfailure.FromURL([]string{"log_comment", "max_temporary_non_const_columns"}),
-			want:   "a limit in the URL's settings max_temporary_non_const_columns or in " + profile + " stopped the read",
+			want:   "a limit in the URL's settings max_temporary_non_const_columns, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "readonly, set in the URL",
 			err:    &clickhousedriver.Exception{Code: 164, Message: "ptah_user: Cannot execute query in readonly mode"},
 			origin: clickhousereadfailure.FromURL([]string{"readonly"}),
-			want:   "a limit in the URL's settings readonly or in " + profile + " stopped the read",
+			want:   "a limit in the URL's settings readonly, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a setting a read-only session may not change, readonly in the URL",
@@ -136,7 +136,7 @@ func TestHint(t *testing.T) {
 			name:   "a time limit, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"},
 			origin: clickhousereadfailure.UnknownURL(),
-			want:   "a time limit in the URL's query string or in " + profile + " stopped the read",
+			want:   "a time limit in the URL's query string, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a value the server cannot read, the URL unknown",
@@ -160,13 +160,13 @@ func TestHint(t *testing.T) {
 			name:   "a result limit beside a setting that is no limit",
 			err:    &clickhousedriver.Exception{Code: 396, Message: "Limit for result exceeded"},
 			origin: clickhousereadfailure.FromURL([]string{"log_comment", "max_result_bytes"}),
-			want:   "a limit in the URL's settings max_result_bytes or in " + profile + " stopped the read",
+			want:   "a limit in the URL's settings max_result_bytes, in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a limit on a URL that sets none",
 			err:    &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded"},
 			origin: clickhousereadfailure.FromURL([]string{"log_comment"}),
-			want:   "a limit in " + profile + " stopped the read",
+			want:   "a limit in " + profile + " or in the server's default stopped the read",
 		},
 		{
 			name:   "a setting the server does not know",

@@ -17,9 +17,9 @@ import (
 
 const (
 	setLimitText = "code: 191, message: Limit for rows or bytes in set exceeded, max rows: 1.00, current rows: 2.00"
-	inURLSetHint = "; a limit in the URL's settings max_rows_in_set or in the settings profile of the connection's user stopped the read"
+	inURLSetHint = "; a limit in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the read"
 	// inURLStatementHint is inURLSetHint for a statement.
-	inURLStatementHint = "; a limit in the URL's settings max_rows_in_set or in the settings profile of the connection's user stopped the statement"
+	inURLStatementHint = "; a limit in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the statement"
 )
 
 func setLimit() error {
@@ -178,7 +178,7 @@ func TestConnector_FailurePath(t *testing.T) {
 		db := openFake(c, &fakeConn{execErr: setLimit()})
 		result, err := db.ExecContext(context.Background(), "INSERT INTO t SELECT 1 WHERE 1 IN (SELECT number FROM numbers(2))")
 		c.Assert(err, qt.ErrorMatches, setLimitText+
-			"; a limit in the URL's settings max_rows_in_set or in the settings profile of the connection's user stopped the statement")
+			"; a limit in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the statement")
 		c.Assert(result, qt.IsNil)
 	})
 	t.Run("a statement's failure that is no limit's keeps the server's text", func(t *testing.T) {
@@ -222,6 +222,119 @@ func TestConnector_FailurePath(t *testing.T) {
 		c.Cleanup(func() { _ = db.Close() })
 		err := db.PingContext(context.Background())
 		c.Assert(err, qt.ErrorMatches, `the clickhouse driver's connection clickhousereadfailure_test.bareConn lacks a method of clickhouse-go's`)
+	})
+}
+
+// TestConnector_NamesALimitTheStatementSets_HappyPath runs statements that a
+// limit stops. The statement's SETTINGS clause is where the limit is set when it
+// names the setting whose breach the server reports, and its value takes the
+// place of the URL's. Measured on ClickHouse 26.12 and 24.10, each setting named
+// here fails a statement that sets it with the code of its row.
+func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
+	const elsewhere = "in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the statement"
+	tests := []struct {
+		name      string
+		statement string
+		err       *clickhousedriver.Exception
+		want      string
+	}{
+		{
+			name: "a time limit", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 1",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "the statement's own SETTINGS clause sets max_execution_time, the limit that stopped it",
+		},
+		{
+			name: "among other settings", statement: "INSERT INTO t SELECT 1 settings max_threads = 1, join_algorithm = 'auto,hash', `max_ast_elements` = 10",
+			err: &clickhousedriver.Exception{Code: 168, Message: "AST is too big. Maximum: 10"}, want: "the statement's own SETTINGS clause sets max_ast_elements, the limit that stopped it",
+		},
+		{
+			name: "a clause of a subquery", statement: "INSERT INTO t SELECT * FROM (SELECT 1 SETTINGS max_columns_to_read = 1) FORMAT Null",
+			err: &clickhousedriver.Exception{Code: 161, Message: "Limit for number of columns to read exceeded"}, want: "the statement's own SETTINGS clause sets max_columns_to_read, the limit that stopped it",
+		},
+		{
+			name: "the query's memory", statement: "INSERT INTO t SELECT 1 SETTINGS max_memory_usage = 1000, max_memory_usage_for_user = 5",
+			err: &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 1.60 MiB"}, want: "the statement's own SETTINGS clause sets max_memory_usage, the limit that stopped it",
+		},
+		{
+			name: "a query tree", statement: "INSERT INTO t SELECT 1 SETTINGS max_expanded_ast_elements = 1",
+			err: &clickhousedriver.Exception{Code: 36, Message: "Query tree is too big. Maximum: 1"}, want: "the statement's own SETTINGS clause sets max_expanded_ast_elements, the limit that stopped it",
+		},
+		{
+			name: "another setting", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 1",
+			err: &clickhousedriver.Exception{Code: 168, Message: "AST is too big. Maximum: 50000"}, want: "a limit " + elsewhere,
+		},
+		{
+			name: "a limit turned off", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 0",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit in the settings profile of the connection's user or in the server's default stopped the statement",
+		},
+		{
+			// The server reads the statement under the session's value.
+			name: "a limit the clause cannot set", statement: "INSERT INTO t SELECT 1 SETTINGS max_query_size = 10",
+			err: &clickhousedriver.Exception{Code: 62, Message: "Syntax error: failed at position 262144: Max query size exceeded"}, want: "a limit " + elsewhere,
+		},
+		{
+			name: "the word in a string and a comment", statement: "INSERT INTO t SELECT 'SETTINGS max_execution_time = 1' -- SETTINGS max_execution_time = 1",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit in the settings profile of the connection's user or in the server's default stopped the statement",
+		},
+		{
+			name: "the server's memory", statement: "INSERT INTO t SELECT 1 SETTINGS max_memory_usage = 1000",
+			err: &clickhousedriver.Exception{Code: 241, Message: "(total) memory limit exceeded"}, want: "the server's memory limit, max_server_memory_usage in its configuration, stopped the statement: no setting of the session raises it",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openFake(c, &fakeConn{execErr: test.err})
+
+			_, err := db.ExecContext(c.Context(), test.statement)
+
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Equals, test.err.Error()+"; "+test.want)
+		})
+	}
+}
+
+// TestConnector_NamesALimitEachCallSets_HappyPath covers the other calls that
+// hold a statement: a query and its rows, and a prepared INSERT with its rows
+// and its commit.
+func TestConnector_NamesALimitEachCallSets_HappyPath(t *testing.T) {
+	const own = "'s own SETTINGS clause sets max_rows_in_set, the limit that stopped it"
+	const insert = "INSERT INTO t SETTINGS max_rows_in_set = 1 VALUES"
+	t.Run("a query", func(t *testing.T) {
+		c := qt.New(t)
+		db := openFake(c, &fakeConn{queryErr: setLimit()})
+		var one int
+		err := db.QueryRowContext(c.Context(), "SELECT 1 SETTINGS max_rows_in_set = 1").Scan(&one)
+		c.Assert(err, qt.ErrorMatches, setLimitText+"; the read"+own)
+		c.Assert(one, qt.Equals, 0)
+	})
+	t.Run("a row", func(t *testing.T) {
+		c := qt.New(t)
+		db := openFake(c, &fakeConn{rows: &fakeRows{steps: []fakeStep{{err: setLimit()}}}})
+		rows, err := db.QueryContext(c.Context(), "SELECT 1 SETTINGS max_rows_in_set = 1")
+		c.Assert(err, qt.IsNil)
+		defer func() { _ = rows.Close() }()
+		c.Assert(rows.Next(), qt.IsFalse)
+		c.Assert(rows.Err(), qt.ErrorMatches, setLimitText+"; the read"+own)
+	})
+	t.Run("a prepared row", func(t *testing.T) {
+		c := qt.New(t)
+		db := openFake(c, &fakeConn{stmtExecErr: setLimit()})
+		tx, err := db.BeginTx(c.Context(), nil)
+		c.Assert(err, qt.IsNil)
+		c.Cleanup(func() { _ = tx.Rollback() })
+		stmt, err := tx.PrepareContext(c.Context(), insert)
+		c.Assert(err, qt.IsNil)
+		_, err = stmt.ExecContext(c.Context(), 1)
+		c.Assert(err, qt.ErrorMatches, setLimitText+"; the statement"+own)
+	})
+	t.Run("the commit that sends the rows", func(t *testing.T) {
+		c := qt.New(t)
+		db := openFake(c, &fakeConn{commitErr: setLimit()})
+		tx, err := db.BeginTx(c.Context(), nil)
+		c.Assert(err, qt.IsNil)
+		_, err = tx.PrepareContext(c.Context(), insert)
+		c.Assert(err, qt.IsNil)
+		c.Assert(tx.Commit(), qt.ErrorMatches, setLimitText+"; the statement"+own)
 	})
 }
 
