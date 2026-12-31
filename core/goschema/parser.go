@@ -228,13 +228,14 @@ func invalidAttributeValue(ctx annotationErrorContext, key, problem, detail stri
 }
 
 // integerAttribute reads the attribute key as an integer, and returns nil where
-// the directive leaves it out or empty.
+// the directive leaves it out or empty. White space alone is refused: it is a
+// value the author wrote, and read as none it would drop what it declares, such
+// as the identity of a column.
 func integerAttribute(kv map[string]string, key string, ctx annotationErrorContext) (*int64, error) {
-	written := strings.TrimSpace(kv[key])
-	if written == "" {
+	if kv[key] == "" {
 		return nil, nil //nolint:nilnil // nil pointer + nil error means "attribute absent"
 	}
-	value, err := strconv.ParseInt(written, 10, 64)
+	value, err := strconv.ParseInt(strings.TrimSpace(kv[key]), 10, 64)
 	if err != nil {
 		return nil, invalidAttributeValue(ctx, key, fmt.Sprintf("invalid integer value %q for %q", kv[key], key), "")
 	}

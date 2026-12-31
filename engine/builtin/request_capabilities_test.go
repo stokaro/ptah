@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
@@ -95,4 +96,51 @@ func TestSchemaRequest_StatedCapabilities_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*mysql does not support foreign keys.*`)
 	c.Assert(rendered.Statements, qt.HasLen, 0)
+}
+
+// TestWithCapabilities_AnEmptySet_HappyPath passes an empty set to each exported
+// function that renders or validates in one call. Each uses the dialect's
+// default preset, and answers as its variant without capabilities does.
+func TestWithCapabilities_AnEmptySet_HappyPath(t *testing.T) {
+	var empty capability.Capabilities
+	for _, dialect := range foreignKeyTargets() {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			schema, table := foreignKeySchema(), foreignKeyTableWithLocalColumn()
+
+			wantStatements, err := builtin.GetOrderedCreateStatements(schema, dialect)
+			c.Assert(err, qt.IsNil)
+			statements, err := builtin.GetOrderedCreateStatementsWithCapabilities(schema, dialect, empty)
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements, qt.DeepEquals, wantStatements)
+			reported, _, err := builtin.GetOrderedCreateStatementsReportingOmissions(schema, dialect, empty)
+			c.Assert(err, qt.IsNil)
+			c.Assert(reported, qt.DeepEquals, wantStatements)
+
+			wantSQL, err := builtin.RenderSQL(dialect, table)
+			c.Assert(err, qt.IsNil)
+			sql, err := builtin.RenderSQLWithCapabilities(dialect, empty, table)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, wantSQL)
+			sql, _, err = builtin.RenderSQLReportingOmissions(dialect, empty, table)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, wantSQL)
+
+			c.Assert(builtin.ValidateSchemaWithCapabilities(schema, dialect, empty), qt.IsNil)
+		})
+	}
+}
+
+// TestNewRendererWithCapabilities_AnEmptySet_FailurePath is the difference its
+// comment states: a renderer keeps the empty set, so it refuses a foreign key.
+func TestNewRendererWithCapabilities_AnEmptySet_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	r, err := builtin.NewRendererWithCapabilities(platform.MySQL, capability.Capabilities{})
+	c.Assert(err, qt.IsNil)
+
+	sql, err := r.Render(foreignKeyTableWithLocalColumn())
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `(?s).*mysql does not support foreign keys.*`)
+	c.Assert(sql, qt.Equals, "")
 }

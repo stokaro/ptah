@@ -167,6 +167,10 @@ func cockroachDB() descriptor.Dialect {
 		// so is a guarded CREATE TABLE or CREATE SEQUENCE after a table,
 		// materialized view or sequence of its name; the guarded sequence
 		// without a notice. Indexes are not in that namespace; see Identifiers.
+		//
+		// PrimaryKeyDropRunsFirst stays off. Measured on 26.4.3: ADD PRIMARY
+		// KEY (b), DROP CONSTRAINT a_pkey answers `multiple primary keys for
+		// table "a" are not allowed`, and the other order replaces the key.
 		Statements: descriptor.Statements{ViewsBlockDropTable: true, RelationsShareNames: true},
 		// Measured on v26.3.5: a serial and an identity column read back NOT NULL.
 		Columns: descriptor.Columns{

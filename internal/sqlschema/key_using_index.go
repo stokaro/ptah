@@ -43,7 +43,7 @@ func applyKeyUsingIndex(database *schemamodel.Database, target alterTarget, cons
 		keyName = normalizeSQLIdentifier(target.sourcePlatform, constraint.Name)
 	}
 	if primary {
-		if err := target.refuseSecondPrimaryKey("ADD PRIMARY KEY"); err != nil {
+		if err := target.claimPrimaryKey("ADD PRIMARY KEY"); err != nil {
 			return err
 		}
 		holder.Indexes = slices.Delete(holder.Indexes, position, position+1)

@@ -83,6 +83,16 @@ func TestParseSource_AnUnusableAttributeValue_FailurePath(t *testing.T) {
 			directive: "ptah:schema:field", attribute: "identity_increment",
 			message: `invalid integer value "-" for "identity_increment" on //ptah:schema:field at User.B`,
 		},
+		{
+			name: "a blank identity start", annotation: `//ptah:schema:field name="b" type="INTEGER" identity_start=" "`,
+			directive: "ptah:schema:field", attribute: "identity_start",
+			message: `invalid integer value " " for "identity_start" on //ptah:schema:field at User.B`,
+		},
+		{
+			name: "a blank identity increment", annotation: `//ptah:schema:field name="b" type="INTEGER" identity_start="5" identity_increment="  "`,
+			directive: "ptah:schema:field", attribute: "identity_increment",
+			message: `invalid integer value "  " for "identity_increment" on //ptah:schema:field at User.B`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -100,6 +110,40 @@ func TestParseSource_AnUnusableAttributeValue_FailurePath(t *testing.T) {
 			c.Assert(refusal.Error(), qt.Equals, test.message)
 		})
 	}
+}
+
+// TestParseSource_ABlankSequenceOption_FailurePath holds the integer options of
+// a sequence written as white space alone, which would read as left out.
+func TestParseSource_ABlankSequenceOption_FailurePath(t *testing.T) {
+	for _, option := range []string{"start", "increment", "minvalue", "maxvalue", "cache"} {
+		t.Run(option, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, err := goschema.ParseSource(builtintest.Annotations(), "models.go",
+				"package models\n\n//ptah:schema:sequence name=\"s\" "+option+"=\" \"\ntype _ struct{}\n")
+
+			var refusal *ptaherr.ParseError
+			c.Assert(err, qt.ErrorAs, &refusal)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidAttributeValue)
+			c.Assert(refusal.Line, qt.Equals, 3)
+			c.Assert(refusal.Attribute, qt.Equals, option)
+			c.Assert(refusal.Error(), qt.Equals, `invalid integer value " " for "`+option+`" on //ptah:schema:sequence at s`)
+		})
+	}
+}
+
+// TestParseSource_AnEmptySequenceOption_HappyPath reads an empty option as one
+// the directive leaves out.
+func TestParseSource_AnEmptySequenceOption_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := goschema.ParseSource(builtintest.Annotations(), "models.go",
+		"package models\n\n//ptah:schema:sequence name=\"s\" start=\"\" increment=\"\" minvalue=\"\" maxvalue=\"\" cache=\"\"\ntype _ struct{}\n")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Sequences, qt.HasLen, 1)
+	sequence := db.Sequences[0]
+	c.Assert([]*int64{sequence.Start, sequence.Increment, sequence.MinValue, sequence.MaxValue, sequence.Cache}, qt.DeepEquals, make([]*int64, 5))
 }
 
 // TestParseSource_IdentityOptions_HappyPath reads the integers a server takes,

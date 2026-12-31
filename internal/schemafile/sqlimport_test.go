@@ -189,32 +189,78 @@ func TestLoadPathBoundsRepeatedImports_FailurePath(t *testing.T) {
 	})
 
 	c.Assert(err, qt.ErrorMatches,
-		`(?s).*atlas:import chain reads files it has read before more than 1000 times, the last one .*f\d+\.sql; import a file that others share once, before them`)
+		`(?s).*atlas:import chain reads files it has read before more than 20000 times, the last one .*f\d+\.sql; import a file that others share once, before them`)
 	c.Assert(db, qt.IsNil)
 }
 
-// TestLoadPathReadsManyImports_HappyPath reads 1,200 files once each, and one
-// file 200 times: only a repeated read counts toward the limit.
+// TestLoadPathReadsManyImports_HappyPath reads schemas split into many files:
+// 1,200 files read once each beside one read 200 times, 60 modules that each
+// import a base of 20 files, and 1,100 files that each import a common one. Only
+// a repeated read counts toward the limit, and these stay well below it.
 func TestLoadPathReadsManyImports_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	dir := c.TempDir()
-	var main strings.Builder
-	for number := range 1200 {
-		name := fmt.Sprintf("t%d.sql", number)
-		writeImportTree(c, dir, name, fmt.Sprintf("CREATE TABLE t%d (id int);\n", number))
-		fmt.Fprintf(&main, "-- atlas:import ./%s\n", name)
+	imports := func(names ...string) string {
+		var directives strings.Builder
+		for _, name := range names {
+			fmt.Fprintf(&directives, "-- atlas:import ./%s\n", name)
+		}
+		return directives.String()
 	}
-	writeImportTree(c, dir, "note.sql", "COMMENT ON TABLE t0 IS 'first';\n")
-	main.WriteString(strings.Repeat("-- atlas:import ./note.sql\n", 200))
-	entry := writeImportTree(c, dir, "main.sql", main.String())
+	numbered := func(count int, format string) []string {
+		names := make([]string, count)
+		for number := range names {
+			names[number] = fmt.Sprintf(format, number)
+		}
+		return names
+	}
+	// tables writes one file per name, each with a table of its own after what
+	// before holds.
+	tables := func(files map[string]string, names []string, guard, before string) {
+		for _, name := range names {
+			files[name] = before + "CREATE TABLE " + guard + strings.TrimSuffix(name, ".sql") + " (id int);\n"
+		}
+	}
 
-	db, err := schemafile.LoadPath(t.Context(), entry, schemafile.Options{
-		Dialect: "postgres", YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(),
-	})
+	once, onceNames := map[string]string{"note.sql": "COMMENT ON TABLE t0 IS 'first';\n"}, numbered(1200, "t%d.sql")
+	tables(once, onceNames, "", "")
+	once["main.sql"] = imports(onceNames...) + strings.Repeat(imports("note.sql"), 200)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(db.Tables, qt.HasLen, 1200)
-	c.Assert(db.Tables[0].Comment, qt.Equals, "first")
+	modules, moduleNames, baseNames := make(map[string]string), numbered(60, "m%d.sql"), numbered(20, "b%d.sql")
+	tables(modules, baseNames, "IF NOT EXISTS ", "")
+	tables(modules, moduleNames, "", imports("base.sql"))
+	modules["base.sql"] = imports(baseNames...)
+	modules["main.sql"] = imports(moduleNames...)
+
+	common, commonNames := make(map[string]string), numbered(1100, "t%d.sql")
+	tables(common, []string{"common.sql"}, "IF NOT EXISTS ", "")
+	tables(common, commonNames, "", imports("common.sql"))
+	common["main.sql"] = imports(commonNames...)
+
+	for _, test := range []struct {
+		name        string
+		files       map[string]string
+		wantTables  int
+		wantComment string
+	}{
+		{name: "many files read once", files: once, wantTables: 1200, wantComment: "first"},
+		{name: "modules over a shared base", files: modules, wantTables: 80},
+		{name: "tables that share one file", files: common, wantTables: 1101},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			for name, body := range test.files {
+				writeImportTree(c, dir, name, body)
+			}
+
+			db, err := schemafile.LoadPath(t.Context(), filepath.Join(dir, "main.sql"), schemafile.Options{
+				Dialect: "postgres", YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(),
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Tables, qt.HasLen, test.wantTables)
+			c.Assert(db.Tables[0].Comment, qt.Equals, test.wantComment)
+		})
+	}
 }
 
 // TestLoadPathRefusesAnUnusableImport_FailurePath covers the directives that

@@ -188,8 +188,12 @@ func postgres() descriptor.Dialect {
 		//
 		// Measured on 18: a guarded CREATE TABLE or CREATE SEQUENCE after a
 		// table, view, materialized view or sequence of its name is skipped.
+		//
+		// Measured on 18: ADD PRIMARY KEY (b), DROP CONSTRAINT a_pkey leaves
+		// the key over b, and with no key to drop the statement is refused.
 		Statements: descriptor.Statements{
 			ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: descriptor.DoBlocksPLpgSQL, RelationsShareNames: true,
+			PrimaryKeyDropRunsFirst: true,
 		},
 
 		// Dev databases.

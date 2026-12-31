@@ -10,8 +10,8 @@ import (
 	"ptah.run/core/yamlschema"
 )
 
-// spacedColumnsDocument declares the columns " note" and "note", and names the
-// first of them in every list that refers to columns.
+// spacedColumnsDocument declares the columns " note" and "note", and "b " and
+// "b", and names the first of each pair in the lists that refer to columns.
 const spacedColumnsDocument = `
 tables:
   users:
@@ -19,6 +19,7 @@ tables:
     columns:
       " note": {type: TEXT}
       note: {type: TEXT}
+      "b ": {type: TEXT}
       b: {type: TEXT}
     indexes:
       by_fields: {fields: [" note"], include: ["b "]}

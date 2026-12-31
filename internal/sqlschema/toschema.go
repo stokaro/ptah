@@ -981,8 +981,11 @@ func appendAlterTable(
 	if !declared && node.IfExists {
 		return nil
 	}
-	statement := newAlterStatement(target, node.Operations)
-	for i, op := range node.Operations {
+	operations := primaryKeyDropFirst(node.Operations, sourcePlatform, func(constraint string) bool {
+		return declared && target.hasNamedPrimaryKey(normalizeSQLIdentifier(sourcePlatform, constraint))
+	})
+	statement := newAlterStatement(target, operations)
+	for i, op := range operations {
 		if comment, ok := op.(*ast.SetConstraintCommentOperation); ok {
 			statement := commentStatement{kind: "CONSTRAINT", name: comment.Constraint, table: node.Name, comment: comment.Comment}
 			if err := applyCommentStatement(database, document, statement, sourcePlatform); err != nil {
@@ -993,8 +996,8 @@ func appendAlterTable(
 		if !declared {
 			return undeclaredTableError(node.Name, describeAlterOperation(op))
 		}
-		statement.laterDrops = droppedConstraintNames(node.Operations[i+1:], sourcePlatform)
-		statement.laterColumns = laterColumnNames(node.Operations[i+1:], sourcePlatform)
+		statement.laterDrops = droppedConstraintNames(operations[i+1:], sourcePlatform)
+		statement.laterColumns = laterColumnNames(operations[i+1:], sourcePlatform)
 		target.statement = statement
 		target.keys = &document.keys
 		target.document = document
@@ -1009,7 +1012,7 @@ func appendAlterTable(
 		if _, dropped := op.(*ast.DropColumnOperation); dropped {
 			document.declarations = declarationIndex{}
 		}
-		if i+1 < len(node.Operations) {
+		if i+1 < len(operations) {
 			target, _ = document.alterTarget(database, node.Name, sourcePlatform)
 		}
 	}
@@ -1256,7 +1259,7 @@ func applyAlterTableAddColumn(
 		return nil
 	}
 	if field.Primary {
-		if err := target.refuseSecondPrimaryKey("ADD COLUMN " + operation.Column.Name + " PRIMARY KEY"); err != nil {
+		if err := target.claimPrimaryKey("ADD COLUMN " + operation.Column.Name + " PRIMARY KEY"); err != nil {
 			return err
 		}
 	}
@@ -1336,7 +1339,7 @@ func markPrimaryFields(fields []schemamodel.Field, structName string, columns []
 // "has no owning table" -- and answering it with silence would leave a second
 // hole of exactly the kind this function exists to close.
 func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNode, sourcePlatform string) error {
-	if err := target.refuseSecondPrimaryKey("ADD PRIMARY KEY"); err != nil {
+	if err := target.claimPrimaryKey("ADD PRIMARY KEY"); err != nil {
 		return err
 	}
 	target.table.PrimaryKeyName = primaryKeyName(constraint, sourcePlatform)
@@ -1363,14 +1366,15 @@ func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNod
 	return nil
 }
 
-// refuseSecondPrimaryKey refuses a primary key clause of an ALTER TABLE adds to
-// a table that declares one. PostgreSQL 18.6: `multiple primary keys for table
-// "t" are not allowed`. MySQL 8.4 answers 1068 to a MODIFY that says PRIMARY
-// KEY of the column that is the key already.
-func (t alterTarget) refuseSecondPrimaryKey(clause string) error {
+// claimPrimaryKey records that clause of the ALTER TABLE adds a primary key, and
+// refuses it on a table that declares one. PostgreSQL 18.6: `multiple primary
+// keys for table "t" are not allowed`. MySQL 8.4 answers 1068 to a MODIFY that
+// says PRIMARY KEY of the column that is the key already.
+func (t alterTarget) claimPrimaryKey(clause string) error {
 	if len(t.table.PrimaryKey) > 0 || t.hasPrimaryField() {
 		return fmt.Errorf("ALTER TABLE %s %s: the table already declares a primary key", t.written, clause)
 	}
+	t.statement.primaryKeyAdded = true
 	return nil
 }
 

@@ -1369,6 +1369,11 @@ them, and an `ALTER TABLE` that adds a key, or a column with one, to a table tha
 has a key. On ClickHouse, the columns that say `PRIMARY KEY` form one key, and a
 `PRIMARY KEY` clause beside them is refused.
 
+One `ALTER TABLE` may replace the key. PostgreSQL, YugabyteDB, MySQL and MariaDB
+drop the old key first, wherever the drop stands in the statement, and so does
+the reader: `ADD COLUMN c int PRIMARY KEY, DROP CONSTRAINT a_pkey` leaves the key
+over `c`. On CockroachDB, write the drop before the new key.
+
 On SQLite, an unnamed `UNIQUE` constraint matches the live key by its columns.
 SQLite's internal `sqlite_autoindex_...` name remains available for selection.
 
@@ -1630,7 +1635,7 @@ file, one that is not `.sql`, and a cycle are each refused by name.
 A file that several files import runs once for each import, so its statements
 must allow that, as `CREATE TABLE IF NOT EXISTS` does. Import a shared file
 once, before the files that need it. A chain may nest 32 levels and read files
-it has already read 1,000 times; Ptah refuses one that goes further.
+it has already read 20,000 times; Ptah refuses one that goes further.
 
 ## Diff two SQL files locally
 

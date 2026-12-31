@@ -107,6 +107,11 @@ names columns, such as `primary_key`, `fields`, `columns`, `include` and
 In the one-line form, `fields: "a, b"`, the comma separates the names and the
 space around them is dropped.
 
+A `primary_key`, or the `columns` of a `UNIQUE`, `PRIMARY KEY` or `FOREIGN KEY`
+constraint, may name only columns the table declares. Ptah refuses any other
+name with its line, before it renders or compares anything. A name that differs
+from one column in letter case alone is that column.
+
 ## Declare API export metadata
 
 YAML can carry the API contract identity without changing the database
