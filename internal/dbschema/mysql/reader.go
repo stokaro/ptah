@@ -535,12 +535,8 @@ func (r *Reader) readDatabase(
 	}
 	schema.Tables = localColumnDefaults(tableCatalog.tables, account.dialect(), current)
 
-	// Read enums (MySQL stores them as column types)
-	enums, err := r.readEnums(ctx, dbName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read enums: %w", err)
-	}
-	schema.Enums = enums
+	// MySQL stores enums as column types.
+	schema.Enums = columnEnums(schema.Tables)
 
 	// Read indexes
 	indexes, err := r.readIndexes(ctx, dbName)
@@ -1692,7 +1688,7 @@ func followTriggers(triggers []catalog.Trigger, orders []int64) {
 	}
 }
 
-// readEnums reads the enums MySQL stores, which is to say the enum-typed
+// columnEnums describes the enums of tables, which is to say their enum-typed
 // COLUMNS: this engine has no enum type in its catalog, only a column whose
 // type carries a value list.
 //
@@ -1712,45 +1708,26 @@ func followTriggers(triggers []catalog.Trigger, orders []int64) {
 // database does not record. The comparison is unaffected either way -- the
 // MySQL family folds a declared enum into its column's type before comparing,
 // so this list is what INSPECTION reports, not what convergence rests on.
-func (r *Reader) readEnums(ctx context.Context, dbName string) ([]catalog.Enum, error) {
-	query := `
-		SELECT
-			TABLE_NAME,
-			COLUMN_NAME,
-			COLUMN_TYPE
-		FROM information_schema.COLUMNS
-		WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "?") + `
-		AND DATA_TYPE = 'enum'
-		ORDER BY TABLE_NAME, COLUMN_NAME`
-
-	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
+//
+// A view column that selects an enum column has the type too, and no enum of
+// its own: only the columns of tables count. The enums are in the order of
+// tables, and by column name within one.
+func columnEnums(tables []catalog.Table) []catalog.Enum {
 	var enums []catalog.Enum
-	for rows.Next() {
-		var tableName, columnName, columnType string
-		if err := rows.Scan(&tableName, &columnName, &columnType); err != nil {
-			return nil, err
-		}
-
-		// Parse enum values from a column type like "enum('value1','value2')".
-		values := mysqlenum.Values(columnType)
-		if len(values) == 0 {
-			continue
-		}
-		enums = append(enums, catalog.Enum{
-			Name:   tableName + "_" + columnName,
-			Values: values,
+	for _, table := range tables {
+		columns := slices.SortedFunc(slices.Values(table.Columns), func(a, b catalog.Column) int {
+			return strings.Compare(a.Name, b.Name)
 		})
+		for _, column := range columns {
+			// The values of a column type like "enum('value1','value2')".
+			values := mysqlenum.Values(column.ColumnType)
+			if len(values) == 0 {
+				continue
+			}
+			enums = append(enums, catalog.Enum{Name: table.Name + "_" + column.Name, Values: values})
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return enums, nil
+	return enums
 }
 
 // indexKeyPartsQuery reads information_schema.STATISTICS one key part at a
