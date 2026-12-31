@@ -10,9 +10,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
 )
 
 // Render each complete block at its current width. The terminal keeps
@@ -22,7 +21,7 @@ func renderAnswer(markdown string, width int) []string {
 		return nil
 	}
 	source := []byte(terminalText(markdown))
-	doc := goldmark.New().Parser().Parse(text.NewReader(source))
+	doc := parser.New().Parse(source)
 	var blocks []string
 	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
 		blocks = append(blocks, renderNode(node, source))
@@ -34,38 +33,34 @@ func renderAnswer(markdown string, width int) []string {
 func renderNode(node ast.Node, source []byte) string {
 	switch n := node.(type) {
 	case *ast.Text:
-		value := string(n.Value(source))
+		value := n.Value.Str(source)
 		if n.HardLineBreak() || n.SoftLineBreak() {
 			return value + "\n"
 		}
 		return value
-	case *ast.String:
-		return string(n.Value)
+	case *ast.CodeSpan:
+		return codeSpanStyle.Render(n.Value.Value(source))
 	case *ast.AutoLink:
-		return string(n.Label(source))
+		return n.Label.Str(source)
 	case *ast.RawHTML:
-		return string(n.Segments.Value(source))
+		return n.Value.Str(source)
 	case *ast.HTMLBlock:
-		raw := string(n.Lines().Value(source))
-		if n.HasClosure() {
-			raw += string(n.ClosureLine.Value(source))
-		}
-		return strings.TrimSuffix(raw, "\n")
-	case *ast.FencedCodeBlock, *ast.CodeBlock:
-		return highlightCode(strings.TrimSuffix(string(node.Lines().Value(source)), "\n"))
+		return strings.TrimSuffix(n.Value.Str(source), "\n")
+	case *ast.CodeBlock:
+		return highlightCode(strings.TrimSuffix(n.Value.Str(source), "\n"))
 	case *ast.List:
 		return renderList(n, source)
 	case *ast.ThematicBreak:
 		return "───"
 	default:
-		return decorateNode(node, renderChildren(node, source))
+		return decorateNode(node, renderChildren(node, source), source)
 	}
 }
 
 func renderChildren(node ast.Node, source []byte) string {
 	var content strings.Builder
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-		if child.PreviousSibling() != nil && child.Type() == ast.TypeBlock {
+		if _, block := child.(ast.BlockNode); block && child.PreviousSibling() != nil {
 			content.WriteByte('\n')
 		}
 		content.WriteString(renderNode(child, source))
@@ -73,21 +68,23 @@ func renderChildren(node ast.Node, source []byte) string {
 	return content.String()
 }
 
-func decorateNode(node ast.Node, content string) string {
+var codeSpanStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+
+func decorateNode(node ast.Node, content string, source []byte) string {
 	style := lipgloss.NewStyle()
 	switch n := node.(type) {
 	case *ast.Heading:
 		return style.Bold(true).Foreground(accent).Render(content)
 	case *ast.Emphasis:
-		return style.Bold(n.Level == 2).Italic(n.Level == 1).Render(content)
-	case *ast.CodeSpan:
-		return style.Foreground(lipgloss.Color("203")).Render(content)
+		return style.Italic(true).Render(content)
+	case *ast.Strong:
+		return style.Bold(true).Render(content)
 	case *ast.Blockquote:
 		return "│ " + strings.ReplaceAll(content, "\n", "\n│ ")
 	case *ast.Link:
-		return content + " (" + string(n.Destination) + ")"
+		return content + " (" + n.Destination.Str(source) + ")"
 	case *ast.Image:
-		return content + " (" + string(n.Destination) + ")"
+		return content + " (" + n.Destination.Str(source) + ")"
 	default:
 		return content
 	}

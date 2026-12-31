@@ -807,6 +807,26 @@ func TestAnswerPreservesMarkdownContent(t *testing.T) {
 		{"code", "~~~sql\nSELECT 'a' FROM users WHERE id = 2;\n~~~", "SELECT 'a' FROM users WHERE id = 2;"},
 		{"list", "2. one\n3. two", "2. one\n3. two"},
 		{"quote", "> one\n> two", "│ one\n│ two"},
+		{"nested emphasis", "***both***", "both"},
+		{"code span over two lines", "run `ptah schema\ndrift` now", "run ptah schema drift now"},
+		{"html block", "<div>\nraw\n</div>\n\nafter", "<div>\nraw\n</div>\n\nafter"},
+		{"autolink", "<https://ptah.run>", "https://ptah.run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			output := strings.Join(renderProse(tc.input, 80), "\n")
+			c.Assert(ansiPattern.ReplaceAllString(output, ""), qt.Equals, tc.want)
+		})
+	}
+}
+
+// A character reference is untrusted text like the rest of an answer. Decoded,
+// it would bring back the escape character that terminalText removed.
+func TestAnswerKeepsCharacterReferencesOutOfTheTerminal(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"text", "a &#27;[2J b", "a &#27;[2J b"},
+		{"code span", "`&#27;[2J`", "&#27;[2J"},
+		{"link", "[a](https://ptah.run/&#27;[2J)", "a (https://ptah.run/&#27;[2J)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
