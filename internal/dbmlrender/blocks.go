@@ -81,13 +81,9 @@ func (b *builder) tables() []string {
 
 // selected is the tables this render covers, sorted by identity.
 func (b *builder) selected() []schemamodel.Table {
-	tables := make([]schemamodel.Table, 0, len(b.db.Tables))
-	for _, table := range b.db.Tables {
-		if !b.covers(table.Name) {
-			continue
-		}
-		tables = append(tables, table)
-	}
+	tables := slices.DeleteFunc(slices.Clone(b.db.Tables), func(table schemamodel.Table) bool {
+		return b.scope.leftOut[table.QualifiedName()]
+	})
 	sort.Slice(tables, func(i, j int) bool {
 		if tables[i].Schema != tables[j].Schema {
 			return tables[i].Schema < tables[j].Schema
@@ -95,18 +91,6 @@ func (b *builder) selected() []schemamodel.Table {
 		return tables[i].Name < tables[j].Name
 	})
 	return tables
-}
-
-// covers applies the include and exclude lists. Exclude wins, so a name in both
-// is excluded rather than resolved by list order.
-func (b *builder) covers(name string) bool {
-	if slices.Contains(b.opts.ExcludeTables, name) {
-		return false
-	}
-	if len(b.opts.IncludeTables) == 0 {
-		return true
-	}
-	return slices.Contains(b.opts.IncludeTables, name)
 }
 
 // fieldsOf is the table's columns, in declaration order.

@@ -1,6 +1,7 @@
 package schemaexport
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/schemamodel"
@@ -49,6 +50,36 @@ func ResolveReferenceTable(
 		match = table.QualifiedName()
 	}
 	return match
+}
+
+// DocumentColumns returns the columns a document or a diagram of db shows: the
+// declared ones, the embedded ones expanded, and the ones a partition takes from
+// its parent. The parent is looked up in db itself, so a selection that leaves
+// the parent out does not empty its partitions.
+func DocumentColumns(db *schemamodel.Database) []schemamodel.Field {
+	return schemamodel.WithParentColumns(db.Tables, schemamodel.ProcessEmbeddedFields(db.EmbeddedFields, db.Fields))
+}
+
+// DocumentPrimaryKey returns the primary-key columns of a table whose columns
+// are fields, a part of what [DocumentColumns] returned. A table that declares
+// no key has the key of the nearest parent it takes its columns from.
+func DocumentPrimaryKey(tables []schemamodel.Table, table schemamodel.Table, fields []schemamodel.Field) map[string]bool {
+	key := PrimaryKeySet(table, fields)
+	if len(key) > 0 {
+		return key
+	}
+	ancestors, _ := schemamodel.FacetAncestors(tables, table)
+	for _, ancestor := range ancestors {
+		for _, name := range ancestor.PrimaryKey {
+			if slices.ContainsFunc(fields, func(field schemamodel.Field) bool { return field.Name == name }) {
+				key[name] = true
+			}
+		}
+		if len(key) > 0 {
+			break
+		}
+	}
+	return key
 }
 
 // DocumentConstraints collects the table and column declarations that need

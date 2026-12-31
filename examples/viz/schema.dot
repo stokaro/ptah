@@ -63,8 +63,8 @@ digraph ptah_schema {
   "task_tags" [label=<
     <TABLE BORDER="1" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" COLOR="#64748b">
       <TR><TD BGCOLOR="#e2e8f0"><FONT COLOR="#0f172a"><B>task_tags</B></FONT></TD></TR>
-      <TR><TD ALIGN="LEFT" BGCOLOR="#f8fafc"><FONT COLOR="#334155">task_id : INTEGER FK</FONT></TD></TR>
-      <TR><TD ALIGN="LEFT" BGCOLOR="#f8fafc"><FONT COLOR="#334155">tag_id : INTEGER FK</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT" BGCOLOR="#f8fafc"><FONT COLOR="#334155">task_id : INTEGER PK FK</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT" BGCOLOR="#f8fafc"><FONT COLOR="#334155">tag_id : INTEGER PK FK</FONT></TD></TR>
       <TR><TD ALIGN="LEFT" BGCOLOR="#f8fafc"><FONT COLOR="#334155">tagged_by : INTEGER FK</FONT></TD></TR>
     </TABLE>
   >];

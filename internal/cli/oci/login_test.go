@@ -144,3 +144,71 @@ func TestLogin_UsesRegistryTLSSettings(t *testing.T) {
 	_, err = os.Stat(config)
 	c.Assert(err, qt.IsNil)
 }
+
+// registryRecordingCredentials starts a registry that accepts any credential. It
+// returns the address and the credentials the registry has seen.
+func registryRecordingCredentials(c *qt.C) (address string, seen *[]string) {
+	c.Helper()
+	seen = new([]string)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, password, given := r.BasicAuth()
+		if !given {
+			w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		*seen = append(*seen, username+"|"+password)
+	}))
+	c.Cleanup(server.Close)
+	c.Setenv("PTAH_OCI_CONFIG", filepath.Join(c.TempDir(), "config.json"))
+	c.Setenv("PTAH_OCI_CREDENTIAL_STORE", "file")
+	return strings.TrimPrefix(server.URL, "http://"), seen
+}
+
+// TestLogin_SendsTheWholeLine gives the same credential in every way the
+// command takes one, and reads it back from the registry.
+func TestLogin_SendsTheWholeLine(t *testing.T) {
+	tests := []struct {
+		name  string
+		stdin string
+		args  []string
+		want  string
+	}{
+		{name: "both prompts", stdin: "my user\nmy pass\n", want: "my user|my pass"},
+		{name: "both prompts, Windows line endings", stdin: "my user\r\nmy pass\r\n", want: "my user|my pass"},
+		{name: "the password prompt", stdin: "my pass\n", args: []string{"--username", "my user"}, want: "my user|my pass"},
+		{name: "no line ending", stdin: " my pass ", args: []string{"--username", "u"}, want: "u| my pass "},
+		{name: "the whole input", stdin: " my pass \n", args: []string{"--username", "u", "--password-stdin"}, want: "u| my pass "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			address, seen := registryRecordingCredentials(c)
+
+			out, err := runOCI(t, test.stdin, append([]string{"login", address, "--plain-http"}, test.args...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(*seen, qt.DeepEquals, []string{test.want})
+			c.Assert(out, qt.Not(qt.Contains), "my pass")
+		})
+	}
+}
+
+func TestLogin_RequiresBothValues(t *testing.T) {
+	tests := []struct{ name, stdin, want string }{
+		{name: "nothing to read", want: "a username is required"},
+		{name: "an empty username", stdin: "  \npass\n", want: "a username is required"},
+		{name: "no password line", stdin: "user\n", want: "a password is required"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			address, seen := registryRecordingCredentials(c)
+
+			_, err := runOCI(t, test.stdin, "login", address, "--plain-http")
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(*seen, qt.HasLen, 0)
+		})
+	}
+}

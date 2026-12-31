@@ -163,17 +163,20 @@ type runOptions struct {
 }
 
 type driftReport struct {
-	ContractVersion  int              `json:"contract_version"`
-	Command          string           `json:"command"`
-	Drift            bool             `json:"drift"`
-	Failed           bool             `json:"failed"`
-	FailureThreshold string           `json:"failure_threshold"`
-	HighestSeverity  safety.Severity  `json:"highest_severity"`
-	Dialect          string           `json:"dialect,omitempty"`
-	Sources          string           `json:"sources,omitempty"`
-	DatabaseURL      string           `json:"database_url,omitempty"`
-	IgnoredTables    []string         `json:"ignored_tables,omitempty"`
-	Findings         []safety.Finding `json:"findings,omitempty"`
+	ContractVersion  int             `json:"contract_version"`
+	Command          string          `json:"command"`
+	Drift            bool            `json:"drift"`
+	Failed           bool            `json:"failed"`
+	FailureThreshold string          `json:"failure_threshold"`
+	HighestSeverity  safety.Severity `json:"highest_severity"`
+	Dialect          string          `json:"dialect,omitempty"`
+	Sources          string          `json:"sources,omitempty"`
+	DatabaseURL      string          `json:"database_url,omitempty"`
+	// IgnoredTables are the tables --ignore left out of the check, by the name
+	// the comparison has for them. An --ignore entry that names no table is in
+	// UnmatchedIgnore instead.
+	IgnoredTables []string         `json:"ignored_tables,omitempty"`
+	Findings      []safety.Finding `json:"findings,omitempty"`
 	// Inventory counts each kind of object the comparison pairs on both sides,
 	// within its scope, so a reader can tell three tables of forty differing
 	// from three of three. It is present, possibly empty, on every report that
@@ -218,6 +221,9 @@ type driftReport struct {
 	// absent when every selector matched and when there was none. Drift and
 	// Failed say nothing about it, and the exit code does not move.
 	UnmatchedExclude []string `json:"unmatched_exclude,omitempty"`
+	// UnmatchedIgnore are the --ignore entries that named no table on either
+	// side, under the rules of UnmatchedExclude.
+	UnmatchedIgnore []string `json:"unmatched_ignore,omitempty"`
 	// Error is what the text and workflow formats print for a run that
 	// failed. The JSON format prints [errorkind.Failure] for that run instead
 	// of a report.
@@ -327,7 +333,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	// The report counts the replaced index, and only this says that its
 	// definition is the declared one.
 	invalidindex.ReportReplaced(cmd.ErrOrStderr(), result.Diff.InvalidIndexesReplaced)
-	report := assessDrift(result, opts.severity, opts.useExitCode, ignoredTables)
+	report := assessDrift(result, opts.severity, opts.useExitCode)
 
 	// The report is the answer, not a diagnostic, so it goes to stdout whether
 	// or not there is drift. It went to stderr when there was, which put the
@@ -366,7 +372,6 @@ func assessDrift(
 	result *schemaops.CompareResult,
 	severity string,
 	useExitCode bool,
-	ignoredTables []string,
 ) driftReport {
 	findings := append(safety.ClassifySchemaDiff(result.Diff), managedDataFindings(result.DataDrift)...)
 	findings = append(findings, undecidednote.Findings(result.Undecided)...)
@@ -383,7 +388,7 @@ func assessDrift(
 		Dialect:          result.Dialect,
 		Sources:          result.Sources,
 		DatabaseURL:      result.DatabaseURL,
-		IgnoredTables:    ignoredTables,
+		IgnoredTables:    result.IgnoredTables,
 		Findings:         findings,
 		Inventory:        safety.Inventory(result.Diff),
 		Undecided:        result.Undecided,
@@ -392,6 +397,7 @@ func assessDrift(
 		ManagedData:      driftedManagedData(result.DataDrift),
 		Diff:             reportDiff(result.Diff),
 		UnmatchedExclude: result.UnmatchedExclude,
+		UnmatchedIgnore:  result.UnmatchedIgnore,
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,6 +134,11 @@ type CompareResult struct {
 	// either side, in the order the warning on Diagnostics names them, and nil
 	// when every selector matched.
 	UnmatchedExclude []string
+	// IgnoredTables are the tables [CompareOptions.IgnoredTables] left out, by
+	// their qualified names, sorted, and UnmatchedIgnore the entries of it that
+	// named no table on either side.
+	IgnoredTables   []string
+	UnmatchedIgnore []string
 }
 
 // NotCompared returns what the read recorded of a kind the comparison does not
@@ -248,8 +255,12 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 		return nil, fmt.Errorf("error reading database schema: %w", errorkind.TargetRead(err))
 	}
 
-	// Ahead of --ignore, so a selector is measured against what the read found:
-	// a table both flags name is not a selector that matched nothing.
+	// Both selections are measured against what the read found, so a table that
+	// both flags name counts for each of them.
+	ignoredTables, unmatchedIgnore := matchIgnoredTables(desired, dbSchema, opts.IgnoredTables)
+	if len(unmatchedIgnore) > 0 && opts.Diagnostics != nil {
+		fmt.Fprintf(opts.Diagnostics, "Warning: the --ignore selection matched no tables: %s.\n", quotedList(unmatchedIgnore))
+	}
 	info := conn.Info()
 	selection.Names = conn
 	var unmatched []string
@@ -315,6 +326,8 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 		DataDrift:   dataDrift,
 
 		UnmatchedExclude: unmatched,
+		IgnoredTables:    ignoredTables,
+		UnmatchedIgnore:  unmatchedIgnore,
 	}, nil
 }
 
@@ -349,6 +362,40 @@ func compareManagedData(
 		return nil, fmt.Errorf("error comparing declared rows: %w", err)
 	}
 	return summary, nil
+}
+
+// matchIgnoredTables returns the tables of either side that names leaves out, by
+// qualified name and sorted, and the names no table has.
+func matchIgnoredTables(desired *schemamodel.Database, live *catalog.Database, names []string) (tables, unmatched []string) {
+	type candidate struct{ qualified, name string }
+	candidates := make([]candidate, 0, len(desired.Tables)+len(live.Tables))
+	for _, table := range desired.Tables {
+		candidates = append(candidates, candidate{qualified: table.QualifiedName(), name: table.Name})
+	}
+	for _, table := range live.Tables {
+		candidates = append(candidates, candidate{qualified: table.QualifiedName(), name: table.Name})
+	}
+	for _, name := range names {
+		entry, matched := tableSet([]string{name}), false
+		for _, table := range candidates {
+			if isIgnoredTable(entry, table.qualified, table.name) {
+				tables, matched = append(tables, table.qualified), true
+			}
+		}
+		if !matched {
+			unmatched = append(unmatched, name)
+		}
+	}
+	slices.Sort(tables)
+	return slices.Compact(tables), unmatched
+}
+
+func quotedList(names []string) string {
+	quoted := make([]string, 0, len(names))
+	for _, name := range names {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // Only drop a shared enum if both sides agree it belongs exclusively to

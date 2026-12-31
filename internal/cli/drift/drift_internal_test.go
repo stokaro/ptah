@@ -139,7 +139,7 @@ func TestAssessDriftGradesAnUndecidedObject(t *testing.T) {
 			c := qt.New(t)
 			result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{}, Undecided: test.undecided}
 
-			report := assessDrift(result, test.severity, test.useExitCode, nil)
+			report := assessDrift(result, test.severity, test.useExitCode)
 
 			c.Assert(report.Drift, qt.IsFalse)
 			c.Assert(report.Failed, qt.Equals, test.wantFailed)
@@ -157,7 +157,7 @@ func TestWriteTextReportNamesAnUndecidedObject(t *testing.T) {
 	result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{}, Undecided: undecidedRoles("reporter", "auditor")}
 	var buf bytes.Buffer
 
-	err := writeReport(t.Context(), &buf, formatText, assessDrift(result, severityAll, true, nil), schemaext.Registry{})
+	err := writeReport(t.Context(), &buf, formatText, assessDrift(result, severityAll, true), schemaext.Registry{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(buf.String(), qt.Equals, `No schema drift found, but 2 declared objects could not be decided (highest severity: warning).
@@ -180,7 +180,7 @@ func TestWriteGitHubActionsReportAnnotatesAnUndecidedObject(t *testing.T) {
 	result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{}, Undecided: undecidedRoles("reporter")}
 	var buf bytes.Buffer
 
-	err := writeReport(t.Context(), &buf, formatGitHubActions, assessDrift(result, severityAll, true, nil), schemaext.Registry{})
+	err := writeReport(t.Context(), &buf, formatGitHubActions, assessDrift(result, severityAll, true), schemaext.Registry{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(buf.String(), qt.Equals, "::error title=Ptah schema drift::No schema drift found, but 1 declared object"+
@@ -196,7 +196,7 @@ func TestWriteJSONReportCarriesTheUndecidedObjects(t *testing.T) {
 	result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{}, Undecided: undecidedRoles("reporter")}
 	var buf bytes.Buffer
 
-	err := writeReport(t.Context(), &buf, formatJSON, assessDrift(result, severityAll, true, nil), schemaext.Registry{})
+	err := writeReport(t.Context(), &buf, formatJSON, assessDrift(result, severityAll, true), schemaext.Registry{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(buf.String(), qt.Contains, `"drift": false,
@@ -231,7 +231,7 @@ func TestWriteReportNamesAnUndecidedExpression(t *testing.T) {
 			result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{UndecidedExpressions: []difftypes.UndecidedExpression{{Index: true, Name: "IX on T"}}}}
 			var buf bytes.Buffer
 
-			err := writeReport(t.Context(), &buf, test.format, assessDrift(result, severityAll, true, nil), schemaext.Registry{})
+			err := writeReport(t.Context(), &buf, test.format, assessDrift(result, severityAll, true), schemaext.Registry{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(buf.String(), qt.Contains, test.want)
@@ -269,7 +269,7 @@ func TestAssessDriftLeavesTheAnswerAloneOverAnObjectItDidNotCompare(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			report := assessDrift(resultHolding(test.object), test.severity, true, nil)
+			report := assessDrift(resultHolding(test.object), test.severity, true)
 
 			c.Assert(report.Drift, qt.IsFalse)
 			c.Assert(report.Failed, qt.IsFalse)
@@ -331,7 +331,7 @@ func TestWriteReportNamesWhatItDidNotCompare(t *testing.T) {
 			c := qt.New(t)
 			var buf bytes.Buffer
 
-			err := writeReport(t.Context(), &buf, test.format, assessDrift(test.result, severityAll, true, nil), schemaext.Registry{})
+			err := writeReport(t.Context(), &buf, test.format, assessDrift(test.result, severityAll, true), schemaext.Registry{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(buf.String(), qt.Equals, test.want)
@@ -346,7 +346,7 @@ func TestWriteJSONReportNamesWhatItDidNotCompare(t *testing.T) {
 	c := qt.New(t)
 	var buf bytes.Buffer
 
-	err := writeReport(t.Context(), &buf, formatJSON, assessDrift(resultHolding(unmodeledEvent), severityAll, true, nil), schemaext.Registry{})
+	err := writeReport(t.Context(), &buf, formatJSON, assessDrift(resultHolding(unmodeledEvent), severityAll, true), schemaext.Registry{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(buf.String(), qt.Contains, `"drift": false,
@@ -360,7 +360,7 @@ func TestWriteJSONReportNamesWhatItDidNotCompare(t *testing.T) {
   ],`)
 
 	buf.Reset()
-	err = writeReport(t.Context(), &buf, formatJSON, assessDrift(resultHolding(), severityAll, true, nil), schemaext.Registry{})
+	err = writeReport(t.Context(), &buf, formatJSON, assessDrift(resultHolding(), severityAll, true), schemaext.Registry{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(buf.String(), qt.Not(qt.Contains), "not_compared")
@@ -374,7 +374,7 @@ func TestWriteTextReportNamesWhatItDidNotCompareBesideADifference(t *testing.T) 
 	result.Diff = &difftypes.SchemaDiff{TablesRemoved: difftypes.TableRemovals{{Name: "orphan"}}}
 	var buf bytes.Buffer
 
-	err := writeReport(t.Context(), &buf, formatText, assessDrift(result, severityAll, true, nil), schemaext.Registry{})
+	err := writeReport(t.Context(), &buf, formatText, assessDrift(result, severityAll, true), schemaext.Registry{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(buf.String(), qt.Equals, `Schema drift detected (highest severity: destructive).
@@ -408,7 +408,7 @@ func TestAssessDriftLeavesRolePasswordsInThePlan(t *testing.T) {
 		RolesRemoved:  difftypes.RoleChanges{{Name: "former", Password: role.Password}},
 		RolesModified: []difftypes.RoleDiff{{RoleName: "existing", Desired: role, Changes: map[string]string{"login": "false -> true"}}},
 	}
-	report := assessDrift(&schemaops.CompareResult{Diff: diff}, severityAll, true, nil)
+	report := assessDrift(&schemaops.CompareResult{Diff: diff}, severityAll, true)
 	c.Assert(report.Diff.RolesAdded[0].Password, qt.Equals, "")
 	c.Assert(report.Diff.RolesRemoved[0].Password, qt.Equals, "")
 	c.Assert(report.Diff.RolesModified[0].Desired.Password, qt.Equals, "")

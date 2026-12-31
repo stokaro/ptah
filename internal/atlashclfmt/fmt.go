@@ -22,14 +22,17 @@ import (
 type fileFunc func(path string) (bool, error)
 
 // FormatPaths formats HCL schema files under every provided path and returns
-// the files whose content changed.
+// the files whose content changed. It stops at the first file it cannot format,
+// and returns the ones it has rewritten by then together with the error: they
+// are changed on disk, so the caller names them.
 func FormatPaths(paths []string) ([]string, error) {
 	return processPaths(paths, FormatFile)
 }
 
 // CheckPaths reports the HCL schema files under every provided path whose
 // content is not in canonical format, without rewriting anything. It is the
-// no-write CI companion of [FormatPaths].
+// no-write CI companion of [FormatPaths], and returns the files it found before
+// an error in the same way.
 func CheckPaths(paths []string) ([]string, error) {
 	return processPaths(paths, checkFile)
 }
@@ -38,16 +41,16 @@ func processPaths(paths []string, process fileFunc) ([]string, error) {
 	changed := make([]string, 0)
 	for _, path := range paths {
 		pathChanged, err := processPath(path, process)
-		if err != nil {
-			return nil, err
-		}
 		changed = append(changed, pathChanged...)
+		if err != nil {
+			return changed, err
+		}
 	}
 	return changed, nil
 }
 
 // FormatPath formats one file or recursively formats every .hcl file under a
-// directory.
+// directory. Beside an error it returns what [FormatPaths] returns.
 func FormatPath(path string) ([]string, error) {
 	return processPath(path, FormatFile)
 }
@@ -86,7 +89,7 @@ func processPath(path string, process fileFunc) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("schema fmt %s: %w", path, err)
+		return changed, fmt.Errorf("schema fmt %s: %w", path, err)
 	}
 	return changed, nil
 }

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/cli/schema"
 )
 
 // dbmlModel is a schema with a key, a unique column, a foreign key and a view,
@@ -135,4 +137,96 @@ func TestSchemaExportRefusesAnUnknownTargetAndNamesDBML(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, "dbml")
+}
+
+// TestSchemaExportDBMLFilteredDocumentReadsBack leaves out a table that two
+// foreign keys and a trigger name, and gives the document back to Ptah.
+func TestSchemaExportDBMLFilteredDocumentReadsBack(t *testing.T) {
+	tests := []struct {
+		name   string
+		filter []string
+	}{
+		{name: "excluded", filter: []string{"--exclude-tables", "a"}},
+		{name: "not included", filter: []string{"--include-tables", "b"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeSchemaSQL(c, `CREATE TABLE a (id int primary key, n int, UNIQUE (id, n));
+CREATE TABLE b (id int primary key, n int, a_id int references a(id),
+  CONSTRAINT b_pair FOREIGN KEY (id, n) REFERENCES a (id, n));
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER ta BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f();
+`)
+			outPath := filepath.Join(filepath.Dir(path), "out.dbml")
+
+			_, stderr, err := runSchemaExport(append([]string{
+				"--to", "dbml", "--schema-file", path, "--dialect", "postgres", "--out", outPath,
+			}, test.filter...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			c.Assert(stderr, qt.Equals, `warning: foreign key b_a_id_fkey of table b references table a; the table filter leaves that table out, so the export leaves the key out
+warning: foreign key b_pair of table b references table a; the table filter leaves that table out, so the export leaves the key out
+warning: DBML cannot express functions (1); the export leaves them out
+`)
+			validate := schema.NewSchemaCommand()
+			var report strings.Builder
+			validate.SetOut(&report)
+			validate.SetErr(&report)
+			validate.SetArgs([]string{"validate", "--schema-file", outPath, "--dialect", "postgres"})
+			c.Assert(validate.Execute(), qt.IsNil, qt.Commentf("%s", &report))
+		})
+	}
+}
+
+// TestSchemaExportDBMLNamesTheTableOptionsOfAFile expects the label a database
+// export gives the same options when the dialect says whose they are, and a
+// neutral one when nothing does.
+func TestSchemaExportDBMLNamesTheTableOptionsOfAFile(t *testing.T) {
+	const (
+		mysqlSQL = `CREATE TABLE p (id int primary key) ENGINE=MyISAM DEFAULT CHARSET=latin1;
+CREATE TABLE plain (id int primary key);
+`
+		sqliteSQL = `CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT;
+CREATE TABLE b (id INTEGER PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE plain (id INTEGER PRIMARY KEY);
+`
+		mysqlHCL = `schema "shop" {
+}
+table "p" {
+  schema  = schema.shop
+  engine  = "MyISAM"
+  charset = "latin1"
+  column "id" {
+    type = int
+  }
+}
+`
+	)
+	tests := []struct {
+		name string
+		file string
+		body string
+		args []string
+		want string
+	}{
+		{name: "MySQL, SQL", file: "s.sql", body: mysqlSQL, args: []string{"--dialect", "mysql"}, want: "MySQL table options (1)"},
+		{name: "MySQL, HCL", file: "s.hcl", body: mysqlHCL, args: []string{"--dialect", "mysql"}, want: "MySQL table options (1)"},
+		{name: "SQLite", file: "s.sql", body: sqliteSQL, args: []string{"--dialect", "sqlite"}, want: "SQLite table options (2)"},
+		{name: "a filtered table", file: "s.sql", body: sqliteSQL, args: []string{"--dialect", "sqlite", "--exclude-tables", "a"}, want: "SQLite table options (1)"},
+		{name: "no dialect", file: "s.sql", body: mysqlSQL, want: "table options (1)"},
+		{name: "another dialect", file: "s.hcl", body: mysqlHCL, args: []string{"--dialect", "postgres"}, want: "table options (1)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), test.file)
+			c.Assert(os.WriteFile(path, []byte(test.body), 0o600), qt.IsNil)
+
+			_, stderr, err := runSchemaExport(append([]string{"--to", "dbml", "--schema-file", path}, test.args...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			c.Assert(stderr, qt.Equals, "warning: DBML cannot express "+test.want+"; the export leaves them out\n")
+		})
+	}
 }

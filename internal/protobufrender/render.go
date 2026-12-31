@@ -2,6 +2,7 @@ package protobufrender
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,7 +32,7 @@ func render(f file) string {
 		if i > 0 {
 			sb.WriteString("\n")
 		}
-		renderMessage(&sb, msg)
+		renderMessage(&sb, msg, wellKnownPrefix(f.Package))
 	}
 	for i, en := range f.Enums {
 		if i > 0 || len(f.Messages) > 0 {
@@ -69,7 +70,23 @@ func renderHeader(siblings []string) string {
 	return header
 }
 
-func renderMessage(sb *strings.Builder, msg message) {
+// wellKnownPrefix is what a file of package pkg writes before a google.protobuf
+// type: a leading dot where the relative name means another package, and nothing
+// anywhere else. Protobuf looks a name up from the innermost scope outward by
+// its first segment, so inside acme.google.v1 the segment google is acme.google,
+// and the search ends there.
+//
+// The dot belongs to the text of the file and not to the model: the comparison
+// with the previous file reads full names, and they have none.
+func wellKnownPrefix(pkg string) string {
+	_, below, _ := strings.Cut(pkg, ".")
+	if slices.Contains(strings.Split(below, "."), "google") {
+		return "."
+	}
+	return ""
+}
+
+func renderMessage(sb *strings.Builder, msg message, wellKnown string) {
 	writeComment(sb, "", msg.Comment)
 	// buf format collapses an empty body to "{}", so emitting "{\n}" would make
 	// the file a non-fixed point: one `buf format -w` would rewrite it and
@@ -85,6 +102,9 @@ func renderMessage(sb *strings.Builder, msg message) {
 		sb.WriteString("  ")
 		if fld.Repeated {
 			sb.WriteString("repeated ")
+		}
+		if strings.HasPrefix(fld.Type, "google.protobuf.") {
+			sb.WriteString(wellKnown)
 		}
 		sb.WriteString(fld.Type + " " + fld.Name + " = " + strconv.FormatInt(int64(fld.Number), 10) + ";\n")
 	}

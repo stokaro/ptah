@@ -6,6 +6,7 @@ import (
 	"html"
 	"slices"
 	"strings"
+	"unicode"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaexport"
@@ -90,7 +91,28 @@ func Render(db *schemamodel.Database, opts Options) ([]byte, error) {
 type graphModel struct {
 	Tables        []schemamodel.Table
 	FieldsByTable map[string][]schemamodel.Field
+	KeysByTable   map[string]tableKeys
 	Relationships []relationship
+}
+
+// tableKeys names the key columns of one table, whether the key is declared on
+// the column or on the table.
+type tableKeys struct {
+	primary map[string]bool
+	foreign map[string]bool
+}
+
+// labels returns the key markers of a column, in the order every format writes
+// them.
+func (k tableKeys) labels(column string) []string {
+	labels := make([]string, 0, 2)
+	if k.primary[column] {
+		labels = append(labels, "PK")
+	}
+	if k.foreign[column] {
+		labels = append(labels, "FK")
+	}
+	return labels
 }
 
 func normalizeOptions(opts Options) Options {
@@ -119,7 +141,7 @@ func buildModel(db *schemamodel.Database, excludeTables []string) graphModel {
 		tableNames[table.QualifiedName()] = struct{}{}
 	}
 
-	fields := schemamodel.ProcessEmbeddedFields(db.EmbeddedFields, db.Fields)
+	fields := schemaexport.DocumentColumns(db)
 	fieldsByTable := make(map[string][]schemamodel.Field)
 	seenFields := make(map[string]struct{})
 	for _, field := range fields {
@@ -155,8 +177,45 @@ func buildModel(db *schemamodel.Database, excludeTables []string) graphModel {
 	return graphModel{
 		Tables:        tables,
 		FieldsByTable: fieldsByTable,
+		KeysByTable:   keysByTable(db, tables, fieldsByTable),
 		Relationships: relationships,
 	}
+}
+
+func keysByTable(
+	db *schemamodel.Database,
+	tables []schemamodel.Table,
+	fieldsByTable map[string][]schemamodel.Field,
+) map[string]tableKeys {
+	keys := make(map[string]tableKeys, len(tables))
+	tableByStruct := make(map[string]schemamodel.Table, len(tables))
+	for _, table := range tables {
+		tableByStruct[table.StructName] = table
+		name := table.QualifiedName()
+		foreign := make(map[string]bool)
+		for _, field := range fieldsByTable[name] {
+			if strings.TrimSpace(field.Foreign) != "" {
+				foreign[field.Name] = true
+			}
+		}
+		keys[name] = tableKeys{
+			primary: schemaexport.DocumentPrimaryKey(db.Tables, table, fieldsByTable[name]),
+			foreign: foreign,
+		}
+	}
+	for _, constraint := range db.Constraints {
+		if !strings.EqualFold(constraint.Type, "FOREIGN KEY") {
+			continue
+		}
+		table, ok := tableForConstraint(tables, tableByStruct, constraint)
+		if !ok {
+			continue
+		}
+		for _, column := range constraint.Columns {
+			keys[table.QualifiedName()].foreign[column] = true
+		}
+	}
+	return keys
 }
 
 func fieldRelationships(tables []schemamodel.Table, fieldsByTable map[string][]schemamodel.Field, tableNames map[string]struct{}) []relationship {
@@ -280,7 +339,7 @@ func renderDOT(model graphModel, opts Options) string {
 		b.WriteString("  edge [color=\"#2563eb\", fontcolor=\"#1e3a8a\"];\n")
 	}
 	for _, table := range model.Tables {
-		fmt.Fprintf(&b, "  %q [label=<\n%s\n  >];\n", table.QualifiedName(), dotTableLabel(table, model.FieldsByTable[table.QualifiedName()], opts))
+		fmt.Fprintf(&b, "  %q [label=<\n%s\n  >];\n", table.QualifiedName(), dotTableLabel(table, model, opts))
 	}
 	for _, rel := range model.Relationships {
 		fmt.Fprintf(&b, "  %q -> %q [label=%q];\n", rel.From, rel.To, rel.Label)
@@ -319,7 +378,7 @@ func annotationColor(severity, theme string) string {
 	}
 }
 
-func dotTableLabel(table schemamodel.Table, fields []schemamodel.Field, opts Options) string {
+func dotTableLabel(table schemamodel.Table, model graphModel, opts Options) string {
 	borderColor := "#64748b"
 	headerColor := "#e2e8f0"
 	rowColor := "#f8fafc"
@@ -362,13 +421,14 @@ func dotTableLabel(table schemamodel.Table, fields []schemamodel.Field, opts Opt
 		)
 	}
 	if opts.IncludeColumns {
-		for _, field := range fields {
+		keys := model.KeysByTable[table.QualifiedName()]
+		for _, field := range model.FieldsByTable[table.QualifiedName()] {
 			fmt.Fprintf(
 				&b,
 				"      <TR><TD ALIGN=\"LEFT\" BGCOLOR=\"%s\"><FONT COLOR=\"%s\">%s</FONT></TD></TR>\n",
 				rowColor,
 				rowTextColor,
-				escapeHTML(fieldLabel(field)),
+				escapeHTML(fieldLabel(field, keys.labels(field.Name))),
 			)
 		}
 	}
@@ -384,26 +444,21 @@ func renderMermaid(model graphModel, opts Options) string {
 	b.WriteString("erDiagram\n")
 	names := mermaidNames(model.Tables)
 	for _, table := range model.Tables {
-		name := names[table.QualifiedName()]
-		if !opts.IncludeColumns {
-			fmt.Fprintf(&b, "  %s {\n  }\n", name)
-			continue
-		}
-		fmt.Fprintf(&b, "  %s {\n", name)
-		for _, field := range model.FieldsByTable[table.QualifiedName()] {
-			fmt.Fprintf(&b, "    %s %s%s\n", mermaidType(field.Type), mermaidIdentifier(field.Name), mermaidFieldKeySuffix(field))
+		tableName := table.QualifiedName()
+		fmt.Fprintf(&b, "  %s%s {\n", names[tableName], mermaidAlias(names[tableName], tableName))
+		if opts.IncludeColumns {
+			writeMermaidColumns(&b, model.FieldsByTable[tableName], model.KeysByTable[tableName])
 		}
 		b.WriteString("  }\n")
 	}
 	for _, rel := range model.Relationships {
-		fmt.Fprintf(&b, "  %s ||--o{ %s : %q\n", names[rel.To], names[rel.From], rel.Label)
+		fmt.Fprintf(&b, "  %s ||--o{ %s : %s\n", names[rel.To], names[rel.From], mermaidText(rel.Label))
 	}
-	// Mermaid's erDiagram has no per-entity styling and no display name, so an
-	// annotation cannot be drawn on the node the way DOT draws it. It is
-	// written as a comment beside the entity it belongs to rather than left
-	// out: the file then carries every finding, and a reader who opens it sees
-	// which entity each one is about. Use --format dot (or svg) for a diagram
-	// that shows them.
+	// Mermaid's erDiagram has no row for a finding, so an annotation cannot be
+	// drawn on the node the way DOT draws it. It is written as a comment that
+	// names the entity it belongs to rather than left out: the file then
+	// carries every finding, and a reader who opens it sees which entity each
+	// one is about. Use --format dot (or svg) for a diagram that shows them.
 	for _, table := range model.Tables {
 		annotation, marked := opts.Annotations[table.QualifiedName()]
 		if !marked {
@@ -418,52 +473,120 @@ func renderMermaid(model graphModel, opts Options) string {
 	return b.String()
 }
 
+// writeMermaidColumns writes one attribute per column. A column whose name an
+// attribute cannot carry has its real name in the attribute's comment.
+func writeMermaidColumns(b *strings.Builder, fields []schemamodel.Field, keys tableKeys) {
+	used := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		name := uniqueMermaidIdentifier(field.Name, mermaidAttributeKeywords, used)
+		fmt.Fprintf(b, "    %s %s", mermaidType(field.Type), name)
+		if labels := keys.labels(field.Name); len(labels) > 0 {
+			b.WriteString(" " + strings.Join(labels, ","))
+		}
+		if name != field.Name {
+			b.WriteString(" " + mermaidText(field.Name))
+		}
+		b.WriteString("\n")
+	}
+}
+
 func mermaidNames(tables []schemamodel.Table) map[string]string {
 	used := make(map[string]struct{}, len(tables))
 	names := make(map[string]string, len(tables))
 	for _, table := range tables {
 		tableName := table.QualifiedName()
-		base := mermaidIdentifier(tableName)
-		name := base
-		for suffix := 2; ; suffix++ {
-			if _, ok := used[name]; !ok {
-				break
-			}
-			name = fmt.Sprintf("%s_%d", base, suffix)
-		}
-		used[name] = struct{}{}
-		names[tableName] = name
+		names[tableName] = uniqueMermaidIdentifier(tableName, mermaidEntityKeywords, used)
 	}
 	return names
 }
 
-func fieldLabel(field schemamodel.Field) string {
-	labels := make([]string, 0, 2)
-	if field.Primary {
-		labels = append(labels, "PK")
+// The words erDiagram reads as syntax, in any letter case, where a table name
+// and where a column name stands. One of them written as it is makes the whole
+// diagram a syntax error.
+var (
+	mermaidEntityKeywords = []string{
+		"class", "classdef", "end", "erdiagram", "many", "one", "style", "subgraph", "to",
 	}
-	if field.Foreign != "" {
-		labels = append(labels, "FK")
+	mermaidAttributeKeywords = []string{"fk", "pk", "uk"}
+)
+
+// uniqueMermaidIdentifier returns the identifier for name, and records it in
+// used. A keyword gets an underscore after it, and an identifier that used
+// already holds gets a number.
+func uniqueMermaidIdentifier(name string, keywords []string, used map[string]struct{}) string {
+	base := mermaidIdentifier(name)
+	if slices.Contains(keywords, strings.ToLower(base)) {
+		base += "_"
 	}
+	identifier := base
+	for suffix := 2; ; suffix++ {
+		if _, taken := used[identifier]; !taken {
+			break
+		}
+		identifier = fmt.Sprintf("%s_%d", base, suffix)
+	}
+	used[identifier] = struct{}{}
+	return identifier
+}
+
+// mermaidAlias is the display name of an entity whose identifier is not the name
+// of its table, and nothing for any other entity.
+func mermaidAlias(identifier, name string) string {
+	if identifier == name {
+		return ""
+	}
+	return "[" + mermaidText(name) + "]"
+}
+
+// mermaidText quotes text for an entity alias, an attribute comment or a
+// relationship label.
+//
+// Mermaid reads Markdown and HTML inside the quotes and has no backslash
+// escape. A character with a meaning there is written as Mermaid's numeric
+// entity, so the diagram shows the text as it is. An underscore between two
+// ASCII letters or digits opens no emphasis and stays readable in the source.
+func mermaidText(text string) string {
+	runes := []rune(text)
+	var b strings.Builder
+	b.WriteByte('"')
+	for i, r := range runes {
+		plain := unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || strings.ContainsRune(" .,:-/()'$@+=", r)
+		if r == '_' {
+			plain = betweenASCIIWords(runes, i)
+		}
+		if plain {
+			b.WriteRune(r)
+			continue
+		}
+		fmt.Fprintf(&b, "#%d;", r)
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// betweenASCIIWords reports whether the run of underscores around position i has
+// an ASCII letter or digit on both sides.
+func betweenASCIIWords(text []rune, i int) bool {
+	start, end := i, i
+	for start >= 0 && text[start] == '_' {
+		start--
+	}
+	for end < len(text) && text[end] == '_' {
+		end++
+	}
+	return start >= 0 && end < len(text) && isASCIIWord(text[start]) && isASCIIWord(text[end])
+}
+
+func isASCIIWord(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+}
+
+func fieldLabel(field schemamodel.Field, labels []string) string {
 	suffix := ""
 	if len(labels) > 0 {
 		suffix = " " + strings.Join(labels, " ")
 	}
 	return fmt.Sprintf("%s : %s%s", field.Name, field.Type, suffix)
-}
-
-func mermaidFieldKeySuffix(field schemamodel.Field) string {
-	labels := make([]string, 0, 2)
-	if field.Primary {
-		labels = append(labels, "PK")
-	}
-	if field.Foreign != "" {
-		labels = append(labels, "FK")
-	}
-	if len(labels) == 0 {
-		return ""
-	}
-	return " " + strings.Join(labels, ",")
 }
 
 func mermaidType(sqlType string) string {
@@ -482,17 +605,13 @@ func mermaidIdentifier(name string) string {
 	}
 	var b strings.Builder
 	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		if isASCIIWord(r) {
 			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
+			continue
 		}
+		b.WriteByte('_')
 	}
 	value := b.String()
-	if value == "" {
-		return "_"
-	}
 	first := value[0]
 	if first >= '0' && first <= '9' {
 		return "_" + value

@@ -105,7 +105,7 @@ func TestAbandon_RefusesPositionalArgumentsBeforeConnecting(t *testing.T) {
 		"--db-url", "postgres://127.0.0.1:1/nothing",
 		"--run-id", "run-1", "--reason", "the migration was superseded")
 
-	c.Assert(err, qt.ErrorMatches, `unknown command "accidental-positional" for "inference abandon"`)
+	c.Assert(err, qt.ErrorMatches, `unexpected positional arguments \["accidental-positional"\]`)
 }
 
 // TestHoldVerbs_RefuseARunNobodyNamed keeps both verbs from acting on a run

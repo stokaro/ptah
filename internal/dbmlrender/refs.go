@@ -16,14 +16,17 @@ import (
 // FOREIGN KEY constraint: a composite key always, and a key over one column
 // when that column carries another one already. Both are written, so a table
 // with two keys over one column keeps both (stokaro/ptah#3917).
-func (b *builder) references() []string {
+//
+// A key to a table the filter leaves out is returned in filtered instead, as
+// the text of its warning.
+func (b *builder) references() (lines, filtered []string) {
 	tables := b.selected()
 	byStruct := make(map[string]schemamodel.Table, len(tables))
 	for _, table := range tables {
 		byStruct[table.StructName] = table
 	}
 
-	lines := make([]string, 0, 4)
+	lines = make([]string, 0, 4)
 	for _, field := range b.db.Fields {
 		table, known := byStruct[field.StructName]
 		if !known || field.Foreign == "" {
@@ -31,6 +34,11 @@ func (b *builder) references() []string {
 		}
 		line, ok := columnReference(table, field)
 		if !ok {
+			continue
+		}
+		if b.scope.leavesOut(table, field.Foreign) {
+			target, _, _ := parseForeign(field.Foreign)
+			filtered = append(filtered, filteredReference(table, field.ForeignKeyName, []string{field.Name}, target))
 			continue
 		}
 		lines = append(lines, line)
@@ -41,11 +49,26 @@ func (b *builder) references() []string {
 			if !ok {
 				continue
 			}
+			if b.scope.leavesOut(table, constraint.ForeignTable) {
+				filtered = append(filtered, filteredReference(table, constraint.Name, constraint.Columns, constraint.ForeignTable))
+				continue
+			}
 			lines = append(lines, line)
 		}
 	}
 	sort.Strings(lines)
-	return lines
+	sort.Strings(filtered)
+	return lines, filtered
+}
+
+// filteredReference names a foreign key and the table it points to. A key
+// without a name is named by its columns.
+func filteredReference(table schemamodel.Table, name string, columns []string, target string) string {
+	key := "foreign key on " + strings.Join(columns, ", ")
+	if name != "" {
+		key = "foreign key " + name
+	}
+	return fmt.Sprintf("%s of table %s references table %s", key, table.QualifiedName(), strings.TrimSpace(target))
 }
 
 // columnReference renders the `Ref` a column's own foreign key declares, and

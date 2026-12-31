@@ -96,7 +96,7 @@ An extension ignore_extensions names is never reported as drift.`,
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.connectTimeout, dbcli.ConnectTimeoutFlagName, dbcli.DefaultConnectTimeout.String(), "Maximum time for each database comparison, including the catalog read")
-	flags.StringSliceVar(&opts.rootDirs, serveRootDirFlag, nil, "Directory to scan for Go annotations (repeatable)")
+	flags.StringArrayVar(&opts.rootDirs, serveRootDirFlag, nil, "Directory to scan for Go annotations (repeatable)")
 	flags.StringArrayVar(&opts.schemaFiles, serveSchemaFileFlag, nil,
 		"SQL, YAML, HCL, or DBML desired-schema file (repeatable; combines with --root-dir)")
 	flags.StringVar(&opts.dbURL, serveDBURLFlag, "", "Database URL to compare against")

@@ -92,9 +92,9 @@ func TestRenderMermaidAvoidsSanitizedNameCollisions(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	text := string(output)
-	c.Assert(strings.Count(text, "  auth_users {\n"), qt.Equals, 1)
-	c.Assert(strings.Count(text, "  auth_users_2 {\n"), qt.Equals, 1)
-	c.Assert(strings.Count(text, "  auth_users_2_2 {\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "  auth_users[\"auth.users\"] {\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "  auth_users_2[\"auth_users\"] {\n"), qt.Equals, 1)
+	c.Assert(strings.Count(text, "  auth_users_2_2[\"auth_users_2\"] {\n"), qt.Equals, 1)
 	c.Assert(text, qt.Contains, `  auth_users ||--o{ auth_users_2 : "fk_auth_users_user_id"`)
 }
 
@@ -294,4 +294,138 @@ func TestRender_WithoutAnnotationsIsByteIdentical(t *testing.T) {
 			c.Assert(string(plain), qt.Not(qt.Contains), "%%")
 		})
 	}
+}
+
+// tableKeyDatabase declares its keys on the tables: a composite primary key, a
+// composite foreign key, and a foreign key over one column.
+func tableKeyDatabase() *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "Parent", Name: "parent", PrimaryKey: []string{"a", "b"}},
+			{StructName: "User", Name: "users"},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "Parent", Name: "a", Type: "integer"},
+			{StructName: "Parent", Name: "b", Type: "integer"},
+			{StructName: "Parent", Name: "note", Type: "text"},
+			{StructName: "User", Name: "id", Type: "integer", Primary: true},
+			{StructName: "User", Name: "pa", Type: "integer"},
+			{StructName: "User", Name: "pb", Type: "integer"},
+			{StructName: "User", Name: "boss", Type: "integer"},
+		},
+		Constraints: []schemamodel.Constraint{
+			{
+				StructName: "User", Table: "users", Name: "fk_p", Type: "FOREIGN KEY",
+				Columns: []string{"pa", "pb"}, ForeignTable: "parent", ForeignColumns: []string{"a", "b"},
+			},
+			{
+				StructName: "User", Table: "users", Name: "fk_boss", Type: "FOREIGN KEY",
+				Columns: []string{"boss"}, ForeignTable: "users", ForeignColumn: "id",
+			},
+			{StructName: "Parent", Table: "parent", Name: "uq_note", Type: "UNIQUE", Columns: []string{"note"}},
+		},
+	}
+}
+
+func TestRender_MarksKeysDeclaredOnTheTable(t *testing.T) {
+	tests := []struct {
+		name, format string
+		want         []string
+	}{
+		{
+			name: "mermaid", format: schemaviz.FormatMermaid,
+			want: []string{
+				"    integer a PK\n", "    integer b PK\n", "    text note\n",
+				"    integer id PK\n", "    integer pa FK\n", "    integer pb FK\n", "    integer boss FK\n",
+			},
+		},
+		{
+			name: "dot", format: schemaviz.FormatDOT,
+			want: []string{
+				">a : integer PK<", ">b : integer PK<", ">note : text<",
+				">id : integer PK<", ">pa : integer FK<", ">pb : integer FK<", ">boss : integer FK<",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			output, err := schemaviz.Render(tableKeyDatabase(), schemaviz.Options{Format: test.format, IncludeColumns: true})
+
+			c.Assert(err, qt.IsNil)
+			for _, want := range test.want {
+				c.Assert(string(output), qt.Contains, want)
+			}
+		})
+	}
+}
+
+// The expected documents render with Mermaid 13 and show the names on the left
+// as they are. A name with a character Mermaid gives a meaning to is written
+// with numeric entities.
+func TestRender_MermaidKeepsTheNamesItCannotWrite(t *testing.T) {
+	tests := []struct{ name, table, column, want string }{
+		{
+			name: "plain names stay bare", table: "order_items", column: "order_id",
+			want: "  order_items {\n    int order_id\n  }\n",
+		},
+		{
+			name: "Cyrillic", table: "заказы", column: "имя",
+			want: "  ______[\"заказы\"] {\n    int ___ \"имя\"\n  }\n",
+		},
+		{
+			name: "accents and punctuation", table: "stra-ße", column: "a b.c",
+			want: "  stra__e[\"stra-ße\"] {\n    int a_b_c \"a b.c\"\n  }\n",
+		},
+		{
+			name: "characters with a meaning in Mermaid", table: "a%b<i>&c*d*", column: `q\r#1;_x_y`,
+			want: "  a_b_i__c_d_[\"a#37;b#60;i#62;#38;c#42;d#42;\"] {\n" +
+				"    int q_r_1__x_y \"q#92;r#35;1#59;#95;x_y\"\n  }\n",
+		},
+		{
+			name: "words of the grammar", table: "Class", column: "PK",
+			want: "  Class_[\"Class\"] {\n    int PK_ \"PK\"\n  }\n",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			output, err := schemaviz.Render(&schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "T", Name: test.table}},
+				Fields: []schemamodel.Field{{StructName: "T", Name: test.column, Type: "int"}},
+			}, schemaviz.Options{Format: schemaviz.FormatMermaid, IncludeColumns: true})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(output), qt.Equals, "erDiagram\n"+test.want)
+		})
+	}
+}
+
+func TestRender_MermaidKeepsTheColumnsOfOneTableApart(t *testing.T) {
+	c := qt.New(t)
+
+	output, err := schemaviz.Render(&schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "A", Name: "a"}, {StructName: "B", Name: "b"}},
+		Fields: []schemamodel.Field{
+			{StructName: "A", Name: "имя", Type: "text"},
+			{StructName: "A", Name: "дом", Type: "text", Primary: true},
+			{StructName: "B", Name: "дом", Type: "text", Foreign: "a(дом)", ForeignKeyName: "b_дом_fkey"},
+		},
+	}, schemaviz.Options{Format: schemaviz.FormatMermaid, IncludeColumns: true})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(output), qt.Equals, `erDiagram
+  a {
+    text ___ "имя"
+    text ____2 PK "дом"
+  }
+  b {
+    text ___ FK "дом"
+  }
+  a ||--o{ b : "b#95;дом#95;fkey"
+`)
 }

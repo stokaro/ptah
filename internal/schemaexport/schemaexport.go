@@ -39,6 +39,16 @@ type Options struct {
 	ExcludeTables []string
 }
 
+// Contents counts what an exported file holds: the tables and columns the
+// filters and the field policy left in it, and its enums. It is what a command
+// reports about the file, where the size of the source would say nothing about
+// what a filter did.
+type Contents struct {
+	Tables int
+	Fields int
+	Enums  int
+}
+
 // SelectTables returns the tables to export, in schema-definition order, after
 // applying the include/exclude filters. A table named in both is excluded.
 func SelectTables(db *schemamodel.Database, opts Options) []schemamodel.Table {

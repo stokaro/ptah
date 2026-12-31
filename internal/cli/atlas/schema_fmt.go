@@ -31,11 +31,8 @@ func runAtlasSchemaFmt(cmd *cobra.Command, args []string) error {
 	}
 
 	changed, err := atlashclfmt.FormatPaths(paths)
-	if err != nil {
-		return err
-	}
 	for _, file := range changed {
 		fmt.Fprintln(cmd.OutOrStdout(), file)
 	}
-	return nil
+	return err
 }

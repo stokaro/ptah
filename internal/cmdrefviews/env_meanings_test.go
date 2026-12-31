@@ -133,7 +133,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_REVISIONS_SCHEMA":       "string:4",
 		"PTAH_REVISION_FORMAT":        "string:2",
 		"PTAH_ROLLBACK_PLAN":          "bool:2",
-		"PTAH_ROOT_DIR":               "string:5, stringArray:7, stringSlice:1",
+		"PTAH_ROOT_DIR":               "string:5, stringArray:8",
 		"PTAH_RUN":                    "string:4",
 		"PTAH_RUN_ID":                 "string:2",
 		"PTAH_RUN_REFERENCE":          "string:2",
