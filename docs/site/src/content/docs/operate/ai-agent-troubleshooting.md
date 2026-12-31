@@ -43,7 +43,7 @@ not the rest of the sentence.
 | `database_read_failed` | The connection opened but catalog inspection failed. | Check read privileges and the engine-specific guide. |
 | `digest_mismatch` | The artifact changed after the agent read it. | Read again and compose a new patch against the new digest. |
 | `unknown_preview` | The token expired, was spent, made room for a newer preview, or belongs to another patch. | Preview again. |
-| `invalid_patch` | The patch has an invalid operation, path, content, or duplicate target, names a migration the directory cannot hold, adds a file to a directory that does not exist, or carries no `expected_digest`. | Correct the patch; never include `ptah.sum`. |
+| `invalid_patch` | The patch has an invalid operation, file name, content or target, needs a new directory, or carries no `expected_digest`. | Follow the message and correct the patch; never include `ptah.sum`. |
 | `gate_failed` | The patch introduced an error and was undone. | Use the returned gate diagnostics to repair the patch. |
 | `artifact_too_large` | The file exceeds 1 MiB, the patch is too large, or the directory exceeds 10,000 files. | List the class to see file sizes. Read or edit a large file outside the agent. Split a large patch. |
 | `not_regular_file` | The path names a directory, symlink, or device. | Use a regular file inside the artifact directory. |
