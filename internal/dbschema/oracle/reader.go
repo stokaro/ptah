@@ -290,7 +290,7 @@ func carriedOnColumns(generated, kind, deferrable string) bool {
 }
 
 // keepKeyOrder records the column order of each primary key Oracle named itself
-// on its table, where the flags markKeyColumns set read as another order. The
+// on its columns, where the flags markKeyColumns set read as another order. The
 // key's index begins with the key's first column, so a rollback or a
 // description that adds the key in the table's order serves other queries.
 func keepKeyOrder(schema *catalog.Database, generated map[string]bool) {
@@ -302,8 +302,12 @@ func keepKeyOrder(schema *catalog.Database, generated map[string]bool) {
 	}
 	for i := range schema.Tables {
 		table := &schema.Tables[i]
-		if order, generated := orders[table.Name]; generated && !slices.Equal(order, table.FlaggedPrimaryKey()) {
-			table.PrimaryKeyOrder = slices.Clone(order)
+		order, generated := orders[table.Name]
+		if !generated || slices.Equal(order, table.FlaggedPrimaryKey()) {
+			continue
+		}
+		for j := range table.Columns {
+			table.Columns[j].PrimaryKeyPosition = slices.Index(order, table.Columns[j].Name) + 1
 		}
 	}
 }

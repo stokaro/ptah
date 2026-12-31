@@ -15,6 +15,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -799,18 +800,11 @@ type Table struct {
 	RowFormat         string   `json:"row_format,omitempty"`
 	RowFormatExplicit bool     `json:"row_format_explicit,omitempty"`
 	Columns           []Column `json:"columns"`
-	// PrimaryKeyOrder is the columns of a primary key the read leaves to the
-	// flags of its columns ([Column.IsPrimaryKey]), in key order, where the
-	// table lists them in another one. The Oracle reader sets it for a key
-	// Oracle named itself, which it reports as no [Constraint]. Empty means
-	// that the key, if there is one, is a constraint or has its columns in the
-	// table's order; see [Table.FlaggedPrimaryKey].
-	PrimaryKeyOrder []string `json:"primary_key_order,omitempty"`
-	EstimatedRows   int64    `json:"estimated_rows,omitempty"`    // Best-effort planner estimate from database statistics
-	RowStatsUnknown bool     `json:"row_stats_unknown,omitempty"` // The database reports no usable row statistics; EstimatedRows is not a row count
-	Partitioned     bool     `json:"partitioned,omitempty"`       // PostgreSQL declaratively partitioned parent (pg_class.relkind = 'p')
-	Parents         []string `json:"parents,omitempty"`           // Tables this one is a partition of or inherits from; see the type's comment
-	RLSEnabled      bool     `json:"rls_enabled"`                 // Whether RLS is enabled on this table (PostgreSQL)
+	EstimatedRows     int64    `json:"estimated_rows,omitempty"`    // Best-effort planner estimate from database statistics
+	RowStatsUnknown   bool     `json:"row_stats_unknown,omitempty"` // The database reports no usable row statistics; EstimatedRows is not a row count
+	Partitioned       bool     `json:"partitioned,omitempty"`       // PostgreSQL declaratively partitioned parent (pg_class.relkind = 'p')
+	Parents           []string `json:"parents,omitempty"`           // Tables this one is a partition of or inherits from; see the type's comment
+	RLSEnabled        bool     `json:"rls_enabled"`                 // Whether RLS is enabled on this table (PostgreSQL)
 	// RLSForced reports pg_class.relforcerowsecurity: the table's policies
 	// apply to its owner as well. It is independent of RLSEnabled, which
 	// leaves the owner exempt (stokaro/ptah#3121).
@@ -837,18 +831,20 @@ type Table struct {
 }
 
 // FlaggedPrimaryKey names the columns the read flags as the table's primary
-// key, in key order: in the order of [Table.PrimaryKeyOrder] where the read set
-// one, and otherwise as the table lists them. It returns nil for a table with
-// no flagged column.
+// key, in key order: by [Column.PrimaryKeyPosition] where the read set it, and
+// otherwise as the table lists them. It returns nil for a table with no flagged
+// column.
 func (t Table) FlaggedPrimaryKey() []string {
-	if len(t.PrimaryKeyOrder) > 0 {
-		return slices.Clone(t.PrimaryKeyOrder)
-	}
-	var columns []string
+	var flagged []Column
 	for _, column := range t.Columns {
 		if column.IsPrimaryKey {
-			columns = append(columns, column.Name)
+			flagged = append(flagged, column)
 		}
+	}
+	slices.SortStableFunc(flagged, func(a, b Column) int { return cmp.Compare(a.PrimaryKeyPosition, b.PrimaryKeyPosition) })
+	var columns []string
+	for _, column := range flagged {
+		columns = append(columns, column.Name)
 	}
 	return columns
 }
@@ -1127,6 +1123,13 @@ type Column struct {
 	IsAutoIncrement   bool `json:"is_auto_increment"` // Derived field
 	IsPrimaryKey      bool `json:"is_primary_key"`    // Derived field
 	IsUnique          bool `json:"is_unique"`         // Derived field
+	// PrimaryKeyPosition is the place of the column in a primary key the read
+	// leaves to the flags of its columns, from 1, where the table lists the
+	// key's columns in another order. The Oracle reader sets it for a key Oracle
+	// named itself, which it reports as no [Constraint]. Zero means that the
+	// key, if there is one, is a constraint or has its columns in the table's
+	// order; see [Table.FlaggedPrimaryKey].
+	PrimaryKeyPosition int `json:"primary_key_position,omitempty"`
 	// NotNullFromKey reports that the column is NOT NULL only because its
 	// primary key makes it so: the column states no NOT NULL of its own, and
 	// dropping the key makes it nullable. Oracle keeps a stated NOT NULL as a

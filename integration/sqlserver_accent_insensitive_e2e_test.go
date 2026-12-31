@@ -73,6 +73,44 @@ func TestSQLServerPolicyOnATableSpelledWithoutItsAccent_HappyPathE2E(t *testing.
 	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
 }
 
+// TestSQLServerPolicyMovedToAnotherTable_HappyPathE2E moves a filter from
+// invoices to orders in a plan that also adds a filegroup. SQL Server refuses to
+// add a filegroup in a transaction, so the plan runs with --tx-mode none, which
+// it takes while the move is one statement.
+func TestSQLServerPolicyMovedToAnotherTable_HappyPathE2E(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.orders (n INT)", "CREATE TABLE dbo.invoices (n INT)", "EXEC('CREATE SCHEMA rls')",
+		"EXEC('CREATE FUNCTION rls.fn(@n int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @n > 0')",
+		"EXEC('CREATE SECURITY POLICY rls.p ADD FILTER PREDICATE rls.fn(n) ON dbo.invoices WITH (STATE = ON)')")
+	args := append([]string{"schema", "apply", "--db-url", database, "--schemas", "dbo,rls", "--exclude", "rls.*[type=function]", "--auto-approve", "--tx-mode", "none"},
+		sqlServerSources(c, "", `package t
+
+//ptah:schema:filegroup name="fg_hot" files="fg_hot_1"
+type HotFilegroup struct{}
+
+//ptah:schema:table name="orders" schema="dbo"
+//ptah:schema:rls:policy name="rls.p" table="orders" using="rls.fn(n)" dialects="sqlserver"
+type Order struct {
+	//ptah:schema:field name="n" type="INT"
+	N int
+}
+
+//ptah:schema:table name="invoices" schema="dbo"
+type Invoice struct {
+	//ptah:schema:field name="n" type="INT"
+	N int
+}
+`)...)
+
+	applied := runPtahIn(c, args...)
+	again := runPtahIn(c, args...)
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(sqlServerPolicyBindings(c, database), qt.DeepEquals, []string{"rls.p -> dbo.orders ([rls].[fn]([n]))"})
+	c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+}
+
 // TestSQLServerPolicyChangeBesideAnUnchangedPredicate_HappyPathE2E adds a block
 // predicate to a policy whose filter casts its argument, and changes nothing
 // else. SQL Server stores the cast as CONVERT([int],[n])+(0), so only the server

@@ -104,6 +104,30 @@ func TestOracleCompositeTypesPlanAndConvergeE2E(t *testing.T) {
 	c.Assert(oracleCompositeSummary(c, empty), qt.HasLen, 0)
 }
 
+// TestOracleObjectTypeAttributesNamedAsMethodWords_HappyPathE2E creates an object
+// type whose attributes have names Oracle takes only in quotes. Written bare,
+// each leaves an invalid type of no attribute.
+func TestOracleObjectTypeAttributesNamedAsMethodWords_HappyPathE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	account, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	admin, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, dbtarget.OracleAdmin))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(admin)
+	runAsAccount(c, ctx, admin, []string{"GRANT CREATE TYPE TO " + account})
+	file := writeDeclaredSchema(c, `CREATE TYPE words AS OBJECT ("MEMBER" NUMBER(10), "map" NUMBER(10), "STATIC" NUMBER(10), "FINAL" NUMBER(10), "CONSTRUCTOR" NUMBER(10), "ORDER" NUMBER(10));`+"\n")
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", dbURL, "--schema-file", file, "--auto-approve")
+	again := runPtahIn(c, "schema", "apply", "--db-url", dbURL, "--schema-file", file, "--dry-run")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(accountNames(c, ctx, conn, "SELECT attr_name FROM user_type_attrs WHERE type_name = 'WORDS' ORDER BY attr_no"), qt.DeepEquals,
+		[]string{"MEMBER", "map", "STATIC", "FINAL", "CONSTRUCTOR", "ORDER"})
+	c.Assert(accountNames(c, ctx, conn, "SELECT status FROM user_objects WHERE object_name = 'WORDS'"), qt.DeepEquals, []string{"VALID"})
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+}
+
 // TestOracleCompositeReaderDeclinesWhatTheModelCannotCarryE2E pins the shapes
 // the read declines, against types the server really holds.
 //

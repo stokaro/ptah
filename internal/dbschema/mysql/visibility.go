@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
@@ -64,7 +63,7 @@ func (r *Reader) readSessionAccount(ctx context.Context) (sessionAccount, error)
 		return sessionAccount{}, fmt.Errorf("failed to read the connecting account: %w", err)
 	}
 	account.mariaDB = capability.BannerPlatform(account.version) == platform.MariaDB
-	if !account.mariaDB && hasRoles(account.version) {
+	if !account.mariaDB && mysqlgrants.HasRoles(account.version) {
 		var current string
 		if err := r.db.QueryRowContext(ctx, "SELECT CURRENT_ROLE()").Scan(&current); err != nil {
 			return sessionAccount{}, fmt.Errorf("failed to read the session's active roles: %w", err)
@@ -73,20 +72,12 @@ func (r *Reader) readSessionAccount(ctx context.Context) (sessionAccount, error)
 	}
 
 	// MariaDB prints a role's rows under the role's name.
-	grants, err := mysqlgrants.Read(ctx, r.db, account.mariaDB)
+	grants, err := mysqlgrants.Read(ctx, r.db, mysqlgrants.Server{MariaDB: account.mariaDB, Version: account.version})
 	if err != nil {
 		return sessionAccount{}, err
 	}
 	account.grants = grants
 	return account, nil
-}
-
-// hasRoles reports whether a MySQL server of version has roles, and so
-// CURRENT_ROLE(): they arrived in 8.0. A version that does not parse is asked.
-func hasRoles(version string) bool {
-	major, _, _ := strings.Cut(version, ".")
-	number, err := strconv.Atoi(major)
-	return err != nil || number >= 8
 }
 
 // missingPrivilege is one line of a refusal: what the account cannot see, in the

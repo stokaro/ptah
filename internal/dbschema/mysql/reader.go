@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlenum"
+	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/mysqlroutine"
@@ -738,7 +739,7 @@ func (r *Reader) readColumnsByTable(
 	account sessionAccount,
 ) (map[string][]catalog.Column, error) {
 	srs := "NULL"
-	if !account.mariaDB && hasRoles(account.version) {
+	if !account.mariaDB && mysqlgrants.HasRoles(account.version) {
 		srs = "SRS_ID"
 	}
 	query := `

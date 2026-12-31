@@ -45,7 +45,7 @@ func TestSchemaApplySetsARowLevelTTLWrittenInSQLE2E(t *testing.T) {
 }
 
 // TestSchemaApplyOfAFractionalRowLevelTTLConverges_HappyPathE2E declares
-// expiry intervals with a fraction, reads what the server stored, and plans
+// expiry intervals with a point, reads what the server stored, and plans
 // once more. The server rounds each to the microsecond, and a comparison that
 // loses one plans the same policy after every apply.
 func TestSchemaApplyOfAFractionalRowLevelTTLConverges_HappyPathE2E(t *testing.T) {
@@ -55,6 +55,7 @@ func TestSchemaApplyOfAFractionalRowLevelTTLConverges_HappyPathE2E(t *testing.T)
 		{declared: "1001 milliseconds", held: "00:00:01.001"},
 		{declared: "1.0000025 seconds", held: "00:00:01.000003"},
 		{declared: "PT8.7M", held: "00:08:42"},
+		{declared: "01:00:01.", held: "01:00:01"},
 	}
 	for _, test := range tests {
 		t.Run(test.declared, func(t *testing.T) {

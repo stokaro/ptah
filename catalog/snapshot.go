@@ -17,7 +17,6 @@ func (t Table) Clone() Table {
 	for i := range t.Columns {
 		t.Columns[i] = t.Columns[i].Clone()
 	}
-	t.PrimaryKeyOrder = slices.Clone(t.PrimaryKeyOrder)
 	t.Parents = slices.Clone(t.Parents)
 	t.Projections = slices.Clone(t.Projections)
 	t.Assumptions = slices.Clone(t.Assumptions)

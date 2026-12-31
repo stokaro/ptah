@@ -1363,6 +1363,7 @@ func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNod
 			}
 		}
 	}
+	target.releaseForPrimaryKey()
 	return nil
 }
 

@@ -16,7 +16,7 @@ import (
 // connection's user.
 func TestHint(t *testing.T) {
 	const (
-		profile         = "the settings profile of the connection's user"
+		profile         = "the settings of the connection's user, its roles or its profile"
 		readSettings    = "the server refuses or empties every query of a session whose URL query string or settings profile sets dialect to anything but clickhouse, use_query_cache, offset, page or additional_result_filter: remove the setting from the URL or the profile"
 		unknownURLLimit = "a limit in the URL's query string, in " + profile + " or in the server's default stopped the read"
 	)

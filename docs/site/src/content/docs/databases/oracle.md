@@ -606,7 +606,12 @@ repeats the same attribute and Ptah refuses it.
 Ptah models the attributes of an object type and not its methods. A SQL schema
 file whose attribute list holds a `MEMBER`, `STATIC`, `MAP`, `ORDER` or
 `CONSTRUCTOR` method is refused at the method. A database read reports a type
-with methods as one it cannot describe. An attribute may be named `member`.
+with methods as one it cannot describe.
+
+Oracle takes an attribute named `member`, `map`, `static`, `final`,
+`constructor` or `order` only in double quotes. A bare one leaves the type
+invalid, and Oracle reports no error. Write such a name in quotes. Ptah writes
+it in quotes too.
 
 Ptah compares attributes in order, by their stored names and the types
 the catalog reports. So `NUMERIC(5,2)` and

@@ -29,7 +29,7 @@ func TestServiceDescribe_FailurePathVersionRead(t *testing.T) {
 	const (
 		parseHint     = `the server cannot read a setting value in the URL's query string: check the values of `
 		limitHint     = `a limit in the URL's settings `
-		profile       = `the settings profile of the connection's user`
+		profile       = `the settings of the connection's user, its roles or its profile`
 		dialectHint   = `the server refuses or empties every query of a session whose URL query string or settings profile sets dialect to anything but clickhouse, .*`
 		bareDSN       = "clickhouse://127.0.0.1:9/dev"
 		withDriverKey = bareDSN + "?debug=false&dial_timeout=1s&"

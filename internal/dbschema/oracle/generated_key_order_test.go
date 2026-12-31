@@ -7,23 +7,28 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/engine/builtin"
+	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/catalogspelling"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/oracle"
 )
 
-// compositeKeysCatalog answers a read of the account APP that holds three
-// tables with the columns A, B and C: GK with the key (B, A) Oracle named, GT
-// with the key (A, B) Oracle named, and NK with the key (B, A) the account
-// named.
+// compositeKeysCatalog answers a read of the account APP that holds tables with
+// the columns A, b and C, where b was created in quotes: GK with the key (b, A)
+// Oracle named, GT with the key (A, b) Oracle named, NK with the key (b, A) the
+// account named, and WK with the key (C, b, A) Oracle named.
 func compositeKeysCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	folded := strings.ToLower(query)
 	switch {
 	case strings.Contains(folded, "from all_tables t"):
 		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS", "TEMPORARY", "KEPT"}, Rows: [][]driver.Value{
-			{"GK", " ", "N", "N"}, {"GT", " ", "N", "N"}, {"NK", " ", "N", "N"},
+			{"GK", " ", "N", "N"}, {"GT", " ", "N", "N"}, {"NK", " ", "N", "N"}, {"WK", " ", "N", "N"},
 		}}, nil
 	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
 		result := dbtest.QueryResult{Columns: []string{
@@ -32,10 +37,10 @@ func compositeKeysCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResu
 			"IDENTITY_COLUMN", "VIRTUAL_COLUMN", "DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE",
 			"COLLATION", "DEFAULT_COLLATION", "DATA_TYPE_OWNER", "DATA_TYPE_MOD",
 		}}
-		for _, table := range []string{"GK", "GT", "NK"} {
-			for position, column := range []string{"A", "B", "C"} {
+		for _, table := range []string{"GK", "GT", "NK", "WK"} {
+			for position, column := range []string{"A", "b", "C"} {
 				result.Rows = append(result.Rows, []driver.Value{
-					table, column, "NUMBER", nil, nil, nil, int64(10), int64(0), map[bool]string{true: "Y", false: "N"}[column == "C"], int64(position + 1),
+					table, column, "NUMBER", nil, nil, nil, int64(10), int64(0), map[bool]string{true: "Y", false: "N"}[column == "C" && table != "WK"], int64(position + 1),
 					"NO", "NO", nil, nil, nil, nil, nil, nil, nil,
 				})
 			}
@@ -46,10 +51,14 @@ func compositeKeysCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResu
 			"CONSTRAINT_NAME", "CONSTRAINT_TYPE", "GENERATED", "TABLE_NAME", "SEARCH_CONDITION", "R_OWNER",
 			"R_CONSTRAINT_NAME", "DELETE_RULE", "DEFERRABLE", "DEFERRED", "STATUS", "VALIDATED", "COLUMN_NAME", "POSITION",
 		}}
-		for _, key := range []struct{ name, generated, table, first, second string }{
-			{"SYS_C001", "GENERATED NAME", "GK", "B", "A"}, {"SYS_C002", "GENERATED NAME", "GT", "A", "B"}, {"NK_PK", "USER NAME", "NK", "B", "A"},
+		for _, key := range []struct {
+			name, generated, table string
+			columns                []string
+		}{
+			{"SYS_C001", "GENERATED NAME", "GK", []string{"b", "A"}}, {"SYS_C002", "GENERATED NAME", "GT", []string{"A", "b"}},
+			{"NK_PK", "USER NAME", "NK", []string{"b", "A"}}, {"SYS_C003", "GENERATED NAME", "WK", []string{"C", "b", "A"}},
 		} {
-			for position, column := range []string{key.first, key.second} {
+			for position, column := range key.columns {
 				result.Rows = append(result.Rows, []driver.Value{
 					key.name, "P", key.generated, key.table, " ", " ", " ", " ", "NOT DEFERRABLE", "IMMEDIATE", "ENABLED", "VALIDATED", column, int64(position + 1),
 				})
@@ -68,25 +77,52 @@ func readCompositeKeys(c *qt.C) *catalog.Database {
 	return read
 }
 
-// TestReader_KeepsTheOrderOfAKeyOracleNamed_HappyPath reads three composite
-// keys. A key Oracle named is left to the flags of its columns, which say
-// nothing about an order other than the table's, so the table carries that
-// order. A key the account named is a constraint, and has it already.
+// TestReader_KeepsTheOrderOfAKeyOracleNamed_HappyPath reads composite keys. A
+// key Oracle named is left to the flags of its columns, which say nothing about
+// an order other than the table's, so the columns carry that order. A key the
+// account named is a constraint, and has it already.
 func TestReader_KeepsTheOrderOfAKeyOracleNamed_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
 	read := readCompositeKeys(c)
 
-	orders := make(map[string][]string)
+	positions := make(map[string][]int)
+	for _, table := range read.Tables {
+		for _, column := range table.Columns {
+			positions[table.Name] = append(positions[table.Name], column.PrimaryKeyPosition)
+		}
+	}
+	c.Assert(positions, qt.DeepEquals, map[string][]int{"GK": {2, 1, 0}, "GT": {0, 0, 0}, "NK": {0, 0, 0}, "WK": {3, 2, 1}})
+	c.Assert(flaggedKeys(read), qt.DeepEquals, map[string][]string{"GK": {"b", "A"}, "GT": {"A", "b"}, "NK": {"A", "b"}, "WK": {"C", "b", "A"}})
+	c.Assert(read.Constraints, qt.HasLen, 1)
+	c.Assert(read.Constraints[0].ColumnNames, qt.DeepEquals, []string{"b", "A"})
+}
+
+// TestReader_AKeyOracleNamedFollowsItsColumns_HappyPath writes the read's names
+// as SQL, and leaves columns out of it. The key has the spelling of its columns.
+// It keeps its order while a column outside it leaves, and a key that loses a
+// column is no shorter key.
+func TestReader_AKeyOracleNamedFollowsItsColumns_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	read := readCompositeKeys(c)
+
+	spelled := catalogspelling.Spell(*read, platform.Oracle)
+	selections := must.Must(builtin.New()).Selections()
+	withoutKeyColumn := must.Must(atlasfilter.ExcludeDatabase(selections, read, []string{"*.b[type=column]"}))
+	withoutAnother := must.Must(atlasfilter.ExcludeDatabase(selections, read, []string{"GK.C[type=column]"}))
+
+	c.Assert(flaggedKeys(&spelled), qt.DeepEquals, map[string][]string{"GK": {`"b"`, "A"}, "GT": {"A", `"b"`}, "NK": {"A", `"b"`}, "WK": {"C", `"b"`, "A"}})
+	c.Assert(flaggedKeys(withoutKeyColumn), qt.DeepEquals, map[string][]string{"GK": nil, "GT": nil, "NK": nil, "WK": nil})
+	c.Assert(flaggedKeys(withoutAnother)["GK"], qt.DeepEquals, []string{"b", "A"})
+}
+
+// flaggedKeys is the columns each table flags as its primary key, in key order.
+func flaggedKeys(read *catalog.Database) map[string][]string {
 	keys := make(map[string][]string)
 	for _, table := range read.Tables {
-		orders[table.Name], keys[table.Name] = table.PrimaryKeyOrder, table.FlaggedPrimaryKey()
+		keys[table.Name] = table.FlaggedPrimaryKey()
 	}
-	c.Assert(orders, qt.DeepEquals, map[string][]string{"GK": {"B", "A"}, "GT": nil, "NK": nil})
-	c.Assert(keys["GK"], qt.DeepEquals, []string{"B", "A"})
-	c.Assert(keys["GT"], qt.DeepEquals, []string{"A", "B"})
-	c.Assert(read.Constraints, qt.HasLen, 1)
-	c.Assert(read.Constraints[0].ColumnNames, qt.DeepEquals, []string{"B", "A"})
+	return keys
 }
 
 // TestGeneratedMigration_KeepsTheOrderOfAKeyOracleNamed_HappyPath plans from
@@ -112,8 +148,9 @@ func TestGeneratedMigration_KeepsTheOrderOfAKeyOracleNamed_HappyPath(t *testing.
 
 	c.Assert(none, qt.HasLen, 0)
 	c.Assert(noneBack, qt.HasLen, 0)
-	c.Assert(primaryKeyLists(keysBack), qt.DeepEquals, []string{"GK (B, A)", "GT (A, B)", "NK (B, A)"}, qt.Commentf("%s", strings.Join(keysBack, "\n")))
-	c.Assert(primaryKeyLists(tablesBack), qt.DeepEquals, []string{"GK (B, A)", "GT (A, B)", "NK (B, A)"}, qt.Commentf("%s", strings.Join(tablesBack, "\n")))
+	want := []string{`GK ("b", A)`, `GT (A, "b")`, `NK ("b", A)`, `WK (C, "b", A)`}
+	c.Assert(primaryKeyLists(keysBack), qt.DeepEquals, want, qt.Commentf("%s", strings.Join(keysBack, "\n")))
+	c.Assert(primaryKeyLists(tablesBack), qt.DeepEquals, want, qt.Commentf("%s", strings.Join(tablesBack, "\n")))
 }
 
 // primaryKeyLists is the table and the column list of each PRIMARY KEY

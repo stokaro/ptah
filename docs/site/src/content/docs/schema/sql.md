@@ -554,7 +554,9 @@ key first. Column grants follow the column
 through a rename and end when the column is dropped. A rename also keeps the
 generated name of the column's own unique key on PostgreSQL, MySQL and MariaDB.
 On MySQL and MariaDB the index the server built for a foreign key covers the
-renamed column and keeps its name.
+renamed column and keeps its name. The server keeps this index when you drop
+the key, and `DROP COLUMN` takes the column out of it. An index left without a
+column is gone.
 
 Line comments between index key parts, routine parameters and routine header
 clauses are ignored when the statement is rendered. Comments inside a stored

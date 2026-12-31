@@ -1309,11 +1309,15 @@ Some settings change the read itself, and the replay names them where it can:
   `max_execution_time=0.000001` or `max_expanded_ast_elements=0`, fails it as
   well. The server does not say where the limit is set, so the error names the
   places to check: the URL's settings that are limits, those the replay refuses
-  included, the settings profile of the connection's user, and the server's
-  default. A default can stop a statement on a server nobody configured:
+  included, the settings of the connection's user, its roles or its profile, and
+  the server's default. A default can stop a statement on a server nobody configured:
   `max_query_size` is 262144 bytes, and a longer `CREATE VIEW` is refused
   (code 62). Where the `SETTINGS` clause of the statement itself sets the
-  limit, the error names the statement and the setting instead. A limit can
+  limit to the maximum the server reports, the error names the statement and
+  the setting instead. A clause with another value did not stop the statement:
+  the server checks the depth of the text under the session's `max_ast_depth`
+  before it reads the clause. Where the clause of a subquery may have set the
+  limit, the error names it as one more place. A limit can
   pass the first read and stop a later read of
   the dev connection: the replay's read of the session's settings, as
   `max_memory_usage=1` does on 26.11 (code 241) and `max_result_bytes=1` on

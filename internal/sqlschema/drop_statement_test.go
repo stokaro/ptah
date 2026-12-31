@@ -105,6 +105,11 @@ func TestRead_DropTable_HappyPath(t *testing.T) {
 			wantTables: []string{"b.t"}, wantFields: 1,
 		},
 		{
+			name: "a view spells the other schema with Unicode escapes", dialect: "postgres",
+			sql:        namesakeTables + "CREATE VIEW v AS SELECT id FROM U&\"\\0062\".t;\nDROP TABLE a.t;",
+			wantTables: []string{"b.t"}, wantFields: 1,
+		},
+		{
 			name: "a view reads another schema's namesake of a table without a schema", dialect: "postgres",
 			sql:        "CREATE SCHEMA b;\nCREATE TABLE t (id int);\nCREATE TABLE b.t (id int);\nCREATE VIEW v AS SELECT id FROM b.t;\nDROP TABLE t;",
 			wantTables: []string{"b.t"}, wantFields: 1,
@@ -374,6 +379,22 @@ func TestRead_DropTable_FailurePath(t *testing.T) {
 		{
 			name: "PostgreSQL, a view names the table with its schema", dialect: "postgres",
 			sql:     "CREATE SCHEMA a;\nCREATE TABLE a.t (id int);\nCREATE VIEW v AS SELECT id FROM a.t;\nDROP TABLE a.t;",
+			wantErr: `line 4, column 1: DROP TABLE a.t: view v still refers to the table`,
+		},
+		{
+			name: "PostgreSQL, a view spells the schema with Unicode escapes", dialect: "postgres",
+			sql:     "CREATE SCHEMA a;\nCREATE TABLE a.t (id int);\nCREATE VIEW v AS SELECT id FROM U&\"\\0061\".t;\nDROP TABLE a.t;",
+			wantErr: `line 4, column 1: DROP TABLE a.t: view v still refers to the table`,
+		},
+		{
+			name: "PostgreSQL, a materialized view spells the table with Unicode escapes", dialect: "postgres",
+			sql:     "CREATE SCHEMA a;\nCREATE TABLE a.t (id int);\nCREATE MATERIALIZED VIEW v AS SELECT id FROM a.U&\"!0074\" UESCAPE '!';\nDROP TABLE a.t;",
+			wantErr: `line 4, column 1: DROP TABLE a.t: materialized view v still refers to the table`,
+		},
+		{
+			// PostgreSQL answers "invalid Unicode escape" to the view.
+			name: "PostgreSQL, a view spells a name with an escape no server reads", dialect: "postgres",
+			sql:     "CREATE SCHEMA a;\nCREATE TABLE a.t (id int);\nCREATE VIEW v AS SELECT id FROM U&\"\\00\".t;\nDROP TABLE a.t;",
 			wantErr: `line 4, column 1: DROP TABLE a.t: view v still refers to the table`,
 		},
 		{

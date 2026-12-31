@@ -472,7 +472,7 @@ func qualifiedCatalogKey(schema, name string) string {
 // Only an engine whose services state TriggerGrant reaches this, and that engine
 // prints an active role's rows as the account's own.
 func (m *Migrator) requireMySQLTriggerCatalogVisibility(ctx context.Context, schema string) error {
-	grants, err := mysqlgrants.Read(ctx, m.conn, false)
+	grants, err := mysqlgrants.Read(ctx, m.conn, mysqlgrants.Server{Version: m.conn.Info().Version})
 	if err != nil {
 		return fmt.Errorf("failed to prove MySQL-family trigger catalog visibility: %w", err)
 	}

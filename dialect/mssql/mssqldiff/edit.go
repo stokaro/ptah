@@ -2,6 +2,8 @@ package mssqldiff
 
 import (
 	"slices"
+	"strings"
+	"unicode"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
@@ -22,11 +24,9 @@ import (
 //     whose operation changes is a drop and an addition;
 //   - one statement may not drop and add one slot: SQL Server refuses it with
 //     Msg 33262 however the table is spelled, while drops of other slots
-//     apply before the additions. Which spellings are one table is the
-//     database collation's answer, and it can ignore more than letter case, as
-//     Latin1_General_CI_AI ignores accents. So the drops go into a statement of
-//     their own, first, whenever an addition has the type and the operation of
-//     one of them, whatever the two tables are called. The two work as separate
+//     apply before the additions. A drop that may free a slot an addition
+//     takes under another spelling of its table ([mayBeOneTable]) therefore
+//     goes into a statement of its own, first. The two work as separate
 //     batches, which is how the migrator runs statements; sent as one batch,
 //     the addition is refused before the drop runs;
 //   - the state is set by its own ALTER: before the predicates when it
@@ -92,7 +92,7 @@ func (v *SecurityPolicy) Edit() Edit {
 	}
 	for _, dropped := range edit.Drops {
 		edit.SeparateDrops = edit.SeparateDrops || slices.ContainsFunc(edit.Adds, func(added mssqlschema.Predicate) bool {
-			return dropped.Type == added.Type && dropped.Operation == added.Operation
+			return dropped.Type == added.Type && dropped.Operation == added.Operation && mayBeOneTable(dropped.Table, added.Table)
 		})
 	}
 	return edit
@@ -100,6 +100,33 @@ func (v *SecurityPolicy) Edit() Edit {
 
 func sameSpelledSlot(a, b mssqlschema.Predicate) bool {
 	return a.Type == b.Type && a.Operation == b.Operation && a.Table == b.Table
+}
+
+// mayBeOneTable reports whether some collation of SQL Server has a and b as one
+// name. The database's own collation decides, and an offline reading does not
+// know it.
+func mayBeOneTable(a, b mssqlschema.ObjectName) bool {
+	a, b = a.ConflictKey(), b.ConflictKey()
+	return mayBeOneName(a.Schema, b.Schema) && mayBeOneName(a.Name, b.Name)
+}
+
+// mayBeOneName is [mayBeOneTable] for one part of the name, in the spelling
+// [mssqlschema.ObjectName.ConflictKey] gives it. A name with a letter outside
+// ASCII may be any other: Latin1_General_CI_AI has Café and Cafe as one name.
+// ASCII names that differ in more than letter case are two names under every
+// collation of SQL Server 2022, except for [jointLetters].
+func mayBeOneName(a, b string) bool {
+	return !ascii(a) || !ascii(b) || jointLetters.Replace(a) == jointLetters.Replace(b)
+}
+
+// jointLetters gives one spelling to the ASCII letters that a collation can have
+// as one, measured over all of sys.fn_helpcollations() on SQL Server 2022: v and
+// w in Estonian and Finnish_Swedish collations that ignore accents, i and y in
+// such Frisian ones, and f and g in Welsh ones.
+var jointLetters = strings.NewReplacer("w", "v", "y", "i", "g", "f")
+
+func ascii(name string) bool {
+	return !strings.ContainsFunc(name, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
 // unchanged reports whether the declaration invokes in old's slot what the
