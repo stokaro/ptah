@@ -114,3 +114,39 @@ func TestRender_WarnsAboutAFilteredReferenceBeforeTheLosses(t *testing.T) {
 		"warning: DBML cannot express views (1); the export leaves them out",
 	})
 }
+
+// A view of the name a trigger is written for owns the trigger, also beside a
+// table of that name in another schema, which the filter leaves out.
+func TestRender_AViewKeepsItsTriggerBesideATableOfItsName(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables:   []schemamodel.Table{{StructName: "O", Schema: "other", Name: "v"}, {StructName: "B", Name: "b"}},
+		Views:    []schemamodel.View{{Name: "v"}},
+		Triggers: []schemamodel.Trigger{{Name: "tv", Table: "v"}, {Name: "to", Table: "other.v"}},
+	}
+
+	result, err := renderDBML(c, db, dbmlrender.Options{IncludeTables: []string{"b"}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Omitted, qt.DeepEquals, []string{"triggers (1)", "views (1)"})
+}
+
+// The engine compares column names without letter case, and a reader of the
+// document does not.
+func TestRender_WritesTheColumnsOfAReferenceAsDeclared(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "User", Name: "users"}, {StructName: "Post", Name: "posts"}},
+		Fields: []schemamodel.Field{
+			{StructName: "User", Name: "Id", Type: "INTEGER", Primary: true},
+			{StructName: "Post", Name: "author", Type: "INTEGER", Foreign: "USERS(ID)"},
+			{StructName: "Post", Name: "other", Type: "INTEGER", Foreign: "elsewhere(ID)"},
+		},
+	}
+
+	result, err := renderDBML(c, db, dbmlrender.Options{Target: "sqlite"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.DBML, qt.Contains, `Ref: "posts"."author" > "users"."Id"`)
+	c.Assert(result.DBML, qt.Contains, `Ref: "posts"."other" > "elsewhere"."ID"`)
+}

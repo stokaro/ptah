@@ -169,12 +169,7 @@ CREATE TRIGGER ta BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f();
 warning: foreign key b_pair of table b references table a; the table filter leaves that table out, so the export leaves the key out
 warning: DBML cannot express functions (1); the export leaves them out
 `)
-			validate := schema.NewSchemaCommand()
-			var report strings.Builder
-			validate.SetOut(&report)
-			validate.SetErr(&report)
-			validate.SetArgs([]string{"validate", "--schema-file", outPath, "--dialect", "postgres"})
-			c.Assert(validate.Execute(), qt.IsNil, qt.Commentf("%s", &report))
+			assertDBMLFileReadsBack(c, outPath, "postgres")
 		})
 	}
 }
@@ -229,4 +224,112 @@ table "p" {
 			c.Assert(stderr, qt.Equals, "warning: DBML cannot express "+test.want+"; the export leaves them out\n")
 		})
 	}
+}
+
+// TestSchemaExportDBMLWritesAReferenceByTheDeclaredName spells the target of a
+// key in ways the engine reads as the declared table: with the default schema,
+// and in another letter case. The document has to name the table as it defines
+// it, or no reader finds it, and a filter has to see that it is the table it
+// leaves out.
+func TestSchemaExportDBMLWritesAReferenceByTheDeclaredName(t *testing.T) {
+	const (
+		postgresSQL = `CREATE TABLE a (id int PRIMARY KEY, n int, UNIQUE (id, n));
+CREATE TABLE b (id int PRIMARY KEY, a_id int REFERENCES public.a(id),
+  CONSTRAINT pair FOREIGN KEY (id, a_id) REFERENCES public.a (id, n));
+`
+		sqliteSQL = `CREATE TABLE a (id INTEGER PRIMARY KEY, n INTEGER, UNIQUE (id, n));
+CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES A(ID),
+  CONSTRAINT pair FOREIGN KEY (ID, A_ID) REFERENCES A (Id, N));
+CREATE TRIGGER ta AFTER INSERT ON A BEGIN SELECT 1; END;
+`
+		sqlserverSQL = `CREATE TABLE a (id int PRIMARY KEY, n int);
+CREATE TABLE b (id int PRIMARY KEY, a_id int REFERENCES dbo.A(ID));
+`
+	)
+	tests := []struct {
+		name string
+		body string
+		args []string
+		// validated is the dialect the document is read back for.
+		validated string
+		wantRefs  []string
+		// filtered are the warnings of the export that leaves the target out.
+		filtered string
+	}{
+		{
+			name: "PostgreSQL", body: postgresSQL, args: []string{"--dialect", "postgres"}, validated: "postgres",
+			wantRefs: []string{`Ref "b_a_id_fkey": "b"."a_id" > "a"."id"`, `Ref "pair": "b".("id", "a_id") > "a".("id", "n")`},
+			filtered: "warning: foreign key b_a_id_fkey of table b references table a; the table filter leaves that table out, so the export leaves the key out\n" +
+				"warning: foreign key pair of table b references table a; the table filter leaves that table out, so the export leaves the key out\n",
+		},
+		{
+			name: "no dialect", body: postgresSQL, validated: "postgres",
+			wantRefs: []string{`Ref: "b"."a_id" > "a"."id"`, `Ref "pair": "b".("id", "a_id") > "a".("id", "n")`},
+			filtered: "warning: foreign key on a_id of table b references table a; the table filter leaves that table out, so the export leaves the key out\n" +
+				"warning: foreign key pair of table b references table a; the table filter leaves that table out, so the export leaves the key out\n",
+		},
+		{
+			name: "SQLite", body: sqliteSQL, args: []string{"--dialect", "sqlite"}, validated: "sqlite",
+			wantRefs: []string{`Ref: "b"."a_id" > "a"."id"`, `Ref "pair": "b".("id", "a_id") > "a".("id", "n")`},
+			filtered: "warning: foreign key on a_id of table b references table a; the table filter leaves that table out, so the export leaves the key out\n" +
+				"warning: foreign key pair of table b references table a; the table filter leaves that table out, so the export leaves the key out\n",
+		},
+		{
+			name: "SQL Server", body: sqlserverSQL, args: []string{"--dialect", "sqlserver"}, validated: "sqlserver",
+			wantRefs: []string{`Ref: "b"."a_id" > "a"."id"`},
+			filtered: "warning: foreign key on a_id of table b references table a; the table filter leaves that table out, so the export leaves the key out\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			args := append([]string{"--to", "dbml", "--schema-file", writeSchemaSQL(c, test.body)}, test.args...)
+
+			whole, stderr, err := runSchemaExport(args...)
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			for _, want := range test.wantRefs {
+				c.Assert(whole, qt.Contains, want+"\n")
+			}
+			c.Assert(strings.Count(whole, "Ref"), qt.Equals, len(test.wantRefs))
+			assertDBMLReadsBack(c, whole, test.validated)
+
+			filtered, stderr, err := runSchemaExport(append(args, "--exclude-tables", "a")...)
+			c.Assert(err, qt.IsNil)
+			c.Assert(stderr, qt.Equals, test.filtered)
+			c.Assert(filtered, qt.Not(qt.Contains), "Ref")
+			assertDBMLReadsBack(c, filtered, test.validated)
+		})
+	}
+}
+
+// assertDBMLReadsBack writes a document to a file and reads it back.
+func assertDBMLReadsBack(c *qt.C, document, dialect string) {
+	c.Helper()
+	path := filepath.Join(c.TempDir(), "schema.dbml")
+	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
+	assertDBMLFileReadsBack(c, path, dialect)
+}
+
+// assertDBMLFileReadsBack gives an exported file to schema validate.
+func assertDBMLFileReadsBack(c *qt.C, path, dialect string) {
+	c.Helper()
+	cmd := schema.NewSchemaCommand()
+	var report strings.Builder
+	cmd.SetOut(&report)
+	cmd.SetErr(&report)
+	cmd.SetArgs([]string{"validate", "--schema-file", path, "--dialect", dialect})
+	c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", &report))
+}
+
+// TestSchemaExportDBMLReadsALiteralInTheDialectOfItsSource has a default with
+// the escape MySQL gives a backslash, which is a plain character elsewhere.
+func TestSchemaExportDBMLReadsALiteralInTheDialectOfItsSource(t *testing.T) {
+	c := qt.New(t)
+	path := writeSchemaSQL(c, `CREATE TABLE t (id int PRIMARY KEY, a varchar(20) DEFAULT 'it\'s');`)
+
+	stdout, stderr, err := runSchemaExport("--to", "dbml", "--schema-file", path, "--dialect", "mysql")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+	c.Assert(stdout, qt.Contains, `"a" varchar(20) [default: 'it\'s']`)
+	assertDBMLReadsBack(c, stdout, "mysql")
 }

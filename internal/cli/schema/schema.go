@@ -611,6 +611,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 			return cmdutil.Fail(cmd, err)
 		}
 		rendered, err := dbmlrender.Render(cmd.Context(), db, dbmlrender.Options{
+			Target:        opts.dialect,
 			IncludeTables: opts.includeTables,
 			ExcludeTables: opts.excludeTables,
 		}, runtime)

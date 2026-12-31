@@ -292,11 +292,11 @@ SQL and HCL produce an enum named for the table and column.
 An unrecognized column type maps to `string` and emits a warning, so an
 unresolved custom type is visible rather than silently wrong.
 
-The three lossy rows are lossy because the stored type does not say enough. A
 In a package with a later segment named `google`, such as `acme.google.v1`, the
 two `google.protobuf` types are written with a leading dot. Without it, Protobuf
 looks for them inside `acme.google`.
 
+The three lossy rows are lossy because the stored type does not say enough. A
 `TIMESTAMP` gets `string` rather than `google.protobuf.Timestamp` because
 nothing in the schema states its time zone — but the author knows, and can say
 so with YAML or HCL `api_type: TIMESTAMPTZ` / `api_type = "TIMESTAMPTZ"`, or
