@@ -42,81 +42,12 @@ import (
 	"ptah.run/internal/sqlservertype"
 )
 
-// ToField converts an ast.ColumnNode to a schemamodel.Field with comprehensive attribute extraction.
+// ToField converts a column of a CREATE TABLE or an ADD COLUMN to the field of
+// structName.
 //
-// This function transforms a low-level column AST node back into a high-level field definition,
-// extracting all supported column attributes including constraints, defaults, foreign keys,
-// and comments. When a sourcePlatform is specified, the extracted values can be used to
-// reconstruct platform-specific overrides.
-//
-// # Parameters
-//
-//   - column: The AST column node containing all column metadata
-//   - structName: The name of the Go struct this field belongs to
-//   - sourcePlatform: The platform this column was generated for. It decides how an
-//     unquoted name is folded (see [identifierPart]), and a non-empty one starts an
-//     empty Overrides map for override reconstruction.
-//
-// # Supported Attributes
-//
-//   - Basic properties: name, type, nullable
-//   - Constraints: primary key, unique, auto-increment
-//   - Defaults: literal values and function calls
-//   - Validation: check constraints
-//   - Relationships: foreign key references
-//   - Documentation: column comments
-//
-// # Examples
-//
-// Basic column conversion:
-//
-//	column := ast.NewColumn("email", "VARCHAR(255)").
-//		SetNotNull().
-//		SetUnique().
-//		SetComment("User email address")
-//	field := ToField(column, "User", "")
-//	// Results in: schemamodel.Field{
-//	//   Name: "email", Type: "VARCHAR(255)", Nullable: false,
-//	//   Unique: true, Comment: "User email address"
-//	// }
-//
-// Column with foreign key:
-//
-//	column := ast.NewColumn("user_id", "INTEGER").
-//		SetNotNull().
-//		SetForeignKey("users", "id", "fk_posts_user")
-//	field := ToField(column, "Post", "")
-//	// Results in: schemamodel.Field{
-//	//   Name: "user_id", Type: "INTEGER", Nullable: false,
-//	//   Foreign: "users(id)", ForeignKeyName: "fk_posts_user"
-//	// }
-//
-// Column with default values:
-//
-//	column := ast.NewColumn("created_at", "TIMESTAMP").
-//		SetNotNull().
-//		SetDefaultExpression("NOW()")
-//	field := ToField(column, "User", "")
-//	// Results in: schemamodel.Field{
-//	//   Name: "created_at", Type: "TIMESTAMP", Nullable: false,
-//	//   DefaultExpr: "NOW()"
-//	// }
-//
-// # Platform-Specific Reconstruction
-//
-// When sourcePlatform is specified, the function can be used to reconstruct platform overrides:
-//
-//	mysqlColumn := ast.NewColumn("data", "JSON")
-//	postgresColumn := ast.NewColumn("data", "JSONB")
-//
-//	mysqlField := ToField(mysqlColumn, "Product", "mysql")
-//	postgresField := ToField(postgresColumn, "Product", "postgres")
-//	// These can later be merged to reconstruct overrides
-//
-// # Return Value
-//
-// Returns a fully configured schemamodel.Field with all attributes extracted from the AST node.
-// The StructName is set to the provided structName parameter.
+// sourcePlatform is the dialect the statement was parsed as. It decides how an
+// unquoted name is folded (see [identifierPart]) and which facts of the column
+// the dialect implies, such as the NOT NULL of an identity column.
 func ToField(column *ast.ColumnNode, structName, sourcePlatform string) schemamodel.Field {
 	field := fieldFromColumn(column, structName, sourcePlatform)
 	// Initialize overrides map if we have a source platform
@@ -222,63 +153,14 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 	return field
 }
 
-// ToTable converts an ast.CreateTableNode to a schemamodel.Table with all associated metadata.
+// ToTable converts the table-level part of a CREATE TABLE: its names, options,
+// comment and composite primary key. The columns go through [ToField] and the
+// other constraints through [ToConstraint].
 //
-// This function extracts table-level properties from a CREATE TABLE AST node, including
-// table options, comments, and composite constraints. It does not extract individual
-// columns - use ToField for column conversion.
-//
-// # Parameters
-//
-//   - table: The CREATE TABLE AST node containing table metadata
-//   - sourcePlatform: The platform this table was generated for (used for override reconstruction)
-//
-// # Table Features
-//
-//   - Table naming and comments
-//   - Database-specific options (e.g., MySQL ENGINE)
-//   - Composite primary keys extracted from constraints
-//   - Platform-specific option handling
-//
-// # Examples
-//
-// Basic table conversion:
-//
-//	table := ast.NewCreateTable("users").
-//		SetOption("ENGINE", "InnoDB").
-//		SetComment("User accounts")
-//	tableSchema := ToTable(table, "")
-//	// Results in: schemamodel.Table{
-//	//   Name: "users", Engine: "InnoDB", Comment: "User accounts"
-//	// }
-//
-// Table with composite primary key:
-//
-//	table := ast.NewCreateTable("user_roles").
-//		AddConstraint(ast.NewPrimaryKeyConstraint("user_id", "role_id"))
-//	tableSchema := ToTable(table, "")
-//	// Results in: schemamodel.Table{
-//	//   Name: "user_roles", PrimaryKey: []string{"user_id", "role_id"}
-//	// }
-//
-// MySQL table with multiple options:
-//
-//	table := ast.NewCreateTable("products").
-//		SetOption("ENGINE", "InnoDB").
-//		SetOption("CHARSET", "utf8mb4").
-//		SetOption("COLLATE", "utf8mb4_unicode_ci")
-//	tableSchema := ToTable(table, "mysql")
-//
-// # Platform-Specific Options
-//
-// The function extracts database-specific options from the Options map:
-//   - ENGINE option is mapped to the Engine field
-//   - Other options can be reconstructed as platform overrides
-//
-// # Return Value
-//
-// Returns a schemamodel.Table with all table-level attributes extracted from the AST node.
-// The StructName field is derived from the table name using basic naming conventions.
+// sourcePlatform is the dialect the statement was parsed as. It decides how an
+// unquoted name is folded, and the options of the statement other than ENGINE
+// are kept as the overrides of that platform. Without it they have no place to
+// go and are left out.
 func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Table {
 	tableSchemaName, tableName := normalizeSQLTableIdentifier(sourcePlatform, table.Name)
 	tableSchema := schemamodel.Table{
@@ -295,9 +177,6 @@ func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Tabl
 		Facets:      table.Facets,
 		Mode:        normalizedTableMode(sourcePlatform, table.Mode),
 		Projections: table.Projections,
-		// Carried for the same reason: `db read` emits CREATE UNLOGGED TABLE,
-		// and a schema file holding that output has to describe the table it
-		// came from rather than a logged one.
 	}
 
 	// Extract ENGINE option if present
@@ -381,50 +260,11 @@ func toPrimaryKeyParts(constraint *ast.ConstraintNode, sourcePlatform string) []
 	return parts
 }
 
-// ToIndex converts an ast.IndexNode to a schemamodel.Index for database index definitions.
+// ToIndex converts a CREATE INDEX, or an index declared inside a CREATE TABLE.
+// StructName is the table's name, which ties the index to its table.
 //
-// This function extracts index metadata from an AST node, including index name,
-// target table, column list, uniqueness constraints, and comments.
-//
-// # Parameters
-//
-//   - index: The AST index node containing index metadata
-//
-// # Index Features
-//
-//   - Single-column and composite indexes
-//   - Unique and non-unique indexes
-//   - Index comments for documentation
-//   - Table association through StructName mapping
-//
-// # Examples
-//
-// Simple single-column index:
-//
-//	index := ast.NewIndex("idx_users_email", "users", "email").
-//		SetComment("Index for email lookups")
-//	indexSchema := ToIndex(index)
-//	// Results in: schemamodel.Index{
-//	//   Name: "idx_users_email", StructName: "users",
-//	//   Fields: []string{"email"}, Comment: "Index for email lookups"
-//	// }
-//
-// Unique composite index:
-//
-//	index := ast.NewIndex("idx_user_roles_unique", "user_roles", "user_id", "role_id").
-//		SetUnique().
-//		SetComment("Ensure unique user-role combinations")
-//	indexSchema := ToIndex(index)
-//	// Results in: schemamodel.Index{
-//	//   Name: "idx_user_roles_unique", StructName: "user_roles",
-//	//   Fields: []string{"user_id", "role_id"}, Unique: true,
-//	//   Comment: "Ensure unique user-role combinations"
-//	// }
-//
-// # Return Value
-//
-// Returns a schemamodel.Index with all index attributes extracted from the AST node.
-// The StructName is set to match the table name for proper association.
+// sourcePlatform is the dialect the statement was parsed as. It decides how an
+// unquoted name is folded and how a key that is not a plain column is read.
 func ToIndex(index *ast.IndexNode, sourcePlatform string) schemamodel.Index {
 	tableSchema, tableName := normalizeSQLTableIdentifier(sourcePlatform, index.Table)
 	// The parts decide the field names rather than being derived alongside
@@ -534,44 +374,9 @@ func toSchemaIndexParts(parts []ast.IndexPart, sourcePlatform string) []schemamo
 	return schemaParts
 }
 
-// ToEnum converts an ast.EnumNode to a schemamodel.Enum for database enum type definitions.
-//
-// This function extracts enum metadata from an AST node, including the enum name
-// and the list of allowed values.
-//
-// # Parameters
-//
-//   - enum: The AST enum node containing enum metadata
-//
-// # Examples
-//
-// Simple status enum:
-//
-//	enum := ast.NewEnum("status_type", "active", "inactive", "pending")
-//	enumSchema := ToEnum(enum)
-//	// Results in: schemamodel.Enum{
-//	//   Name: "status_type", Values: []string{"active", "inactive", "pending"}
-//	// }
-//
-// User role enum:
-//
-//	enum := ast.NewEnum("user_role", "admin", "moderator", "user", "guest")
-//	enumSchema := ToEnum(enum)
-//	// Results in: schemamodel.Enum{
-//	//   Name: "user_role", Values: []string{"admin", "moderator", "user", "guest"}
-//	// }
-//
-// # Database Support
-//
-// Enum support varies by database:
-//   - PostgreSQL: Native ENUM types via CREATE TYPE
-//   - MySQL: ENUM column types
-//   - SQLite: CHECK constraints with IN clauses
-//   - Other databases: Various enum-like implementations
-//
-// # Return Value
-//
-// Returns a schemamodel.Enum with the enum name and values extracted from the AST node.
+// ToEnum converts a CREATE TYPE ... AS ENUM. sourcePlatform is the dialect the
+// statement was parsed as, which decides how an unquoted name is folded. The
+// values are kept as written.
 func ToEnum(enum *ast.EnumNode, sourcePlatform string) schemamodel.Enum {
 	return schemamodel.Enum{
 		Name:   normalizeSQLIdentifier(sourcePlatform, enum.Name),
@@ -579,60 +384,18 @@ func ToEnum(enum *ast.EnumNode, sourcePlatform string) schemamodel.Enum {
 	}
 }
 
-// ToDatabase converts an ast.StatementList to a complete schemamodel.Database schema.
+// ToDatabase converts a parsed schema document to the model.
 //
-// This function processes all statements in the AST statement list and extracts
-// the complete database schema including tables, fields, indexes, and enums.
-// It handles the reverse of model-to-AST lowering, reconstructing the original
-// schema structure from the generated SQL DDL statements.
+// The statements are applied in the order of the document, as a server would
+// run them: a statement that changes an object, such as ALTER TABLE or DROP
+// INDEX, needs the statement that declares the object before it, and is refused
+// otherwise.
 //
-// # Parameters
-//
-//   - statements: The AST statement list containing all DDL statements
-//
-// # Statement Processing
-//
-// The function processes statements in any order and categorizes them:
-//  1. EnumNode statements become global enum definitions
-//  2. CreateTableNode statements become table definitions and field collections
-//  3. IndexNode statements become index definitions
-//
-// # Examples
-//
-// Converting a complete statement list:
-//
-//	statements := &ast.StatementList{
-//		Statements: []ast.Node{
-//			ast.NewEnum("user_status", "active", "inactive"),
-//			ast.NewCreateTable("users").AddColumn(
-//				ast.NewColumn("id", "SERIAL").SetPrimary(),
-//			),
-//			ast.NewIndex("idx_users_status", "users", "status"),
-//		},
-//	}
-//	database := ToDatabase(statements)
-//	// Results in: schemamodel.Database{
-//	//   Enums: []schemamodel.Enum{{Name: "user_status", Values: [...]}},
-//	//   Tables: []schemamodel.Table{{Name: "users", StructName: "User"}},
-//	//   Fields: []schemamodel.Field{{Name: "id", Type: "SERIAL", Primary: true}},
-//	//   Indexes: []schemamodel.Index{{Name: "idx_users_status", StructName: "users"}},
-//	// }
-//
-// # Field Extraction
-//
-// Fields are extracted from table columns and associated with their parent table
-// through the StructName field. The function automatically generates appropriate
-// StructName values based on table names.
-//
-// # Return Value
-//
-// Returns a complete schemamodel.Database with all schema elements extracted and
-// properly categorized from the AST statement list.
 // sourcePlatform names the dialect the statements were parsed as. It decides
-// whether a table's platform-specific options survive the conversion: a table
-// carries them in Overrides, keyed by platform, and an empty platform has
-// nowhere to put them. Passing "" here silently dropped every ClickHouse
-// MergeTree clause a .sql file declared (stokaro/ptah#1571).
+// how an unquoted name is folded, and whether a table's platform-specific
+// options survive the conversion: a table carries them in Overrides, keyed by
+// platform, and an empty platform has nowhere to put them. Passing "" drops
+// every ClickHouse MergeTree clause a .sql file declares.
 //
 // It refuses a statement it does not model rather than dropping it. What that
 // costs is a read that fails on one exotic routine; what dropping costs is a
