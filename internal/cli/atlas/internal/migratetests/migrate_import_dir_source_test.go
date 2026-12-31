@@ -273,6 +273,36 @@ func TestCompatMigrateImportRefusesWhatTheOracleRefuses(t *testing.T) {
 				return []string{"--from", "file://" + fx.source, "--to", "target", "--dir-format", "flyway"}
 			},
 		},
+		{
+			name: "an unknown target layout is refused",
+			want: `unknown dir format "bogus"`,
+			args: func(fx importFixture) []string {
+				return []string{
+					"--from", "file://" + fx.source + "?format=flyway",
+					"--to", "file://" + fx.target + "?format=bogus&zzz=1",
+				}
+			},
+		},
+		{
+			name: "an uppercase target layout is not the lowercase one",
+			want: `unknown dir format "GOOSE"`,
+			args: func(fx importFixture) []string {
+				return []string{
+					"--from", "file://" + fx.source + "?format=flyway",
+					"--to", "file://" + fx.target + "?format=GOOSE",
+				}
+			},
+		},
+		{
+			name: "an unknown source layout outranks an unknown target layout",
+			want: `unknown dir format "first"`,
+			args: func(fx importFixture) []string {
+				return []string{
+					"--from", "file://" + fx.source + "?format=first",
+					"--to", "file://" + fx.target + "?format=second",
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -346,6 +376,24 @@ func TestCompatMigrateImportKeepsAcceptingWhatTheOracleAccepts(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "the atlas layout in the target query",
+			args: func(fx importFixture) []string {
+				return []string{
+					"--from", "file://" + fx.source + "?format=flyway",
+					"--to", "file://" + fx.target + "?format=atlas",
+				}
+			},
+		},
+		{
+			name: "an empty layout in the target query",
+			args: func(fx importFixture) []string {
+				return []string{
+					"--from", "file://" + fx.source + "?format=flyway",
+					"--to", "file://" + fx.target + "?format=",
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -362,4 +410,20 @@ func TestCompatMigrateImportKeepsAcceptingWhatTheOracleAccepts(t *testing.T) {
 			c.Assert(importTargetEntryCount(c, fx.target), qt.Equals, 2)
 		})
 	}
+}
+
+// The pinned community binary v1.4.0 accepts another tool's layout in --to,
+// exits 0 and writes Atlas files. The import does the same and says so.
+func TestCompatMigrateImportSaysThatATargetLayoutIsUnused(t *testing.T) {
+	c := qt.New(t)
+	fx := newImportFixture(c)
+
+	stdout, stderr, err := runCompatExit("migrate", "import",
+		"--from", "file://"+fx.source+"?format=flyway", "--to", "file://"+fx.target+"?format=goose")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Equals,
+		"warning: an import always writes the atlas layout, so format=goose in --to has no effect\n")
+	c.Assert(importTargetEntryCount(c, fx.target), qt.Equals, 2)
 }

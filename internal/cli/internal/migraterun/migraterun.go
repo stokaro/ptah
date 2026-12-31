@@ -8,6 +8,9 @@
 // server said about the statement or the commit the run stopped at. The
 // details are added to the error line on standard error, and to the document
 // as server_details; neither output carries them without the flag.
+//
+// [DeferredChecksNotice] is the sentence a dry run of `ptah migrations up` and
+// of `ptah-compat migrate apply` ends with where it left checks unevaluated.
 package migraterun
 
 import (

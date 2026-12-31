@@ -75,7 +75,7 @@ func (p atlasParser) addApplyRule(cfg *Config, command string, block *hclsyntax.
 	if len(block.Labels) == 1 {
 		name = block.Labels[0]
 	}
-	for key, attr := range block.Body.Attributes {
+	for key, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if key != "condition" && key != "message" {
 			return unsupportedAttr(key, attr)
 		}

@@ -37,9 +37,8 @@ func TestMigrateDiffDatabaseURLDesiredState(t *testing.T) {
 	c.Assert(out.String(), qt.Contains, "CREATE TABLE")
 	c.Assert(out.String(), qt.Contains, "desired_users")
 	c.Assert(atlastest.SqliteHasTable(t, desiredPath, "desired_users"), qt.IsTrue)
-	entries, readErr := os.ReadDir(migrationsDir)
-	c.Assert(readErr, qt.IsNil)
-	c.Assert(entries, qt.HasLen, 0)
+	_, statErr := os.Stat(migrationsDir)
+	c.Assert(statErr, qt.ErrorIs, os.ErrNotExist)
 }
 
 func TestMigrateDiffRejectsMalformedSQLiteVirtualDropToggleBeforeSourceAndConnect(t *testing.T) {
@@ -222,9 +221,8 @@ env "dev" {
 	c.Assert(out.String(), qt.Contains, "CREATE TABLE")
 	c.Assert(out.String(), qt.Contains, "config_database_users")
 	c.Assert(atlastest.SqliteHasTable(t, desiredPath, "config_database_users"), qt.IsTrue)
-	entries, readErr := os.ReadDir(migrationsDir)
-	c.Assert(readErr, qt.IsNil)
-	c.Assert(entries, qt.HasLen, 0)
+	_, statErr := os.Stat(migrationsDir)
+	c.Assert(statErr, qt.ErrorIs, os.ErrNotExist)
 }
 
 func TestMigrateDiffMigrationDirectoryDesiredState(t *testing.T) {

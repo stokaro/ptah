@@ -112,6 +112,12 @@ func runAtlasMigrateImport(
 	if err := verifyAtlasImportSourceChecksum(cmd, captured.Source, captured.Format); err != nil {
 		return err
 	}
+	// The pinned community binary opens the target after it has read and
+	// verified the source, so a bad layout in --to is answered here.
+	targetFormat, err := resolveAtlasMigrateImportTarget(opts)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if err := policy.ValidateMigrationSource(captured.Source); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -119,12 +125,24 @@ func runAtlasMigrateImport(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	reportUnusedTargetLayout(cmd, targetFormat)
 	reportDroppedRollbacks(cmd, result.DroppedRollbacks)
 	reportLeftOutFiles(cmd, result.LeftOutFiles)
 	reportSkippedChangesets(cmd, result.SkippedChangesets)
 	reportRenumberedVersions(cmd, result.RenumberedVersions)
 
 	return nil
+}
+
+// reportUnusedTargetLayout says that a layout named in --to was not used. The
+// import always writes Atlas files, as the pinned community binary does for the
+// same value, so the file names are the only other sign of it.
+func reportUnusedTargetLayout(cmd *cobra.Command, format atlasmigrateimport.Format) {
+	if format == atlasmigrateimport.FormatAtlas {
+		return
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(),
+		"warning: an import always writes the atlas layout, so format=%s in --to has no effect\n", format)
 }
 
 // reportLeftOutFiles names each SQL file of the source that the imported directory
@@ -304,6 +322,22 @@ func resolveAtlasMigrateImportSource(
 		fromDir = "."
 	}
 	return opts, fromDir, nil
+}
+
+// resolveAtlasMigrateImportTarget reads the layout the --to URL names, under
+// the rules of every other directory URL, and refuses one no tool has. The
+// import writes the Atlas layout whatever the answer; see
+// [reportUnusedTargetLayout].
+func resolveAtlasMigrateImportTarget(opts atlasmigrateimport.Options) (atlasmigrateimport.Format, error) {
+	to, err := atlasargs.ParseLocalDir(opts.ToURL)
+	if err != nil {
+		return "", fmt.Errorf("import --to: %w", err)
+	}
+	format, err := atlasmigrate.ResolveApplyDirFormat("", to.Query)
+	if err != nil {
+		return "", atlasDirFormatError("import", "--to", err)
+	}
+	return format, nil
 }
 
 // verifyAtlasImportSourceChecksum enforces the atlas.sum integrity gate on the

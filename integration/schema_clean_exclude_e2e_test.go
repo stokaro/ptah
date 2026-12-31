@@ -5,11 +5,13 @@ package integration_test
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -68,6 +70,49 @@ func TestSchemaCleanExcludeE2E_HappyPath(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A selector that leaves out a whole kind is accepted on a database that holds
+// no object of the kind, by the cleanup as by `schema apply`, so one list in
+// atlas.hcl serves both. Policies are the kind an engine's owner models.
+func TestSchemaCleanExcludeE2E_WholeKind(t *testing.T) {
+	c := qt.New(t)
+	target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
+	conn, err := dbschema.ConnectToDatabase(t.Context(), target)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
+	_, err = conn.ExecContext(t.Context(), "CREATE TABLE t (id integer PRIMARY KEY)")
+	c.Assert(err, qt.IsNil)
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "s.hcl"), []byte(`schema "public" {}
+table "t" {
+  schema = schema.public
+  column "id" {
+    type = integer
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"), fmt.Appendf(nil,
+		"env \"local\" {\n  url     = %q\n  src     = \"file://s.hcl\"\n  exclude = [\"*[type=policy]\"]\n}\n", target), 0o600), qt.IsNil)
+	run := func(args ...string) clirun.Result {
+		return clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: time.Minute}, args...)
+	}
+
+	applied := run("schema", "apply", "--env", "local", "--dry-run")
+	misspelled := run("schema", "clean", "--env", "local", "--auto-approve", "--exclude", "nosuch[type=policy]")
+	cleaned := run("schema", "clean", "--env", "local", "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s", applied.Stderr))
+	c.Assert(misspelled.ExitCode, qt.Equals, 1)
+	c.Assert(misspelled.Stderr, qt.Contains, `matched no object the cleanup plan drops by name: "nosuch[type=policy]"`)
+	c.Assert(cleaned.ExitCode, qt.Equals, 0, qt.Commentf("%s", cleaned.Stderr))
+	var tables int
+	c.Assert(conn.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables), qt.IsNil)
+	c.Assert(tables, qt.Equals, 0)
 }
 
 // The opt-out keeps the permissive treatment: a warning, and the cleanup goes

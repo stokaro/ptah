@@ -46,7 +46,7 @@ func OpenMigrationWriter(
 	root *pathguard.OpenedDirectory,
 	dir string,
 ) (*MigrationWriter, error) {
-	bound, err := openMigrationWriterDir(root, dir)
+	bound, err := OpenMigrationWriterDir(root, dir)
 	if err != nil {
 		return nil, err
 	}

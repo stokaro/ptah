@@ -186,6 +186,49 @@ func TestMigrationTagWithNoNameAndAVersionIsRefused(t *testing.T) {
 	c.Assert(out+err.Error(), qt.Contains, "needs a tag name")
 }
 
+// --version beside --delete names no condition the removal checks, so the
+// command refuses it and the tag stays.
+func TestMigrationTagDeleteWithAVersionIsRefused(t *testing.T) {
+	c := qt.New(t)
+	_, dbPath := twoMigrationDir(c, childDownSQL)
+	_, err := runTag("v2.0.0", "--db-url", "sqlite://"+dbPath, "--version", "2")
+	c.Assert(err, qt.IsNil)
+
+	_, err = runTag("v2.0.0", "--delete", "--version", "5", "--db-url", "sqlite://"+dbPath)
+
+	c.Assert(err, qt.ErrorMatches, "--delete removes a tag by its name and takes no --version")
+	out, err := runTag("--db-url", "sqlite://"+dbPath)
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, "v2.0.0")
+}
+
+// Every command of a rollback by tag refuses a directory whose files run under
+// their positions, so the one that records the tag refuses it as well.
+func TestMigrationTagOverAnAtlasHistoryWithoutNumbersIsRefused(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	for _, name := range []string{"00_z", "v1_a", "v2_a"} {
+		c.Assert(os.WriteFile(filepath.Join(dir, name+".sql"),
+			[]byte("CREATE TABLE t_"+name+" (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	}
+	url := "sqlite://" + filepath.Join(t.TempDir(), "a.db")
+	up := migrateup.NewMigrateUpCommand()
+	var out bytes.Buffer
+	up.SetOut(&out)
+	up.SetErr(&out)
+	up.SetArgs([]string{"--db-url", url, "--migrations-dir", dir, "--dir-format", "atlas", "--revision-format", "atlas"})
+	c.Assert(up.Execute(), qt.IsNil, qt.Commentf("%s", out.String()))
+
+	for _, version := range [][]string{nil, {"--version", "2"}} {
+		_, err := runTag(append([]string{"rel", "--db-url", url, "--revision-format", "atlas"}, version...)...)
+		c.Assert(err, qt.ErrorMatches,
+			`a migration tag records a version number, and this history holds the version "00": .* under their positions .*`)
+	}
+	listing, err := runTag("--db-url", url, "--revision-format", "atlas")
+	c.Assert(err, qt.IsNil)
+	c.Assert(listing, qt.Contains, "No migration tags recorded.")
+}
+
 // TestMigrationTagDefaultsToTheCurrentVersion covers the no---version form.
 func TestMigrationTagDefaultsToTheCurrentVersion(t *testing.T) {
 	c := qt.New(t)

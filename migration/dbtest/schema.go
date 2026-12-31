@@ -201,11 +201,12 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 }
 
 func desiredSchemaForMigrationCases(annotations annotation.Set, rootDir string, cases []Case) (*schemamodel.Database, error) {
-	if !casesUseStepKind(cases, stepKindApplySchema) {
+	place, used := firstStepOfKind(cases, stepKindApplySchema)
+	if !used {
 		return nil, nil
 	}
 	if strings.TrimSpace(rootDir) == "" {
-		return nil, fmt.Errorf("apply_schema requires a desired schema root directory")
+		return nil, fmt.Errorf("%s: apply_schema requires a desired schema root directory", place)
 	}
 	schema, err := goschema.ParseDir(annotations, rootDir)
 	if err != nil {
@@ -215,19 +216,6 @@ func desiredSchemaForMigrationCases(annotations annotation.Set, rootDir string, 
 		return nil, err
 	}
 	return schema, nil
-}
-
-func casesUseStepKind(cases []Case, want stepKind) bool {
-	for i := range cases {
-		steps := cases[i].Steps
-		for j := range steps {
-			kind, _ := steps[j].kind()
-			if kind == want {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // applyDesiredSchema converges the connected throwaway database to schema using

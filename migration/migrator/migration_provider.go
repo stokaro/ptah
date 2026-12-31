@@ -594,7 +594,7 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 
 	// Validate that all migrations have both up and down files
 	var incomplete []string
-	for version := range foundFiles {
+	for _, version := range slices.Sorted(maps.Keys(foundFiles)) {
 		for _, direction := range []string{"up", "down"} {
 			if !foundFiles[version][direction] {
 				incomplete = append(incomplete, fmt.Sprintf("version %d (missing %s file)", version, direction))
@@ -602,7 +602,6 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 		}
 	}
 	if len(incomplete) > 0 {
-		slices.Sort(incomplete)
 		return fmt.Errorf("incomplete migrations found for %s", strings.Join(incomplete, ", "))
 	}
 
@@ -693,7 +692,6 @@ func (p *FSMigrationProvider) loadAtlas(files []migrationfile.File) error {
 		return err
 	}
 	p.migrations = migrations
-	sortMigrations(p.migrations)
 	p.atlasPositions = positions
 	p.atlasSpellings = make(map[int64]string, len(spellings))
 	if positions {
@@ -708,12 +706,17 @@ func (p *FSMigrationProvider) loadAtlas(files []migrationfile.File) error {
 	return nil
 }
 
-// completeAtlasMigrations returns the migration each revision's files make,
-// refusing a revision with a down file and no up file, and giving one with no
-// down file a rollback that reports it has none.
+// completeAtlasMigrations returns the migration each revision's files make, in
+// execution order, refusing a revision with a down file and no up file, and
+// giving one with no down file a rollback that reports it has none. The refusal
+// names the first such revision in execution order.
 func completeAtlasMigrations(partsByRevision map[string]*atlasParts) ([]*Migration, error) {
-	migrations := make([]*Migration, 0, len(partsByRevision))
-	for _, parts := range partsByRevision {
+	ordered := slices.Collect(maps.Values(partsByRevision))
+	sort.Slice(ordered, func(i, j int) bool {
+		return migrationLess(ordered[i].migration, ordered[j].migration)
+	})
+	migrations := make([]*Migration, 0, len(ordered))
+	for _, parts := range ordered {
 		if parts.upPath == "" {
 			return nil, fmt.Errorf("Atlas migration version %s has down migration but no up migration", parts.migration.RevisionVersion())
 		}

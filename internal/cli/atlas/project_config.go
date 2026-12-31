@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -163,6 +164,20 @@ func (p atlasProject) localDirWithQuery(raw string) (atlasargs.LocalDir, error) 
 		return atlasargs.LocalDir{}, fmt.Errorf("atlas project root is unavailable")
 	}
 	return atlasProjectConfigLocalDirWithQueryFromBaseDir(raw, p.root.Path())
+}
+
+// migrationDirFromProject reports whether atlas.hcl names the migration
+// directory of the run, and refuses a dir that comes from --dir, PTAH_DIR or
+// the default and names no scheme.
+//
+// Only such a value still carries its scheme: the project loader strips it. The
+// pinned community binary opens the directory first, so `migrate apply`, `set`
+// and `status` ask this ahead of a missing --url and of every other bad value.
+func migrationDirFromProject(cmd *cobra.Command, loaded bool, project projectconfig.Config, dir string) (bool, error) { //revive:disable-line:flag-parameter loaded says whether project was read at all
+	if loaded && !cmd.Flags().Changed("dir") && project.StringValue(projectconfig.StringMigrationDir).Present {
+		return true, nil
+	}
+	return false, atlasargs.RequireDirScheme(dir)
 }
 
 // resolveMigrationDirFlag resolves an explicit `--dir` value, and adopts a
@@ -518,23 +533,29 @@ func openAtlasProjectSource(flags atlasProjectFlagValues) (atlasProjectSource, b
 	if err != nil {
 		return atlasProjectSource{}, false, err
 	}
+	source, err := readAtlasProjectSource(path)
+	return source, err == nil, err
+}
+
+// readAtlasProjectSource reads the project file at path through a handle on
+// its directory. The caller owns the handle.
+func readAtlasProjectSource(path string) (atlasProjectSource, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return atlasProjectSource{}, false, fmt.Errorf("resolve atlas config path %s: %w", path, err)
+		return atlasProjectSource{}, fmt.Errorf("resolve atlas config path %s: %w", path, err)
 	}
 	root, err := pathguard.OpenDirectory(filepath.Dir(absolute))
 	if err != nil {
-		return atlasProjectSource{}, false, fmt.Errorf("open atlas config directory %s: %w", filepath.Dir(path), err)
+		return atlasProjectSource{}, fmt.Errorf("open atlas config directory %s: %w", filepath.Dir(path), err)
 	}
-	raw, err := fs.ReadFile(root.FS(), filepath.Base(absolute))
+	raw, err := atlasprojectpath.ReadProjectFile(root.FS(), filepath.Base(absolute))
 	if err != nil {
-		closeErr := root.Close()
-		return atlasProjectSource{}, false, errors.Join(
+		return atlasProjectSource{}, errors.Join(
 			fmt.Errorf("failed to read atlas config %s: %w", path, err),
-			closeErr,
+			root.Close(),
 		)
 	}
-	return atlasProjectSource{path: path, raw: raw, root: root}, true, nil
+	return atlasProjectSource{path: path, raw: raw, root: root}, nil
 }
 
 // openMergedProjectConfigWithPolicy opens the project file and merges the
@@ -570,14 +591,22 @@ func openMergedProjectConfigWithPolicy(
 	}, nil
 }
 
+// atlasConfigPathValue returns the path a --config value names. A file:// URL
+// is percent-decoded, as the other flags that take one decode it, and a path
+// without a scheme is the name as it is on disk.
 func atlasConfigPathValue(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", fmt.Errorf("--config must not be empty")
 	}
-	if path, found := fileurl.Cut(value); found {
-		if strings.TrimSpace(path) == "" {
+	if escaped, found := fileurl.Cut(value); found {
+		if strings.TrimSpace(escaped) == "" {
 			return "", fmt.Errorf("--config must not be empty")
+		}
+		path, err := url.PathUnescape(escaped)
+		if err != nil {
+			return "", fmt.Errorf("decode --config URL %q: it holds a %% that starts no escape; "+
+				"write a %% of the name as %%25, or give the path without file://", value)
 		}
 		return path, nil
 	}
@@ -927,14 +956,17 @@ func refuseEmptyAtlasEnv(flags atlasProjectFlagValues) error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- the project file this run would read, by the path --config names
+	source, err := readAtlasProjectSource(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to read atlas config %s: %w", path, err)
+		return err
 	}
-	declared, err := projectconfig.DeclaredAtlasEnvs(raw, path)
+	if err := source.root.Close(); err != nil {
+		return fmt.Errorf("close atlas config directory %s: %w", filepath.Dir(path), err)
+	}
+	declared, err := projectconfig.DeclaredAtlasEnvs(source.raw, path)
 	if err != nil {
 		return dbcli.UnreadableProjectEnvError(flags.emptyEnv, flags.emptyEnvValue, path, err)
 	}
@@ -1984,8 +2016,8 @@ func expandValidationSources(args []string, project atlasProject, flags atlasPro
 		if err != nil {
 			return nil, fmt.Errorf("atlas.hcl schema.src: %w", err)
 		}
-		for _, url := range urls {
-			out = append(out, "--schema-file="+url)
+		for _, source := range urls {
+			out = append(out, "--schema-file="+source)
 		}
 	}
 	return out, nil

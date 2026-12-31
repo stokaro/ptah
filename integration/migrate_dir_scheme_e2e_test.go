@@ -56,6 +56,14 @@ func TestMigrateDirectorySchemeDiagnosticsE2E(t *testing.T) {
 			name: "compat diff",
 			args: []string{"migrate", "diff", "demo", "--dir", "migrations"},
 		},
+		{
+			name: "compat apply checks the directory before the database",
+			args: []string{"migrate", "apply", "--dir", "migrations", "--url", "sqlite://target.db"},
+		},
+		{
+			name: "compat set checks the directory before the database",
+			args: []string{"migrate", "set", "1", "--dir", "migrations", "--url", "sqlite://target.db"},
+		},
 	}
 
 	for _, test := range compatCases {

@@ -23,7 +23,7 @@ func (p atlasParser) preparedDevURL(key atlasDockerBlockKey, block *hclsyntax.Bl
 	if len(block.Body.Blocks) != 0 {
 		return "", unsupportedBlock(block)
 	}
-	for name, attr := range block.Body.Attributes {
+	for name, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if name != "url" && name != "baseline" {
 			return "", unsupportedAttr(name, attr)
 		}

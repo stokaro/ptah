@@ -879,6 +879,11 @@ parent-traversal path, and a plain relative name that resolves out of the
 directory through a symbolic link. The refusal names which of the three applies
 and points at `getenv()` for passing a value in from outside.
 
+The project file itself is under the same rule: an `atlas.hcl` that is a symbolic
+link to a file outside its directory is refused with the name of the link, and
+`--config` with the path of the file itself reads it. Atlas CE v1.4.0 follows the
+link and exits `0`.
+
 Measured on Atlas CE v1.3.0: `file("/etc/passwd")` and
 `file("../../../../etc/passwd")` in an `atlas.hcl` both exit `0` with the file
 read, and the contents reach an observable place — a database URL, an error

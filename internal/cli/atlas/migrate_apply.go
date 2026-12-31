@@ -330,8 +330,10 @@ func runAtlasMigrateApplyTarget(
 	if err != nil {
 		return formatOutput, err
 	}
-	loaded := project.root != nil
-	projectCfg := project.Config
+	dirFromProject, err := migrationDirFromProject(cmd, project.root != nil, project.Config, opts.dir)
+	if err != nil {
+		return formatOutput, err
+	}
 	runOpts.lockRequest, err = resolveAtlasLockRequest(cmd, opts.lock)
 	if err != nil {
 		return formatOutput, err
@@ -344,15 +346,13 @@ func runAtlasMigrateApplyTarget(
 	if err := validateAtlasMigrateApplyTarget(opts); err != nil {
 		return formatOutput, err
 	}
-	driftDevURL, err := atlasApplyDriftDevURL(projectCfg)
+	driftDevURL, err := atlasApplyDriftDevURL(project.Config)
 	if err != nil {
 		return formatOutput, err
 	}
 
 	var localDir atlasargs.LocalDir
-	if loaded &&
-		!cmd.Flags().Changed("dir") &&
-		projectCfg.StringValue(projectconfig.StringMigrationDir).Present {
+	if dirFromProject {
 		localDir, err = project.resolveProjectMigrationDir(opts.dir)
 	} else {
 		localDir, err = project.resolveMigrationDirFlag(cmd.Context(), opts.dir)
@@ -469,10 +469,10 @@ func runAtlasMigrateApplyTarget(
 	// The revisions schema goes as given: the migrator places Atlas's table
 	// where Atlas keeps it and refuses a history it would read past, as the
 	// rollback and the status do.
-	afterBegin, beforeCommit := projectCfg.Transaction.Statements()
+	afterBegin, beforeCommit := project.Config.Transaction.Statements()
 	cleanScope, plan, err := inspectThenPrepareApply(cmd.Context(), conn, atlasmigrate.ApplyOptions{
-		AfterBegin: afterBegin, BeforeCommit: beforeCommit, CheckSQL: projectCfg.MigrationCheck(),
-		AtlasEnv:                 projectCfg.EnvName,
+		AfterBegin: afterBegin, BeforeCommit: beforeCommit, CheckSQL: project.Config.MigrationCheck(),
+		AtlasEnv:                 project.Config.EnvName,
 		MigrationsEngine:         opts.migrationsEngine,
 		Dir:                      dir,
 		FS:                       migrationFS,
@@ -527,7 +527,7 @@ func runAtlasMigrateApplyTarget(
 
 	noteAtlasMigrateApplyLockUnsupported(cmd, opts.lock, plan, conn.Info().Dialect)
 
-	drift, releaseDrift, err := prepareAtlasApplyDrift(cmd, projectCfg, opts.url, driftDevURL, conn, plan, opts.migrationsEngine)
+	drift, releaseDrift, err := prepareAtlasApplyDrift(cmd, project.Config, opts.url, driftDevURL, conn, plan, opts.migrationsEngine)
 	if err != nil {
 		return formatOutput, err
 	}
@@ -755,24 +755,11 @@ func noteAtlasMigrateApplyLockUnsupported(
 // document, and Atlas emits no field for this, so putting the note there would
 // invent one and corrupt a caller's parse.
 func emitAtlasMigrateApplyDeferredChecks(cmd *cobra.Command, versions []int64, keys []string) {
-	if len(versions) == 0 {
-		return
-	}
 	labels := make([]string, 0, len(versions))
 	for index := range versions {
 		labels = append(labels, atlasApplyVersionKeyAt(versions, keys, index))
 	}
-	noun := "migrations"
-	if len(versions) == 1 {
-		noun = "migration"
-	}
-	fmt.Fprintf(
-		cmd.ErrOrStderr(),
-		"Deferred checks for %d %s (%s): a dry run does not create the state they assert on, so they are evaluated on apply.\n",
-		len(versions),
-		noun,
-		strings.Join(labels, ", "),
-	)
+	fmt.Fprint(cmd.ErrOrStderr(), migraterun.DeferredChecksNotice(labels))
 }
 
 func newAtlasMigrateApplyVersionTokens(

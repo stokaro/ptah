@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"ptah.run/catalog"
@@ -131,7 +133,10 @@ type DiffOptions struct {
 	LockTimeout time.Duration
 	Policy      atlasschema.DiffPolicy
 	Qualifier   migrationwrite.Qualifier
-	DryRun      bool
+	// DryRun returns the planned SQL and changes nothing on disk. A directory
+	// that does not exist is an empty history and stays missing, and a run that
+	// may not create the migration directory lock goes on without it.
+	DryRun bool
 	// PreviewFiles composes the names and contents of artifacts in a dry run.
 	PreviewFiles bool
 	// Diagnostics receives notices about desired objects whose creation cannot
@@ -342,15 +347,12 @@ func generateDiff(
 	exclusion := prepared.exclusion
 	ctx = prepared.inclusion.ReadContext(exclusion.ReadContext(ctx))
 
-	if err := migrationwrite.EnsureMigrationDirParent(opts.Root, opts.Dir); err != nil {
-		return migrationwrite.DiffResult{}, err
-	}
-	lock, err := migrationwrite.AcquireDirLock(ctx, opts.Dir, opts.LockTimeout)
+	releaseDir, err := lockMigrationDir(ctx, opts)
 	if err != nil {
 		return migrationwrite.DiffResult{}, err
 	}
 	defer func() {
-		err = errors.Join(err, lock.Release())
+		err = errors.Join(err, releaseDir())
 	}()
 	devLock, err := acquireDevDatabaseLock(ctx, conn, opts.LockTimeout)
 	if err != nil {
@@ -442,7 +444,7 @@ func generateDiff(
 		return migrationwrite.DiffResult{NotPlanned: planned.notPlanned}, nil
 	}
 	contents := planned.contents
-	if err := migrationwrite.VerifyMigrationDirUnchanged(openedDir.writer, openedDir.snapshots.publication); err != nil {
+	if err := openedDir.verifyUnchanged(); err != nil {
 		return migrationwrite.DiffResult{}, err
 	}
 	if opts.DryRun {
@@ -462,6 +464,34 @@ func generateDiff(
 		opts.PreparePublication,
 		migrationwrite.Layout{Format: opts.dirFormat()},
 	)
+}
+
+// lockMigrationDir takes the lock file beside the migration directory, for
+// which a run that writes first creates the parents of the directory.
+//
+// A dry run waits for the lock too, so it does not plan against a directory
+// another run is writing. It needs no write access of its own, though: a
+// missing directory has nothing to lock, and where the account may not create
+// the lock file the run goes on without it and still refuses a directory that
+// changes while it plans.
+func lockMigrationDir(ctx context.Context, opts DiffOptions) (release func() error, err error) {
+	unlocked := func() error { return nil }
+	if !opts.DryRun {
+		if err := migrationwrite.EnsureMigrationDirParent(opts.Root, opts.Dir); err != nil {
+			return nil, err
+		}
+	} else if _, err := os.Stat(opts.Dir); errors.Is(err, fs.ErrNotExist) {
+		return unlocked, nil
+	}
+	lock, err := migrationwrite.AcquireDirLock(ctx, opts.Dir, opts.LockTimeout)
+	switch {
+	case err == nil:
+		return lock.Release, nil
+	case opts.DryRun && (errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS)):
+		return unlocked, nil
+	default:
+		return nil, err
+	}
 }
 
 func previewDiffArtifacts(opts DiffOptions, publication fsnapshot.Snapshot, contents []migrationwrite.MigrationFileContent) (migrationwrite.DiffResult, error) {
@@ -542,6 +572,15 @@ type openedMigrationDir struct {
 	snapshots migrationDirSnapshots
 }
 
+// verifyUnchanged refuses a directory that differs from the snapshot the run
+// planned against. A dry run has no directory to check where none existed.
+func (d openedMigrationDir) verifyUnchanged() error {
+	if d.writer == nil || !d.writer.Exists() {
+		return nil
+	}
+	return migrationwrite.VerifyMigrationDirUnchanged(d.writer, d.snapshots.publication)
+}
+
 type migrationDirSnapshots struct {
 	publication fsnapshot.Snapshot
 	replay      fsnapshot.Snapshot
@@ -552,11 +591,35 @@ type migrationDirSnapshots struct {
 // from the same handle deliberately: verifying one filesystem object and
 // planning against another is the defect this ordering closes.
 func openVerifiedMigrationDir(opts DiffOptions) (openedMigrationDir, error) {
+	if opts.DryRun {
+		return openMigrationDirForPreview(opts)
+	}
 	writer, err := migrationwrite.CreateMigrationWriterDir(opts.Root, opts.Dir)
 	if err != nil {
 		return openedMigrationDir{}, err
 	}
 	snapshots, err := captureVerifiedMigrationDir(writer, opts)
+	if err != nil {
+		return openedMigrationDir{}, errors.Join(err, writer.Close())
+	}
+	return openedMigrationDir{writer: writer, snapshots: snapshots}, nil
+}
+
+// openMigrationDirForPreview binds the migration directory for a dry run, which
+// creates and recovers nothing. A missing directory, or one with a missing
+// parent, is an empty history, as it is for the run that would create it.
+func openMigrationDirForPreview(opts DiffOptions) (openedMigrationDir, error) {
+	writer, err := migrationwrite.OpenMigrationWriterDir(opts.Root, opts.Dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return openedMigrationDir{}, err
+	}
+	var history fs.FS = fsnapshot.Snapshot{}
+	if writer != nil && writer.Exists() {
+		if history, err = writer.FS(); err != nil {
+			return openedMigrationDir{}, errors.Join(err, writer.Close())
+		}
+	}
+	snapshots, err := captureVerifiedSnapshots(history, opts)
 	if err != nil {
 		return openedMigrationDir{}, errors.Join(err, writer.Close())
 	}
@@ -577,6 +640,10 @@ func captureVerifiedMigrationDir(
 	if err != nil {
 		return migrationDirSnapshots{}, err
 	}
+	return captureVerifiedSnapshots(fsys, opts)
+}
+
+func captureVerifiedSnapshots(fsys fs.FS, opts DiffOptions) (migrationDirSnapshots, error) {
 	publication, err := migrationsnapshot.CaptureStable(fsys)
 	if err != nil {
 		return migrationDirSnapshots{}, fmt.Errorf("capture migration directory: %w", err)

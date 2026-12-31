@@ -577,11 +577,11 @@ func atlasTemplateVariableToGo(value cty.Value) (any, error) {
 	}
 	switch value.Type().ElementType() {
 	case cty.String:
-		return atlasTemplateStringList(value), nil
+		return atlasTemplateList(value, func(item cty.Value) (string, error) { return item.AsString(), nil })
 	case cty.Number:
-		return atlasTemplateNumberList(value)
+		return atlasTemplateList(value, atlasNumberToGo)
 	case cty.Bool:
-		return atlasTemplateBoolList(value), nil
+		return atlasTemplateList(value, func(item cty.Value) (bool, error) { return item.True(), nil })
 	default:
 		return nil, atlasTemplateVariableTypeError(typeName)
 	}
@@ -603,41 +603,24 @@ func atlasNumberToGo(value cty.Value) (any, error) {
 	return number, nil
 }
 
-func atlasTemplateStringList(value cty.Value) []string {
-	values := make([]string, 0, value.LengthInt())
-	iterator := value.ElementIterator()
-	for iterator.Next() {
-		_, item := iterator.Element()
-		values = append(values, item.AsString())
-	}
-	return values
-}
-
-func atlasTemplateNumberList(value cty.Value) ([]any, error) {
-	values := make([]any, 0, value.LengthInt())
+// atlasTemplateList converts a list whose elements toGo reads. A null element
+// is refused here, because it has the element type of the list: cty panics on
+// the text or the number of one and reads a null boolean as false.
+func atlasTemplateList[T any](value cty.Value, toGo func(cty.Value) (T, error)) ([]T, error) {
+	values := make([]T, 0, value.LengthInt())
 	iterator := value.ElementIterator()
 	for iterator.Next() {
 		_, item := iterator.Element()
 		if item.IsNull() || !item.IsKnown() {
-			return nil, atlasTemplateVariableTypeError(item.Type().FriendlyName())
+			return nil, fmt.Errorf(`attribute "vars" takes no null in a %s`, value.Type().FriendlyName())
 		}
-		number, err := atlasNumberToGo(item)
+		converted, err := toGo(item)
 		if err != nil {
 			return nil, err
 		}
-		values = append(values, number)
+		values = append(values, converted)
 	}
 	return values, nil
-}
-
-func atlasTemplateBoolList(value cty.Value) []bool {
-	values := make([]bool, 0, value.LengthInt())
-	iterator := value.ElementIterator()
-	for iterator.Next() {
-		_, item := iterator.Element()
-		values = append(values, item.True())
-	}
-	return values
 }
 
 func atlasTemplateVariableTypeError(typeName string) error {
@@ -651,7 +634,7 @@ func validateAtlasDataSourceBody(block *hclsyntax.Block, allowed ...string) erro
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
-	for name, attr := range block.Body.Attributes {
+	for name, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if !slices.Contains(allowed, name) {
 			return unsupportedAttr(name, attr)
 		}

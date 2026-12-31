@@ -895,7 +895,7 @@ as it is on the other seven verbs that accept a `--dir` query — `apply`,
 query outright, as the shared rules above record.
 
 `--dir` must name a scheme on `migrate new`, `diff`, `hash`, `validate`,
-`status`, and `lint`: `--dir migrations` is refused on those consumers with
+`status`, `lint`, `apply` and `set`: `--dir migrations` is refused on those verbs with
 `missing scheme for dir url. Did you mean "file://migrations"?` and creates
 nothing. The stderr line ends with the bytes `20 0a`: one ASCII space followed
 by the line feed. The same applies to its `PTAH_DIR` twin. A directory selected
@@ -1018,7 +1018,8 @@ migrations tag` and live in the database beside the revisions, so resolving one
 contacts nothing. A tag records a number, so a directory whose files run under
 their positions in file-name order, because a version such as `00` or `v1` is
 not a decimal number above zero, refuses `--to-tag`: there a number is a
-position, which moves when a file is added before it. Name the version the file
+position, which moves when a file is added before it. `ptah migrations tag`
+records no tag over the history of such a directory. Name the version the file
 spells with `--to-version` instead:
 
 ```bash
@@ -1226,7 +1227,7 @@ each session selected.
 
 | Flag | Behavior |
 | --- | --- |
-| `--dry-run` | Atlas-hidden; prints the generated SQL instead of writing files. |
+| `--dry-run` | Atlas-hidden; prints the generated SQL instead of writing files. It creates no directory and needs no write access. |
 | `--format` | Renders generated SQL over `.Changes` with the `sql` helper, as Atlas does. The default is Atlas's `{{ sql . }}`, each statement on one line; `{{ sql . "  " }}` puts the columns of a new table two spaces in. `.MarshalSQL` and the shared helpers need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
 | `--schema`/`-s` | Narrows the current and desired schemas used for comparison and output. |
 | `--edit` | Opens the generated migrations in `$VISUAL`/`$EDITOR` before `atlas.sum` is finalized. |
@@ -1315,11 +1316,14 @@ formats into Ptah-native migrations instead, and reports what it wrote.
 `?format=` query or from `--dir-format` with the query winning, and the value is
 matched verbatim — `FLYWAY` and `" flyway "` are refused. An empty `?format=`
 selects the Atlas layout and outranks `--dir-format`, which makes the import a
-no-op that is refused rather than performed.
+no-op that is refused rather than performed. A `?format=` in `--to` must name a
+known layout too. The import always writes the Atlas layout, so any other known
+value there has no effect, and a warning on stderr says so.
 
 Refusals are answered in Atlas's order: the source scheme, then the layout
 value, then whether the source directory exists, then whether it is already in
-the Atlas layout, then the target scheme. A source directory that is not there
+the Atlas layout, then the target scheme, then the source checksum, then the
+target layout. A source directory that is not there
 is reported as missing rather than as a layout conflict.
 
 ### `ptah-compat migrate checkpoint [name]`

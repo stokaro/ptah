@@ -151,6 +151,73 @@ CREATE TABLE users (
 	assertDevDatabaseEmpty(c, conn)
 }
 
+// A dry run of a directory that does not exist plans from an empty history and
+// leaves the disk as it was, so a mistyped path creates nothing.
+func TestGenerateDiff_DryRunCreatesNoDirectory(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		dir  string
+	}{
+		{name: "missing directory", dir: "migrations"},
+		{name: "missing parents", dir: filepath.Join("deep", "er", "migrations")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			parent := filepath.Join(dir, "project")
+			c.Assert(os.Mkdir(parent, 0o755), qt.IsNil)
+			schemaPath := filepath.Join(dir, "schema.sql")
+			c.Assert(os.WriteFile(schemaPath, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+			conn := connectSQLite(c, filepath.Join(dir, "dev.db"))
+			defer dbschema.CloseAndWarn(conn)
+
+			result, err := atlasmigrate.GenerateDiff(t.Context(), conn, atlasmigrate.DiffOptions{
+				Runtime:      selectedRuntime(c),
+				Dir:          filepath.Join(parent, test.dir),
+				Desired:      localDesiredSet(c, "file://"+schemaPath),
+				Name:         "init",
+				LockTimeout:  time.Second,
+				DryRun:       true,
+				PreviewFiles: true,
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.SQL, qt.Contains, "CREATE TABLE")
+			c.Assert(result.PreviewFiles, qt.HasLen, 1)
+			entries, err := os.ReadDir(parent)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 0)
+		})
+	}
+}
+
+// A dry run needs no write access beside the directory, where the lock file is.
+func TestGenerateDiff_DryRunReadsBesideAReadOnlyParent(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "project")
+	migrationsDir := filepath.Join(parent, "migrations")
+	c.Assert(os.MkdirAll(migrationsDir, 0o755), qt.IsNil)
+	schemaPath := filepath.Join(dir, "schema.sql")
+	c.Assert(os.WriteFile(schemaPath, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	conn := connectSQLite(c, filepath.Join(dir, "dev.db"))
+	defer dbschema.CloseAndWarn(conn)
+	c.Assert(os.Chmod(parent, 0o555), qt.IsNil)
+	t.Cleanup(func() { c.Check(os.Chmod(parent, 0o755), qt.IsNil) })
+
+	result, err := atlasmigrate.GenerateDiff(t.Context(), conn, atlasmigrate.DiffOptions{
+		Runtime:     selectedRuntime(c),
+		Dir:         migrationsDir,
+		Desired:     localDesiredSet(c, "file://"+schemaPath),
+		Name:        "init",
+		LockTimeout: time.Second,
+		DryRun:      true,
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.SQL, qt.Contains, "CREATE TABLE")
+}
+
 func TestGenerateDiff_DryRunPreservesExistingAtlasSum(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

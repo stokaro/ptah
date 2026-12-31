@@ -202,12 +202,23 @@ func atlasRequiredString(block *hclsyntax.Block, name string, scope atlasScope) 
 		return "", err
 	}
 	if !ok {
+		if attr := block.Body.Attributes[name]; attr != nil {
+			return "", atlasNullValue(attr, name, scope)
+		}
 		return "", fmt.Errorf("%s:%d: `%s` requires %s",
 			scope.filename, block.TypeRange.Start.Line, block.Type, name)
 	}
 	return value, nil
 }
 
+// atlasNullValue refuses a null where a step needs a value.
+func atlasNullValue(attr *hclsyntax.Attribute, name string, scope atlasScope) error {
+	return fmt.Errorf("%s:%d: %s must not be null", scope.filename, attr.NameRange.Start.Line, name)
+}
+
+// atlasOptionalString reads an optional string attribute and reports whether
+// it is set. A null leaves it unset, whatever type the null has: HCL gives a
+// null in a conditional the type of the other branch.
 func atlasOptionalString(block *hclsyntax.Block, name string, scope atlasScope) (string, bool, error) {
 	attr, ok := block.Body.Attributes[name]
 	if !ok {
@@ -217,6 +228,9 @@ func atlasOptionalString(block *hclsyntax.Block, name string, scope atlasScope) 
 	if diags.HasErrors() {
 		return "", false, fmt.Errorf("%s:%d: %s: %s",
 			scope.filename, attr.NameRange.Start.Line, name, diags.Error())
+	}
+	if value.IsNull() {
+		return "", false, nil
 	}
 	if value.Type() != cty.String {
 		return "", false, fmt.Errorf("%s:%d: %s must be a string",
@@ -517,6 +531,9 @@ func atlasStringList(block *hclsyntax.Block, name string, scope atlasScope) ([]s
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("%s:%d: %s: %s", scope.filename, attr.NameRange.Start.Line, name, diags.Error())
 	}
+	if value.IsNull() {
+		return nil, atlasNullValue(attr, name, scope)
+	}
 	valueType := value.Type()
 	if !valueType.IsTupleType() && !valueType.IsListType() {
 		return nil, fmt.Errorf("%s:%d: %s must be a list of strings, got %s",
@@ -524,7 +541,11 @@ func atlasStringList(block *hclsyntax.Block, name string, scope atlasScope) ([]s
 	}
 
 	var items []string
-	for _, element := range value.AsValueSlice() {
+	for i, element := range value.AsValueSlice() {
+		if element.IsNull() {
+			return nil, fmt.Errorf("%s:%d: %s element %d must not be null",
+				scope.filename, attr.NameRange.Start.Line, name, i+1)
+		}
 		if element.Type() != cty.String {
 			return nil, fmt.Errorf("%s:%d: every %s element must be a string, got %s",
 				scope.filename, attr.NameRange.Start.Line, name, element.Type().FriendlyName())

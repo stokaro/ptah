@@ -156,7 +156,6 @@ Safety classification:
 === MIGRATION SQL ===
 
 -- Migration generated from schema differences
--- Generated on: now
 -- Source: ./models
 -- Target: sqlite://app.db
 

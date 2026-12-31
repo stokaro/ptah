@@ -3,12 +3,15 @@ package dbtest_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/migration/dbtest"
+	"ptah.run/migration/migrationfile"
 )
 
 // TestRunTest_CleanupRunsAfterTheBodyPasses is the ordinary path, and it pins
@@ -273,4 +276,98 @@ func TestReport_TheHTMLReportMarksACleanupStepStructurally(t *testing.T) {
 	c.Assert(page, qt.Contains, `<span class="noun">cleanup step</span>`)
 	c.Assert(page, qt.Contains, `<span class="noun">step</span>`)
 	c.Assert(strings.Count(page, `<span class="noun">cleanup step</span>`), qt.Equals, 1)
+}
+
+// The body holds no step that uses the root directory or the migrations
+// directory, so only the cleanup can ask the run to prepare them. The attached
+// database is visible to migrate_to only on the session that attached it.
+func TestRunMigrationTest_CleanupStepsUseTheRunSettings(t *testing.T) {
+	c := qt.New(t)
+	migrations := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(migrations, "1_items.sql"),
+		[]byte("CREATE TABLE alt.items (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+
+	report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{
+		Runtime:         selectedRuntime(c),
+		RootDir:         writeUsersEntity(c),
+		MigrationsDir:   migrations,
+		DirFormat:       migrationfile.DirFormatAtlas,
+		RevisionsSchema: "alt",
+		Cases: []dbtest.Case{{
+			Name:  "teardown prepares the next state",
+			Steps: []dbtest.Step{{Exec: "ATTACH DATABASE ':memory:' AS alt"}},
+			// Cleanup runs in reverse written order.
+			Cleanup: []dbtest.Step{
+				{Name: "migrated", Assert: &dbtest.Assertion{Query: "SELECT id FROM alt.items", RowCount: new(0)}},
+				{Name: "migrate", MigrateTo: "latest"},
+				{Name: "converged", Assert: &dbtest.Assertion{Query: "SELECT id FROM users", RowCount: new(0)}},
+				{Name: "apply", ApplySchema: true},
+			},
+		}},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+	c.Assert(report.Cases[0].Steps, qt.HasLen, 5)
+}
+
+func TestRunMigrationTest_CleanupStepWithoutItsDirectory_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		step dbtest.Step
+		want string
+	}{
+		{
+			name: "seed",
+			step: dbtest.Step{Seed: &dbtest.SeedStep{Env: "dev"}},
+			want: `invalid test cases: case 1: test case "c", cleanup step 2: seed requires a dir or a run-level seed directory`,
+		},
+		{
+			name: "migrate_to",
+			step: dbtest.Step{MigrateTo: "latest"},
+			want: `test case "c", cleanup step 2: migrate_to requires a migrations directory`,
+		},
+		{
+			name: "apply_schema",
+			step: dbtest.Step{ApplySchema: true},
+			want: `test case "c", cleanup step 2: apply_schema requires a desired schema root directory`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{
+				Runtime: selectedRuntime(c),
+				Cases: []dbtest.Case{{
+					Name:    "c",
+					Steps:   []dbtest.Step{{Exec: "SELECT 1"}},
+					Cleanup: []dbtest.Step{{Exec: "SELECT 1"}, test.step},
+				}},
+			})
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(report, qt.IsNil)
+		})
+	}
+}
+
+// A script step names its file relative to the test file, in the cleanup as in
+// the body.
+func TestLoadCasesOfKind_CleanupScriptIsReadBesideTheTestFile(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(
+		"cases:\n"+
+			"  - name: c\n"+
+			"    steps:\n"+
+			"      - script: {kind: exec, file: setup.hcl}\n"+
+			"    cleanup:\n"+
+			"      - script: {kind: exec, file: teardown.hcl}\n"), 0o600), qt.IsNil)
+
+	cases, err := dbtest.LoadCasesOfKind(dir, dbtest.AtlasTestKindMigrate)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(cases, qt.HasLen, 1)
+	c.Assert(cases[0].Steps[0].Script.File, qt.Equals, filepath.Join(dir, "setup.hcl"))
+	c.Assert(cases[0].Cleanup[0].Script.File, qt.Equals, filepath.Join(dir, "teardown.hcl"))
 }

@@ -1,6 +1,7 @@
 package migrator
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -869,10 +870,7 @@ func (m *Migrator) readMigrationLogEntries(ctx context.Context) ([]MigrationLogE
 	columns := strings.Join(append([]string{
 		"run_id", "seq", "operation", "version", "state", "actor", "actor_source", "checksum", "logged_at", "error",
 	}, added...), ", ")
-	query := fmt.Sprintf(
-		`SELECT %s
-FROM %s ORDER BY logged_at DESC, run_id DESC, seq DESC`, columns, m.migrationLogTable())
-	rows, err := m.conn.QueryContext(ctx, query)
+	rows, err := m.conn.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s", columns, m.migrationLogTable()))
 	if err != nil {
 		return nil, fmt.Errorf("read the migration log: %w", err)
 	}
@@ -892,36 +890,64 @@ FROM %s ORDER BY logged_at DESC, run_id DESC, seq DESC`, columns, m.migrationLog
 }
 
 // pairMigrationLogEntries joins each start with the outcome that followed it,
-// and returns the attempts newest first.
+// and returns the attempts newest first. The entries come in any order.
 //
-// The entries arrive newest first, and the walk takes them oldest first, the
-// order they were written in, so a start is open by the time its outcome comes.
-// Correlating by run, operation, version and repeatable identity is enough:
-// one run applies a version or runs a repeatable migration once, and a second
-// attempt is a second run with its own identifier.
+// The walk takes the entries of a run by their sequence number, the order the
+// run wrote them in, so a start is open by the time its outcome comes. The time
+// of an entry does not say that: the clock of the host can step back between
+// the two. Correlating by run, operation, version and repeatable identity is
+// enough: one run applies a version or runs a repeatable migration once, and a
+// second attempt is a second run with its own identifier.
 //
 // An outcome that finds no open start is an attempt of its own. The log's writes
 // fail one at a time and none of them stops the migration, so a start can be lost
 // while its outcome is kept, and that outcome is the only record the attempt has.
+//
+// The attempts are ordered by the time of their first entry. An attempt whose
+// clock reads earlier than one its run made before stands right after that one,
+// so the attempts of a run keep the order they ran in.
 func pairMigrationLogEntries(entries []MigrationLogEntry) []MigrationLogAttempt {
-	attempts := make([]MigrationLogAttempt, 0, len(entries))
+	type placed struct {
+		attempt MigrationLogAttempt
+		first   MigrationLogEntry
+		at      time.Time
+	}
+	attempts := make([]placed, 0, len(entries))
 	open := make(map[string]int, len(entries))
-	for _, entry := range slices.Backward(entries) {
+	latest := make(map[string]time.Time)
+	place := func(attempt MigrationLogAttempt, first MigrationLogEntry) {
+		at := first.At
+		if before, ok := latest[first.RunID]; ok && before.After(at) {
+			at = before
+		}
+		latest[first.RunID] = at
+		attempts = append(attempts, placed{attempt: attempt, first: first, at: at})
+	}
+	for _, entry := range slices.SortedFunc(slices.Values(entries), func(left, right MigrationLogEntry) int {
+		return cmp.Or(cmp.Compare(left.RunID, right.RunID), cmp.Compare(left.Seq, right.Seq))
+	}) {
 		key := migrationLogAttemptKey(entry)
 		index, started := open[key]
 		switch {
 		case entry.State == MigrationLogStarted:
 			open[key] = len(attempts)
-			attempts = append(attempts, MigrationLogAttempt{Start: entry})
+			place(MigrationLogAttempt{Start: entry}, entry)
 		case started:
-			attempts[index].Outcome = entry
+			attempts[index].attempt.Outcome = entry
 			delete(open, key)
 		default:
-			attempts = append(attempts, MigrationLogAttempt{Outcome: entry})
+			place(MigrationLogAttempt{Outcome: entry}, entry)
 		}
 	}
-	slices.Reverse(attempts)
-	return attempts
+	slices.SortFunc(attempts, func(left, right placed) int {
+		return cmp.Or(right.at.Compare(left.at),
+			cmp.Compare(right.first.RunID, left.first.RunID), cmp.Compare(right.first.Seq, left.first.Seq))
+	})
+	ordered := make([]MigrationLogAttempt, 0, len(attempts))
+	for _, attempt := range attempts {
+		ordered = append(ordered, attempt.attempt)
+	}
+	return ordered
 }
 
 func migrationLogAttemptKey(entry MigrationLogEntry) string {

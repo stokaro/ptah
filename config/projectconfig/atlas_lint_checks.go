@@ -79,7 +79,7 @@ func (p atlasParser) lintStatement(block *hclsyntax.Block, cfg *Config) error {
 		return unsupportedBlock(block)
 	}
 	severity := "warning"
-	for name, attr := range block.Body.Attributes {
+	for name, attr := range attributesInSourceOrder(block.Body.Attributes) {
 		if name != "error" {
 			return unsupportedAttr(name, attr)
 		}

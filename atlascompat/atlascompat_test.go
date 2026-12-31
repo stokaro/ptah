@@ -180,6 +180,31 @@ func TestWriteSumBytes(t *testing.T) {
 	c.Assert(strings.HasPrefix(string(data), sum.DirHash+"\n"), qt.IsTrue)
 }
 
+// The file is replaced and not written over: a second name of the old file keeps
+// its content, so no reader of it sees an empty or a partial sum.
+func TestWriteSumBytes_ReplacesTheFile(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, atlascompat.AtlasSumFileName)
+	before := filepath.Join(dir, "before")
+	c.Assert(os.WriteFile(path, []byte("old content\n"), 0o600), qt.IsNil)
+	c.Assert(os.Link(path, before), qt.IsNil)
+	sum := &atlascompat.SumFile{DirHash: "h1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="}
+
+	err := atlascompat.WriteSumBytes(dir, atlascompat.AtlasSumFileName, sum)
+
+	c.Assert(err, qt.IsNil)
+	kept, err := os.ReadFile(before)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(kept), qt.Equals, "old content\n")
+	written, err := os.ReadFile(path)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(written), qt.Equals, string(sum.Bytes()))
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 2)
+}
+
 // SchemaToAST decodes the target's source properties before lowering, as a
 // rendered schema does, so the documented `type` attribute and ClickHouse
 // platform properties of an index reach the skipping-index settings instead of

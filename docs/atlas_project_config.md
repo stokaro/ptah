@@ -777,6 +777,14 @@ following and a path swapped for a link between the check and the read.
 supplies one without that protection has chosen a weaker boundary; the loaders
 in this package and in `internal/cli/atlas` supply a rooted one.
 
+The same rule holds for `atlas.hcl` itself. A project file that is a symbolic
+link to a file outside its own directory is refused, and the error names the
+link: an error about the project file can quote it, so following the link could
+show a file the repository does not hold. To share one project file, give its own
+path with `--config`; its relative paths then resolve from the directory it is
+in. A link that stays inside the directory is read. `ptah.yaml` evaluates no
+expression and is read through a link wherever it points.
+
 This is deliberately stricter than Atlas. Atlas CE v1.3.0
 reads all three shapes and exits 0, and the contents land somewhere observable,
 so matching it would give any author of a repository-controlled `atlas.hcl` an
@@ -788,8 +796,9 @@ Atlas-compatible commands under `ptah-compat schema ...` and
 `ptah-compat migrate ...` accept Atlas project flags:
 
 - `--config path/to/atlas.hcl` or `-c path/to/atlas.hcl` selects the project
-  config file. Ptah also accepts local `file://` config URLs. Other URL schemes
-  fail explicitly.
+  config file. Ptah also accepts local `file://` config URLs and decodes percent
+  escapes in them; a path without a scheme is used as it is written. Other URL
+  schemes fail explicitly.
 - `--env <name>` selects a named Atlas environment.
 - `--var name=value` provides a variable override. The flag can be repeated;
   repeated values for the same variable become a string list, matching Atlas's
@@ -945,7 +954,9 @@ key order. As a Ptah extension, typed list and map values are accepted for env
 order and stops at the first failure. With `--format '{{ json . }}'`, each
 attempt writes one JSON document and adjacent documents are separated by one
 newline. Other commands and the singular project-config Go APIs reject a
-selection that produces more than one instance instead of choosing one.
+selection that produces more than one instance instead of choosing one. Several
+env blocks with the selected name are such a selection too. A selection whose
+`for_each` is empty has no instance and fails.
 
 ## Precedence
 

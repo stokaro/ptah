@@ -297,6 +297,10 @@ func prepareAtlasMigrateSet(
 			projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema),
 		)
 	}
+	dirFromProject, err := migrationDirFromProject(cmd, loaded, projectCfg, opts.dir)
+	if err != nil {
+		return prepared, err
+	}
 	if opts.dir == "" {
 		return prepared, fmt.Errorf("migrations directory is required")
 	}
@@ -309,9 +313,7 @@ func prepareAtlasMigrateSet(
 	}
 
 	var localDir atlasargs.LocalDir
-	if loaded &&
-		!cmd.Flags().Changed("dir") &&
-		projectCfg.StringValue(projectconfig.StringMigrationDir).Present {
+	if dirFromProject {
 		localDir, err = prepared.project.resolveProjectMigrationDir(opts.dir)
 	} else {
 		localDir, err = prepared.project.resolveMigrationDirFlag(cmd.Context(), opts.dir)
