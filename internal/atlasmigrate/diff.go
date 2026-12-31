@@ -535,10 +535,8 @@ func diffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, err
 	return migrations, RefuseForeignRollbacks(migrations, loaded.RenamedSources(), format)
 }
 
-// openVerifiedMigrationDir binds the migration directory once and returns it
-// together with the snapshot the rest of the run is planned against. Both come
-// from the same handle deliberately: verifying one filesystem object and
-// planning against another is the defect this ordering closes.
+// openedMigrationDir is the migration directory a run writes to, with the
+// snapshots it is planned against.
 type openedMigrationDir struct {
 	writer    *migrationwrite.WriterDir
 	snapshots migrationDirSnapshots
@@ -549,6 +547,10 @@ type migrationDirSnapshots struct {
 	replay      fsnapshot.Snapshot
 }
 
+// openVerifiedMigrationDir binds the migration directory once and returns it
+// together with the snapshot the rest of the run is planned against. Both come
+// from the same handle deliberately: verifying one filesystem object and
+// planning against another is the defect this ordering closes.
 func openVerifiedMigrationDir(opts DiffOptions) (openedMigrationDir, error) {
 	writer, err := migrationwrite.CreateMigrationWriterDir(opts.Root, opts.Dir)
 	if err != nil {

@@ -1467,8 +1467,8 @@ type extensionInstaller interface {
 	InstalledExtensions(context.Context) ([]string, error)
 }
 
-// installedExtensionNames is the set of extensions conn's database holds, or
-// none on a dialect without extensions.
+// targetEnvironment is what conn's database holds that a dev database has to
+// hold too: its extensions, or none on a dialect without extensions.
 func targetEnvironment(ctx context.Context, conn *dbschema.DatabaseConnection) (devclean.Environment, error) {
 	var held devclean.Environment
 	if lister, ok := conn.SchemaWriter().(extensionInstaller); ok {

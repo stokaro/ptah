@@ -42,8 +42,9 @@ func (p PlanFile) HasInputReferences() bool {
 	return slices.ContainsFunc(p.Statements, func(statement PlanStatement) bool { return len(statement.Inputs) != 0 })
 }
 
-// errPlanNativeSQL refuses a path that can only run SQL over a plan holding a
-// native operation. Skipping the operation would apply a partial plan.
+// requireSQL refuses a plan that holds a native operation or an approved
+// execution input, on a path that can only run SQL. Skipping either would apply
+// a partial plan.
 func (p PlanFile) requireSQL() error {
 	if p.HasInputReferences() {
 		return fmt.Errorf("%w: plan %q holds approved execution inputs; apply it with the provider's runtime", renderer.ErrInvalidResult, p.Name)
