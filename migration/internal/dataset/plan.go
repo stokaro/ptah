@@ -234,7 +234,7 @@ func (t *plannedTable) load(ctx context.Context, tx *sql.Tx, engine Engine) erro
 			return err
 		}
 	}
-	err := engine.Insert(ctx, tx, t.shape, t.columns, t.batches(ctx, session{tx: tx, engine: engine}))
+	stored, err := engine.Insert(ctx, tx, t.shape, t.columns, t.batches(ctx, session{tx: tx, engine: engine}))
 	var drawn *drawError
 	switch {
 	case errors.As(err, &drawn):
@@ -242,7 +242,8 @@ func (t *plannedTable) load(ctx context.Context, tx *sql.Tx, engine Engine) erro
 	case err != nil:
 		return t.locate(err)
 	}
-	t.record.RowsLoaded = len(t.rows)
+	t.record.RowsLoaded = stored
+	t.record.RowsNotStored = len(t.rows) - stored
 	return nil
 }
 

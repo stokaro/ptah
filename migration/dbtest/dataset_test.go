@@ -189,6 +189,7 @@ func datasetReport() *dbtest.Report {
 							{Table: "public.orders", Source: "csv", File: "orders.csv", FileSHA256: "684d063faa6110e8ffff",
 								RowsRead: 1000, RowsWithoutParent: 748, RowsLoaded: 252},
 							{Table: "public.events", Source: "generate", RowsRead: 300, RowsLoaded: 300},
+							{Table: "public.audit", Source: "generate", RowsRead: 40, RowsLoaded: 30, RowsNotStored: 10},
 						},
 					},
 				}},
@@ -212,17 +213,20 @@ func TestReport_DatasetRecord_HappyPath(t *testing.T) {
 				"HASH(email), PARTIAL(phone) keeping 2\n",
 			"          public.orders from csv orders.csv sha256:684d063faa6110e8: 1000 read, 748 without a kept parent, 252 loaded\n",
 			"          public.events from generate: 300 read, 300 loaded\n",
+			"          public.audit from generate: 40 read, 30 loaded, 10 not stored\n",
 		}},
 		{format: "json", want: []string{
 			`"manifest": "datasets/shop.yaml"`,
 			`"seed": 7`,
 			`"rows_without_parent": 748`,
 			`"rows_loaded": 252`,
+			`"rows_not_stored": 10`,
 			`"keep_right": 2`,
 		}},
 		{format: "html", want: []string{
 			"<td>manifest datasets/shop.yaml</td><td>sha256:78bd9b957872f9f5, seed 7</td>",
 			`<td colspan="3">public.events from generate: 300 read, 300 loaded</td>`,
+			`<td colspan="3">public.audit from generate: 40 read, 30 loaded, 10 not stored</td>`,
 		}},
 	}
 	for _, test := range tests {
