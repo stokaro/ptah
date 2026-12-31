@@ -707,6 +707,8 @@ func (p *Planner) dropConstraintsAhead(
 // ADD CONSTRAINT ... DEFAULT ... FOR ([ast.DefaultValue.ConstraintName]), so
 // it takes the name as a CHECK does. Measured on SQL Server 2025, CREATE TABLE
 // with CONSTRAINT df_x DEFAULT 0 fails with error 2714 beside a synonym df_x.
+// A renamed constraint takes its new name: measured on SQL Server 2022,
+// sp_rename to df_x beside that synonym fails with error 15335.
 func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	var names []string
 	named := func(name string) {
@@ -743,6 +745,8 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 				if operation.Constraint != nil {
 					named(operation.Constraint.Name)
 				}
+			case *ast.RenameConstraintOperation:
+				named(operation.To)
 			}
 		}
 		return node.Name, names
