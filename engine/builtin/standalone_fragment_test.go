@@ -119,12 +119,6 @@ func TestStandaloneFragment_ReadsWithoutAName(t *testing.T) {
 	}
 }
 
-// TestStandaloneFragmentFixtures_CoverEveryFragment keeps the fixture tables
-// and the derived corpora equal in both directions, and the families equal to
-// the markers core/ast declares. A fragment without a fixture would fail the
-// matrix for the fixture's sake, and a new kind of fragment, a marker no
-// family names, would not be checked at all: the renderer has to learn the
-// statement that carries it first.
 // TestStandaloneFragment_AColumnOrAConstraintNeedsItsStatement holds the two
 // parts of a statement that carry no marker of their own: a column and a
 // constraint, which a CREATE TABLE or an ALTER TABLE renders. On every target
@@ -203,6 +197,12 @@ func TestStandaloneFragment_ASpecificRefusalComesFirst(t *testing.T) {
 	}
 }
 
+// TestStandaloneFragmentFixtures_CoverEveryFragment keeps the fixture tables
+// and the derived corpora equal in both directions, and the families equal to
+// the markers core/ast declares. A fragment without a fixture would fail the
+// matrix for the fixture's sake, and a new kind of fragment, a marker no
+// family names, would not be checked at all: the renderer has to learn the
+// statement that carries it first.
 func TestStandaloneFragmentFixtures_CoverEveryFragment(t *testing.T) {
 	c := qt.New(t)
 	root, err := astrouteguard.ModuleRoot()
