@@ -73,20 +73,30 @@ func TestSchemaApplyRefusesDroppingTheIndexAForeignKeyNeedsE2E(t *testing.T) {
 }
 
 // TestSchemaApplyTakesDroppingAnIndexAForeignKeyCanDoWithoutE2E is the control:
-// another index begins with the key's columns, so the server takes the drop
-// and checks the key against that index, and Ptah plans the file.
+// the table the statement leaves has another index that begins with the key's
+// columns, or no such key, so the server takes the drop and Ptah plans the file.
 func TestSchemaApplyTakesDroppingAnIndexAForeignKeyCanDoWithoutE2E(t *testing.T) {
-	const schema = "CREATE TABLE p (id int PRIMARY KEY);\n" +
-		"CREATE TABLE c (id int PRIMARY KEY, x int, KEY ix (x), KEY ix2 (x, id), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\n" +
-		"DROP INDEX ix ON c;\n"
+	const (
+		parent = "CREATE TABLE p (id int PRIMARY KEY);\n"
+		one    = parent + "CREATE TABLE c (id int PRIMARY KEY, x int, KEY ix (x), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\n"
+		two    = parent + "CREATE TABLE c (id int PRIMARY KEY, x int, KEY ix (x), KEY ix2 (x, id), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\n"
+	)
+	schemas := map[string]string{
+		"another index":                         two + "DROP INDEX ix ON c;\n",
+		"an index added after the drop":         one + "ALTER TABLE c DROP INDEX ix, ADD INDEX i2 (x);\n",
+		"an index added before a key drop":      one + "ALTER TABLE c ADD INDEX i2 (x), DROP INDEX ix, DROP PRIMARY KEY;\n",
+		"a foreign key dropped after the index": one + "ALTER TABLE c DROP INDEX ix, DROP FOREIGN KEY fk;\n",
+	}
 	for _, engine := range keyIndexDropEngines {
-		t.Run(engine.name, func(t *testing.T) {
-			c := qt.New(t)
+		for name, schema := range schemas {
+			t.Run(engine.name+"/"+name, func(t *testing.T) {
+				c := qt.New(t)
 
-			run := runKeyIndexDrop(c, engine.engine, schema)
+				run := runKeyIndexDrop(c, engine.engine, schema)
 
-			c.Assert(run.serverErr, qt.IsNil)
-			c.Assert(run.ptahErr, qt.IsNil, qt.Commentf("%s", run.out))
-		})
+				c.Assert(run.serverErr, qt.IsNil)
+				c.Assert(run.ptahErr, qt.IsNil, qt.Commentf("%s", run.out))
+			})
+		}
 	}
 }

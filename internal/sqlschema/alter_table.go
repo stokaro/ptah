@@ -83,6 +83,9 @@ type alterStatement struct {
 	// rename columns to, which a key of the statement may name; see
 	// [alterTarget.keyColumns].
 	laterColumns []string
+	// unindexed are the foreign keys an index drop of the statement left with
+	// no index; see [alterTarget.refuseUnsupportedForeignKeys].
+	unindexed []unindexedForeignKey
 	// primaryKeyAdded reports that the statement added the primary key the
 	// table holds; see [alterTarget.dropsNamedPrimaryKey].
 	primaryKeyAdded bool
@@ -121,17 +124,19 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 // COLUMN c int PRIMARY KEY, DROP CONSTRAINT a_pkey` adds a second key, and the
 // drop then takes the new key away.
 //
-// A DROP COLUMN and a DROP NOT NULL written before the drop still run before
-// it. Measured on PostgreSQL 18, `ALTER COLUMN id DROP NOT NULL, DROP CONSTRAINT
+// The other drops of the statement run in the same pass, in the order written.
+// Measured on PostgreSQL 18, `ALTER COLUMN id DROP NOT NULL, DROP CONSTRAINT
 // a_pkey` answers `column "id" is in a primary key`, and the other order leaves
-// id nullable.
+// id nullable; `DROP CONSTRAINT u, DROP COLUMN b, DROP CONSTRAINT a_pkey` drops
+// the column that u no longer holds. See [runsWithDrops].
 //
 // names reports whether a DROP CONSTRAINT names that key. The conversion
 // answers it from the model and the follower of the stored names from the
 // names the server holds, and both take the order from here, so they cannot
 // disagree about what a statement leaves.
 func primaryKeyDropFirst(operations []ast.AlterOperation, sourcePlatform string, names func(constraint string) bool) []ast.AlterOperation {
-	if !factsOf(sourcePlatform).statements.PrimaryKeyDropRunsFirst {
+	statements := factsOf(sourcePlatform).statements
+	if !statements.PrimaryKeyDropRunsFirst {
 		return operations
 	}
 	dropsKey := func(operation ast.AlterOperation) bool {
@@ -146,7 +151,7 @@ func primaryKeyDropFirst(operations []ast.AlterOperation, sourcePlatform string,
 	}
 	var drops, others []ast.AlterOperation
 	for _, operation := range operations[:last+1] {
-		if dropsKey(operation) || dropsColumnOrNotNull(operation) {
+		if runsWithDrops(operation, statements) {
 			drops = append(drops, operation)
 			continue
 		}
@@ -155,14 +160,19 @@ func primaryKeyDropFirst(operations []ast.AlterOperation, sourcePlatform string,
 	return slices.Concat(drops, others, operations[last+1:])
 }
 
-// dropsColumnOrNotNull reports a DROP COLUMN or an ALTER COLUMN ... DROP NOT
-// NULL.
-func dropsColumnOrNotNull(operation ast.AlterOperation) bool {
+// runsWithDrops reports a clause the server runs in the pass that drops the
+// primary key: a DROP of a column, a constraint or an index, and an ALTER
+// COLUMN that drops the column's NOT NULL, its expression or, where
+// [descriptor.Statements.DefaultDropRunsFirst] holds, its default.
+func runsWithDrops(operation ast.AlterOperation, statements descriptor.Statements) bool {
 	switch typed := operation.(type) {
-	case *ast.DropColumnOperation:
+	case *ast.DropColumnOperation, *ast.DropConstraintOperation:
 		return true
 	case *ast.AlterColumnOperation:
-		return typed.Action == ast.AlterColumnDropNotNull
+		if typed.Action == ast.AlterColumnDropDefault {
+			return statements.DefaultDropRunsFirst
+		}
+		return typed.Action == ast.AlterColumnDropNotNull || typed.Action == ast.AlterColumnDropExpression
 	default:
 		return false
 	}
@@ -853,7 +863,7 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 		}
 		if operation.Unique {
 			target.keys.forget(target.qualified, name)
-			return target.refuseUnsupportedForeignKey(operation.ConstraintName)
+			target.noteUnindexedForeignKeys(operation.ConstraintName)
 		}
 		return nil
 	}
@@ -862,7 +872,8 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 	if !operation.ForeignKey && !operation.Check {
 		if field := target.columnWithKey(name); field != nil {
 			field.Unique = false
-			return target.refuseUnsupportedForeignKey(operation.ConstraintName)
+			target.noteUnindexedForeignKeys(operation.ConstraintName)
+			return nil
 		}
 	}
 	if operation.IfExists {

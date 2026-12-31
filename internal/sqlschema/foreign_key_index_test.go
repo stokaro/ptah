@@ -39,6 +39,24 @@ func TestRead_DropIndexAForeignKeyCanDoWithout_HappyPath(t *testing.T) {
 			name: "an index of the table no key needs", dialect: "mysql",
 			sql: fkParent + "CREATE TABLE c (id int PRIMARY KEY, x int, y int, KEY iy (y), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\nDROP INDEX iy ON c;",
 		},
+		{
+			name: "an index the statement adds after the drop", dialect: "mysql",
+			sql:         fkParent + "CREATE TABLE c (id int PRIMARY KEY, x int, KEY ix (x), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\nALTER TABLE c DROP INDEX ix, ADD INDEX i2 (x);",
+			wantIndexes: []string{"i2"},
+		},
+		{
+			name: "a foreign key the statement drops after its index", dialect: "mariadb",
+			sql: fkParent + "CREATE TABLE c (id int PRIMARY KEY, x int, KEY ix (x), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\nALTER TABLE c DROP INDEX ix, DROP FOREIGN KEY fk;",
+		},
+		{
+			name: "a foreign key the primary key serves until its drop", dialect: "mariadb",
+			sql: fkParent + "CREATE TABLE c (id int PRIMARY KEY, x int NOT NULL, y int, KEY iy (y), CONSTRAINT fk FOREIGN KEY (id) REFERENCES p (id));\nALTER TABLE c DROP INDEX iy, DROP PRIMARY KEY, ADD UNIQUE KEY ux (x);",
+		},
+		{
+			name: "an index for one key and the drop of the primary key that serves another", dialect: "mariadb",
+			sql: fkParent + "CREATE TABLE c (id int PRIMARY KEY, x int NOT NULL, KEY ix (x), CONSTRAINT fk FOREIGN KEY (id) REFERENCES p (id), CONSTRAINT fx FOREIGN KEY (x) REFERENCES p (id));\n" +
+				"ALTER TABLE c ADD UNIQUE KEY ux (x), DROP INDEX ix, DROP PRIMARY KEY;",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -90,6 +108,11 @@ func TestRead_DropIndexAForeignKeyNeeds_FailurePath(t *testing.T) {
 			name: "a composite key and an index over its first column only", dialect: "mysql",
 			sql:     fkParent + "CREATE TABLE q (a int, b int, PRIMARY KEY (a, b));\nCREATE TABLE c (id int PRIMARY KEY, a int, b int, KEY iab (a, b), KEY ia (a), CONSTRAINT fk FOREIGN KEY (a, b) REFERENCES q (a, b));\nDROP INDEX iab ON c;",
 			wantErr: `.*foreign key fk needs an index that begins with \(a, b\).*`,
+		},
+		{
+			name: "two drops and an index over another column", dialect: "mysql",
+			sql:     fkParent + "CREATE TABLE c (id int PRIMARY KEY, x int, y int, KEY ix (x), KEY ixy (x, y), CONSTRAINT fk FOREIGN KEY (x) REFERENCES p (id));\nALTER TABLE c DROP INDEX ix, DROP INDEX ixy, ADD INDEX i2 (y);",
+			wantErr: `.*ALTER TABLE c DROP INDEX ixy: foreign key fk needs an index that begins with \(x\).*ERROR 1553.*`,
 		},
 	}
 	for _, test := range tests {
