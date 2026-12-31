@@ -176,6 +176,8 @@ func TestSetNotNull_PromisesNoWritesForAnUnmeasuredTable(t *testing.T) {
 			state: tableState{columns: []lintext.BaselineColumn{costColumn("at", "timestamp", "", "latin1")}}},
 		{name: "NOT NULL after a statement that adds a key", dialect: "mysql", alter: "CREATE FULLTEXT INDEX k ON orders (note);\n" + setNotNull,
 			state: tableState{columns: []lintext.BaselineColumn{total}}},
+		{name: "NOT NULL with a type change that copies", dialect: "mysql", alter: "ALTER TABLE orders MODIFY total BIGINT NOT NULL;",
+			state: tableState{columns: []lintext.BaselineColumn{total}}},
 	}
 
 	for _, test := range tests {
@@ -186,6 +188,7 @@ func TestSetNotNull_PromisesNoWritesForAnUnmeasuredTable(t *testing.T) {
 			message := messageOf(findings, "rewrite/set-not-null")
 			c.Assert(message, qt.Contains, "NOT NULL rebuilds the table, and writes can wait for that")
 			c.Assert(message, qt.Not(qt.Contains), "writes continue but")
+			c.Assert(messageOf(findings, "data-dependent/set-not-null"), qt.Not(qt.Contains), "writes allowed")
 		})
 	}
 }

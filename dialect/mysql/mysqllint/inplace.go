@@ -270,6 +270,16 @@ func notNullOnline(file *lintkit.File, site mytype.ChangeSite) bool {
 		takesNotNullOnline(updated, tableShapeOf(file.Baseline, site.Table.Normalized))
 }
 
+// typeStaysInPlace reports a MODIFY or CHANGE that keeps the type of the column
+// or changes it in place. A type the baseline or the clause does not settle is
+// none of the two.
+func typeStaysInPlace(file *lintkit.File, site mytype.ChangeSite) bool {
+	return slices.ContainsFunc(resolveColumnChanges(file), func(change resolvedColumnChange) bool {
+		return change.site.Statement == site.Statement && change.site.TypeStart == site.TypeStart &&
+			(change.transition.outcome == typeInPlace || change.transition.outcome == typeUnchanged)
+	})
+}
+
 // skipDefaultValue returns the index after a DEFAULT value: a parenthesized
 // expression, or one word.
 func skipDefaultValue(w []string, k, end int) int {

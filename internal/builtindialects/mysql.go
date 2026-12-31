@@ -162,7 +162,7 @@ func mysql() descriptor.Dialect {
 			InjectionAdvice: "prepare a literal statement with ? placeholders and pass the values through EXECUTE ... USING; an identifier that must vary has no placeholder and needs a whitelist",
 			NotNullConsequence: "a row holding NULL fails the rebuild under the strict SQL mode MySQL defaults to (Invalid use of NULL value), " +
 				"and is silently rewritten to the type's implicit default (0, '', or the zero date) when strict mode is off; " +
-				"a DEFAULT in the same clause applies to new rows only. The rebuild itself runs in place with writes allowed (ALGORITHM=INPLACE, LOCK=NONE)",
+				"a DEFAULT in the same clause applies to new rows only",
 			OnlineMeasured:   true,
 			TypeRestatements: descriptor.TypeRestatementsMySQL,
 			AtlasAnalyzer:    "MY",
