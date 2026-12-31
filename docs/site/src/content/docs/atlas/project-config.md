@@ -1001,6 +1001,12 @@ exit 1, so no working configuration changes; Ptah's refusal names its reason.
 See
 [`stokaro/ptah#1042`](https://github.com/stokaro/ptah/issues/1042).
 
+`atlas.hcl` itself is confined the same way. When it is a symbolic link to a
+file outside its own directory, Ptah refuses it and names the link. To share one
+project file between services, give its own path with `--config`; its relative
+paths then resolve from the directory that holds it. `ptah.yaml` is read through
+a link wherever it points, because it evaluates no expression.
+
 The confinement covers what `file()` and `fileset()` read. It is not a claim
 that `atlas.hcl` cannot name a path outside its directory at all: a schema
 source such as `src = "../shared/schema.hcl"` is a path the author points the

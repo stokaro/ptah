@@ -518,23 +518,29 @@ func openAtlasProjectSource(flags atlasProjectFlagValues) (atlasProjectSource, b
 	if err != nil {
 		return atlasProjectSource{}, false, err
 	}
+	source, err := readAtlasProjectSource(path)
+	return source, err == nil, err
+}
+
+// readAtlasProjectSource reads the project file at path through a handle on
+// its directory. The caller owns the handle.
+func readAtlasProjectSource(path string) (atlasProjectSource, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return atlasProjectSource{}, false, fmt.Errorf("resolve atlas config path %s: %w", path, err)
+		return atlasProjectSource{}, fmt.Errorf("resolve atlas config path %s: %w", path, err)
 	}
 	root, err := pathguard.OpenDirectory(filepath.Dir(absolute))
 	if err != nil {
-		return atlasProjectSource{}, false, fmt.Errorf("open atlas config directory %s: %w", filepath.Dir(path), err)
+		return atlasProjectSource{}, fmt.Errorf("open atlas config directory %s: %w", filepath.Dir(path), err)
 	}
-	raw, err := fs.ReadFile(root.FS(), filepath.Base(absolute))
+	raw, err := atlasprojectpath.ReadProjectFile(root.FS(), filepath.Base(absolute))
 	if err != nil {
-		closeErr := root.Close()
-		return atlasProjectSource{}, false, errors.Join(
+		return atlasProjectSource{}, errors.Join(
 			fmt.Errorf("failed to read atlas config %s: %w", path, err),
-			closeErr,
+			root.Close(),
 		)
 	}
-	return atlasProjectSource{path: path, raw: raw, root: root}, true, nil
+	return atlasProjectSource{path: path, raw: raw, root: root}, nil
 }
 
 // openMergedProjectConfigWithPolicy opens the project file and merges the
@@ -927,14 +933,17 @@ func refuseEmptyAtlasEnv(flags atlasProjectFlagValues) error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- the project file this run would read, by the path --config names
+	source, err := readAtlasProjectSource(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to read atlas config %s: %w", path, err)
+		return err
 	}
-	declared, err := projectconfig.DeclaredAtlasEnvs(raw, path)
+	if err := source.root.Close(); err != nil {
+		return fmt.Errorf("close atlas config directory %s: %w", filepath.Dir(path), err)
+	}
+	declared, err := projectconfig.DeclaredAtlasEnvs(source.raw, path)
 	if err != nil {
 		return dbcli.UnreadableProjectEnvError(flags.emptyEnv, flags.emptyEnvValue, path, err)
 	}

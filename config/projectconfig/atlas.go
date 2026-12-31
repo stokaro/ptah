@@ -186,7 +186,7 @@ func loadAtlasFileCollection(
 	if err != nil {
 		return nil, fmt.Errorf("failed to read atlas config %s: %w", path, err)
 	}
-	raw, err := fs.ReadFile(root.FS(), filepath.Base(absolute))
+	raw, err := atlasprojectpath.ReadProjectFile(root.FS(), filepath.Base(absolute))
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && source == discoveredAtlasConfig:
 		return []Config{{}}, root.Close()
@@ -4234,14 +4234,6 @@ const atlasFileSandboxHint = "atlas.hcl file() and fileset() read only inside th
 // used as a path and would be just as absolute.
 const atlasDataSourcePathHint = "give a path relative to the directory holding atlas.hcl"
 
-// atlasSymlinkHopLimit is where this walk stops resolving and leaves the rest
-// to the filesystem. A config argument that needs more than a few chained links
-// to resolve is not something an author writes, and following further buys
-// nothing: a rooted filesystem still refuses whatever leaves it, and a caller
-// that supplied a filesystem without that protection has already chosen who
-// enforces the boundary.
-const atlasSymlinkHopLimit = 4
-
 // atlasSandboxedFSPath resolves an atlas.hcl file()/fileset() argument to a
 // path inside fsys, refusing every shape that reads outside the directory that
 // holds atlas.hcl: an absolute path, parent traversal, and a symbolic link
@@ -4270,64 +4262,10 @@ func atlasSandboxedFSPath(fsys fs.FS, value string) (string, error) {
 // protection. Whatever it cannot resolve it leaves alone: the read that follows
 // reports the real error.
 func atlasCheckSandboxedFSPath(fsys fs.FS, name string) error {
-	links, ok := fsys.(fs.ReadLinkFS)
-	if !ok {
-		return nil
-	}
-	pending := atlasPathComponents(name)
-	resolved := "."
-	via := ""
-	for hops := 0; len(pending) > 0; {
-		next := pathpkg.Join(resolved, pending[0])
-		if next == ".." || strings.HasPrefix(next, "../") {
-			return atlasSymlinkEscapeError(name, via)
-		}
-		info, err := links.Lstat(next)
-		if err != nil {
-			return nil
-		}
-		if info.Mode()&fs.ModeSymlink == 0 {
-			resolved, pending = next, pending[1:]
-			continue
-		}
-		hops++
-		if hops > atlasSymlinkHopLimit {
-			return nil
-		}
-		target, err := links.ReadLink(next)
-		if err != nil {
-			return nil
-		}
-		if atlasTargetIsAbsolute(target) {
-			return atlasSymlinkEscapeError(name, next)
-		}
-		resolved, via = pathpkg.Dir(next), next
-		pending = append(atlasPathComponents(target), pending[1:]...)
+	if via, escapes := pathguard.EscapingLink(fsys, name); escapes {
+		return atlasSymlinkEscapeError(name, via)
 	}
 	return nil
-}
-
-// atlasPathComponents splits a slash path into the components a resolution walk
-// consumes one at a time. Targets read back from a link may be spelled with
-// either separator on Windows, so both are honored.
-func atlasPathComponents(name string) []string {
-	parts := strings.FieldsFunc(filepath.ToSlash(name), func(r rune) bool { return r == '/' })
-	components := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part == "." {
-			continue
-		}
-		components = append(components, part)
-	}
-	return components
-}
-
-// atlasTargetIsAbsolute reports whether a link target names a location from the
-// filesystem root rather than from the link's own directory. A rooted
-// filesystem refuses an absolute target outright -- even one that points back
-// inside the root -- so this agrees with it rather than second-guessing it.
-func atlasTargetIsAbsolute(target string) bool {
-	return filepath.IsAbs(target) || strings.HasPrefix(filepath.ToSlash(target), "/")
 }
 
 func atlasSymlinkEscapeError(name, via string) error {
