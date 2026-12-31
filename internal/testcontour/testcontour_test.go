@@ -3,6 +3,7 @@ package testcontour_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -512,6 +513,53 @@ func TestRun_HappyPathShardsAddUpToTheContour(t *testing.T) {
 	result, err := shard.Verify([]shard.Report{first, second}, 4)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Passed, qt.Equals, 4)
+}
+
+// The compiler's message arrives as events on standard output, and standard error is
+// empty.
+func TestRun_FailurePathShowsWhyAShardDoesNotCompile(t *testing.T) {
+	c := qt.New(t)
+	err := testcontour.Run(context.Background(), testcontour.Config{
+		Package: "./testdata/broken",
+		Tags:    []string{"testcontour_fixture"},
+		Timeout: time.Minute,
+		Shards:  2,
+		Shard:   1,
+	})
+	c.Assert(err, qt.ErrorMatches, `(?s)list tests of \./testdata/broken: exit status 1: .*broken_test\.go:\d+:\d+: cannot use "text".*`)
+}
+
+// errDiskFull is what a report on a full disk answers.
+var errDiskFull = errors.New("no space left on device")
+
+// fullDisk accepts the first bytes of a report and refuses the rest.
+type fullDisk struct{ left int }
+
+func (d *fullDisk) Write(p []byte) (int, error) {
+	if len(p) > d.left {
+		return 0, errDiskFull
+	}
+	d.left -= len(p)
+	return len(p), nil
+}
+
+// The fixture prints more than a pipe holds, so a runner that stops reading leaves
+// the child blocked until the deadline.
+func TestRun_FailurePathReportsAReportItCannotWrite(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	err := testcontour.Run(ctx, testcontour.Config{
+		Package: "./testdata/loud",
+		Tags:    []string{"testcontour_fixture"},
+		Timeout: time.Minute,
+		Report:  &fullDisk{left: 4096},
+	})
+
+	c.Assert(err, qt.ErrorIs, errDiskFull)
+	c.Assert(err, qt.ErrorMatches, `write test contour report: no space left on device`)
+	c.Assert(ctx.Err(), qt.IsNil)
 }
 
 func TestRun_FailurePathRefusesAShardThatNamesNoPart(t *testing.T) {
