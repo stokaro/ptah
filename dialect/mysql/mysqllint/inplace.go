@@ -29,6 +29,7 @@ import (
 //	VARCHAR(10) -> VARCHAR(20)                INPLACE, LOCK=NONE  INSTANT
 //	utf8mb3 -> utf8mb4, collation change,
 //	  no key on the column                    INPLACE, LOCK=NONE  INSTANT
+//	  under a key, and in a CONVERT TO        as mysqlcost.go states
 //	NOT NULL added, NOT NULL dropped          INPLACE, LOCK=NONE  INPLACE, LOCK=NONE
 //	FIRST or AFTER that moves a column        INPLACE, LOCK=NONE  unmeasured
 //	DEFAULT, COMMENT, INVISIBLE,
@@ -120,21 +121,23 @@ func mysqlInPlaceMessage(file *lintkit.File, index int, changes []resolvedColumn
 }
 
 // mysqlInPlaceConversion judges a CONVERT TO CHARACTER SET: every character
-// column must convert in place, or the table must hold none.
+// column must convert in place with writes allowed, or the table must hold none.
 func mysqlInPlaceConversion(conversion resolvedCharsetConversion) (string, bool) {
 	var reasons []string
+	algorithm := onlineUsual
 	for _, column := range conversion.columns {
 		if column.transition.outcome != typeInPlace {
 			return "", false
 		}
 		reasons = append(reasons, column.name+" ("+column.transition.why+")")
+		algorithm = max(algorithm, column.transition.algorithm)
 	}
-	head := fmt.Sprintf("CONVERT TO CHARACTER SET %s on %s ", conversion.site.target, conversion.site.table.Name)
+	head := conversion.site.spelled() + " on " + conversion.site.table.Name + " "
 	if len(reasons) == 0 {
 		return head + "re-encodes no column, so both servers apply it as a metadata change (ALGORITHM=INSTANT)", true
 	}
-	return head + fmt.Sprintf("converts %d column%s in place, with writes allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB): %s",
-		len(reasons), lintkit.Plural(len(reasons)), strings.Join(reasons, "; ")), true
+	return head + fmt.Sprintf("converts %d column%s in place, with writes allowed (%s): %s",
+		len(reasons), lintkit.Plural(len(reasons)), algorithm, strings.Join(reasons, "; ")), true
 }
 
 // mysqlAttributes is what a MODIFY or CHANGE clause says after the type,
@@ -234,7 +237,7 @@ func mysqlInPlaceClause(file *lintkit.File, change resolvedColumnChange) (string
 		parts = append(parts, "sets the column position, which can rebuild the table in place with writes allowed (INPLACE, LOCK=NONE)")
 	}
 	if change.transition.outcome == typeInPlace {
-		parts = append(parts, change.transition.why+", in place with writes allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB)")
+		parts = append(parts, fmt.Sprintf("%s, in place with writes allowed (%s)", change.transition.why, change.transition.algorithm))
 	}
 	switch {
 	case attrs.notNull && !column.NotNull:

@@ -32,6 +32,9 @@ func TestService_CheckMigrations_ColumnAlignment(t *testing.T) {
 		{"one boolean ahead of a time, with text", "CREATE TABLE t (id uuid, active boolean, created_at timestamptz, name text)", "32", "25"},
 		{"a modifier, a constraint and a key of the table",
 			"CREATE TABLE IF NOT EXISTS app.t (a real, b timestamp(3) with time zone, n numeric(10, 2), c date, d float, CONSTRAINT k PRIMARY KEY (a, b), CHECK (a > 0))", "32", "24"},
+		{"a type whose modifier is a word", "CREATE TABLE t (a boolean, b geometry(Point,4326), c bigint, d boolean, e bigint)", "32", "24"},
+		{"a type whose modifier is one word", "CREATE TABLE t (a boolean, b geography(Point), c bigint, d boolean, e bigint)", "32", "24"},
+		{"a negative scale", "CREATE TABLE t (a boolean, b numeric(10,-2) NOT NULL, c bigint, d boolean, e bigint)", "32", "18"},
 		{"an enum among them", "CREATE TABLE t (a boolean, b bigint, state app.status, c boolean, d bigint, e boolean, f bigint)", "48", "32"},
 		{"a virtual generated column between them", "CREATE TABLE t (a int, b bigint, g int GENERATED ALWAYS AS (a + 1) VIRTUAL, c int, d bigint)", "32", "24"},
 	} {

@@ -8,7 +8,6 @@ import (
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
 )
@@ -173,7 +172,7 @@ func TestValidateStorageChange_FailurePath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := chsql.ValidateStorageChange(&chdiff.Table{Before: before, After: test.after.Desired()})
+			err := chsql.ValidateStorageChange(before, test.after.Desired())
 			c.Assert(err, qt.ErrorIs, test.sentinel)
 			c.Assert(err, qt.ErrorMatches, ".*"+regexp.QuoteMeta(test.want)+".*")
 		})
@@ -224,7 +223,7 @@ func TestValidateStorageChange_RecreateRequired(t *testing.T) {
 			after := before.Desired()
 			test.edit(after)
 
-			err := chsql.ValidateStorageChange(&chdiff.Table{Before: before, After: after})
+			err := chsql.ValidateStorageChange(before, after)
 
 			var required *chsql.RecreateRequired
 			c.Assert(err, qt.ErrorAs, &required)
@@ -241,7 +240,7 @@ func TestValidateStorageChange_InPlaceChangeIsNotRecreateRequired(t *testing.T) 
 	after := before.Desired()
 	after.TTL.Value = "toDateTime(a) + INTERVAL 1 DAY"
 
-	err := chsql.ValidateStorageChange(&chdiff.Table{Before: before, After: after})
+	err := chsql.ValidateStorageChange(before, after)
 
 	c.Assert(err, qt.IsNil)
 }

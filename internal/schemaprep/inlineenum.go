@@ -270,17 +270,14 @@ func ValidateColumnTypesForForm(db *schemamodel.Database, dialect string, form E
 	target := describe(dialect)
 	for _, original := range db.Fields {
 		field := withOverrides(original, dialect)
+		if err := refuseEmptyInlineEnum(db, field, dialect, form); err != nil {
+			return err
+		}
 		typeless := target.preparation.TypelessColumns || target.generatedColumnTypesDerived && strings.TrimSpace(field.GeneratedExpression) != ""
 		if (typeless || strings.TrimSpace(field.Type) != "") && len(field.Enum) == 0 {
 			continue
 		}
-		table := field.StructName
-		for _, host := range db.Tables {
-			if host.StructName == field.StructName {
-				table = host.QualifiedName()
-				break
-			}
-		}
+		table := qualifiedTableOf(db.Tables, field)
 		if !typeless && strings.TrimSpace(field.Type) == "" {
 			return fmt.Errorf("%w: column %q of table %q needs a type for %s", ptaherr.ErrInvalidSchemaDiff, field.Name, table, dialect)
 		}
@@ -293,6 +290,36 @@ func ValidateColumnTypesForForm(db *schemamodel.Database, dialect string, form E
 		}
 	}
 	return nil
+}
+
+// refuseEmptyInlineEnum refuses a column of a declared enum with no values on a
+// target that builds the column from the values. PostgreSQL has a type to add
+// values to later, and MySQL, MariaDB, ClickHouse, SQLite, SQL Server and Oracle
+// have none: lowered with nothing to list, the column keeps the enum's name for a
+// type, which SQLite takes for one of its own and the others refuse.
+func refuseEmptyInlineEnum(db *schemamodel.Database, field schemamodel.Field, dialect string, form EnumForm) error {
+	switch form.Style {
+	case descriptor.EnumColumnType, descriptor.EnumNumbered, descriptor.EnumCheck:
+	default:
+		if !InlineEnumDialect(dialect) {
+			return nil
+		}
+	}
+	enum := namedEnum(field, db.Enums)
+	if enum == nil || len(enum.Values) > 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: column %q of table %q has the type of enum %q, which declares no values, and %s has no enum type to add values to later: declare the values",
+		ptaherr.ErrUnsupportedFeature, field.Name, qualifiedTableOf(db.Tables, field), enum.QualifiedName(), dialect)
+}
+
+// qualifiedTableOf is the table of field with its schema, for a message.
+func qualifiedTableOf(tables []schemamodel.Table, field schemamodel.Field) string {
+	at := slices.IndexFunc(tables, func(table schemamodel.Table) bool { return table.StructName == field.StructName })
+	if at < 0 {
+		return field.StructName
+	}
+	return tables[at].QualifiedName()
 }
 
 // Rebuild the provider's spelling from the labels. A type alone cannot

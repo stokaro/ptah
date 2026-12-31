@@ -144,6 +144,28 @@ func createdColumnTypes(words []string) (types []pgtype.Type, ok bool) {
 	return nil, false
 }
 
+// withoutModifier is the words of a type without the first parenthesized list
+// among them.
+func withoutModifier(words []string) []string {
+	open := slices.Index(words, "(")
+	if open < 0 {
+		return words
+	}
+	depth := 0
+	for at := open; at < len(words); at++ {
+		switch words[at] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+		if depth == 0 {
+			return slices.Concat(words[:open], words[at+1:])
+		}
+	}
+	return words
+}
+
 // columnType reads the type of one element of a CREATE TABLE. stored is false
 // for a table constraint and for a virtual generated column. ok is false for an
 // element whose columns or type it cannot tell.
@@ -166,6 +188,12 @@ func columnType(element []string) (column pgtype.Type, stored, ok bool) {
 		end = len(element)
 	}
 	column, ok = pgtype.ParseAt(element, 1, end)
+	if !ok {
+		// The modifier is no length: geometry(Point, 4326), numeric(10, -2). It says
+		// nothing about how the value is stored, and the name alone does.
+		name := withoutModifier(element[1:end])
+		column, ok = pgtype.ParseAt(name, 0, len(name))
+	}
 	virtual := lintkit.HasWordSeq(element[end:], "GENERATED", "ALWAYS", "AS", "(") && !slices.Contains(element[end:], "STORED")
 	return column, !virtual, ok
 }

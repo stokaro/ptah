@@ -31,6 +31,13 @@ func costKey(name string, columns ...string) lintext.BaselineIndex {
 	return lintext.BaselineIndex{Version: 2, Table: "orders", Name: name, Parts: parts}
 }
 
+// costPrimaryKey is the primary key of orders over whole columns.
+func costPrimaryKey(columns ...string) lintext.BaselineIndex {
+	key := costKey("PRIMARY", columns...)
+	key.Primary, key.Unique = true, true
+	return key
+}
+
 func costPrefixKey(name, column string, prefix int) lintext.BaselineIndex {
 	return lintext.BaselineIndex{Version: 2, Table: "orders", Name: name, Parts: []lintext.BaselineIndexPart{{Column: column, Prefix: prefix}}}
 }
@@ -368,4 +375,93 @@ func TestColumnTypeCopyRule_MariaDBCopiesForTheCollationOfAKeyedText(t *testing.
 
 	c.Assert(costCodes(rulesOf(analysis.Findings())), qt.DeepEquals, []string{"rewrite/alter-column-type"})
 	c.Assert(messageOf(analysis.Findings(), "rewrite/alter-column-type"), qt.Contains, "on a TEXT column a key covers, which both servers copy for")
+}
+
+// TestCostRules_CopyForTheKeyTheRowsAreStoredBy pins the change of a collation
+// MariaDB copies the table for on a VARCHAR: one of the primary key, and of the
+// UNIQUE key over NOT NULL columns that stands in for it. MySQL copies for each as
+// for any key.
+func TestCostRules_CopyForTheKeyTheRowsAreStoredBy(t *testing.T) {
+	const convert, modify = "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+		"ALTER TABLE orders MODIFY note VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL;"
+	note := utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci")
+	note.NotNull = true
+	threeBytes := costCollated("note", "varchar(10)", "utf8mb3", "utf8mb3", "utf8mb3_unicode_ci", "utf8mb3_unicode_ci")
+	unique := costKey("u", "note")
+	unique.Unique = true
+	tests := []struct {
+		name, alter, rule string
+		column            lintext.BaselineColumn
+		index             lintext.BaselineIndex
+	}{
+		{name: "CONVERT, the primary key", alter: convert, rule: "rewrite/convert-charset", column: note, index: costPrimaryKey("note")},
+		{name: "CONVERT, a composite primary key", alter: convert, rule: "rewrite/convert-charset", column: note, index: costPrimaryKey("id", "note")},
+		{name: "CONVERT, the only unique key", alter: convert, rule: "rewrite/convert-charset", column: note, index: unique},
+		{name: "CONVERT from utf8mb3, the primary key", alter: convert, rule: "rewrite/convert-charset", column: threeBytes, index: costPrimaryKey("note")},
+		{name: "MODIFY, the primary key", alter: modify, rule: "rewrite/alter-column-type", column: note, index: costPrimaryKey("note")},
+		{name: "MODIFY from utf8mb3, the primary key", alter: modify, rule: "rewrite/alter-column-type", column: threeBytes, index: costPrimaryKey("note")},
+	}
+	for _, dialect := range []string{"mariadb", "mysql"} {
+		for _, test := range tests {
+			t.Run(dialect+" "+test.name, func(t *testing.T) {
+				c := qt.New(t)
+
+				analysis := analyzeCostState(c, dialect, test.alter, []lintext.BaselineColumn{test.column}, []lintext.BaselineIndex{test.index})
+
+				c.Assert(costCodes(rulesOf(analysis.Findings())), qt.DeepEquals, []string{test.rule})
+				c.Assert(messageOf(analysis.Findings(), test.rule), qt.Contains, "refuse")
+				c.Assert(inPlaceCodes(rulesOf(analysis.Findings())), qt.HasLen, 0)
+			})
+		}
+	}
+}
+
+// TestInPlaceRule_NamesTheAlgorithmMariaDBTakesUnderAKey pins what the in-place
+// rule claims for a VARCHAR a key covers. MariaDB refuses INSTANT there. The two
+// spellings of the statement get one answer.
+func TestInPlaceRule_NamesTheAlgorithmMariaDBTakesUnderAKey(t *testing.T) {
+	prefixPrimary := costPrefixKey("PRIMARY", "note", 3)
+	prefixPrimary.Primary, prefixPrimary.Unique = true, true
+	nullable := costKey("u", "note")
+	nullable.Unique = true
+	tests := []struct {
+		name, want string
+		indexes    []lintext.BaselineIndex
+	}{
+		{name: "a secondary key", want: "with writes allowed (NOCOPY with LOCK=NONE)", indexes: []lintext.BaselineIndex{costPrimaryKey("id"), costKey("k", "note")}},
+		{name: "a prefix key", want: "with writes allowed (NOCOPY with LOCK=NONE)", indexes: []lintext.BaselineIndex{costPrimaryKey("id"), costPrefixKey("k", "note", 3)}},
+		{name: "a unique key over a column that takes NULL", want: "with writes allowed (NOCOPY with LOCK=NONE)", indexes: []lintext.BaselineIndex{nullable}},
+		{name: "a prefix primary key", want: "with writes allowed (INPLACE with LOCK=NONE)", indexes: []lintext.BaselineIndex{prefixPrimary}},
+	}
+	for _, alter := range []string{"ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;", "ALTER TABLE orders MODIFY note VARCHAR(10) COLLATE utf8mb4_bin;"} {
+		for _, test := range tests {
+			t.Run(test.name+" "+alter, func(t *testing.T) {
+				c := qt.New(t)
+
+				analysis := analyzeCostState(c, "mariadb", alter, []lintext.BaselineColumn{utf8mb4Collated("note", "varchar(10)", "utf8mb4_unicode_ci")}, test.indexes)
+
+				message := messageOf(analysis.Findings(), "rewrite/in-place-column-change")
+				c.Assert(message, qt.Contains, test.want)
+				c.Assert(message, qt.Not(qt.Contains), "INSTANT")
+				c.Assert(costCodes(rulesOf(analysis.Findings())), qt.HasLen, 0)
+			})
+		}
+	}
+}
+
+// TestInPlaceRule_LeavesTheBlockingWarningWhereWritesWait pins the statement MySQL
+// runs in place and refuses LOCK=NONE for: the generic warning stays.
+func TestInPlaceRule_LeavesTheBlockingWarningWhereWritesWait(t *testing.T) {
+	for _, columnType := range []string{"char(10)", "text", "tinytext", "mediumtext"} {
+		t.Run(columnType, func(t *testing.T) {
+			c := qt.New(t)
+
+			analysis := analyzeCostState(c, "mysql", "ALTER TABLE orders CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;",
+				[]lintext.BaselineColumn{utf8mb4Collated("body", columnType, "utf8mb4_unicode_ci")}, nil)
+
+			c.Assert(rulesOf(analysis.Findings()), qt.Contains, "locking/blocking-alter-table")
+			c.Assert(inPlaceCodes(rulesOf(analysis.Findings())), qt.HasLen, 0)
+			c.Assert(costCodes(rulesOf(analysis.Findings())), qt.HasLen, 0)
+		})
+	}
 }

@@ -105,7 +105,10 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 // planner that creates the table again takes it out of the request first. A
 // change that is invalid, or refused for another reason, reports false.
 func RecreationReason(change *chdiff.Table, existing, declared []string) (string, bool) {
-	if err := chsql.ValidateStorageChange(change); err != nil {
+	if change == nil {
+		return "", false
+	}
+	if err := chsql.ValidateStorageChange(change.Before, change.After); err != nil {
 		if required, ok := errors.AsType[*chsql.RecreateRequired](err); ok {
 			return required.Limit, true
 		}
@@ -151,10 +154,10 @@ type plannedChange struct {
 
 func planChange(request featureplan.Request, record schemaext.ChangeRecord, index int) (plannedChange, error) {
 	change, ok := record.Value.(*chdiff.Table)
-	if !ok {
+	if !ok || change == nil {
 		return plannedChange{}, fmt.Errorf("%w: expected ClickHouse table change", schemaext.ErrInvalidValue)
 	}
-	if err := chsql.ValidateStorageChange(change); err != nil {
+	if err := chsql.ValidateStorageChange(change.Before, change.After); err != nil {
 		return plannedChange{}, err
 	}
 	indexOfTable := slices.IndexFunc(request.Tables, func(table featureplan.Table) bool { return table.Subject.Key() == record.Subject.Key() })
