@@ -89,18 +89,27 @@ func refreshReference() error {
 	if err != nil {
 		return err
 	}
-	if len(sets.added) == 0 {
+	return refreshFrom(sets, writeReference)
+}
+
+// refreshFrom applies one comparison through write.
+func refreshFrom(sets codeSets, write func([]atlascodes.ReferenceEntry) error) error {
+	if sets.match() {
 		fmt.Println("nothing to rewrite: the code set already matches")
 		return nil
 	}
 	// Only the codes are rewritten from the page. A new row carries a
 	// placeholder that says so, because a meaning nobody read is not a
 	// reviewed meaning.
-	if err := writeReference(mergeReference(sets.reference, sets.upstream, sets.added)); err != nil {
+	if err := write(mergeReference(sets.reference, sets.upstream, sets.added)); err != nil {
 		return err
 	}
+	fmt.Println("\nrewrote internal/atlascodes/reference.txt")
+	if len(sets.added) == 0 {
+		return nil
+	}
 	fmt.Print(`
-rewrote internal/atlascodes/reference.txt. Every added row carries a
+Every added row carries a
 REVIEW-ME meaning: read the page, replace it, and update the reviewed-on date
 in internal/atlascodes/reference.go. Then assess each added check and give it a row in
 internal/atlascodes/checks.go --
@@ -109,53 +118,55 @@ internal/atlascodes/checks.go --
 	return nil
 }
 
-// compareCodeSets reports the reference, the page, and the codes the page has
-// that the reference does not.
-// compareCodeSets fetches the page, compares code sets with the committed
-// reference, prints the report, and returns both sets plus the codes the page
-// has that the reference does not.
-// codeSets is what one comparison established.
+// codeSets is what one comparison established: both sets, the codes only the page
+// has, and the codes only the reference has.
 type codeSets struct {
 	reference []atlascodes.ReferenceEntry
 	upstream  []atlascodes.ReferenceEntry
 	added     []string
+	removed   []string
 }
 
+// match reports whether the page and the reference hold the same codes.
+func (s codeSets) match() bool { return len(s.added) == 0 && len(s.removed) == 0 }
+
+// diffCodeSets compares the codes of the reference with the codes of the page.
+func diffCodeSets(reference, upstream []atlascodes.ReferenceEntry) codeSets {
+	return codeSets{
+		reference: reference, upstream: upstream,
+		added: codesMissingFrom(reference, upstream), removed: codesMissingFrom(upstream, reference),
+	}
+}
+
+// codesMissingFrom returns the codes of entries that known does not hold, sorted.
+func codesMissingFrom(known, entries []atlascodes.ReferenceEntry) []string {
+	held := make(map[string]struct{}, len(known))
+	for _, entry := range known {
+		held[entry.Code] = struct{}{}
+	}
+	var missing []string
+	for _, entry := range entries {
+		if _, found := held[entry.Code]; !found {
+			missing = append(missing, entry.Code)
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// compareCodeSets fetches the page, compares its codes with the committed reference
+// and prints the report.
 func compareCodeSets() (codeSets, error) {
 	upstream, err := fetchChecks()
 	if err != nil {
 		return codeSets{}, err
 	}
-	reference := atlascodes.Reference()
-	var added []string
+	sets := diffCodeSets(atlascodes.Reference(), upstream)
 
-	inReference := make(map[string]struct{}, len(reference))
-	for _, entry := range reference {
-		inReference[entry.Code] = struct{}{}
-	}
-	inUpstream := make(map[string]struct{}, len(upstream))
-	for _, entry := range upstream {
-		inUpstream[entry.Code] = struct{}{}
-	}
-
-	var removed []string
-	for _, entry := range upstream {
-		if _, found := inReference[entry.Code]; !found {
-			added = append(added, entry.Code)
-		}
-	}
-	for _, entry := range reference {
-		if _, found := inUpstream[entry.Code]; !found {
-			removed = append(removed, entry.Code)
-		}
-	}
-	sort.Strings(added)
-	sort.Strings(removed)
-
-	fmt.Printf("published page: %d check codes; committed reference: %d\n", len(upstream), len(reference))
-	report("on the page and not in the reference", added)
-	report("in the reference and not on the page", removed)
-	if len(added) == 0 && len(removed) == 0 {
+	fmt.Printf("published page: %d check codes; committed reference: %d\n", len(sets.upstream), len(sets.reference))
+	report("on the page and not in the reference", sets.added)
+	report("in the reference and not on the page", sets.removed)
+	if sets.match() {
 		fmt.Println("\nthe code set matches")
 	}
 	fmt.Print(`
@@ -167,7 +178,7 @@ claimed to detect definition changes while inventing them would be worse than
 one that says it does not, so this says it does not -- open the page and read
 the rows for the codes named above.
 `)
-	return codeSets{reference: reference, upstream: upstream, added: added}, nil
+	return sets, nil
 }
 
 // mergeReference keeps every reviewed row as it was and appends the added
@@ -258,10 +269,11 @@ func fetchChecks() ([]atlascodes.ReferenceEntry, error) {
 	return entries, nil
 }
 
-// parsePage extracts the check codes and their descriptions from the page.
+// parsePage extracts the check codes from the page.
 //
-// The page is rendered HTML, so this reads the codes and the text that follows
-// each one rather than modelling the table markup: the markup has changed
+// The page is rendered HTML, so this reads the codes rather than modelling the
+// table markup. It does not read the meaning or the Pro marking beside a code: those
+// are a person's reading. The markup has changed
 // before and the codes have not. The count floor above is what makes that
 // tolerable -- a reading that stops working returns too few and is refused.
 func parsePage(page string) ([]atlascodes.ReferenceEntry, error) {
@@ -273,24 +285,13 @@ func parsePage(page string) ([]atlascodes.ReferenceEntry, error) {
 
 	seen := make(map[string]bool)
 	var entries []atlascodes.ReferenceEntry
-	for i, match := range matches {
+	for _, match := range matches {
 		code := text[match[0]:match[1]]
 		if seen[code] {
 			continue
 		}
 		seen[code] = true
-		end := len(text)
-		if i+1 < len(matches) {
-			end = matches[i+1][0]
-		}
-		meaning := strings.TrimSpace(text[match[1]:end])
-		meaning = strings.Join(strings.Fields(meaning), " ")
-		if len(meaning) > 160 {
-			meaning = meaning[:160]
-		}
-		// The meaning and the Pro marking are deliberately not derived here;
-		// see run(). Only Code is trusted from this parse.
-		entries = append(entries, atlascodes.ReferenceEntry{Code: code, Meaning: meaning})
+		entries = append(entries, atlascodes.ReferenceEntry{Code: code})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Code < entries[j].Code })
 	return entries, nil
