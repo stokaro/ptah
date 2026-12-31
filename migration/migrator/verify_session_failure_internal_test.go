@@ -1,14 +1,11 @@
 package migrator
 
 // White-box testing required: sessionFailure decides whether a verification
-// result may be reported at all, and the state it decides on -- a rollback or a
-// discard that failed after the assertion already ran -- cannot be produced
-// through the exported API. VerifyChecks takes a concrete
-// *dbschema.DatabaseConnection, so no caller can hand it a session whose
-// cleanup fails, and the nearest a live server gets is not close enough:
-// terminating the backend mid-assertion (pg_terminate_backend on PostgreSQL)
-// reports the assertion error alone, because database/sql marks the connection
-// bad and both the rollback and the discard then return nothing.
+// result may be reported at all, by taking apart the joins the session wrapper
+// makes as it unwinds. A caller of the exported API sees one shape of join for
+// each driver, and the shapes below have to be told apart whatever driver makes
+// them. What a run returns over a session that was lost is in
+// verify_session_test.go.
 //
 // What holds the production path to this decision is that verifyOneCheck is
 // its only caller and records the assertion error for it; removing the call

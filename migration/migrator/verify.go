@@ -39,6 +39,10 @@ const (
 	// VerifyVerdictNotVerified reports a run with no assertions to evaluate.
 	// It is not a pass: nothing was asked, so nothing was established.
 	VerifyVerdictNotVerified VerifyVerdict = "not verified"
+	// VerifyVerdictIncomplete reports a run that stopped before it had an
+	// answer for every assertion. What it holds is true of the assertions it
+	// lists and says nothing about the rest.
+	VerifyVerdictIncomplete VerifyVerdict = "incomplete"
 )
 
 // VerifyResult is one assertion's outcome in a verification run.
@@ -59,6 +63,9 @@ type VerifyResult struct {
 // [VerifyReport.Verdict] is [VerifyVerdictNotVerified] rather than a pass.
 type VerifyReport struct {
 	Results []VerifyResult
+	// Incomplete reports that the run stopped with an error, so Results holds
+	// only the assertions that had finished by then.
+	Incomplete bool
 }
 
 // Count returns how many results carry status.
@@ -74,11 +81,14 @@ func (r VerifyReport) Count(status VerifyStatus) int {
 
 // Verdict reduces the run to one word.
 //
-// An assertion that could not run outranks one that failed, and both outrank an
+// A run that stopped early outranks every outcome it had collected, an
+// assertion that could not run outranks one that failed, and both outrank an
 // empty run, so a caller that prints only this word never prints a stronger
 // claim than the results support.
 func (r VerifyReport) Verdict() VerifyVerdict {
 	switch {
+	case r.Incomplete:
+		return VerifyVerdictIncomplete
 	case r.Count(VerifyStatusErrored) > 0:
 		return VerifyVerdictErrored
 	case r.Count(VerifyStatusFailed) > 0:
@@ -133,10 +143,12 @@ func (r VerifyReport) Verified() bool {
 // the level these open at -- gives a statement its own snapshot inside one
 // transaction anyway.
 //
-// A returned error means the run itself could not happen -- no session, no
-// answers. Assertion-level failures are reported in the [VerifyReport] and are
-// not errors here: a report that says which requirement was violated is the
-// point of the verb.
+// A returned error means the run itself could not go on: no session, a session
+// that could not be ended, or a context that ended under a statement. The
+// report then holds the assertions that had finished before it, and is marked
+// [VerifyReport.Incomplete] when there were checks to evaluate. Assertion-level
+// failures are reported in the [VerifyReport] and are not errors here: a report
+// that says which requirement was violated is the point of the verb.
 func VerifyChecks(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -154,7 +166,8 @@ func VerifyChecks(
 	for _, check := range checks {
 		result, err := verifyOneCheck(ctx, conn, rule, check)
 		if err != nil {
-			return VerifyReport{}, err
+			report.Incomplete = true
+			return report, err
 		}
 		report.Results = append(report.Results, result)
 	}
@@ -207,10 +220,22 @@ func verifyOneCheck(
 			return nil
 		},
 	)
-	if failure := sessionFailure(sessionErr, assertionErr); failure != nil {
+	failure := sessionFailure(sessionErr, assertionErr)
+	switch {
+	case failure == nil:
+		return result, nil
+	case assertionErr != nil:
+		// The assertion's own error is the reason the session is gone, such as
+		// a server that ended the connection, and the failure after it only a
+		// consequence. The result that holds the reason is not reported, so
+		// the error names it.
+		return VerifyResult{}, fmt.Errorf("check %s could not run: %w (assert: %s); its session could not be ended: %w",
+			checkLabel(check.Name), assertionErr, check.Assert, failure)
+	case result.Status != "":
+		return VerifyResult{}, fmt.Errorf("the session of check %s could not be ended: %w", checkLabel(check.Name), failure)
+	default:
 		return VerifyResult{}, failure
 	}
-	return result, nil
 }
 
 // sessionFailure returns what the session reported apart from the assertion
