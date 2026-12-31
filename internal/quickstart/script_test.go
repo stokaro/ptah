@@ -64,6 +64,37 @@ func TestRenderScript_HappyPath(t *testing.T) {
 	}
 }
 
+// A PowerShell script holds the status of its last native command alone, so the
+// check stands between the commands of a step as well as after it. Bash needs none:
+// set -e ends the script at the first failure.
+func TestRenderScript_ChecksEveryPtahCommandOfAStep(t *testing.T) {
+	const check = "if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+	tests := []struct {
+		name     string
+		body     string
+		exitCode int
+		want     string
+	}{
+		{"two commands", "ptah a\nptah-compat b", 0, "\nptah a\n" + check + "ptah-compat b\n" + check},
+		{"a setup line before the command", "New-Item x\nptah a", 0, "\nNew-Item x\nptah a\n" + check},
+		{"a path that starts like the binary", "ptah a\nptahx b", 0, "\nptah a\nptahx b\n" + check},
+		{"a declared status is compared once", "ptah a\nptah b", 2, "\nptah a\nptah b\nif ($LASTEXITCODE -ne 2) { exit 1 }\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			script, err := quickstart.RenderScript(&quickstart.Program{
+				Shell:   quickstart.PowerShell,
+				Actions: []quickstart.Action{{Kind: quickstart.ActionStep, Body: test.body, ExitCode: test.exitCode}},
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(script, qt.Contains, test.want)
+		})
+	}
+}
+
 // TestRenderScript_FailurePath refuses a file whose own contents would close
 // the here-document early. Emitting it anyway would run the rest of the file as
 // shell commands.

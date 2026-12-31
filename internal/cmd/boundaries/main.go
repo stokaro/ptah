@@ -325,8 +325,8 @@ var sourceDescriptionTypes = []string{
 }
 
 func isSourceDescription(typ types.Type) bool {
-	named, ok := typ.(*types.Named)
-	if !ok {
+	named := constructedType(typ)
+	if named == nil {
 		return false
 	}
 	object := named.Obj()
@@ -336,9 +336,23 @@ func isSourceDescription(typ types.Type) bool {
 	return slices.Contains(sourceDescriptionTypes, object.Pkg().Path()+"."+object.Name())
 }
 
+// constructedType is the named type a composite literal builds, or nil.
+//
+// A type written through an alias is recorded as the alias. An element of a slice
+// of pointers, such as the inner literal of []*T{{}}, is recorded as the pointer
+// although it builds a T.
+func constructedType(typ types.Type) *types.Named {
+	typ = types.Unalias(typ)
+	if pointer, ok := typ.(*types.Pointer); ok {
+		typ = types.Unalias(pointer.Elem())
+	}
+	named, _ := typ.(*types.Named)
+	return named
+}
+
 func shortType(typ types.Type) string {
-	named, ok := typ.(*types.Named)
-	if !ok {
+	named := constructedType(typ)
+	if named == nil {
 		return typ.String()
 	}
 	return relative(named.Obj().Pkg().Path()) + "." + named.Obj().Name()

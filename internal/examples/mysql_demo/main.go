@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
+	"slices"
 
 	"ptah.run/core/ast"
 	"ptah.run/internal/parser"
@@ -99,8 +101,8 @@ func run(w io.Writer) error {
 
 			if len(createTable.Options) > 0 {
 				fmt.Fprintln(w, "\n  Table Options:")
-				for key, value := range createTable.Options {
-					fmt.Fprintf(w, "    %s = %s\n", key, value)
+				for _, key := range slices.Sorted(maps.Keys(createTable.Options)) {
+					fmt.Fprintf(w, "    %s = %s\n", key, createTable.Options[key])
 				}
 			}
 

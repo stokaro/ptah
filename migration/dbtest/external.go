@@ -44,11 +44,13 @@ type ExternalStep struct {
 	// WorkingDir is the directory the program runs in. Empty means the
 	// process's own working directory.
 	WorkingDir string `yaml:"working_dir"`
-	// Output, when set, requires the program's combined output to equal this
-	// value after surrounding whitespace is removed.
+	// Output, when set, requires the program's standard output to equal this
+	// value after surrounding whitespace is removed. Standard error is not
+	// compared; a failed step reports it.
 	Output *string `yaml:"output"`
-	// Match, when set, requires the program's combined output to match this
-	// unanchored regular expression.
+	// Match, when set, requires the program's standard output to match this
+	// unanchored regular expression. Standard error is not compared; a failed
+	// step reports it.
 	Match string `yaml:"match"`
 }
 
@@ -86,21 +88,28 @@ func (r *runner) runExternal(ctx context.Context, step *ExternalStep) (passed bo
 	const limit = 1 << 20
 	result, err := processcapture.Run(ctx, processcapture.Command{
 		Args: step.Program, Dir: step.WorkingDir, Timeout: timeout,
-		CombineOutput: true, RequireCompleteOutput: true, MaxStderr: limit,
+		MaxStdout: limit, MaxStderr: limit, RequireCompleteOutput: true,
 	})
-	if err != nil {
-		if failure, ok := errors.AsType[*processcapture.Failure](err); ok {
-			if failure.Kind == processcapture.FailureOutputLimit {
-				return false, fmt.Sprintf("external %v failed: combined output exceeds the %d byte limit", step.Program, limit)
-			}
-			return false, fmt.Sprintf("external %v failed: %v: %s", step.Program, err, strings.TrimSpace(failure.Stderr))
-		}
+	failure, captured := errors.AsType[*processcapture.Failure](err)
+	switch {
+	case captured && failure.Kind == processcapture.FailureOutputLimit,
+		err == nil && len(result.Stdout)+len(result.Stderr) > limit:
+		return false, fmt.Sprintf("external %v failed: combined output exceeds the %d byte limit", step.Program, limit)
+	case captured:
+		return false, fmt.Sprintf("external %v failed: %v: %s",
+			step.Program, err, strings.TrimSpace(strings.TrimSpace(string(failure.Stdout))+"\n"+failure.Stderr))
+	case err != nil:
 		return false, fmt.Sprintf("external %v failed: %v", step.Program, err)
 	}
-	return checkExternalOutput(step, strings.TrimSpace(result.Stderr))
+	passed, detail = checkExternalOutput(step, strings.TrimSpace(string(result.Stdout)))
+	if diagnostics := strings.TrimSpace(result.Stderr); !passed && diagnostics != "" {
+		detail += fmt.Sprintf("; standard error: %q", diagnostics)
+	}
+	return passed, detail
 }
 
-// checkExternalOutput applies whichever expectation the step carries.
+// checkExternalOutput applies whichever expectation the step carries to the
+// program's standard output.
 //
 // A step with neither only asserts that the program exited successfully, which
 // is the useful default for a fixture whose job is a side effect rather than a

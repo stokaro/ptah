@@ -12,7 +12,7 @@
 // suite result to that probe. The report command aggregates the cells and
 // fails if a declared cell has no result. The markdown command prints the
 // documentation matrix. The status command writes the tracked capability
-// status file and its badges.
+// status file.
 //
 //	capmatrix matrix
 //	capmatrix probe --cell postgres-17 --result results/postgres-17.json
@@ -339,8 +339,7 @@ func newRecordCommand() *cobra.Command {
 	return cmd
 }
 
-// newStatusCommand writes the tracked status file and the per-engine badge
-// documents from one tier's results.
+// newStatusCommand writes the tracked status file from one tier's results.
 //
 // It is a sibling of `report` rather than a flag on it because the two have
 // different jobs. `report` decides the run's exit code, so it must run whatever
@@ -359,10 +358,16 @@ func newStatusCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Write the tracked capability status file and its badge documents",
+		Short: "Write the tracked capability status file",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			cells, err := capmatrix.ReadResults(results)
+			provenance := capmatrix.Provenance{
+				Measured: measured, Commit: commit, RunID: runID, RunURL: runURL,
+			}
+			if err := provenance.Validate(); err != nil {
+				return err
+			}
+			cells, err := capmatrix.ReadMeasuredResults(results)
 			if err != nil {
 				return err
 			}
@@ -371,9 +376,6 @@ func newStatusCommand() *cobra.Command {
 				return err
 			}
 			aggregate := capmatrix.Aggregate{Tier: tier, Matrix: matrix, Results: cells}
-			provenance := capmatrix.Provenance{
-				Measured: measured, Commit: commit, RunID: runID, RunURL: runURL,
-			}
 			return writeStatus(aggregate, provenance, out)
 		},
 	}

@@ -109,7 +109,7 @@ stop: `ptah migrations down` with no `--target`, `--to-tag` or `--limit`, typed
 or set by its variable, is refused before it reads the directory or connects.
 The refusal says how to name one:
 
-```text
+```text illustration
 error: name where the rollback stops: pass --target <version> (--target 0 rolls back every applied migration), --to-tag <tag> or --limit <n>; "ptah migrations status" lists the applied versions
 ```
 
@@ -624,7 +624,7 @@ bookkeeping.
 - **The down SQL itself fails.** The command exits `2` and the failing version's
   revision row is marked dirty in both Ptah and Atlas table formats:
 
-  ```text
+  ```text illustration
   error: error running down migrations: failed to revert migration 2: failed to execute migration SQL: sqlite: SQL execution failed: SQL logic error: no such table: not_there (1)
   ```
 
@@ -636,7 +636,7 @@ bookkeeping.
   it plans or prompts, whatever the target, and names the repair that ends
   the row:
 
-  ```text
+  ```text illustration
   error: error running down migrations: migration 2 is dirty: state=failed applied=0/1 error="..." error_stmt="DROP TABLE not_there"
   No down statement of this rollback committed, so the migration is still applied. Run 'ptah migrations repair --version 2' to record it applied, then roll it back again.
   ```
@@ -645,7 +645,7 @@ bookkeeping.
   would remove that row, and the next `up` would run migrations whose objects
   still exist. The command exits `2` before anything changes:
 
-  ```text
+  ```text illustration
   error: error running down migrations: cannot roll back to version 1: it is below baseline 2, whose one revision row stands for every migration at or below it; roll back to version 2 or later, or set the revision to the current version first, which records each of those migrations in its own row
   ```
 

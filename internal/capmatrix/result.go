@@ -170,6 +170,20 @@ func WriteResult(path string, result CellResult) error {
 	return nil
 }
 
+// ReadMeasuredResults is [ReadResults] for a command that replaces a published
+// answer. A directory with no result is refused: a run that measured nothing, or a
+// mistyped path, must not turn every row of the page into a missing one.
+func ReadMeasuredResults(dir string) ([]CellResult, error) {
+	results, err := ReadResults(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(results) == 0 {
+		return nil, fmt.Errorf("no cell result under %q: the published page stays as it is", dir)
+	}
+	return results, nil
+}
+
 // ReadResults reads every cell result under a directory, recursively.
 //
 // The walk is recursive because the reporting job downloads one artifact per

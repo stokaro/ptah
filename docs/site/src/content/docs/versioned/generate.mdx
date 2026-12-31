@@ -637,7 +637,7 @@ part of Ptah's migration contract. Pass `--edit` to open the created pair in
 table from the desired schema produces a plan whose classification names the
 data risk:
 
-```text
+```text illustration
 Safety classification:
   #  severity      subject                  reason
   2  safe         new_users                nothing Ptah reads in the statement removes data or tightens a constraint
@@ -658,7 +658,7 @@ With `--check-destructive` set, `plan` and `generate` refuse to proceed and
 exit `2`. Both name the first destructive statement, why it is destructive,
 and how many more there are:
 
-```text
+```text illustration
 error: the generated migration holds destructive statements, and --check-destructive refuses them; rerun with --allow-destructive after review: DROP TABLE "public"."users" (DROP TABLE removes the table and all rows)
 ```
 

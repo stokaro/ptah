@@ -1,7 +1,6 @@
 package quickstart
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"ptah.run/internal/processcapture"
 )
 
 // Options configure one run of one program.
@@ -105,8 +106,24 @@ func Run(ctx context.Context, page *Page, shell Shell, opts Options) (*Result, e
 		Steps: program.Steps(), ExitCode: captured.exitCode,
 	}
 	result.Failures, result.Asserted = Check(page.Path, program, captured.stdout, captured.stderr)
+	if captured.timedOutAfter > 0 {
+		result.Failures = nameTheTimeLimit(page.Path, result.Failures, captured.timedOutAfter)
+	}
 	return result, nil
 }
+
+// nameTheTimeLimit says why the last step did not finish. Check reads two streams
+// and cannot tell a run that was ended from one that failed.
+func nameTheTimeLimit(page string, failures []Failure, limit time.Duration) []Failure {
+	if len(failures) == 0 || failures[len(failures)-1].Problem != unfinishedStep {
+		return append(failures, Failure{Page: page, Problem: fmt.Sprintf("the run reached its time limit of %s", limit)})
+	}
+	failures[len(failures)-1].Problem = fmt.Sprintf("the step did not finish within the time limit of %s", limit)
+	return failures
+}
+
+// unfinishedStep is the problem of a step whose end the run never reached.
+const unfinishedStep = "the step did not finish; the run stopped here"
 
 // staging is where one program runs: a throwaway working directory, and the
 // generated script beside rather than inside it.
@@ -121,6 +138,9 @@ type capture struct {
 	stdout   string
 	stderr   string
 	exitCode int
+	// timedOutAfter is the limit the run was ended at, and zero for a run that
+	// ended by itself.
+	timedOutAfter time.Duration
 }
 
 // stage writes the script outside the working directory, because a page whose
@@ -169,29 +189,29 @@ func execute(ctx context.Context, shell Shell, staged *staging, opts Options) (*
 	if timeout == 0 {
 		timeout = defaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	var outBuffer, errBuffer bytes.Buffer
-	// #nosec G204 -- the interpreter comes from PATH and the only argument is a
-	// script this package generated into its own temporary directory.
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = staged.workDir
-	cmd.Stdout = &outBuffer
-	cmd.Stderr = &errBuffer
-	cmd.Stdin = nil
-	cmd.Env = environment(opts.PtahDir)
-
-	runErr := cmd.Run()
-	captured := &capture{stdout: outBuffer.String(), stderr: errBuffer.String()}
-	var exitError *exec.ExitError
-	switch {
-	case runErr == nil:
-	case errors.As(runErr, &exitError):
-		captured.exitCode = exitError.ExitCode()
-	default:
+	// A command of the page is a child of the shell and holds its streams, so ending
+	// the shell alone would leave the run waiting for the command.
+	result, runErr := processcapture.Run(ctx, processcapture.Command{
+		Args: append([]string{name}, args...), Dir: staged.workDir, Env: pathEntry(opts.PtahDir),
+		Timeout: timeout, MaxStderr: processcapture.DefaultMaxStdout,
+	})
+	if runErr == nil {
+		return &capture{stdout: string(result.Stdout), stderr: result.Stderr}, nil
+	}
+	failure, ok := errors.AsType[*processcapture.Failure](runErr)
+	if !ok {
 		return nil, fmt.Errorf("running %s: %w", name, runErr)
 	}
+	captured := &capture{stdout: string(failure.Stdout), stderr: failure.Stderr}
+	if failure.Kind == processcapture.FailureTimedOut && ctx.Err() == nil {
+		captured.exitCode, captured.timedOutAfter = -1, timeout
+		return captured, nil
+	}
+	exitError, exited := errors.AsType[*exec.ExitError](failure.Err)
+	if failure.Kind != processcapture.FailureStartOrExit || !exited {
+		return nil, fmt.Errorf("running %s: %w", name, runErr)
+	}
+	captured.exitCode = exitError.ExitCode()
 	return captured, nil
 }
 
@@ -229,19 +249,12 @@ func shellCommand(shell Shell, scriptPath, override string) (name string, args [
 	return "", nil, fmt.Errorf("none of %s is on PATH to run the PowerShell steps with", strings.Join(candidates, ", "))
 }
 
-func environment(ptahDir string) []string {
-	env := os.Environ()
+// pathEntry is the PATH that finds the tree under test first, or nothing to add.
+func pathEntry(ptahDir string) []string {
 	if ptahDir == "" {
-		return env
+		return nil
 	}
-	prefixed := ptahDir + string(os.PathListSeparator) + os.Getenv("PATH")
-	for i, entry := range env {
-		if strings.HasPrefix(strings.ToUpper(entry), "PATH=") {
-			env[i] = "PATH=" + prefixed
-			return env
-		}
-	}
-	return append(env, "PATH="+prefixed)
+	return []string{"PATH=" + ptahDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
 
 // Check compares one program's published output blocks against the two streams
@@ -272,7 +285,7 @@ func Check(page string, program *Program, stdout, stderr string) (failures []Fai
 		if !outSeen[index] {
 			failures = append(failures, Failure{
 				Page: attribute(action), Line: action.Line, Step: action.Number, Command: action.Body,
-				Problem: "the step did not finish; the run stopped here",
+				Problem: unfinishedStep,
 				Got:     strings.TrimRight(errChunks[index], "\n"),
 			})
 			return failures, asserted

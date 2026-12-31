@@ -185,6 +185,9 @@ jobs:
       # The restart runs only when a matrix server died, which no pull request
       # shows, so its rule is driven here with stubs in place of docker and the
       # driver.
+      - name: Check the advisory refresh script
+        run: scripts/refresh-security-snapshots.sh --selftest
+
       - name: Check the capability probe's restart rule
         run: scripts/capmatrix-probe-cell-selftest.sh
 
@@ -225,6 +228,9 @@ jobs:
 
       - name: Check the Renovate custom-manager patterns
         run: scripts/check-renovate-regex.sh
+
+      - name: Check the VS Code extension
+        run: node --test editors/vscode/extension.test.js
 
       - name: Check goreleaser artifact names
         run: |
