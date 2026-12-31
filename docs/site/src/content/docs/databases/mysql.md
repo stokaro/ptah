@@ -427,8 +427,13 @@ SQL:
   both survive the read, the desired model, and the comparison. MySQL also lets
   a `CHECK` share a name with a `UNIQUE`, where MariaDB answers `ERROR 1826`.
 - MySQL before 8.0.16 and MariaDB before 10.2 parse a `CHECK` and discard it.
-  A plan for such a server, or one made with such a dev server, writes a
-  `WARNING: CHECK constraint ... skipped` comment in place of the constraint.
+  A plan for such a MySQL server writes a `WARNING: CHECK constraint ...
+  skipped` comment in place of the constraint. `ptah-compat schema diff` plans
+  for the server in `--from`, whatever the dev server is. `ptah-compat migrate
+  diff` plans for the dev server and needs MySQL 8.0.13 or newer: Ptah refuses
+  to clean a dev database without `information_schema.VIEW_TABLE_USAGE`. Ptah
+  does not read a MariaDB 10.1 server, whose `information_schema.COLUMNS` has no
+  `GENERATION_EXPRESSION`.
 - `NOT ENFORCED` after a `CHECK` is kept on MySQL 8.0.16+ and read back from
   `information_schema.TABLE_CONSTRAINTS`; MariaDB has no such clause. A foreign
   key's `MATCH FULL` or `MATCH PARTIAL` is kept on MySQL, which records it in

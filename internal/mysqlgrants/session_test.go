@@ -135,12 +135,30 @@ func TestRead_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, session(test.lines, test.settings, test.current))
 
-			grants, err := mysqlgrants.Read(t.Context(), db.SQL, test.mariaDB)
+			grants, err := mysqlgrants.Read(t.Context(), db.SQL, mysqlgrants.Server{MariaDB: test.mariaDB, Version: "8.4.13"})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(grants.OnDatabase(test.database).Holds("TRIGGER"), qt.Equals, test.want)
 		})
 	}
+}
+
+// TestRead_ServerWithoutRoles_HappyPath reads the session of MySQL 5.7.44, which
+// has no roles and answers ERROR 1305 to CURRENT_ROLE().
+func TestRead_ServerWithoutRoles_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	answer := session([]string{"GRANT INSERT ON `f%`.* TO `a`@`%`", "GRANT TRIGGER ON `fx%`.* TO `a`@`%`"}, nil, "")
+	db := dbtest.Open(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		answers := map[bool]error{true: errors.New("Error 1305 (42000): FUNCTION app.CURRENT_ROLE does not exist")}
+		result, _ := answer(query, args)
+		return result, answers[strings.Contains(query, "CURRENT_ROLE")]
+	})
+
+	grants, err := mysqlgrants.Read(t.Context(), db.SQL, mysqlgrants.Server{Version: "5.7.44"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(grants.OnDatabase("fx").Holds("TRIGGER"), qt.IsTrue)
+	c.Assert(grants.OnDatabase("fx").Holds("INSERT"), qt.IsFalse)
 }
 
 // TestRead_FailurePath is a question the server would not answer: with no answer
@@ -166,7 +184,7 @@ func TestRead_FailurePath(t *testing.T) {
 				return result, refused
 			})
 
-			_, err := mysqlgrants.Read(t.Context(), db.SQL, false)
+			_, err := mysqlgrants.Read(t.Context(), db.SQL, mysqlgrants.Server{Version: "8.4.13"})
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
