@@ -37,6 +37,9 @@ type Origin struct {
 	// statement is the text of the statement that failed, where the caller
 	// holds it; see [Origin.running].
 	statement string
+	// clause names the SETTINGS clause of the statement that may have set the
+	// limit, as a place to check; see [Origin.setByStatement].
+	clause string
 }
 
 // FromURL is the origin of a session whose URL's query string sends settings,
@@ -181,8 +184,10 @@ const serverDefault = "the server's default"
 //     names it. A settings profile cannot hold one, since the server refuses
 //     to create a profile that does;
 //   - a limit the statement's own SETTINGS clause sets, where origin holds the
-//     statement's text ([Origin.running]). The statement's value takes the
-//     place of every other one, so nothing else is named;
+//     statement's text ([Origin.running]) and the clause gives the maximum the
+//     server reports. The statement's value takes the place of every other one,
+//     so nothing else is named. A clause of a subquery that gives that maximum,
+//     and a value that cannot be compared with it, are one of the places below;
 //   - a time limit, in the URL's time limits where it sets one, in the
 //     settings profile of the connection's user or in the server's default. The
 //     server does not say which of them holds, so the hint names the places
@@ -263,8 +268,12 @@ func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped str
 	if hint, ok := refusedSettingHint(exception, origin, stopped); ok {
 		return hint, true
 	}
-	if names := origin.setByStatement(exception); len(names) > 0 {
-		return stopped + "'s own SETTINGS clause sets " + strings.Join(names, " and ") + ", the limit that stopped it", true
+	stops, mayStop := origin.setByStatement(exception)
+	if len(stops) > 0 {
+		return stopped + "'s own SETTINGS clause sets " + strings.Join(stops, " and ") + ", the limit that stopped it", true
+	}
+	if len(mayStop) > 0 {
+		origin.clause = "a SETTINGS clause of " + stopped + " (" + strings.Join(mayStop, ", ") + ")"
 	}
 	switch {
 	case exception.Code == memoryLimitCode:
@@ -302,11 +311,16 @@ func memoryHint(message string, origin Origin, stopped string) string {
 	return "a limit in " + origin.where(clickhouselimits.IsLimit) + " stopped " + stopped
 }
 
-// where names the places a limit that limit reports can come from: those of
-// [Origin.places], and the server's default. The server's message does not say
-// which of them holds the value, so each is a place to check.
+// where names the places a limit that limit reports can come from: a clause of
+// the statement that may set it, those of [Origin.places], and the server's
+// default. The server's message does not say which of them holds the value, so
+// each is a place to check.
 func (o Origin) where(limit func(string) bool) string {
-	return listed(append(o.places(limit), serverDefault))
+	var places []string
+	if o.clause != "" {
+		places = append(places, o.clause)
+	}
+	return listed(append(append(places, o.places(limit)...), serverDefault))
 }
 
 // places are the places somebody sets a setting that limit reports: in the

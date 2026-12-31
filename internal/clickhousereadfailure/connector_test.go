@@ -227,11 +227,14 @@ func TestConnector_FailurePath(t *testing.T) {
 
 // TestConnector_NamesALimitTheStatementSets_HappyPath runs statements that a
 // limit stops. The statement's SETTINGS clause is where the limit is set when it
-// names the setting whose breach the server reports, and its value takes the
-// place of the URL's. Measured on ClickHouse 26.12 and 24.10, each setting named
-// here fails a statement that sets it with the code of its row.
+// gives the setting whose breach the server reports the reported maximum, and
+// its value takes the place of the URL's. The messages are the ones ClickHouse
+// 26.12 and 24.10 answer to a statement that sets the setting.
 func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
-	const elsewhere = "in the URL's settings max_rows_in_set, in the settings profile of the connection's user or in the server's default stopped the statement"
+	const (
+		byUser    = "in the settings profile of the connection's user or in the server's default stopped the statement"
+		elsewhere = "in the URL's settings max_rows_in_set, " + byUser
+	)
 	tests := []struct {
 		name      string
 		statement string
@@ -240,7 +243,23 @@ func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
 	}{
 		{
 			name: "a time limit", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 1",
-			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "the statement's own SETTINGS clause sets max_execution_time, the limit that stopped it",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 1000.078 ms, maximum: 1000.000 ms."}, want: "the statement's own SETTINGS clause sets max_execution_time, the limit that stopped it",
+		},
+		{
+			name: "a time limit in seconds", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 1.2345678",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 1.234836865 seconds, maximum: 1.234567."}, want: "the statement's own SETTINGS clause sets max_execution_time, the limit that stopped it",
+		},
+		{
+			name: "a number in quotes", statement: "INSERT INTO t SELECT 1 SETTINGS max_result_rows = '0x4D2'",
+			err: &clickhousedriver.Exception{Code: 396, Message: "Limit for result exceeded, max rows: 1.23 thousand, current rows: 65.41 thousand."}, want: "the statement's own SETTINGS clause sets max_result_rows, the limit that stopped it",
+		},
+		{
+			name: "the last value of a name", statement: "INSERT INTO t SELECT 1 SETTINGS max_result_rows = 3, max_result_bytes = 5, max_result_rows = 5",
+			err: &clickhousedriver.Exception{Code: 396, Message: "Limit for result exceeded, max rows: 5.00, current rows: 10.00."}, want: "the statement's own SETTINGS clause sets max_result_rows, the limit that stopped it",
+		},
+		{
+			name: "the clause behind a subquery's", statement: "INSERT INTO t SELECT * FROM (SELECT 1 SETTINGS max_execution_time = 5) SETTINGS max_execution_time = 2 FORMAT Null",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 2.000189347 seconds, maximum: 2."}, want: "the statement's own SETTINGS clause sets max_execution_time, the limit that stopped it",
 		},
 		{
 			name: "among other settings", statement: "INSERT INTO t SELECT 1 settings max_threads = 1, join_algorithm = 'auto,hash', `max_ast_elements` = 10",
@@ -248,11 +267,35 @@ func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
 		},
 		{
 			name: "a clause of a subquery", statement: "INSERT INTO t SELECT * FROM (SELECT 1 SETTINGS max_columns_to_read = 1) FORMAT Null",
-			err: &clickhousedriver.Exception{Code: 161, Message: "Limit for number of columns to read exceeded"}, want: "the statement's own SETTINGS clause sets max_columns_to_read, the limit that stopped it",
+			err:  &clickhousedriver.Exception{Code: 161, Message: "Limit for number of columns to read exceeded. Requested: 44, maximum: 1"},
+			want: "a limit in a SETTINGS clause of the statement (max_columns_to_read), " + elsewhere,
 		},
 		{
-			name: "the query's memory", statement: "INSERT INTO t SELECT 1 SETTINGS max_memory_usage = 1000, max_memory_usage_for_user = 5",
-			err: &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 1.60 MiB"}, want: "the statement's own SETTINGS clause sets max_memory_usage, the limit that stopped it",
+			name: "a subquery's clause with another value", statement: "INSERT INTO t SELECT * FROM (SELECT 1 SETTINGS max_execution_time = 100)",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 1.000212779 seconds, maximum: 1."}, want: "a time limit " + byUser,
+		},
+		{
+			name: "one query of a union", statement: "SELECT 1 SETTINGS max_rows_in_set = 7 UNION ALL SELECT 2 SETTINGS max_threads = 1",
+			err:  &clickhousedriver.Exception{Code: 191, Message: "Limit for IN-set exceeded, max rows: 7.00, current rows: 10.00"},
+			want: "a limit in a SETTINGS clause of the statement (max_rows_in_set), " + elsewhere,
+		},
+		{
+			// The server checks the text under the session's value first.
+			name: "a value above the session's", statement: "INSERT INTO t SELECT 1 SETTINGS max_ast_depth = 1000000",
+			err: &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 1000"}, want: "a limit " + elsewhere,
+		},
+		{
+			name: "a value the message cannot be compared with", statement: "INSERT INTO t SELECT 1 SETTINGS max_memory_usage = '10M'",
+			err:  &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 13.60 MiB, maximum: 9.54 MiB"},
+			want: "a limit in a SETTINGS clause of the statement (max_memory_usage), " + byUser,
+		},
+		{
+			name: "a message without a maximum", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 1",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit in a SETTINGS clause of the statement (max_execution_time), " + byUser,
+		},
+		{
+			name: "the query's memory", statement: "INSERT INTO t SELECT 1 SETTINGS max_memory_usage = 10000000, max_memory_usage_for_user = 5",
+			err: &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 13.60 MiB (attempt to allocate chunk of 8.00 MiB), maximum: 9.54 MiB: While executing AggregatingTransform."}, want: "the statement's own SETTINGS clause sets max_memory_usage, the limit that stopped it",
 		},
 		{
 			name: "a query tree", statement: "INSERT INTO t SELECT 1 SETTINGS max_expanded_ast_elements = 1",
@@ -264,7 +307,7 @@ func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
 		},
 		{
 			name: "a limit turned off", statement: "INSERT INTO t SELECT 1 SETTINGS max_execution_time = 0",
-			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit in the settings profile of the connection's user or in the server's default stopped the statement",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit " + byUser,
 		},
 		{
 			// The server reads the statement under the session's value.
@@ -273,7 +316,7 @@ func TestConnector_NamesALimitTheStatementSets_HappyPath(t *testing.T) {
 		},
 		{
 			name: "the word in a string and a comment", statement: "INSERT INTO t SELECT 'SETTINGS max_execution_time = 1' -- SETTINGS max_execution_time = 1",
-			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit in the settings profile of the connection's user or in the server's default stopped the statement",
+			err: &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded"}, want: "a time limit " + byUser,
 		},
 		{
 			name: "the server's memory", statement: "INSERT INTO t SELECT 1 SETTINGS max_memory_usage = 1000",
