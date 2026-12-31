@@ -1,6 +1,7 @@
 package pgpublicationsource_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,6 +63,8 @@ func TestSQL_HappyPath(t *testing.T) {
 		{name: "options", sql: "CREATE PUBLICATION inserts FOR TABLE orders WITH (publish = 'insert, UPDATE', publish_via_partition_root = on, publish_generated_columns = stored);",
 			want: map[string]pgpublication.DesiredPublication{"inserts": {Tables: []pgpublication.Member{{Table: "orders"}},
 				Publish: []string{"insert", "update"}, ViaPartitionRoot: true, GeneratedColumns: pgpublication.GeneratedColumnsStored}}},
+		{name: "a quoted option name and value", sql: `CREATE PUBLICATION inserts WITH ("publish" = "insert", "publish_via_partition_root" = "on");`,
+			want: map[string]pgpublication.DesiredPublication{"inserts": {Publish: []string{"insert"}, ViaPartitionRoot: true}}},
 		{name: "an empty publish set", sql: "CREATE PUBLICATION quiet WITH (publish = '');",
 			want: map[string]pgpublication.DesiredPublication{"quiet": {Publish: make([]string, 0)}}},
 		{name: "pg_dump amendments", sql: "CREATE PUBLICATION feed WITH (publish = 'insert');\n" +
@@ -85,6 +88,51 @@ func TestSQL_HappyPath(t *testing.T) {
 	}
 }
 
+// TestSQL_ReadsABooleanOptionAsTheServer pins the values
+// publish_via_partition_root takes. PostgreSQL 13 and 18 store each as read
+// here, in a CREATE and in an ALTER ... SET.
+func TestSQL_ReadsABooleanOptionAsTheServer(t *testing.T) {
+	tests := []struct {
+		value string
+		want  bool
+	}{
+		{value: "", want: true},
+		{value: " = true", want: true},
+		{value: " = 'TRUE'", want: true},
+		{value: " = on", want: true},
+		{value: " = 1", want: true},
+		{value: " = false"},
+		{value: " = OFF"},
+		{value: " = 'off'"},
+		{value: " = 0"},
+	}
+	for _, statement := range []string{"CREATE PUBLICATION p WITH (publish_via_partition_root%s, publish = 'insert');",
+		"CREATE PUBLICATION p WITH (publish = 'insert');\nALTER PUBLICATION p SET (publish_via_partition_root%s);"} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf(statement, test.value), func(t *testing.T) {
+				c := qt.New(t)
+				db, err := readSQL(c, tables+fmt.Sprintf(statement, test.value))
+				c.Assert(err, qt.IsNil)
+				c.Assert(publications(c, db), qt.DeepEquals, map[string]pgpublication.DesiredPublication{
+					"p": {Publish: []string{"insert"}, ViaPartitionRoot: test.want}})
+			})
+		}
+	}
+}
+
+// TestSQL_RefusesABooleanOptionTheServerRefuses pins the values PostgreSQL 13
+// and 18 answer with "requires a Boolean value".
+func TestSQL_RefusesABooleanOptionTheServerRefuses(t *testing.T) {
+	for _, value := range []string{"yes", "'yes'", "no", "'NO'", "'1'", "'0'", "2", "''", "' true'"} {
+		t.Run(value, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := readSQL(c, tables+"CREATE PUBLICATION p WITH (publish_via_partition_root = "+value+");")
+			c.Assert(err, qt.ErrorMatches, `(?s).*publication p: publish_via_partition_root requires a Boolean value, got .*`)
+			c.Assert(db.FeatureObjects.Len(), qt.Equals, 0)
+		})
+	}
+}
+
 // TestSQL_FailurePath pins the statements the owner refuses by name rather
 // than widen: a row filter, a column list, CURRENT_SCHEMA, an option it does
 // not know, and an ALTER no declaration explains.
@@ -102,6 +150,14 @@ func TestSQL_FailurePath(t *testing.T) {
 			wantErr: `(?s).*publication p names TABLES IN SCHEMA CURRENT_SCHEMA.*`},
 		{name: "unknown option", sql: "CREATE PUBLICATION p WITH (streaming = on);",
 			wantErr: `(?s).*publication p: unsupported publication option "streaming".*`},
+		{name: "publish without a value", sql: "CREATE PUBLICATION p WITH (publish);",
+			wantErr: `(?s).*expected = after publication option publish.*`},
+		{name: "generated columns without a value", sql: "CREATE PUBLICATION p WITH (publish_generated_columns);",
+			wantErr: `(?s).*expected = after publication option publish_generated_columns.*`},
+		{name: "a quoted option name in another case", sql: `CREATE PUBLICATION p WITH ("Publish" = 'insert');`,
+			wantErr: `(?s).*publication p: unsupported publication option "Publish".*`},
+		{name: "an option twice, quoted and bare", sql: `CREATE PUBLICATION p WITH ("publish" = 'insert', publish = 'update');`,
+			wantErr: `(?s).*publication p names option publish twice.*`},
 		{name: "option twice", sql: "CREATE PUBLICATION p WITH (publish = 'insert', publish = 'update');",
 			wantErr: `(?s).*publication p names option publish twice.*`},
 		{name: "unknown operation", sql: "CREATE PUBLICATION p WITH (publish = 'merge');",

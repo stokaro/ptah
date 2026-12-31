@@ -3878,6 +3878,11 @@ The publish set, `publish_via_partition_root` and
 declaration with no `publish` matches a publication that publishes all four
 operations. The owner is compared only when the declaration names one.
 
+A SQL file writes these options as PostgreSQL reads them. An option name may be
+in double quotes, and `publish_via_partition_root` without a value is true. Its
+values are `true`, `false`, `on`, `off`, `1` and `0`. `yes` and `no` are refused,
+as on the server.
+
 Ptah manages the publications of a database from the first one the desired
 schema declares. Until then it leaves every publication alone, so one that
 Debezium created for itself, or the `supabase_realtime` publication of a

@@ -195,6 +195,34 @@ CREATE PUBLICATION everything FOR ALL TABLES WITH (publish_via_partition_root = 
 	}
 }
 
+// TestSchemaApplyReadsPublicationOptionsAsTheServerE2E runs each file on the
+// server and applies the same file with Ptah. The catalog holds the same options
+// after both, and a second apply finds nothing to change.
+func TestSchemaApplyReadsPublicationOptionsAsTheServerE2E(t *testing.T) {
+	const options = "SELECT concat_ws(' ', pubviaroot, pubinsert, pubupdate) FROM pg_publication"
+	for _, engine := range []dbtarget.Engine{dbtarget.PostgreSQL, dbtarget.PostgreSQL13} {
+		for _, written := range []string{
+			"publish_via_partition_root", `"publish" = 'insert'`, "publish_via_partition_root = 1", "publish_via_partition_root = 'on', publish = \"insert\"",
+		} {
+			t.Run(engine.String()+" "+written, func(t *testing.T) {
+				c := qt.New(t)
+				schema := "CREATE TABLE a (id integer PRIMARY KEY);\nCREATE PUBLICATION q FOR TABLE a WITH (" + written + ");\n"
+				server := scratchBuiltFrom(c, engine, schema)
+				applied := dbtarget.Scratch(c, engine)
+				path := writeSchemaSQL(c, schema)
+
+				out, err := runPtahNativeOutcome("schema", "apply", "--db-url", applied, "--schema-file", path, "--auto-approve")
+
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+				c.Assert(readStrings(c, applied, options), qt.DeepEquals, readStrings(c, server, options))
+				again, err := runPtahNativeOutcome("schema", "apply", "--db-url", applied, "--schema-file", path, "--auto-approve")
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", again))
+				c.Assert(again, qt.Contains, "Schema is synced, no changes to be made.")
+			})
+		}
+	}
+}
+
 // TestSchemaApplyChangesAPublicationInPlaceE2E reads each publication's oid
 // before and after the apply. A change of members is made with ALTER
 // PUBLICATION, so a subscriber keeps its publication; a change between a list
