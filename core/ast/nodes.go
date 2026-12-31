@@ -314,6 +314,9 @@ func (n *CreateTableNode) AddIndex(index *IndexNode) *CreateTableNode {
 //
 //	table.SetOption("ENGINE", "InnoDB")
 func (n *CreateTableNode) SetOption(key, value string) *CreateTableNode {
+	if n.Options == nil {
+		n.Options = make(map[string]string)
+	}
 	n.Options[key] = value
 	return n
 }
