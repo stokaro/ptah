@@ -5,8 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
+	"ptah.run/core/selectext"
 	"ptah.run/internal/atlasfilter"
 )
 
@@ -17,7 +20,7 @@ var droppedRelations = []atlasfilter.Resource{
 	{Types: []string{"view"}, Schema: "public", Name: "v"},
 }
 
-// liveChildren holds a policy, a trigger and a key on t, a trigger on v, and a
+// liveChildren holds a policy, a key and an index on t, a trigger on v, and a
 // policy on w, which the cleanup keeps.
 func liveChildren() *catalog.Database {
 	return &catalog.Database{
@@ -43,8 +46,8 @@ func TestRefuseDroppedChildren_FailurePath(t *testing.T) {
 			want: `the --exclude selection leaves out "\*\[type=trigger\]", and trigger "trg" would go with "public\.v", which the run drops`,
 		},
 		{
-			name: "a key", exclude: []string{"*[type=constraint]"},
-			want: `the --exclude selection leaves out "\*\[type=constraint\]", and constraint "t_pkey" would go with "public\.t", which the run drops`,
+			name: "a trigger beside a part of a table", exclude: []string{"*[type=index|trigger]"},
+			want: `the --exclude selection leaves out "\*\[type=index\|trigger\]", and trigger "trg" would go with "public\.v", which the run drops`,
 		},
 		{
 			name: "two kinds in two selectors", exclude: []string{"*[type=trigger]", "*[type=policy]"},
@@ -101,6 +104,8 @@ func TestRefuseDroppedChildren_ReadsNothing(t *testing.T) {
 	}{
 		{name: "one table", scope: atlasfilter.Scope{Exclude: []string{"w"}}},
 		{name: "every view", scope: atlasfilter.Scope{Exclude: []string{"*[type=view]"}}},
+		{name: "every constraint", scope: atlasfilter.Scope{Exclude: []string{"*[type=constraint]"}}},
+		{name: "every index", scope: atlasfilter.Scope{Exclude: []string{"*[type=index]"}}},
 		{name: "one policy", scope: atlasfilter.Scope{Exclude: []string{"t.p[type=policy]"}}},
 		{name: "a project setting", scope: atlasfilter.Scope{Exclude: []string{"*[type=policy]"}, ExcludeSources: implied}},
 	} {
@@ -134,6 +139,66 @@ func TestRefuseDroppedChildren_NothingIsLost(t *testing.T) {
 				func() (*catalog.Database, error) { return test.live, nil })
 
 			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// A server that keeps a policy when it drops the table loses nothing, so its
+// owner says that the policy outlives the table. One that says nothing has its
+// objects removed with the table, and the refusal names the type that matched.
+func TestRefuseDroppedChildren_AnOwnersObjectOfATable(t *testing.T) {
+	ref := customRef(plaqueKind, "public", "p")
+	ref.Parent = customRef(plaqueKind, "public", "t").Name
+	live := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: ref, Value: &plaque{}}))}
+	refuse := func(outlives bool) error {
+		scope := atlasfilter.Scope{
+			Selections: must.Must(selectext.NewSet(selectext.Extension{Owner: "example.org/plaques", Selections: []selectext.Selection{{
+				Kind: plaqueKind, Type: "policy", Aliases: []string{"plaque"}, Naming: selectext.InSchema, OutlivesTable: outlives,
+			}}})),
+			Exclude: []string{"*[type=plaque]"}, DefaultSchema: "public",
+		}
+		return atlasfilter.RefuseDroppedChildren(scope, droppedRelations, func() (*catalog.Database, error) { return live, nil })
+	}
+	c := qt.New(t)
+
+	c.Assert(refuse(true), qt.IsNil)
+	c.Assert(refuse(false), qt.ErrorMatches, `.*, and plaque "p" would go with "public\.t", which the run drops`)
+}
+
+// A part of a table goes with it whatever the selection says, so the selectors
+// that leave out such a kind are named once, by where the run read them.
+func TestTablePartExcludes(t *testing.T) {
+	file := atlasfilter.ExcludeSources{}
+	file.Add("atlas.hcl", "*[type=index]")
+	implied := atlasfilter.ExcludeSources{}
+	implied.Imply("*[type=index]")
+	for _, test := range []struct {
+		name    string
+		exclude []string
+		sources atlasfilter.ExcludeSources
+		want    string
+	}{
+		{
+			name: "every kind of part", exclude: []string{"*[type=column]", "*.*[type=index]", "*[type=constraint]", "*[type=check]", "*[type=fk]"},
+			want: `the --exclude selection leaves out parts of a table, and they go with each table the run drops: ` +
+				`"*[type=column]", "*.*[type=index]", "*[type=constraint]", "*[type=check]", "*[type=fk]"`,
+		},
+		{
+			name: "a project file", exclude: []string{"*[type=index]"}, sources: file,
+			want: `the exclude selection from atlas.hcl leaves out parts of a table, and they go with each table the run drops: "*[type=index]"`,
+		},
+		{name: "a project setting", exclude: []string{"*[type=index]"}, sources: implied},
+		{name: "objects of their own", exclude: []string{"*[type=trigger]", "*[type=policy]", "*[type=view]"}},
+		{name: "one index", exclude: []string{"t.i[type=index]"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{Selections: ownerSelections(), Exclude: test.exclude, ExcludeSources: test.sources, DefaultSchema: "public"}
+
+			got, err := atlasfilter.TablePartExcludes(scope)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
 		})
 	}
 }

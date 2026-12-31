@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -113,6 +114,59 @@ table "t" {
 	c.Assert(conn.QueryRowContext(t.Context(),
 		"SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables), qt.IsNil)
 	c.Assert(tables, qt.Equals, 0)
+}
+
+// An index and a constraint are parts of their table, so a list that leaves out
+// both kinds for other commands runs a cleanup, which warns once.
+func TestSchemaCleanExcludeE2E_PartsOfADroppedTable(t *testing.T) {
+	c := qt.New(t)
+	target := dbtarget.Scratch(c, dbtarget.PostgreSQL)
+	conn, err := dbschema.ConnectToDatabase(t.Context(), target)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
+	_, err = conn.ExecContext(t.Context(), "CREATE TABLE a (id integer PRIMARY KEY, n integer CHECK (n > 0)); CREATE INDEX i ON a (n)")
+	c.Assert(err, qt.IsNil)
+
+	cleaned := clirun.Run(c, clirun.Compat, clirun.Options{
+		Dir: t.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: time.Minute,
+	}, "schema", "clean", "--url", target, "--auto-approve", "--exclude", "*[type=constraint]", "--exclude", "*[type=index]")
+
+	c.Assert(cleaned.ExitCode, qt.Equals, 0, qt.Commentf("%s", cleaned.Stderr))
+	c.Assert(cleaned.Stderr, qt.Contains, "Warning: the --exclude selection leaves out parts of a table, and they go with each table the run drops: "+
+		`"*[type=constraint]", "*[type=index]".`+"\n")
+	var tables int
+	c.Assert(conn.QueryRowContext(t.Context(), "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Scan(&tables), qt.IsNil)
+	c.Assert(tables, qt.Equals, 0)
+}
+
+// ClickHouse keeps a row policy when it drops the table, so a cleanup that
+// leaves out every policy runs and the policy stays.
+func TestSchemaCleanExcludeE2E_ARowPolicyOutlivesItsTable(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			url, _ := clickHouseApplyTwice(c, server.url)
+			conn := connectDevDialect(c, url)
+			var database string
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT currentDatabase()").Scan(&database), qt.IsNil)
+			c.Cleanup(func() {
+				_, err := conn.ExecContext(context.Background(), "DROP ROW POLICY IF EXISTS tenant_rows ON `"+database+"`.kept")
+				c.Check(err, qt.IsNil)
+			})
+			rebuildExec(c, conn, "CREATE TABLE kept (id Int32) ENGINE = MergeTree ORDER BY id",
+				"CREATE ROW POLICY tenant_rows ON kept USING id = 1 TO ALL")
+
+			cleaned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: t.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
+				"schema", "clean", "--url", url, "--auto-approve", "--exclude", "*[type=policy]")
+
+			c.Assert(cleaned.ExitCode, qt.Equals, 0, qt.Commentf("%s", cleaned.Stderr))
+			var tables, policies int
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT count() FROM system.tables WHERE database = currentDatabase()").Scan(&tables), qt.IsNil)
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT count() FROM system.row_policies WHERE database = currentDatabase()").Scan(&policies), qt.IsNil)
+			c.Assert([]int{tables, policies}, qt.DeepEquals, []int{0, 1})
+		})
+	}
 }
 
 // PostgreSQL drops a policy with its table, so a cleanup that leaves out every
