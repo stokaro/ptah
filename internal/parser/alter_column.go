@@ -10,6 +10,14 @@ import (
 	"ptah.run/internal/lexer"
 )
 
+// parseAlterColumnOperation parses ALTER [COLUMN] name.
+//
+// Two grammars share the words. PostgreSQL, and MySQL for its default, follow
+// the name with one action -- SET DEFAULT, DROP NOT NULL, TYPE -- that changes
+// one property. SQL Server follows it with a whole new definition, which is
+// what MODIFY states on MySQL. A document read without a dialect takes the
+// action form when an action keyword follows the name, and the definition
+// otherwise.
 func (p *Parser) parseAlterColumnOperation() (ast.AlterOperation, error) {
 	p.advance()
 	p.skipWhitespace()

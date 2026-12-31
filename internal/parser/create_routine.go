@@ -261,8 +261,6 @@ func (p *Parser) skipMySQLFunctionAttribute(keyword string) bool {
 	case "DETERMINISTIC":
 		p.advance()
 		return true
-	case "NOT":
-		return p.skipOptionalFollowingKeyword("DETERMINISTIC")
 	case "NO", "CONTAINS":
 		return p.skipOptionalFollowingKeyword("SQL")
 	case "READS", "MODIFIES":

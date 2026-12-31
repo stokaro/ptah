@@ -27,9 +27,6 @@ func replacingTrigger(node ast.Node, err error) (ast.Node, error) {
 	return node, nil
 }
 
-// endsRoutineSettingValue reports whether a keyword starts the next clause of a
-// routine header, and therefore ends the value being read.
-
 func (p *Parser) parseCreateTrigger(statementStart int) (ast.Node, error) {
 	if err := p.expect(lexer.TokenIdentifier, "TRIGGER"); err != nil {
 		return nil, err
