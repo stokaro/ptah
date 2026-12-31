@@ -114,20 +114,8 @@ func (s Set) PlatformGroups() []string {
 }
 
 func (s *Set) claimEntryKeys(index int, extension Extension) error {
-	for _, group := range extension.EntryAttributes {
-		if !slices.Contains([]string{EntryTable, EntryIndex, EntryFunction, EntryMaterializedView, EntryRole}, group.Entry) || (group.Decode == nil && group.Parameters == nil) {
-			return fmt.Errorf("YAML extension of %s declares entry attributes without an entry or a decoder", extension.Owner)
-		}
-		for _, key := range group.Reads {
-			if group.Entry != EntryIndex || (key != "type" && key != "ops") {
-				return fmt.Errorf("YAML extension of %s cannot read %q on %s. Entry attributes can read only type and ops on indexes", extension.Owner, key, group.Entry)
-			}
-		}
-		for _, key := range group.Attributes {
-			if err := s.claimEntryKey(index, extension, group.Entry, key); err != nil {
-				return err
-			}
-		}
+	if err := s.claimAttributeKeys(index, extension); err != nil {
+		return err
 	}
 	for _, section := range extension.EntrySections {
 		if section.Decode == nil && extension.Document == nil {
@@ -347,4 +335,23 @@ func (g EntryAttributes) written(entry string, attributes map[string]string) map
 		}
 	}
 	return written
+}
+
+func (s *Set) claimAttributeKeys(index int, extension Extension) error {
+	for _, group := range extension.EntryAttributes {
+		if !slices.Contains([]string{EntryTable, EntryIndex, EntryFunction, EntryMaterializedView, EntryRole}, group.Entry) || (group.Decode == nil && group.Parameters == nil) {
+			return fmt.Errorf("YAML extension of %s declares entry attributes without an entry or a decoder", extension.Owner)
+		}
+		for _, key := range group.Reads {
+			if group.Entry != EntryIndex || (key != "type" && key != "ops") {
+				return fmt.Errorf("YAML extension of %s cannot read %q on %s. Entry attributes can read only type and ops on indexes", extension.Owner, key, group.Entry)
+			}
+		}
+		for _, key := range group.Attributes {
+			if err := s.claimEntryKey(index, extension, group.Entry, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

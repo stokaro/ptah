@@ -110,7 +110,10 @@ func renderList(list *ast.List, source []byte) string {
 // Code fences often omit a language. Highlight common SQL, Go, and
 // configuration tokens without loading a language registry at startup.
 var codeTokens = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?im)--[^\n]*|//[^\n]*|#[^\n]*|/\*(?s:.*?)\*/|'(?:''|[^'])*'|"(?:\\.|[^"\\])*"|\b(?:[0-9]+(?:\.[0-9]+)?|add|alter|as|begin|by|case|commit|const|create|database|default|delete|drop|else|end|false|for|foreign|from|func|go|group|if|import|in|index|insert|into|is|join|key|limit|not|null|on|order|package|primary|references|return|rollback|schema|select|set|struct|table|then|true|type|unique|update|values|var|view|when|where|with)\b`)
+	return regexp.MustCompile(`(?im)--[^\n]*|//[^\n]*|#[^\n]*|/\*(?s:.*?)\*/|'(?:''|[^'])*'|"(?:\\.|[^"\\])*"|\b(?:[0-9]+(?:\.[0-9]+)?|` +
+		`add|alter|as|begin|by|case|commit|const|create|database|default|delete|drop|else|end|false|for|` +
+		`foreign|from|func|go|group|if|import|in|index|insert|into|is|join|key|limit|not|null|on|order|package|primary|` +
+		`references|return|rollback|schema|select|set|struct|table|then|true|type|unique|update|values|var|view|when|where|with)\b`)
 })
 
 func highlightCode(code string) string {

@@ -173,7 +173,6 @@ func planFromLiveRead(c *qt.C, dbURL string, desired *schemamodel.Database, want
 // on. Enabling a table nothing in this plan creates would deny by default on
 // it, and disabling one would turn a security control off.
 func TestPlannerEnablesRowSecurityForANewTableWhoseSpellingDiffersLivePostgres(t *testing.T) {
-
 	legacy := func() *schemamodel.Database {
 		return withPolicy(&schemamodel.Database{
 			Tables: []schemamodel.Table{{Name: "legacy", StructName: "Legacy"}},

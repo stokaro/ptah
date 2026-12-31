@@ -774,7 +774,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	// The labeled diff blocks apply once the planner knows the dialect; see
 	// [schemacompare.WithProjectDiffPolicy].
 	cmd.SetContext(schemacompare.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
-	connectTimeoutValue, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
+	connectTimeoutValue, err := generateTimeoutValue(cmd, projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout))
 	if err != nil {
 		return err
 	}
@@ -799,12 +799,6 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	connectTimeoutValue = dbcli.EffectiveString(
-		cmd,
-		dbcli.ConnectTimeoutFlagName,
-		connectTimeoutValue,
-		projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout),
-	)
 
 	// Early qualifier syntax validation; the generator re-validates the
 	// single-schema scope and dialect support once the dialect is known.
@@ -1194,4 +1188,12 @@ func validateGenerateTarget(ctx context.Context, targetURL, dialect, migrationFo
 		return schemascope.RefuseOutsideNamedDatabase(spec.Database, schemas)
 	}
 	return nil
+}
+
+func generateTimeoutValue(cmd *cobra.Command, configured projectconfig.Value[string]) (string, error) {
+	value, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
+	if err != nil {
+		return "", err
+	}
+	return dbcli.EffectiveString(cmd, dbcli.ConnectTimeoutFlagName, value, configured), nil
 }

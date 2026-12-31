@@ -25,7 +25,6 @@ import (
 // identity-aware lookup the reverse plan is empty for the mismatched spellings
 // and the column stays dropped -- with a rollback that exits 0.
 func TestDownMigrationRestoresDroppedColumnLive(t *testing.T) {
-
 	tests := []struct {
 		name         string
 		targetSchema string

@@ -213,7 +213,6 @@ func (e *Engine) embedRereadRows(
 			return nil, outcome, classified{"provider", err}
 		}
 		writes = append(writes, batchWrites...)
-
 	}
 	// UsageReported is accumulated above rather than decided here, and ANY
 	// request reporting is enough. Requiring all of them reads as the stricter

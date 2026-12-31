@@ -29,7 +29,6 @@ import (
 // plain CREATE VIEW, which it accepts only because both are gone. The database
 // is read back for the column's new length and for both views.
 func TestRetypeUnderAViewChainLive(t *testing.T) {
-
 	tests := []struct {
 		name  string
 		style planext.StatementStyle

@@ -15,6 +15,7 @@ import (
 func TestParseAtlas_LakebaseToken(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
+	// #nosec G204 -- The tool and input package are fixed. Only the test output directory varies.
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "databricks"+testutils.ExecutableSuffix), "./testdata/lakebase")
 	log, err := cmd.CombinedOutput()
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", log))

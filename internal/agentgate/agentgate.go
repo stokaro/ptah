@@ -460,8 +460,8 @@ func (r *Runner) runSchema(ctx context.Context, scope *agentworkspace.Scope) (Re
 		}
 		return finish([]Result{
 			failure(GateSchemaLoad, diagnostics),
-			{Gate: GateSchemaValidate, Skipped: true, SkipReason: "the schema did not load", Diagnostics: []Diagnostic{}},
-			{Gate: GateSchemaRender, Skipped: true, SkipReason: "the schema did not load", Diagnostics: []Diagnostic{}},
+			{Gate: GateSchemaValidate, Skipped: true, SkipReason: "the schema did not load", Diagnostics: make([]Diagnostic, 0)},
+			{Gate: GateSchemaRender, Skipped: true, SkipReason: "the schema did not load", Diagnostics: make([]Diagnostic, 0)},
 		}), nil
 	}
 

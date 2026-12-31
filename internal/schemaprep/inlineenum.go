@@ -115,7 +115,7 @@ func LowerInlineEnums(fields []schemamodel.Field, enums []schemamodel.Enum, dial
 func LowerInlineEnumForDDL(field schemamodel.Field, enums []schemamodel.Enum, dialect string) schemamodel.Field {
 	form := inlineEnumForm(dialect)
 	if form.Style != "" {
-		form.lowerColumn(&field, enums, true)
+		form.lowerColumn(&field, enums, enumDDL)
 	}
 	return field
 }
@@ -168,12 +168,19 @@ func LowerEnumColumns(fields []schemamodel.Field, enums []schemamodel.Enum, form
 	}
 	lowered := append([]schemamodel.Field(nil), fields...)
 	for i := range lowered {
-		form.lowerColumn(&lowered[i], enums, false)
+		form.lowerColumn(&lowered[i], enums, enumCatalog)
 	}
 	return lowered
 }
 
-func (form EnumForm) lowerColumn(field *schemamodel.Field, enums []schemamodel.Enum, ddl bool) {
+type enumSpelling int
+
+const (
+	enumCatalog enumSpelling = iota
+	enumDDL
+)
+
+func (form EnumForm) lowerColumn(field *schemamodel.Field, enums []schemamodel.Enum, spelling enumSpelling) {
 	values, _ := EnumColumnValues(*field, enums)
 	if len(values) == 0 {
 		return
@@ -186,7 +193,7 @@ func (form EnumForm) lowerColumn(field *schemamodel.Field, enums []schemamodel.E
 	switch form.Style {
 	case descriptor.EnumColumnType:
 		literals := quotedEnumValues(values, escapes)
-		if ddl {
+		if spelling == enumDDL {
 			field.Type = "ENUM(" + strings.Join(literals, ", ") + ")"
 		} else {
 			field.Type = "enum(" + strings.Join(literals, ",") + ")"

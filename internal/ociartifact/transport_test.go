@@ -165,7 +165,11 @@ func TestNewClient_RejectsPartiallyReadableBundle(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	key, err := os.ReadFile(keyPath)
 	c.Assert(err, qt.IsNil)
-	c.Assert(os.WriteFile(certPath, append(cert, key...), 0o600), qt.IsNil)
-	_, err = ociartifact.NewClient(ociartifact.ClientOptions{Transport: ociartifact.TransportOptions{CAFile: certPath}})
+	bundle, err := os.CreateTemp(t.TempDir(), "mixed-*.pem")
+	c.Assert(err, qt.IsNil)
+	_, writeErr := bundle.Write(append(cert, key...))
+	c.Assert(bundle.Close(), qt.IsNil)
+	c.Assert(writeErr, qt.IsNil)
+	_, err = ociartifact.NewClient(ociartifact.ClientOptions{Transport: ociartifact.TransportOptions{CAFile: bundle.Name()}})
 	c.Assert(err, qt.ErrorMatches, ".*block 2 is .*PRIVATE KEY.*")
 }

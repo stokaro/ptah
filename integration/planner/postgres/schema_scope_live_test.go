@@ -30,7 +30,6 @@ import (
 // makes the wrong answer apply cleanly rather than fail. The desired schema
 // declares exactly one `users` table, in `reporting`.
 func TestPlannerDoesNotWriteToARelationTheSchemaNeverDeclaredLive(t *testing.T) {
-
 	tests := []struct {
 		name string
 		// declaredSchema is the schema the desired `users` table declares.

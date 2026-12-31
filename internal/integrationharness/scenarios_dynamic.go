@@ -884,7 +884,6 @@ func testDynamicCircularDependencies(
 
 // testDynamicDataMigration tests migrations that require data transformation
 func testDynamicDataMigration(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-
 	// Create initial table with data
 	err := recorder.RecordStep("Create Table with Data", "Create users table and insert test data", func() error {
 		dialect := conn.Info().Dialect
@@ -1049,7 +1048,6 @@ func testDynamicEmptyMigrations(ctx context.Context, conn *dbschema.DatabaseConn
 
 // testDynamicDuplicateNames tests handling of duplicate table/field names across versions
 func testDynamicDuplicateNames(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-
 	return recorder.RecordStep("Test Duplicate Names", "Test handling of duplicate table/field names", func() error {
 		dialect := conn.Info().Dialect
 
@@ -1119,7 +1117,6 @@ func testDynamicDuplicateNames(ctx context.Context, conn *dbschema.DatabaseConne
 
 // testDynamicReservedKeywords tests migrations involving SQL reserved keywords
 func testDynamicReservedKeywords(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-
 	return recorder.RecordStep("Test Reserved Keywords", "Test migrations with SQL reserved keywords", func() error {
 		dialect := conn.Info().Dialect
 
@@ -1207,7 +1204,6 @@ func testDynamicReservedKeywords(ctx context.Context, conn *dbschema.DatabaseCon
 
 // testDynamicConstraintValidation tests constraint violations during migration
 func testDynamicConstraintValidation(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-
 	// Create table with data that will violate constraints
 	err := recorder.RecordStep("Create Table with Data", "Create table and insert data", func() error {
 		dialect := conn.Info().Dialect
@@ -1293,7 +1289,6 @@ func testDynamicConstraintValidation(ctx context.Context, conn *dbschema.Databas
 
 // testDynamicForeignKeyCascade tests cascading effects of table/field drops
 func testDynamicForeignKeyCascade(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-
 	// Create tables with foreign key relationships
 	err := recorder.RecordStep("Create Tables with FK", "Create parent and child tables with foreign key", func() error {
 		dialect := conn.Info().Dialect

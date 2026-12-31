@@ -346,7 +346,7 @@ linters:
       - path: 'examples/ast\_demo/.*\.go$'
         linters:
           - unused
-      - path: '(ast_demo|cli|cmd|examples|integration(harness)?)/.*\.go$'
+      - path: '(ast_demo|cli|cmd|example[s]?|integration(harness)?)/.*\.go$'
         text: 'use of `fmt\..*` forbidden by pattern'
       - path: '(ast_demo|examples|integration(harness)?)/.*\.go$'
         linters:

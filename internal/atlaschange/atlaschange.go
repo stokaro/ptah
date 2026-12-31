@@ -372,7 +372,7 @@ func (w Words) describe(node ast.Node) (change, bool) {
 	}
 	c, ok := describe(node)
 	// MySQL groups every alteration under the table except a lone table rename.
-	if alter, isAlter := node.(*ast.AlterTableNode); isAlter && w.family == mysqlWords && !(c.verb == rename && c.kind == kindTable) {
+	if alter, isAlter := node.(*ast.AlterTableNode); isAlter && w.family == mysqlWords && (c.verb != rename || c.kind != kindTable) {
 		c = change{verb: modify, kind: kindTable, name: bare(alter.Name)}
 	}
 	c.words = w.family

@@ -663,23 +663,7 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 	typ := block.Labels[0]
 	switch typ {
 	case "hcl_schema":
-		if err := validateAtlasDataSourceBody(block, "path", "paths", "vars"); err != nil {
-			return err
-		}
-		_, hasPath := block.Body.Attributes["path"]
-		pathsAttr, hasPaths := block.Body.Attributes["paths"]
-		switch {
-		case hasPath && hasPaths:
-			return unsupportedAttr("paths", pathsAttr)
-		case !hasPath && !hasPaths:
-			return fmt.Errorf(
-				"atlas.hcl data.hcl_schema %q requires path or paths at %s:%d",
-				block.Labels[1],
-				block.TypeRange.Filename,
-				block.TypeRange.Start.Line,
-			)
-		}
-		return nil
+		return validateHCLSchemaShape(block)
 	case "external_schema":
 		if err := validateAtlasDataSourceBody(block, "program", "format", "working_dir", "env", "timeout"); err != nil {
 			return err
@@ -1113,4 +1097,24 @@ func (p atlasParser) lakebaseTokenDataSource(block *hclsyntax.Block) (cty.Value,
 	}
 	p.recordSensitiveValue(token)
 	return cty.StringVal(token), nil
+}
+
+func validateHCLSchemaShape(block *hclsyntax.Block) error {
+	if err := validateAtlasDataSourceBody(block, "path", "paths", "vars"); err != nil {
+		return err
+	}
+	_, hasPath := block.Body.Attributes["path"]
+	pathsAttr, hasPaths := block.Body.Attributes["paths"]
+	switch {
+	case hasPath && hasPaths:
+		return unsupportedAttr("paths", pathsAttr)
+	case !hasPath && !hasPaths:
+		return fmt.Errorf(
+			"atlas.hcl data.hcl_schema %q requires path or paths at %s:%d",
+			block.Labels[1],
+			block.TypeRange.Filename,
+			block.TypeRange.Start.Line,
+		)
+	}
+	return nil
 }
