@@ -486,6 +486,7 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	// `migrations plan` reads its states through the same call, so it prints
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
+		Targets:              opts.Runtime,
 		Selections:           selectionsOf(opts.Runtime),
 		Schemas:              opts.Schemas,
 		RevisionTables:       opts.RevisionTables,
