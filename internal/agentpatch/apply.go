@@ -96,10 +96,8 @@ type applyOps struct {
 }
 
 func (ops applyOps) apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) {
-	if plan.patch.ExpectedDigest == "" {
-		return nil, fmt.Errorf(
-			"%w: apply requires the artifact digest the patch was composed against",
-			ErrInvalidPatch)
+	if err := plan.Applicable(); err != nil {
+		return nil, err
 	}
 	if verifier == nil {
 		return nil, errors.New("apply requires a verifier: an unverified write is not this operation")
@@ -371,6 +369,9 @@ func refuseUnreviewedChanges(plan *Plan, baseline agentgate.Report, integrity []
 // directory whose files changed and whose checksum did not is a directory every
 // executing Ptah verb refuses, so a patch that skipped this would produce a
 // repository that looks written and cannot be used.
+//
+// The plan checked the names of the directory it leaves, and the directory still
+// has the digest of the plan, so what fails here is the write.
 func refreshIntegrity(plan *Plan) (bool, error) {
 	if plan.patch.Class != agentpolicy.ClassMigrations {
 		return false, nil
