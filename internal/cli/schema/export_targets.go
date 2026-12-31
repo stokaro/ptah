@@ -26,9 +26,8 @@ type exportTargetFlag struct {
 	given func(opts exportOptions) bool
 }
 
-// exportTargetFlags lists every flag that some target does not use, in the
-// order the help shows them. A run that gives several is always answered for
-// the first one.
+// exportTargetFlags lists every flag that some target does not use. The order is
+// fixed, so a run that gives several is always answered for the same one.
 var exportTargetFlags = []exportTargetFlag{
 	{
 		name:    exportIncludeTablesFlag,
@@ -102,14 +101,14 @@ func givenValue(value, fallback string) bool {
 	return value != "" && value != fallback
 }
 
-// exportTargetsExcept returns every target but one, in the order the help
-// names them.
+// exportTargetsExcept returns every target but one, in the order of
+// [exportTargetFormats].
 func exportTargetsExcept(format string) []string {
 	return slices.DeleteFunc(slices.Clone(exportTargetFormats), func(target string) bool { return target == format })
 }
 
 // unusedTargetFlags returns the flags the run gives and its target does not
-// use, in the order the help shows them.
+// use, in the order of [exportTargetFlags].
 func unusedTargetFlags(opts exportOptions, advisory bool) []exportTargetFlag {
 	return slices.DeleteFunc(slices.Clone(exportTargetFlags), func(flag exportTargetFlag) bool {
 		return flag.advisory != advisory || slices.Contains(flag.targets, opts.to) || !flag.given(opts)

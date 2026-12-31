@@ -392,3 +392,23 @@ func TestProjectInspect_ReportsTheMigrationDirectoryThatWins(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectInspect_RepeatsNoPasswordOfTheMigrationDirectory names a directory
+// in a registry, with a credential in the address.
+func TestProjectInspect_RepeatsNoPasswordOfTheMigrationDirectory(t *testing.T) {
+	const password = "pw123"
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("ptah.yaml",
+				[]byte("migration:\n  dir: oci://user:"+password+"@registry.internal/shop/migrations:1\n"), 0o600), qt.IsNil)
+
+			stdout, _, err := runInspect(c, "inspect", "--config", "ptah.yaml", "--format", format)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(stdout, qt.Not(qt.Contains), password)
+			c.Assert(stdout, qt.Contains, "oci://user:***@registry.internal/shop/migrations:1")
+		})
+	}
+}
