@@ -3,12 +3,16 @@
 package integration_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -89,6 +93,61 @@ func TestClickHouseViewTargetAppliesFromASchemaFileE2E(t *testing.T) {
 	plan := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", url, "--schema-file", schema, "--dry-run")
 	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", plan.Stdout, plan.Stderr))
 	c.Assert(plan.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+}
+
+// A target with a backslash in its name, or in the name of its database, gets the
+// rows of the view, and a schema read back from the server names the same table.
+// ClickHouse reads a backslash inside a backquoted name as an escape: written
+// once, `a\tb` names a table with a tab in its name, which the server does not
+// hold.
+func TestClickHouseViewTargetKeepsABackslashE2E(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		for _, name := range []string{"`a\\\\tb`", "`end\\\\`"} {
+			t.Run(server.name+" "+name, func(t *testing.T) {
+				c := qt.New(t)
+				url, apply := clickHouseApplyTwice(c, server.url)
+				conn := connectDevDialect(c, url)
+
+				applied := apply("CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
+					"CREATE TABLE " + name + " (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
+					"CREATE MATERIALIZED VIEW routed TO " + name + " AS SELECT id FROM src;\n")
+
+				c.Assert(applied[1], qt.Equals, "Schema is synced, no changes to be made.\n")
+				assertRoutedRows(c, conn, name)
+				inspected := writeSchemaSQL(c, string(runPtahStdout(c, "schema", "inspect", "--db-url", url, "--format", "sql")))
+				drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", inspected)
+				c.Assert(drift.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", drift.Stdout, drift.Stderr))
+			})
+		}
+		t.Run(server.name+" another database", func(t *testing.T) {
+			c := qt.New(t)
+			url, apply := clickHouseApplyTwice(c, server.url)
+			conn := connectDevDialect(c, url)
+			archive := fmt.Sprintf("`ptah\\\\t_%d`", time.Now().UnixNano())
+			rebuildExec(c, conn, "CREATE DATABASE "+archive)
+			c.Cleanup(func() {
+				_, err := conn.ExecContext(context.Background(), "DROP DATABASE "+archive+" SYNC")
+				c.Check(err, qt.IsNil)
+			})
+			rebuildExec(c, conn, "CREATE TABLE "+archive+".dst (id UInt64) ENGINE = MergeTree ORDER BY id")
+
+			applied := apply("CREATE TABLE src (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
+				"CREATE MATERIALIZED VIEW routed TO " + archive + ".dst AS SELECT id FROM src;\n")
+
+			c.Assert(applied[1], qt.Equals, "Schema is synced, no changes to be made.\n")
+			assertRoutedRows(c, conn, archive+".dst")
+		})
+	}
+}
+
+// assertRoutedRows inserts into src and reads what arrives in target.
+func assertRoutedRows(c *qt.C, conn *dbschema.DatabaseConnection, target string) {
+	c.Helper()
+	rebuildExec(c, conn, "INSERT INTO src VALUES (17), (23)")
+	var routed uint64
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT sum(id) FROM "+target).Scan(&routed), qt.IsNil)
+	c.Assert(routed, qt.Equals, uint64(40))
 }
 
 // clickHouseRoutedViewFile writes a schema file declaring the view routed over
