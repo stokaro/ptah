@@ -449,6 +449,7 @@ func oracleDeclaredNames(db *schemamodel.Database) []string {
 // declared side is a SQL file and the read written back as a declaration, and
 // the two spell the names in different ways.
 func TestExclude_LeavesAnObjectOutOfBothSides_FoldedNames(t *testing.T) {
+	c := qt.New(t)
 	stored := map[string]string{"V": "v", "v.a": `"v.a"`, "vb": `"vb"`}
 	live := func(schema string) *catalog.Database {
 		db := &catalog.Database{StoredNames: true}
@@ -459,47 +460,40 @@ func TestExclude_LeavesAnObjectOutOfBothSides_FoldedNames(t *testing.T) {
 		}
 		return db
 	}
-	fromSQL := func(prefix string) func(*qt.C) *schemamodel.Database {
-		return func(c *qt.C) *schemamodel.Database {
-			script := ""
-			for name, written := range stored {
-				quoted := `"T` + name + `"`
-				script += "CREATE TABLE " + prefix + quoted + " (" + written + " NUMBER);\n" +
-					"CREATE VIEW " + prefix + written + " AS SELECT 1 AS x FROM dual;\n" +
-					"CREATE SEQUENCE " + prefix + `"S` + name + "\";\n"
-			}
-			db, _, err := sqlschema.Read([]byte(script), "oracle")
-			c.Assert(err, qt.IsNil)
-			return &db
-		}
-	}
-	converted := func(schema string) func(*qt.C) *schemamodel.Database {
-		return func(c *qt.C) *schemamodel.Database {
-			db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live(schema), "oracle", builtintest.Runtime())
-			c.Assert(err, qt.IsNil)
-			return db
-		}
-	}
-	byHand := func(*qt.C) *schemamodel.Database {
-		db := &schemamodel.Database{}
+	fromSQL := func(prefix string) *schemamodel.Database {
+		script := ""
 		for name, written := range stored {
-			db.Tables = append(db.Tables, schemamodel.Table{StructName: name, Schema: "APP", Name: `"T` + name + `"`})
-			db.Fields = append(db.Fields, schemamodel.Field{StructName: name, Name: written, Type: "NUMBER"})
-			db.Views = append(db.Views, schemamodel.View{Name: "APP." + written})
-			db.Sequences = append(db.Sequences, schemamodel.Sequence{Schema: "APP", Name: `"S` + name + `"`})
+			quoted := `"T` + name + `"`
+			script += "CREATE TABLE " + prefix + quoted + " (" + written + " NUMBER);\n" +
+				"CREATE VIEW " + prefix + written + " AS SELECT 1 AS x FROM dual;\n" +
+				"CREATE SEQUENCE " + prefix + `"S` + name + "\";\n"
 		}
+		db, _, err := sqlschema.Read([]byte(script), "oracle")
+		c.Assert(err, qt.IsNil)
+		return &db
+	}
+	converted := func(schema string) *schemamodel.Database {
+		db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live(schema), "oracle", builtintest.Runtime())
+		c.Assert(err, qt.IsNil)
 		return db
 	}
+	byHand := &schemamodel.Database{}
+	for name, written := range stored {
+		byHand.Tables = append(byHand.Tables, schemamodel.Table{StructName: name, Schema: "APP", Name: `"T` + name + `"`})
+		byHand.Fields = append(byHand.Fields, schemamodel.Field{StructName: name, Name: written, Type: "NUMBER"})
+		byHand.Views = append(byHand.Views, schemamodel.View{Name: "APP." + written})
+		byHand.Sequences = append(byHand.Sequences, schemamodel.Sequence{Schema: "APP", Name: `"S` + name + `"`})
+	}
 	declarations := []struct {
-		name  string
-		build func(*qt.C) *schemamodel.Database
+		name     string
+		declared *schemamodel.Database
 	}{
-		{name: "by hand as a statement writes it", build: byHand},
-		{name: "in SQL without a schema", build: fromSQL("")},
-		{name: "in SQL with a bare schema", build: fromSQL("app.")},
-		{name: "in SQL with a quoted schema", build: fromSQL(`"APP".`)},
-		{name: "as the read without a schema", build: converted("")},
-		{name: "as the read with its schema", build: converted("APP")},
+		{name: "by hand as a statement writes it", declared: byHand},
+		{name: "in SQL without a schema", declared: fromSQL("")},
+		{name: "in SQL with a bare schema", declared: fromSQL("app.")},
+		{name: "in SQL with a quoted schema", declared: fromSQL(`"APP".`)},
+		{name: "as the read without a schema", declared: converted("")},
+		{name: "as the read with its schema", declared: converted("APP")},
 	}
 	selectors := []string{"V", "v", "v*", `"v*"`, `"v.a"`, "v.a", "vb", `"vb"`, "APP.v*", "APP.V", `APP."v.a"`, "APP.*", "*.v*", "V*", `"*.a"`,
 		"TV", "T*", "Tv*", `"Tv.a"`, "Tvb", "APP.Tv*", `"T*"`, "TV.V", `"Tv.a"."v.a"`, "Tvb.vb", "T*.v*", "SV", "Sv*", `"Sv.a"`, "APP.Sv*", "Svb"}
@@ -507,13 +501,13 @@ func TestExclude_LeavesAnObjectOutOfBothSides_FoldedNames(t *testing.T) {
 		for _, declaration := range declarations {
 			t.Run("read with schema "+readSchema+"/declared "+declaration.name, func(t *testing.T) {
 				c := qt.New(t)
-				read, declared := live(readSchema), declaration.build(c)
+				read := live(readSchema)
 				for _, selector := range selectors {
 					scope := atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{selector}, DefaultSchema: "APP",
 						RealmRelativePatterns: true, Dialect: "oracle", LiveKeys: atlasfilter.KeysOf(read)}
 
 					keptLive, _, liveErr := atlasfilter.ExcludeDatabaseScopeReport(read, scope)
-					keptDeclared, _, declaredErr := atlasfilter.ExcludeGeneratedScopeReport(declared, scope)
+					keptDeclared, _, declaredErr := atlasfilter.ExcludeGeneratedScopeReport(declaration.declared, scope)
 
 					c.Assert(liveErr, qt.IsNil)
 					c.Assert(declaredErr, qt.IsNil)
