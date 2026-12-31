@@ -361,8 +361,6 @@ func TablesAndColumnsWithTableContext(
 	})
 }
 
-// blockedTable is a table removal a selection blocked, with the child the
-// drop would take.
 // tableMapIdentity keys a table by the bytes of its names. This path decides
 // whether a table is added, removed, or paired for comparison. Trimmed here, a
 // live " t" would pair with a declared or live t, and the plan would alter or

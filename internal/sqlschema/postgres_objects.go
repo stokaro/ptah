@@ -229,10 +229,8 @@ func storedTriggerColumn(sourcePlatform, column string) string {
 	return `"` + strings.ReplaceAll(stored, `"`, `""`) + `"`
 }
 
-// appendCreateType routes a CREATE TYPE node to the bucket its type definition
-// belongs in. An enum is the one definition the node carries; a type owner
-// reads a domain or a composite type.
-// An enum and the row type PostgreSQL creates for a table share a name.
+// refuseExistingEnum refuses a new type whose name an enum already holds, on an
+// engine whose descriptor says a table's row type and an enum share names.
 func refuseExistingEnum(databases []*schemamodel.Database, qualified, sourcePlatform string) error {
 	if !factsOf(sourcePlatform).createdTypeNames {
 		return nil
@@ -267,6 +265,9 @@ func appendEnum(database, base *schemamodel.Database, enum schemamodel.Enum, sou
 	return nil
 }
 
+// appendCreateType routes a CREATE TYPE node to the bucket its type definition
+// belongs in. An enum is the one definition the node carries; a type owner
+// reads a domain or a composite type.
 func appendCreateType(database, base *schemamodel.Database, node *ast.CreateTypeNode, sourcePlatform string) error {
 	schema, name := normalizeSQLTableIdentifier(sourcePlatform, node.Name)
 	if definition, ok := node.TypeDef.(*ast.EnumTypeDef); ok {

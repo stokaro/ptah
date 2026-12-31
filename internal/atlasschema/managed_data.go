@@ -307,11 +307,8 @@ func classifyDataStatements(up []string, qualified string) []dataStatement {
 	return statements
 }
 
-// managedDataColumns is what is read back from the database: the key columns
-// and the managed ones, and nothing else.
-//
-// A column no declaration names is not read and never written. Reconciling a
-// reference table is not permission to rewrite the columns beside it.
+// managedDataTableName is the declaration's table, qualified with its schema
+// when the declaration names one.
 func managedDataTableName(declaration schemamodel.ManagedData) string {
 	if declaration.Schema == "" {
 		return declaration.Table

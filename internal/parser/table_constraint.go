@@ -488,6 +488,13 @@ func (p *Parser) currentIsIndexKeyword() bool {
 	}
 }
 
+// handleTableConstraintIndex reads MySQL's table-level `KEY`/`INDEX (cols)`.
+//
+// Assigning ast.UniqueConstraint here is not a representation difference: a
+// plain KEY is an ordinary non-unique index, and modelling it as a uniqueness
+// guarantee makes Ptah converge to a schema stricter than the DDL it was given,
+// report it in sync, and reject duplicate values the author allowed
+// (stokaro/ptah#2713).
 func (p *Parser) handleTableConstraintIndex(constraint *ast.ConstraintNode) {
 	p.advance()
 	p.skipWhitespace()

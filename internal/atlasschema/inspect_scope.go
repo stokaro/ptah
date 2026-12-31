@@ -14,7 +14,8 @@ import (
 	"ptah.run/internal/schemascope"
 )
 
-// readInspectSchema reads the schemas one inspection describes.
+// readInspectSchemaWithNames reads the schemas one inspection describes, and
+// returns their names beside them.
 //
 // It exists because "which schemas" has three answers and the reader defaults
 // to the narrowest of them. `--schema` names them outright; otherwise the URL

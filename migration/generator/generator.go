@@ -265,7 +265,8 @@ func (opts GenerateMigrationOptions) reportUndecided(undecided schemadiff.Diagno
 // DiffPolicy is the generator-level view of the project diff policy.
 type DiffPolicy struct {
 	// SkipChangeKinds lists destructive change kinds to omit from generated
-	// migrations. Currently honored by the PostgreSQL-family planner.
+	// migrations, for every dialect. The migration names each omitted change
+	// in a comment at its start.
 	SkipChangeKinds []planext.ChangeKind
 	// OnlineAlter asks the server to apply the generated migration without
 	// blocking the writes already running against its tables, in whichever

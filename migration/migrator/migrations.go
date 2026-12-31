@@ -936,8 +936,9 @@ type Migration struct {
 	upStrayDown, downStrayDown string
 	// IsCheckpoint marks a checkpoint migration whose up body is the full
 	// cumulative schema at its version. On a fresh database the migrator
-	// bootstraps from the newest checkpoint and records all lower versions as
-	// applied instead of replaying them; an already-migrated database ignores
+	// bootstraps from the newest checkpoint: it runs and records the checkpoint
+	// and leaves the lower versions out of the history, where they read as
+	// [MigrationStateCheckpointCovered]. An already-migrated database ignores
 	// the checkpoint and applies history normally. Ptah-format directories
 	// mark checkpoints with the `.checkpoint.` file-name pair; Atlas-format
 	// directories mark them with a first-line `-- atlas:checkpoint` file

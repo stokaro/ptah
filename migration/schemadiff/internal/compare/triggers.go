@@ -266,18 +266,6 @@ func recreateAfter(
 	}
 }
 
-// matchingDatabaseTrigger returns the index of the database trigger that is the
-// same object as a declared one, or -1.
-//
-// The trigger's own name is folded first and the table half is put through the
-// tiers, which is how objectlookup.Trigger reads the same pair: a trigger is
-// identified by its own name plus the table it hangs on, and it is the table
-// that carries the schema.
-//
-// A trigger already paired is not offered again. Two declarations that both
-// accept one database trigger name one object between them, and the second is
-// an addition rather than a second claim on the first -- iterating the declared
-// slice in order makes which is which deterministic.
 // exactDatabaseTrigger returns the index of a database trigger spelled exactly
 // as the declaration spells it, or -1.
 //
@@ -305,6 +293,18 @@ func exactDatabaseTrigger(
 	return -1
 }
 
+// matchingDatabaseTrigger returns the index of the database trigger that is the
+// same object as a declared one, or -1.
+//
+// The trigger's own name is folded first and the table half is put through the
+// tiers, which is how objectlookup.Trigger reads the same pair: a trigger is
+// identified by its own name plus the table it hangs on, and it is the table
+// that carries the schema.
+//
+// A trigger already paired is not offered again. Two declarations that both
+// accept one database trigger name one object between them, and the second is
+// an addition rather than a second claim on the first -- iterating the declared
+// slice in order makes which is which deterministic.
 func matchingDatabaseTrigger(
 	triggers []catalog.Trigger,
 	paired []bool,

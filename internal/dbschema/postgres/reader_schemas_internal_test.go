@@ -30,7 +30,7 @@ import (
 // pgNamespaceFixture is pg_namespace as PostgreSQL 17.10 reports it for a
 // database holding one extra schema. The `public` comment is the server's own
 // default, measured on that server; carrying it is how a caller can tell a row
-// that came from the currentCatalog from one synthesized downstream.
+// that came from the catalog from one synthesized downstream.
 func pgNamespaceFixture() map[string][][]driver.Value {
 	return map[string][][]driver.Value{
 		"public": {{"public", "standard public schema"}},

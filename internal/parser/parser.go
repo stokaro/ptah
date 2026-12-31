@@ -1291,13 +1291,6 @@ func executableCommentBody(text string) (start, end int, ok bool) {
 	return start, start + len(body), true
 }
 
-// handleTableConstraintIndex reads MySQL's table-level `KEY`/`INDEX (cols)`.
-//
-// Assigning ast.UniqueConstraint here is not a representation difference: a
-// plain KEY is an ordinary non-unique index, and modelling it as a uniqueness
-// guarantee makes Ptah converge to a schema stricter than the DDL it was given,
-// report it in sync, and reject duplicate values the author allowed
-// (stokaro/ptah#2713).
 // currentStartsIdentifier reports whether the current token opens a name, in
 // any spelling [Parser.expectIdentifier] accepts: a bare word, a double-quoted
 // one, or a bracketed one. A caller reading an OPTIONAL name asks this first,

@@ -507,14 +507,14 @@ func collectDatabaseIndexes(
 
 // uniqueConstraintEnforcesTheIndex reports whether a UNIQUE constraint of this
 // identity enforces the database index -- whether, in other words, the object
-// the removal names belongs to the constraint currentCatalog and not only the index
+// the removal names belongs to the constraint catalog and not only the index
 // catalog.
 //
 // It is a fact about the object, not a spelling, and the two consumers of the
 // mark need it for opposite reasons:
 //
 //   - The UP drop is spelled per engine. On MySQL and MariaDB a unique key and
-//     its constraint are one currentCatalog row and `ALTER TABLE ... DROP INDEX`
+//     its constraint are one catalog row and `ALTER TABLE ... DROP INDEX`
 //     removes it, which is what the pinned community binary plans there,
 //     so their planners ignore the mark. Everywhere else the constraint is an
 //     object of its own that owns the index and the server refuses to drop the
@@ -525,7 +525,7 @@ func collectDatabaseIndexes(
 //   - The DOWN direction has to put the object back, and there the engines do
 //     not split. What was dropped was a UNIQUE constraint on every one of them,
 //     so the statement that restores it is ADD CONSTRAINT ... UNIQUE; on MySQL
-//     and MariaDB that lands the same currentCatalog row `CREATE UNIQUE INDEX` would.
+//     and MariaDB that lands the same catalog row `CREATE UNIQUE INDEX` would.
 //     Reversing the removal into an index addition instead loses the constraint
 //     on PostgreSQL and fails outright on MySQL, because the down direction's
 //     target schema omits a constraint-backed index by construction

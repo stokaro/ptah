@@ -18,9 +18,6 @@ import (
 	"ptah.run/internal/triggerorder"
 )
 
-// reverseProceduresRemoved names which of the added routines are procedures, so
-// the rollback drops each with the verb its object takes.
-//
 // reverseRoutinesOfKind splits the additions a forward diff recorded into the
 // removals a rollback plans, by the kind each one carries.
 //

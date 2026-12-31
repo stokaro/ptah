@@ -9,10 +9,10 @@
 // the index attribute's pg_attribute.attoptions -- and three relation-level
 // ones: pg_class.reloptions, pg_am.amname and the index's own
 // obj_description. The fake server in internal/dbschema/postgres models those
-// joins rather than merely checking that a currentCatalog column is named, so it does
+// joins rather than merely checking that a catalog column is named, so it does
 // catch a query that reaches the table relation instead of the index one. What
 // it cannot do is prove the MODEL is right: it answers what the file says
-// PostgreSQL answers. This is the guard that reads the real currentCatalog, and every
+// PostgreSQL answers. This is the guard that reads the real catalog, and every
 // value the fake asserts was measured here first.
 //
 // Each fixture is one throwaway database holding one table, so a failure names
@@ -45,7 +45,7 @@ func indexAttributeSeed() []string {
 		// The table's own comment. It is here so the index-comment test below
 		// is measuring the index's object and not whichever comment the query
 		// happened to reach: obj_description(t.oid, 'pg_class') is the same
-		// function on the same currentCatalog, and against a table with no comment it
+		// function on the same catalog, and against a table with no comment it
 		// returns the empty string and looks like a reader that simply found
 		// none.
 		"COMMENT ON TABLE t IS 'the table, not the index'",

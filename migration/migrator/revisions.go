@@ -3750,15 +3750,6 @@ func (m *Migrator) unnumberedRemovedAtlasRevisions(
 	return keys
 }
 
-// setBoundary names the migration a `set` leaves as the new head: the last one
-// at or below the requested version.
-//
-// It answers nil for version 0, and that is the whole of what makes zero work.
-// Zero names the state where no migration is applied, so the boundary is below
-// every migration in the directory, there is no head row to keep, and every
-// revision is above it. Each caller below says what nil means where it reads
-// it; none of them may index this slice directly, which is what indexing the
-// last element of an empty selection would do.
 // setsInTextOrder reports whether a revision set orders versions as text,
 // byte for byte, as Atlas does: under it 10 sorts between 1 and 2, and v1
 // above every number. A caller selects it with
@@ -3805,6 +3796,15 @@ func (m *Migrator) textOrderRemoved(existing []MigrationRevision, target *Migrat
 	return removed
 }
 
+// setBoundary names the migration a `set` leaves as the new head: the last one
+// at or below the requested version.
+//
+// It answers nil for version 0, and that is the whole of what makes zero work.
+// Zero names the state where no migration is applied, so the boundary is below
+// every migration in the directory, there is no head row to keep, and every
+// revision is above it. Each caller below says what nil means where it reads
+// it; none of them may index this slice directly, which is what indexing the
+// last element of an empty selection would do.
 func setBoundary(migrations []*Migration) *Migration {
 	if len(migrations) == 0 {
 		return nil
@@ -4072,14 +4072,14 @@ func (m *Migrator) setPtahRevisionAppliedSQL() string {
 // what a finished resume leaves behind. A row an up migration left dirty
 // resumes the up body and is then recorded applied; a row a rollback left
 // dirty resumes the down body and the revision is deleted, because a completed
-// rollback means the migration is no longer applied. See
-// [Migrator.repairRolledBackMigration].
+// rollback means the migration is no longer applied.
 //
 // On PostgreSQL the revision is not recorded while an index the migration
 // creates is still unusable -- the residue a failed CREATE INDEX CONCURRENTLY
 // leaves behind. The repair is refused instead, so an unenforced constraint
-// cannot be signed off as applied. See refuseRepairOverUnsafeIndex, including
-// why Force does not relax it.
+// cannot be signed off as applied. Force does not relax this refusal: it
+// relaxes a condition on the revision row, and an unusable index is a fact
+// about the database. Rebuild it with REINDEX INDEX CONCURRENTLY first.
 func (m *Migrator) RepairMigration(ctx context.Context, opts RepairMigrationOptions) error {
 	if opts.Version <= 0 {
 		return fmt.Errorf("repair version must be greater than zero")

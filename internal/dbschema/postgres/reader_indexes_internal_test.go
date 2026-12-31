@@ -1,7 +1,7 @@
 package postgres
 
 // White-box testing required: readIndexesForSchema is unexported, and the SQL
-// it issues is the only place pg_index's per-key currentCatalog vectors enter the
+// it issues is the only place pg_index's per-key catalog vectors enter the
 // process. Everything downstream -- parsePostgresIndexParts, the conversion to
 // goschema, the renderer -- can be correct while the reader simply never asks
 // the server for them, which is precisely the state this package was in before
@@ -9,8 +9,8 @@ package postgres
 // vector it is supposed to prove was fetched.
 //
 // The fake server below therefore answers each projection the way a real
-// PostgreSQL would. A projection that reads a currentCatalog column is answered from
-// the fixture currentCatalog; a projection that reads nothing -- a bare literal, which
+// PostgreSQL would. A projection that reads a catalog column is answered from
+// the fixture catalog; a projection that reads nothing -- a bare literal, which
 // is the shape the query had before each of these attributes was added, and the
 // shape a revert restores -- is answered with that literal. Reverting any of
 // them makes these tests fail where reverting them leaves the rest of the suite
@@ -30,7 +30,7 @@ package postgres
 // it also means accepting every spelling the query's own joins prove equal; see
 // [namesIndexRelation].
 //
-// The comment one: obj_description takes an object AND the currentCatalog its
+// The comment one: obj_description takes an object AND the catalog its
 // description is filed under, and only the pair answers. See
 // [answerCommentProjection].
 //
@@ -71,7 +71,7 @@ type pgIndexCatalog struct {
 	// marks an expression key; every real column has a positive attnum.
 	keyAttnums string
 	// keyOpclasses is the index's per-key operator classes, one entry per key
-	// in key order. It is kept as currentCatalog facts rather than as the JSON the
+	// in key order. It is kept as catalog facts rather than as the JSON the
 	// reader receives so the fake can assemble the answer the projection's own
 	// join earns; see [answerOpclassProjection].
 	keyOpclasses []pgIndexKeyOpclass
@@ -90,7 +90,7 @@ type pgIndexCatalog struct {
 	// storageParams is the JSON array of pg_class.reloptions entries.
 	storageParams string
 	// requiredExtensions is the JSON array of extensions the index resolves to
-	// through the currentCatalog, and requiredExtensionsFrom is the currentCatalog column the
+	// through the catalog, and requiredExtensionsFrom is the catalog column the
 	// resolution goes through -- indclass for an operator class, relam for an
 	// access method. The two arms are separated so a fixture answers only the
 	// one it is about, and dropping either arm from the reader's SQL reddens the
@@ -122,10 +122,10 @@ type pgIndexCatalog struct {
 	hashesFirstKey bool
 }
 
-// pgIndexKeyOpclass is one key's operator class as three separate currentCatalog
+// pgIndexKeyOpclass is one key's operator class as three separate catalog
 // facts rather than as the JSON the reader receives.
 //
-// They do not come from one currentCatalog row, and that is the reason for the split.
+// They do not come from one catalog row, and that is the reason for the split.
 // name and isDefault are pg_opclass columns reached through pg_index.indclass,
 // which is a per-key vector; attoptions belongs to the INDEX relation's
 // pg_attribute row at the key's position, which is a different relation reached
@@ -326,7 +326,7 @@ func unrepresentableStorageParamsCatalog() pgIndexCatalog {
 //
 // The table's comment is set, and set to something else, because the index row
 // joins the table as well: obj_description(t.oid, 'pg_class') is the same
-// function on the same currentCatalog reaching the wrong object, and a fixture whose
+// function on the same catalog reaching the wrong object, and a fixture whose
 // table had no comment would report the empty string for it and let that pass.
 func commentedCatalog() pgIndexCatalog {
 	currentCatalog := plainCatalog()
@@ -373,7 +373,7 @@ func implicitOpclassCatalog() pgIndexCatalog {
 // coreOpclassCatalog is the control: the same gin index over a jsonb column,
 // whose GIN operator class core supplies. Everything the reader can read as
 // text is identical to implicitOpclassCatalog -- including `USING gin` -- and
-// the currentCatalog answer is the only difference, so a rule that matched the access
+// the catalog answer is the only difference, so a rule that matched the access
 // method rather than the resolved class would keep an extension this index does
 // not need.
 func coreOpclassCatalog() pgIndexCatalog {
@@ -442,8 +442,8 @@ func sortOrderCatalog(option string) func() pgIndexCatalog {
 }
 
 // serveIndexQuery answers the reader's index query. Every value is looked up by
-// the currentCatalog expression the query asks for rather than by the alias it
-// assigns, which is what makes a projection that stopped reading the currentCatalog
+// the catalog expression the query asks for rather than by the alias it
+// assigns, which is what makes a projection that stopped reading the catalog
 // visible here instead of silently answered.
 func serveIndexQuery(currentCatalog pgIndexCatalog, query string) (dbtest.QueryResult, error) {
 	opclasses, err := answerOpclassProjection(currentCatalog, query)
@@ -513,7 +513,7 @@ func answerIndexInvalid(query string, currentCatalog pgIndexCatalog) (driver.Val
 }
 
 // answerPartitionAttached answers the partition_attached projection the way a
-// server would: with the currentCatalog's answer when the projection reads
+// server would: with the catalog's answer when the projection reads
 // pg_inherits, and with false when it reads something else.
 //
 // pg_inherits is where the attachment of a partition's index copy to its parent
@@ -521,7 +521,7 @@ func answerIndexInvalid(query string, currentCatalog pgIndexCatalog) (driver.Val
 // instead is not a weaker version of this question, it is a different one --
 // relkind marks the parent, which is the one index of the pair a DROP INDEX may
 // name -- so a mutant that swaps them gets the answer a server would give it,
-// false, rather than the currentCatalog's.
+// false, rather than the catalog's.
 func answerPartitionAttached(query string, attached bool) (driver.Value, error) {
 	projection, ok := selectListItem(query, "partition_attached", "FROM pg_index")
 	if !ok {
@@ -534,8 +534,8 @@ func answerPartitionAttached(query string, attached bool) (driver.Value, error) 
 // SELECT-list item the query aliases to alias.
 //
 // It returns catalogValue only when that projection actually reads
-// catalogColumn. A projection that reads nothing from the currentCatalog cannot
-// produce a currentCatalog value on a real server either, so it is answered with the
+// catalogColumn. A projection that reads nothing from the catalog cannot
+// produce a catalog value on a real server either, so it is answered with the
 // empty JSON array -- the same thing `'[]' as index_key_attnums` returns.
 //
 // A query with no projection under that alias is a hard error rather than a
@@ -583,15 +583,15 @@ func answerOpclassProjection(currentCatalog pgIndexCatalog, query string) (strin
 
 // answerCommentProjection returns the comment the index_comment projection asks
 // for, decided by BOTH arguments it passes to obj_description: which object,
-// and which currentCatalog that object's description is filed under.
+// and which catalog that object's description is filed under.
 //
 // The index row joins pg_class twice -- once as the index, once as the table --
 // so obj_description(t.oid, 'pg_class') is the same function on the same
-// currentCatalog reaching a different object, and it reads a comment.
+// catalog reaching a different object, and it reads a comment.
 //
 // The second argument is load-bearing in its own right, and it is the cheaper
 // wrong implementation of the two: obj_description(i.oid, 'pg_index') is the
-// same length, names the currentCatalog the row plainly comes from, and returns NULL,
+// same length, names the catalog the row plainly comes from, and returns NULL,
 // because a comment on any relation -- an index included -- is filed in
 // pg_description under classoid pg_class, never pg_index. A fake that read only
 // the object would answer it with the index's comment and let the whole unit
@@ -606,7 +606,7 @@ func answerCommentProjection(currentCatalog pgIndexCatalog, query string) (strin
 	if !called {
 		return "", nil
 	}
-	// Any other currentCatalog name finds no pg_description row and returns NULL,
+	// Any other catalog name finds no pg_description row and returns NULL,
 	// which the projection's COALESCE turns into the empty string. That is a
 	// real server's answer, not this fake declining to model something.
 	if descriptionCatalog != "'pg_class'" {
@@ -780,10 +780,10 @@ func resolveProjectedAttnum(correlation string, ordinality int) (int, error) {
 // not end an item.
 //
 // Comments are stripped first, and that is not tidiness. Each projection in the
-// reader is introduced by a comment naming the currentCatalog column it reads and
+// reader is introduced by a comment naming the catalog column it reads and
 // saying why. Matching against the raw text would let that prose stand in for
 // the column: a mutant that deletes the sub-select and leaves the comment above
-// it would still look like it reads the currentCatalog. Measured -- the first version
+// it would still look like it reads the catalog. Measured -- the first version
 // of the domain guard next door made exactly this mistake and stayed green
 // through the revert it existed to catch.
 //
@@ -879,7 +879,7 @@ func readOneIndex(t *testing.T, reader *Reader) (catalog.Index, error) {
 //
 // Each test states one thing the reader must report once the fake server has
 // answered only the projections the query genuinely asks for, so a row is a
-// currentCatalog and the value it must produce. Columns is asserted beside Parts on
+// catalog and the value it must produce. Columns is asserted beside Parts on
 // every row because the legacy columns-only view is populated either way, which
 // is what made the expression loss invisible: only Parts separates the two.
 func TestReadIndexesForSchema_ReportsEveryKeyTheCatalogDescribes(t *testing.T) {
@@ -1158,7 +1158,7 @@ func TestReadIndexesForSchema_CarriesIncludePayloadColumns(t *testing.T) {
 // dependency #1286 is about: nothing in an index's own text names btree_gin, so
 // a reader that does not resolve indclass against pg_depend reports an index
 // that cannot be built. The two arms are separated because they reach the same
-// field through different currentCatalog columns.
+// field through different catalog columns.
 func TestReadIndexesForSchema_ReportsTheExtensionAnIndexDependsOn(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -1333,7 +1333,7 @@ func TestApplyPrintedIndexKeys_Sharding(t *testing.T) {
 }
 
 // TestPostgresOperatorClassSpelling covers all four combinations of the two
-// currentCatalog facts that decide how a key's operator class is spelled, because the
+// catalog facts that decide how a key's operator class is spelled, because the
 // rule is an ordering and an ordering is only pinned by the row that separates
 // it from the other one.
 //
@@ -1502,7 +1502,7 @@ func TestNamesIndexRelation(t *testing.T) {
 // A relation's comment is filed in pg_description under classoid pg_class, and
 // an index is a relation. obj_description(i.oid, 'pg_index') is therefore the
 // cheaper wrong implementation with everything going for it -- the same length,
-// and it names the currentCatalog the row visibly comes from -- and it returns NULL.
+// and it names the catalog the row visibly comes from -- and it returns NULL.
 // Until this fake read that argument it answered such a projection with the
 // index's comment, so the whole unit suite passed at exit 0 while every real
 // server dropped the comment; only the live guard caught it, and the live guard
@@ -1526,7 +1526,7 @@ func TestAnswerCommentProjectionReadsTheCatalogArgument(t *testing.T) {
 			want:       currentCatalog.tableComment,
 		},
 		{
-			name:       "the index relation, filed under a currentCatalog that holds no descriptions",
+			name:       "the index relation, filed under a catalog that holds no descriptions",
 			projection: `COALESCE(obj_description(i.oid, 'pg_index'), '') as index_comment`,
 			want:       "",
 		},

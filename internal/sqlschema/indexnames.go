@@ -10,19 +10,14 @@ import (
 	"ptah.run/internal/mysqlname"
 )
 
-// ErrUnnamedIndex is the class of an inline index left without a name that no
+// ErrUnnamedIndex is the class of an inline key left without a name that no
 // rule here can supply one for.
 //
-// Refused rather than guessed at. The one shape that reaches it is an index
-// whose first element is an expression: MySQL calls that `functional_index`
-// and MariaDB rejects the syntax outright, so there is no name the two engines
-// would agree on.
-//
-// Ptah's own parser refuses `KEY ((a + 1))` before this pass sees it -- named
-// or unnamed, measured -- so nothing reaches this branch through a SQL source
-// today. Naming it for MySQL is stokaro/ptah#2758, and it belongs with the
-// parser change that makes such an index representable rather than here, where
-// it would be a rule with no caller.
+// Refused rather than guessed at. Two shapes reach it: a UNIQUE that names no
+// column, and an index whose first element is an expression on an engine that
+// has no functional index. MySQL names such an index `functional_index`, and
+// the parser refuses the syntax for MariaDB, so a SQL source reaches neither
+// shape.
 var ErrUnnamedIndex = errors.New("the index has no name and none can be derived")
 
 // ErrIndexNameTooLong is the class of a derived name the engine will not accept.
@@ -151,17 +146,10 @@ type engineIndexNaming struct {
 // two unnamed indexes share the key {table, ""}, and the second one is dropped
 // in silence.
 //
-// Order is Ptah's own emission order rather than the document's, and that is a
-// deliberate divergence with a reason. The server assigns names in declaration
-// order, but ast.CreateTableNode keeps constraints and indexes in two separate
-// slices, so `KEY (a), UNIQUE KEY (a)` and `UNIQUE KEY (a), KEY (a)` parse to
-// the identical tree -- measured -- and the document's interleaving is not
-// recoverable here. What makes that safe is that Ptah renders the name it
-// derived: a unique constraint carries `CONSTRAINT <name> UNIQUE (...)` and an
-// index is a `CREATE INDEX <name>`, so a server applying Ptah's output never
-// auto-names anything and the database matches this model exactly. A database
-// somebody built by hand from the other spelling differs by two names, which
-// Ptah reports and converges on the next apply rather than fighting forever.
+// Names are allocated in the order the document declares the keys, as the
+// server allocates them: `KEY (a), UNIQUE KEY (a)` names the unique key `a_2`,
+// and `UNIQUE KEY (a), KEY (a)` names it `a`. order carries that interleaving,
+// because ast.CreateTableNode keeps constraints and indexes in two slices.
 func nameMySQLInlineIndexes(
 	database *schemamodel.Database, table schemamodel.Table,
 	fieldsStart int, order []namedElement, sourcePlatform string,
@@ -517,7 +505,6 @@ func firstIndexColumn(index schemamodel.Index) string {
 	return ""
 }
 
-// claimExplicit records a name the author wrote, refusing a second claim on it.
 // refuseNonASCIIIndexName fails closed on an index name the two engines do not
 // agree how to compare. [ErrNonASCIIIndexName] carries the measurement.
 //
@@ -531,6 +518,7 @@ func refuseNonASCIIIndexName(name string, table schemamodel.Table) error {
 	return fmt.Errorf("%w: %s on %s", ErrNonASCIIIndexName, name, table.Name)
 }
 
+// claimExplicit records a name the author wrote, refusing a second claim on it.
 func claimExplicit(claimed indexNames, name string, table schemamodel.Table) error {
 	if err := refuseNonASCIIIndexName(name, table); err != nil {
 		return err
