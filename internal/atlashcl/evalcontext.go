@@ -61,7 +61,12 @@ func newEvalContext(
 	for name, value := range opts.VarValues {
 		overrides[name] = exactValue(value)
 	}
-	maps.Copy(overrides, opts.ProjectVars)
+	for name, text := range opts.VarTexts {
+		overrides[name] = exactString(text)
+	}
+	for name, value := range opts.ProjectVars {
+		overrides[name] = exactValue(value)
+	}
 	ctx := &hcl.EvalContext{
 		Variables: make(map[string]cty.Value),
 		Functions: documentFunctions(printLine),

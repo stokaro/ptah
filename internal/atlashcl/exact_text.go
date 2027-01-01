@@ -42,15 +42,11 @@ func textOf(value cty.Value) string { return unescapeText(value.AsString()) }
 // same text.
 func exactString(text string) cty.Value { return cty.StringVal(escapeText(text)) }
 
-// exactValue is value with every string in it in the form of [exactString]. The
-// strings of a value another evaluator produced are plain text.
+// exactValue is value with every string and key in it in the form of
+// [exactString]. The strings of a value another evaluator produced are plain
+// text.
 func exactValue(value cty.Value) cty.Value {
-	exact, err := cty.Transform(value, func(_ cty.Path, part cty.Value) (cty.Value, error) {
-		if part.Type() != cty.String || part.IsNull() || !part.IsKnown() {
-			return part, nil
-		}
-		return exactString(part.AsString()), nil
-	})
+	exact, err := withTexts(value, escapeText)
 	if err != nil {
 		return value
 	}
@@ -266,31 +262,36 @@ func keepArgumentText(fn function.Function) function.Function {
 // composed is value with its text in NFC instead of escapes, in the strings
 // and the keys it holds.
 func composed(value cty.Value) cty.Value {
-	text, err := cty.Transform(value, func(_ cty.Path, value cty.Value) (cty.Value, error) {
-		kind := value.Type()
-		switch {
-		case !value.IsKnown() || value.IsNull() || value.IsMarked():
-			return value, nil
-		case kind == cty.String:
-			return cty.StringVal(textOf(value)), nil
-		case kind.IsMapType() && value.LengthInt() > 0:
-			return cty.MapVal(composedKeys(value)), nil
-		case kind.IsObjectType():
-			return cty.ObjectVal(composedKeys(value)), nil
-		default:
-			return value, nil
-		}
-	})
+	text, err := withTexts(value, unescapeText)
 	if err != nil {
 		return value
 	}
 	return text
 }
 
-func composedKeys(value cty.Value) map[string]cty.Value {
+// withTexts is value with rewrite applied to the strings and the keys it holds.
+func withTexts(value cty.Value, rewrite func(string) string) (cty.Value, error) {
+	return cty.Transform(value, func(_ cty.Path, value cty.Value) (cty.Value, error) {
+		kind := value.Type()
+		switch {
+		case !value.IsKnown() || value.IsNull() || value.IsMarked():
+			return value, nil
+		case kind == cty.String:
+			return cty.StringVal(rewrite(value.AsString())), nil
+		case kind.IsMapType() && value.LengthInt() > 0:
+			return cty.MapVal(withKeys(value, rewrite)), nil
+		case kind.IsObjectType():
+			return cty.ObjectVal(withKeys(value, rewrite)), nil
+		default:
+			return value, nil
+		}
+	})
+}
+
+func withKeys(value cty.Value, rewrite func(string) string) map[string]cty.Value {
 	items := make(map[string]cty.Value)
 	for key, item := range value.AsValueMap() {
-		items[unescapeText(key)] = item
+		items[rewrite(key)] = item
 	}
 	return items
 }

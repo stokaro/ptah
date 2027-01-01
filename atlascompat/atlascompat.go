@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zclconf/go-cty/cty"
-
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -73,7 +71,8 @@ func ParseAtlasHCLFile(ctx context.Context, path string) (*schemamodel.Database,
 // ParseHCLOptions configures [ParseAtlasHCLWithOptions].
 type ParseHCLOptions struct {
 	// Variables supplies decoded values by declaration name. Commas and
-	// quotes are literal. A nil map leaves all defaults in effect.
+	// quotes are literal, and the text keeps its characters as they are
+	// encoded. A nil map leaves all defaults in effect.
 	Variables map[string]string
 
 	// Dialect selects the default owner of a target-scoped block. A block's
@@ -94,11 +93,7 @@ func ParseAtlasHCLWithOptions(ctx context.Context, data []byte, filename string,
 	if !owners.Selected() {
 		owners = hclext.None()
 	}
-	variables := make(map[string]cty.Value, len(opts.Variables))
-	for name, value := range opts.Variables {
-		variables[name] = cty.StringVal(value)
-	}
-	return atlashcl.ParseWithOptions(ctx, data, filename, atlashcl.Options{HCL: owners, Dialect: opts.Dialect, VarValues: variables})
+	return atlashcl.ParseWithOptions(ctx, data, filename, atlashcl.Options{HCL: owners, Dialect: opts.Dialect, VarTexts: opts.Variables})
 }
 
 // ParseSQLOptions configures ParseSQL.

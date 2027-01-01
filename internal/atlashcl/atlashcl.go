@@ -118,6 +118,12 @@ type Options struct {
 	// list(string) variable element by element.
 	VarValues map[string]cty.Value
 
+	// VarTexts supplies overrides that are plain text, each for the declared type
+	// to convert. The text reaches the document as it is, character for
+	// character, where a [cty.StringVal] in VarValues holds it in Unicode NFC. An
+	// entry wins over the same name in VarValues.
+	VarTexts map[string]string
+
 	// CoverageVocabulary is the coverage kinds the document's
 	// `ptah:not-described` header may name: the common kinds and those of the
 	// run's selected owners, such as a YDB changefeed. The zero value holds

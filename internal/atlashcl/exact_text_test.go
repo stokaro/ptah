@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/builtintest"
@@ -204,6 +205,41 @@ schema "app" {
 			c.Assert(err, qt.IsNil)
 			c.Assert(db.Schemas, qt.HasLen, 1)
 			c.Assert(db.Schemas[0].Comment, qt.Equals, test.want)
+		})
+	}
+}
+
+// A variable keeps its text on every way a value reaches it: flag text, plain
+// text, a value of a data source, and a value of the project environment. An
+// accent at its start does not join the letter the template writes before it.
+func TestParse_VariablesKeepTheirText(t *testing.T) {
+	const value = "\u0301x\ufdd0"
+	document := []byte(`variable "v" {
+  type = string
+}
+schema "app" {
+  comment = "e${var.v}"
+}
+`)
+	tests := []struct {
+		name string
+		opts atlashcl.Options
+	}{
+		{name: "flag text", opts: atlashcl.Options{Vars: []string{"v=" + value}}},
+		{name: "plain text", opts: atlashcl.Options{VarTexts: map[string]string{"v": value}}},
+		{name: "a data source", opts: atlashcl.Options{VarValues: map[string]cty.Value{"v": cty.StringVal(value)}}},
+		{name: "the environment", opts: atlashcl.Options{ProjectVars: map[string]cty.Value{"v": cty.StringVal(value)}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opts := test.opts
+			opts.Dialect, opts.HCL = "postgres", builtintest.Runtime().HCL()
+
+			db, err := atlashcl.ParseWithOptions(c.Context(), document, "schema.hcl", opts)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Schemas[0].Comment, qt.Equals, "e"+value)
 		})
 	}
 }
