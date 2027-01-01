@@ -35,35 +35,10 @@ func postgres() descriptor.Dialect {
 		Placeholder:       descriptor.PlaceholderDollar,
 		VulnerabilityScan: "supported",
 
-		// The ladder reads the first dotted number, which a PostgreSQL banner
-		// carries first: "PostgreSQL 16.3 (Debian ...)". Every major up to the
-		// newest measured one is credited to its own line. Postgres13 adds DROP
-		// EXPRESSION for a stored generated column. Postgres14 is the
-		// first with CREATE OR REPLACE TRIGGER, Postgres16 adds membership
-		// INHERIT and SET options, and Postgres18 differs from Postgres17 by the
-		// named NOT NULL constraint a live 18 persists (stokaro/ptah#2161).
-		// PostgreSQL 19 is a line of its own planned as Postgres18: measured on
-		// 19.0, it agreed with Postgres18 on all 131 decided rows.
 		Capabilities: descriptor.Capabilities{
 			DefaultPreset: "Postgres17",
 			BannerTokens:  []string{"postgres"},
-			Versions: descriptor.Versions{
-				Scheme: "dotted",
-				Floor:  "Postgres11",
-				Steps: []descriptor.VersionStep{
-					{Min: "12", Preset: "Postgres12"},
-					{Min: "13", Preset: "Postgres13"},
-					{Min: "14", Preset: "Postgres14"},
-					{Min: "15", Preset: "Postgres15"},
-					{Min: "16", Preset: "Postgres16"},
-					{Min: "17", Preset: "Postgres17"},
-					{Min: "18", Preset: "Postgres18"},
-					{Min: "19", Preset: "Postgres18"},
-				},
-				Attribution: "through-newest",
-				Oldest:      "13",
-				Newest:      "19",
-			},
+			Versions:      postgresVersions(),
 		},
 		IdentifierLimit: descriptor.IdentifierLimit{Max: 63, Unit: "bytes", Truncates: true},
 
@@ -411,6 +386,37 @@ func postgres() descriptor.Dialect {
 		// run waits rather than deadlocks when the ALTER asks for ACCESS
 		// EXCLUSIVE. LOCK TABLE outside a transaction block is refused.
 		ScanLock: descriptor.ScanLock{Table: "LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"},
+	}
+}
+
+// postgresVersions is the ladder of PostgreSQL release lines.
+//
+// It reads the first dotted number, which a PostgreSQL banner carries first:
+// "PostgreSQL 16.3 (Debian ...)". Every major from the oldest measured one, 13,
+// through the newest is credited to its own line, and an older one to none.
+// Postgres12 adds the stored generated column, Postgres13 DROP EXPRESSION for
+// it. Postgres14 is the first with CREATE OR REPLACE TRIGGER, Postgres16 adds
+// membership INHERIT and SET options, and Postgres18 differs from Postgres17 by
+// the named NOT NULL constraint a live 18 persists (stokaro/ptah#2161).
+// PostgreSQL 19 is a line of its own planned as Postgres18: measured on 19.0, it
+// agreed with Postgres18 on all 131 decided rows.
+func postgresVersions() descriptor.Versions {
+	return descriptor.Versions{
+		Scheme: "dotted",
+		Floor:  "Postgres11",
+		Steps: []descriptor.VersionStep{
+			{Min: "12", Preset: "Postgres12"},
+			{Min: "13", Preset: "Postgres13"},
+			{Min: "14", Preset: "Postgres14"},
+			{Min: "15", Preset: "Postgres15"},
+			{Min: "16", Preset: "Postgres16"},
+			{Min: "17", Preset: "Postgres17"},
+			{Min: "18", Preset: "Postgres18"},
+			{Min: "19", Preset: "Postgres18"},
+		},
+		Attribution: "through-newest",
+		Oldest:      "13",
+		Newest:      "19",
 	}
 }
 

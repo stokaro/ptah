@@ -108,8 +108,7 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 			additions = append(additions, addedCheck{table: addition.TableName, name: addition.Name, expression: addition.CheckExpression})
 		}
 	}
-	var guards, ahead []columnStep
-	guarded := make(map[objectidentity.Key]bool)
+	var ahead []columnStep
 	for _, added := range additions {
 		add := columnStep{table: added.table, alter: alterTable(added.table, &ast.AddConstraintOperation{Constraint: &ast.ConstraintNode{
 			Type: ast.CheckConstraint, Name: added.name, Expression: added.expression,
@@ -126,12 +125,7 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 		// the statement a failed scan reports is the scan alone.
 		first := ast.NewRawSQL(heldRowScan(added))
 		add.before = []ast.Node{&ast.CommentNode{Text: scannedNote(added), ExplainsNext: true}}
-		table := tableID(builder, added.table).Key()
-		if !guarded[table] {
-			guarded[table] = true
-			guards = append(guards, columnStep{table: added.table, before: []ast.Node{ast.NewRawSQL(hiddenRowGuard(added.table))}})
-		}
-		if columnsChange[table] {
+		if columnsChange[tableID(builder, added.table).Key()] {
 			add.before = append([]ast.Node{first}, add.before...)
 		} else {
 			ahead = append(ahead, columnStep{table: added.table, before: []ast.Node{first}})
@@ -139,7 +133,7 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 		add.after = []ast.Node{ast.NewRawSQL(heldRowScan(added))}
 		changes.additions = append(changes.additions, add)
 	}
-	changes.drops = slices.Concat(guards, ahead, changes.drops)
+	changes.drops = slices.Concat(p.hiddenRowGuards(builder, additions), ahead, changes.drops)
 	rundiag.Settle(ctx, rundiag.UnscannedChecks)
 	return changes
 }
@@ -151,6 +145,25 @@ func heldRowScan(added addedCheck) string {
 	return fmt.Sprintf("SELECT throwIf(count() > 0, %s) FROM %s WHERE NOT ifNull((%s), 0);",
 		chcolumn.StringLiteral(fmt.Sprintf("%s is broken by rows %s holds", added.name, added.table)), quoteTable(added.table),
 		strings.TrimSpace(added.expression))
+}
+
+// hiddenRowGuards is one [hiddenRowGuard] step for each table the plan scans, in
+// the order of the additions. A plan without the scans has none.
+func (p *Planner) hiddenRowGuards(builder objectidentity.Builder, additions []addedCheck) []columnStep {
+	if p.skipCheckScan {
+		return nil
+	}
+	guarded := make(map[objectidentity.Key]bool)
+	var guards []columnStep
+	for _, added := range additions {
+		table := tableID(builder, added.table).Key()
+		if guarded[table] {
+			continue
+		}
+		guarded[table] = true
+		guards = append(guards, columnStep{table: added.table, before: []ast.Node{ast.NewRawSQL(hiddenRowGuard(added.table))}})
+	}
+	return guards
 }
 
 // hiddenRowGuard is the SELECT that stops the plan when the user running it

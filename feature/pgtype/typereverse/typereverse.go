@@ -50,7 +50,7 @@ func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalReq
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		reversed, err := reverse(record, request.CascadingDrops)
+		reversed, err := reverse(request, record)
 		if err != nil {
 			return nil, err
 		}
@@ -59,17 +59,17 @@ func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalReq
 	return result, ctx.Err()
 }
 
-func reverse(record schemaext.ChangeRecord, cascades bool) (schemaext.Reversal, error) {
+func reverse(request schemaext.ReversalRequest, record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 	if err := pgtype.ValidateRef(record.Subject); err != nil {
 		return schemaext.Reversal{}, err
 	}
 	switch change := record.Value.(type) {
 	case *pgtype.DomainChange:
-		return reverseDomain(record, change, cascades)
+		return reverseDomain(request, record, change)
 	case *pgtype.CompositeChange:
-		return reverseComposite(record, change, cascades)
+		return reverseComposite(request, record, change)
 	case *pgtype.RangeChange:
-		return reverseRange(record, change, cascades)
+		return reverseRange(request, record, change)
 	default:
 		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a user type change, got %T", schemaext.ErrInvalidValue, record.Value)
 	}
@@ -97,10 +97,10 @@ func reversal(record schemaext.ChangeRecord, reversed schemaext.ChangeValue, for
 
 // recreation reverses a drop: the type is created again, and what a drop with
 // CASCADE took with it is not.
-func recreation(record schemaext.ChangeRecord, reversed schemaext.ChangeValue, cascades bool) schemaext.Reversal {
+func recreation(request schemaext.ReversalRequest, record schemaext.ChangeRecord, reversed schemaext.ChangeValue) schemaext.Reversal {
 	label := pgtype.Label(record.Subject)
 	result := reversal(record, reversed, nil, strategy(label, true, false))
-	if cascades {
+	if request.CascadingDrops {
 		result.Limitations = []string{fmt.Sprintf("The columns and other objects that the drop of %s %s removed with CASCADE are not created again, "+
 			"and the values of those columns are not restored.", label, record.Subject.Path())}
 	}
@@ -120,13 +120,13 @@ func strategy(label string, before, after bool) string {
 	}
 }
 
-func reverseDomain(record schemaext.ChangeRecord, change *pgtype.DomainChange, cascades bool) (schemaext.Reversal, error) {
+func reverseDomain(request schemaext.ReversalRequest, record schemaext.ChangeRecord, change *pgtype.DomainChange) (schemaext.Reversal, error) {
 	if err := valid(record, pgtype.DomainKind, change.Validate()); err != nil {
 		return schemaext.Reversal{}, err
 	}
 	label := pgtype.Label(record.Subject)
 	if change.After == nil {
-		return recreation(record, &pgtype.DomainChange{After: change.Before.Desired()}, cascades), nil
+		return recreation(request, record, &pgtype.DomainChange{After: change.Before.Desired()}), nil
 	}
 	forward := change.After.Observed()
 	if change.Before == nil {
@@ -146,13 +146,13 @@ func reverseDomain(record schemaext.ChangeRecord, change *pgtype.DomainChange, c
 		forward.Copy(), strategy(label, true, true)), nil
 }
 
-func reverseComposite(record schemaext.ChangeRecord, change *pgtype.CompositeChange, cascades bool) (schemaext.Reversal, error) {
+func reverseComposite(request schemaext.ReversalRequest, record schemaext.ChangeRecord, change *pgtype.CompositeChange) (schemaext.Reversal, error) {
 	if err := valid(record, pgtype.CompositeKind, change.Validate()); err != nil {
 		return schemaext.Reversal{}, err
 	}
 	label := pgtype.Label(record.Subject)
 	if change.After == nil {
-		return recreation(record, &pgtype.CompositeChange{After: change.Before.Desired()}, cascades), nil
+		return recreation(request, record, &pgtype.CompositeChange{After: change.Before.Desired()}), nil
 	}
 	forward := change.After.Observed()
 	if change.Before == nil {
@@ -173,13 +173,13 @@ func reverseComposite(record schemaext.ChangeRecord, change *pgtype.CompositeCha
 	return result, nil
 }
 
-func reverseRange(record schemaext.ChangeRecord, change *pgtype.RangeChange, cascades bool) (schemaext.Reversal, error) {
+func reverseRange(request schemaext.ReversalRequest, record schemaext.ChangeRecord, change *pgtype.RangeChange) (schemaext.Reversal, error) {
 	if err := valid(record, pgtype.RangeKind, change.Validate()); err != nil {
 		return schemaext.Reversal{}, err
 	}
 	label := pgtype.Label(record.Subject)
 	if change.After == nil {
-		return recreation(record, &pgtype.RangeChange{After: change.Before.Desired()}, cascades), nil
+		return recreation(request, record, &pgtype.RangeChange{After: change.Before.Desired()}), nil
 	}
 	forward := change.After.Observed()
 	if change.Before == nil {

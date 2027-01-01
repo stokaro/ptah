@@ -338,7 +338,7 @@ func TestAssertionPassed_ResultsThatDoNotHold(t *testing.T) {
 		{name: "a negative zero decimal", value: "-0.00"},
 		{name: "an empty text", value: ""},
 		{name: "spaces", value: "  "},
-		{name: "no bytes", value: []byte{}},
+		{name: "no bytes", value: make([]byte, 0)},
 		{name: "another word", value: "maybe"},
 		{name: "a set bit", value: []byte{0x01}},
 		{name: "a type no driver maps to a scalar", value: struct{}{}},
