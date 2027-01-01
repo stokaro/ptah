@@ -17,7 +17,8 @@ package collatedkey
 import (
 	"strings"
 
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlident"
@@ -30,6 +31,13 @@ type Key struct {
 	Desc bool
 }
 
+// respelled holds the dialects whose collated keys take the one spelling. The
+// SQLite reader asks for every column and every index key it reads, so the
+// answer is kept rather than read from a copy of the descriptor each time.
+var respelled = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Comparison.CollatedKeysRespelled
+})
+
 // Read reads element, one entry of a CREATE INDEX key list as dialect writes
 // it, as a column under a COLLATE of its own. The column and the collation are
 // each written bare when they are a plain name and quoted otherwise, as
@@ -41,8 +49,7 @@ type Key struct {
 // state Comparison.CollatedKeysRespelled. There the caller keeps the text as
 // written.
 func Read(dialect, element string) (Key, bool) {
-	described, found := platform.Lookup(dialect)
-	if !found || !described.Comparison.CollatedKeysRespelled {
+	if !respelled.Get(dialect) {
 		return Key{}, false
 	}
 	tokens := significantTokens(element, dialectlexer.Options(dialect))
@@ -83,8 +90,7 @@ func Read(dialect, element string) (Key, bool) {
 // of a dialect whose descriptor does not state
 // Comparison.CollatedKeysRespelled.
 func ColumnCollation(dialect, definition string) (string, bool) {
-	described, found := platform.Lookup(dialect)
-	if !found || !described.Comparison.CollatedKeysRespelled {
+	if !respelled.Get(dialect) {
 		return "", false
 	}
 	tokens := significantTokens(definition, dialectlexer.Options(dialect))
