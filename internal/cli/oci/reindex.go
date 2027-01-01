@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/spf13/cobra"
@@ -64,7 +63,8 @@ own index, so there is nothing to repair in one.`,
 }
 
 func runReindex(cmd *cobra.Command, reference string, opts reindexOptions) error {
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -82,7 +82,7 @@ func runReindex(cmd *cobra.Command, reference string, opts reindexOptions) error
 		Repaired:   digests(result.Repaired),
 		Unrepaired: digests(result.Unrepaired),
 	}
-	if err := writeReindex(cmd.OutOrStdout(), opts.format, record); err != nil {
+	if err := writeReindex(cmd.OutOrStdout(), format, record); err != nil {
 		return err
 	}
 	if len(record.Unrepaired) > 0 {
@@ -101,7 +101,7 @@ func digests(descriptors []ocispec.Descriptor) []string {
 }
 
 func writeReindex(w io.Writer, format string, record reindexRecord) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(record)

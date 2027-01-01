@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
@@ -178,7 +179,6 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 //nolint:gocognit,gocyclo // Subcommand options share precedence and error reporting at dispatch.
 func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
-	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
 
 	if !opts.replay {
 		flags, err := dbcli.ReplayFlagsOf(cmd)
@@ -224,9 +224,11 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if !opts.replay && cmdflags.SetOnCommandLine(cmd.Flags(), generateMigrationsDirFlag) {
 		return fmt.Errorf("--migrations-dir requires --replay")
 	}
-	if reportFormat != "text" && reportFormat != "html" && reportFormat != "json" {
-		return fmt.Errorf("unsupported report format %q", reportFormat)
+	reportFormat, err := flagvalue.OneOf(reportFormatFlag, opts.reportFormat, "text", "html", "json")
+	if err != nil {
+		return err
 	}
+	opts.reportFormat = reportFormat
 	var replay generateReplayOptions
 	addressFlag := "--db-url"
 	if opts.replay {
@@ -362,7 +364,7 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 //nolint:gocognit,gocyclo // Online preview branches share a connection and must leave the database unchanged.
 func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.DatabaseConnection, runtime *engine.Runtime, projectCfg projectconfig.Config, loadOpts schemaload.Options, request migrationstate.Request) error {
 	out := cmd.OutOrStdout()
-	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
+	reportFormat := opts.reportFormat
 	rootsDisplay := loadOpts.Sources()
 	dbURL := loadOpts.DatabaseURL
 	loadOpts = loadOpts.ForServer(conn.Info())

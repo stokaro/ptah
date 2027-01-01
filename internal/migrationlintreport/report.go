@@ -34,6 +34,7 @@ import (
 	"ptah.run/core/yamlext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/convert/goschematodb"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/lintdialect"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/migrationreplay"
@@ -549,9 +550,11 @@ func normalizeOptions(opts Options, projectCfg projectconfig.Config) (Options, e
 	if opts.FailOn == "" {
 		opts.FailOn = FailOnError
 	}
-	if err := ValidateFailOn(opts.FailOn); err != nil {
+	failOn, err := ParseFailOn(opts.FailOn)
+	if err != nil {
 		return Options{}, err
 	}
+	opts.FailOn = failOn
 	dialect, err := canonicalDialect(opts.Dialect, opts.Runtime)
 	if err != nil {
 		return Options{}, err
@@ -2141,24 +2144,16 @@ func ErrorReport(failOn, msg string) Report {
 	}
 }
 
-// ValidateFormat rejects unknown native report formats.
-func ValidateFormat(format string) error {
-	switch format {
-	case FormatText, FormatJSON, FormatGitHubActions, FormatSARIF, FormatGitLab:
-		return nil
-	default:
-		return fmt.Errorf("invalid --format value %q: expected text, json, github-actions, sarif, or gitlab", format)
-	}
+// ParseFormat reads the value of --format and rejects an unknown native report
+// format.
+func ParseFormat(value string) (string, error) {
+	return flagvalue.OneOf("format", value, FormatText, FormatJSON, FormatGitHubActions, FormatSARIF, FormatGitLab)
 }
 
-// ValidateFailOn rejects unknown failure thresholds.
-func ValidateFailOn(failOn string) error {
-	switch failOn {
-	case FailOnError, FailOnAny, FailOnNone:
-		return nil
-	default:
-		return fmt.Errorf("invalid --fail-on value %q: expected error, any, or none", failOn)
-	}
+// ParseFailOn reads the value of --fail-on and rejects an unknown failure
+// threshold.
+func ParseFailOn(value string) (string, error) {
+	return flagvalue.OneOf("fail-on", value, FailOnError, FailOnAny, FailOnNone)
 }
 
 // canonicalDialect resolves an accepted --dialect spelling to the name the lint

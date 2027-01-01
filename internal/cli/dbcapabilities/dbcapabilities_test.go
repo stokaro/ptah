@@ -705,9 +705,9 @@ func TestWriteProfile_FailurePath(t *testing.T) {
 			wantErr: `invalid --format value "": expected text or json`,
 		},
 		{
-			name:    "format that differs only in case",
-			format:  "JSON",
-			wantErr: `invalid --format value "JSON": expected text or json`,
+			name:    "a prefix of a format",
+			format:  "js",
+			wantErr: `invalid --format value "js": expected text or json`,
 		},
 	}
 

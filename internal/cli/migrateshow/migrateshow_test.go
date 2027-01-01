@@ -296,7 +296,7 @@ func TestShow_FailurePath(t *testing.T) {
 			args: func(dir string) []string {
 				return []string{"--migrations-dir", dir, "--version", "1", "--direction", "sideways"}
 			},
-			wantErr: `unknown --direction "sideways": expected up or down`,
+			wantErr: `invalid --direction value "sideways": expected up or down`,
 		},
 		{
 			name: "a directory that is not there",

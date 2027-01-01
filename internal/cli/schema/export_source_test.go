@@ -396,7 +396,7 @@ func TestSchemaExportRefusesSourcesItCannotRead(t *testing.T) {
 		{
 			name:    "a format nothing reads",
 			args:    []string{"--to", "graphql", "--from", "toml"},
-			wantErr: `unsupported --from "toml": expected go, yaml, hcl, sql, or dbml`,
+			wantErr: `invalid --from value "toml": expected go, yaml, hcl, sql, or dbml`,
 		},
 		{
 			name:    "a declared format with no file",

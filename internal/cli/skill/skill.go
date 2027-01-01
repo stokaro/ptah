@@ -148,7 +148,7 @@ func installDirs(opts *installOptions) ([]string, error) {
 	for _, name := range opts.agents {
 		agent, err := skills.ParseAgent(name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("--agent: %w", err)
 		}
 		dir := filepath.Join(base, skills.SkillsDir(agent))
 		if !slices.Contains(dirs, dir) {

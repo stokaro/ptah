@@ -82,7 +82,7 @@ func TestOptions_FailurePath(t *testing.T) {
 		{name: "a size without a number", args: []string{"--profile", "--profile-max-growth", "MiB"},
 			wantErr: `--profile-max-growth: "": want a byte count .*`},
 		{name: "an unknown metric", args: []string{"--profile", "--profile-require", "runtime"},
-			wantErr: `--profile-require: unknown metric "runtime": want locks, rewrites, storage, sizes, peak-space, temporary-space, wal or all`},
+			wantErr: `invalid --profile-require value "runtime": expected locks, rewrites, storage, sizes, peak-space, temporary-space, wal, or all`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

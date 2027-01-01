@@ -35,6 +35,11 @@ which keeps a namespace's verbs together; which verb to reach for first is
 [Choose a workflow](../../start/choose-a-workflow/). Use `ptah <command> --help`
 for the exact flag set in an installed binary.
 
+A flag that takes one of a fixed set of words, such as `--format` or `--report`,
+ignores letter case and the space around the value. A word outside the set is
+refused with exit code `2`, and the message names the flag, the value and the
+accepted words.
+
 A row marked `group` is a namespace rather than an operation. Running one with
 no verb prints its help, with one exception: `ptah assist` on its own starts a
 conversation, which [A model of your own](#a-model-of-your-own) describes.

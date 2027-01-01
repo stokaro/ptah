@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/vulnerability"
 )
 
@@ -124,7 +125,7 @@ func run(cmd *cobra.Command, opts options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	policy, err := validate(opts)
+	policy, err := validate(&opts)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -173,33 +174,47 @@ func run(cmd *cobra.Command, opts options) error {
 	return nil
 }
 
-func validate(opts options) (vulnerability.Policy, error) {
+// validate reads the flags of a scan, and writes each value it normalized back
+// to opts.
+func validate(opts *options) (vulnerability.Policy, error) {
 	if len(opts.dbURLs) == 0 || slices.Contains(opts.dbURLs, "") {
 		return vulnerability.Policy{}, errors.New("--" + dbURLFlag + " is required and must not be empty")
 	}
-	if opts.format != "table" && opts.format != "json" {
-		return vulnerability.Policy{}, errors.New("--format must be table or json")
+	var err error
+	if opts.format, err = flagvalue.OneOf("format", opts.format, "table", "json"); err != nil {
+		return vulnerability.Policy{}, err
+	}
+	if opts.failOn, err = flagvalue.OneOf("fail-on", opts.failOn, vulnerability.FailOnNames()...); err != nil {
+		return vulnerability.Policy{}, err
 	}
 	failOn, err := vulnerability.ParseFailOn(opts.failOn)
 	if err != nil {
-		return vulnerability.Policy{}, errors.New("--fail-on must be findings, incomplete, both, or none")
+		return vulnerability.Policy{}, err
 	}
-	if opts.deployment != "self-managed" && opts.deployment != "managed" {
-		return vulnerability.Policy{}, errors.New("--deployment must be self-managed or managed")
+	if opts.deployment, err = flagvalue.OneOf("deployment", opts.deployment, "self-managed", "managed"); err != nil {
+		return vulnerability.Policy{}, err
 	}
-	minSeverity, err := vulnerability.ParseSeverity(opts.minSeverity)
+	minSeverity, err := readSeverity("min-severity", opts.minSeverity)
 	if err != nil {
-		return vulnerability.Policy{}, fmt.Errorf("--min-severity: %w", err)
+		return vulnerability.Policy{}, err
 	}
-	failSeverity, err := vulnerability.ParseSeverity(opts.failSeverity)
+	failSeverity, err := readSeverity("fail-severity", opts.failSeverity)
 	if err != nil {
-		return vulnerability.Policy{}, fmt.Errorf("--fail-severity: %w", err)
+		return vulnerability.Policy{}, err
 	}
 	policy := vulnerability.Policy{MinSeverity: minSeverity, FailSeverity: failSeverity, Ignore: opts.ignore, FailOn: failOn}
 	if err := policy.Validate(); err != nil {
 		return vulnerability.Policy{}, fmt.Errorf("--ignore: %w", err)
 	}
 	return policy, nil
+}
+
+func readSeverity(flag, value string) (vulnerability.Severity, error) {
+	name, err := flagvalue.OneOf(flag, value, vulnerability.SeverityNames()...)
+	if err != nil {
+		return vulnerability.SeverityNone, err
+	}
+	return vulnerability.ParseSeverity(name)
 }
 
 // scanInput is what every target of one run shares.

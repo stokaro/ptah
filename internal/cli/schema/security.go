@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/unreadviews"
@@ -161,11 +162,12 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 	if opts.dbURL == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--%s is required", securityDBURLFlag))
 	}
-	if opts.format != "table" && opts.format != "json" {
-		return cmdutil.Fail(cmd, fmt.Errorf("--%s must be table or json, got %q",
-			securityFormatFlag, opts.format))
+	format, err := flagvalue.OneOf(securityFormatFlag, opts.format, "table", "json")
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
-	if err := validateSecurityFailOn(opts.failOn); err != nil {
+	opts.format = format
+	if opts.failOn, err = readSecurityFailOn(opts.failOn); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	if err := validateReachThresholds(opts.reachWarn, opts.reachErr); err != nil {
@@ -341,17 +343,11 @@ func validateReachThresholds(warn, failAt int) error {
 	return nil
 }
 
-// validateSecurityFailOn rejects a threshold nothing understands, rather than
+// readSecurityFailOn rejects a threshold nothing understands, rather than
 // treating it as the default and gating on something the operator did not ask
 // for.
-func validateSecurityFailOn(failOn string) error {
-	switch failOn {
-	case securityFailOnError, securityFailOnAny, securityFailOnNone:
-		return nil
-	default:
-		return fmt.Errorf("--%s must be %s, %s or %s, got %q",
-			securityFailOnFlag, securityFailOnError, securityFailOnAny, securityFailOnNone, failOn)
-	}
+func readSecurityFailOn(failOn string) (string, error) {
+	return flagvalue.OneOf(securityFailOnFlag, failOn, securityFailOnError, securityFailOnAny, securityFailOnNone)
 }
 
 // securityReportFails applies the threshold.

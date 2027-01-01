@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featurejson"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/routineloss"
 	"ptah.run/internal/schemacompare"
@@ -231,10 +232,13 @@ type driftReport struct {
 }
 
 func runDrift(cmd *cobra.Command, opts runOptions) error {
-	if err := validateFormat(opts.format); err != nil {
+	format, err := flagvalue.OneOf("format", opts.format, formatText, formatJSON, formatGitHubActions)
+	if err != nil {
 		return fail(cmd, formatText, err)
 	}
-	if err := validateSeverity(opts.severity); err != nil {
+	opts.format = format
+	opts.severity, err = flagvalue.OneOf("severity", opts.severity, severityAll, severityDestructive)
+	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
 
@@ -467,24 +471,6 @@ func writeFailure(w io.Writer, err error) error {
 	}
 	_, writeErr := w.Write(append(document, '\n'))
 	return writeErr
-}
-
-func validateFormat(format string) error {
-	switch format {
-	case formatText, formatJSON, formatGitHubActions:
-		return nil
-	default:
-		return fmt.Errorf("invalid --format value %q: expected text, json, or github-actions", format)
-	}
-}
-
-func validateSeverity(severity string) error {
-	switch severity {
-	case severityAll, severityDestructive:
-		return nil
-	default:
-		return fmt.Errorf("invalid --severity value %q: expected all or destructive", severity)
-	}
 }
 
 func parseIgnoredTables(values []string) ([]string, error) {

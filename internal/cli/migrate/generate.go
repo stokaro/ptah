@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrateops"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationname"
@@ -1153,8 +1154,8 @@ func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
 	if err != nil {
 		return generationSafety{}, err
 	}
-	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
-		return generationSafety{}, fmt.Errorf("unsupported safety report format %q", reportFormat)
+	if reportFormat, err = flagvalue.Optional(generateReportFormatFlag, reportFormat, "", "html", "json"); err != nil {
+		return generationSafety{}, err
 	}
 	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
 	if err != nil {

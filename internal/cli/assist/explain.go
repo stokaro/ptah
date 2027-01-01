@@ -113,7 +113,7 @@ type explainReport struct {
 
 // runExplain answers one question.
 func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error {
-	if err := validateConversationFormat(cmd, opts.format); err != nil {
+	if err := readConversationFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	if err := validateMaxToolCalls(cmd, opts.maxToolCalls); err != nil {

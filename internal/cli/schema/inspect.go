@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/schemaartifact"
@@ -475,20 +476,14 @@ func resolveInspectSources(opts schemaInspectOptions, projectCfg projectconfig.C
 // renderer. Plain hcl/sql/json stream to stdout; --out-dir composes the
 // split/write export the renderer implements.
 func resolveInspectFormat(opts schemaInspectOptions) (string, error) {
-	format := strings.ToLower(strings.TrimSpace(opts.format))
-	switch format {
-	case "", "hcl":
-		format = "hcl"
-	case "sql", "json", "dbml":
-	default:
-		return "", fmt.Errorf(
-			"unsupported --%s %q: expected hcl, sql, json, or dbml", inspectFormatFlag, opts.format)
+	format, err := flagvalue.Optional(inspectFormatFlag, opts.format, "hcl", "hcl", "sql", "json", "dbml")
+	if err != nil {
+		return "", err
 	}
 
-	split := strings.ToLower(strings.TrimSpace(opts.split))
 	outDir := strings.TrimSpace(opts.outDir)
 	if outDir == "" {
-		if split != "" {
+		if strings.TrimSpace(opts.split) != "" {
 			return "", fmt.Errorf("--%s requires --%s", inspectSplitFlag, inspectOutDirFlag)
 		}
 		return format, nil
@@ -496,13 +491,13 @@ func resolveInspectFormat(opts schemaInspectOptions) (string, error) {
 	if format == "json" || format == "dbml" {
 		return "", fmt.Errorf("--%s supports the hcl and sql formats only", inspectOutDirFlag)
 	}
+	split, err := flagvalue.Optional(inspectSplitFlag, opts.split, "object", "object", "schema", "type")
+	if err != nil {
+		return "", err
+	}
 	splitArg := ""
-	switch split {
-	case "", "object":
-	case "schema", "type":
+	if split != "object" {
 		splitArg = fmt.Sprintf(" %q", split)
-	default:
-		return "", fmt.Errorf("unsupported --%s %q: expected object, schema, or type", inspectSplitFlag, opts.split)
 	}
 	return fmt.Sprintf("{{ %s . | split%s | write %q }}", format, splitArg, outDir), nil
 }

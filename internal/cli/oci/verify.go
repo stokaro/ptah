@@ -84,7 +84,8 @@ func runVerify(cmd *cobra.Command, reference string, opts verifyOptions) error {
 	if strings.TrimSpace(opts.policy) == "" {
 		return fmt.Errorf("--%s is required: verification with no policy would check nothing", policyFlag)
 	}
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	policy, err := ociverify.LoadPolicy(opts.policy)
@@ -99,14 +100,14 @@ func runVerify(cmd *cobra.Command, reference string, opts verifyOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := writeVerify(cmd.OutOrStdout(), opts.format, report); err != nil {
+	if err := writeVerify(cmd.OutOrStdout(), format, report); err != nil {
 		return err
 	}
 	return report.Err()
 }
 
 func writeVerify(w io.Writer, format string, report ociverify.Report) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)

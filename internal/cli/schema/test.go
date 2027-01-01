@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -34,6 +33,7 @@ import (
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
@@ -304,8 +304,8 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (
 	if err := validateTestSources(opts); err != nil {
 		return err
 	}
-	if opts.report != "" && !slices.Contains(testReportFormats, opts.report) {
-		return fmt.Errorf("unsupported report format %q: want text, json, or html", opts.report)
+	if opts.report, err = flagvalue.Optional(testReportFlag, opts.report, testReportFormatText, testReportFormats...); err != nil {
+		return err
 	}
 
 	// Loaded twice, deliberately. This first read validates the documents

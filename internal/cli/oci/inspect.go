@@ -6,7 +6,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -95,7 +94,8 @@ Ptah's tag appears as tag-schema+durable-tag. Pass --` + noReferrersFlag + ` to 
 }
 
 func runInspect(cmd *cobra.Command, reference string, opts inspectOptions) error {
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -115,7 +115,7 @@ func runInspect(cmd *cobra.Command, reference string, opts inspectOptions) error
 		record.Referrers = newDiscoveredRecords(discovered)
 		record.ReferrerDiscovery = summarizeDiscovery(discovered)
 	}
-	return writeInspect(cmd.OutOrStdout(), opts.format, record)
+	return writeInspect(cmd.OutOrStdout(), format, record)
 }
 
 func newInspectRecord(info ociartifact.ManifestInfo) inspectRecord {
@@ -186,7 +186,7 @@ func summarizeDiscovery(discovered []ociartifact.DiscoveredReferrer) string {
 }
 
 func writeInspect(w io.Writer, format string, record inspectRecord) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(record)

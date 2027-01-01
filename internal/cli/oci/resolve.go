@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -61,7 +60,8 @@ alone, and the JSON document has no pinned_reference.`,
 }
 
 func runResolve(cmd *cobra.Command, reference string, opts resolveOptions) error {
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -79,11 +79,11 @@ func runResolve(cmd *cobra.Command, reference string, opts resolveOptions) error
 		MediaType:       descriptor.MediaType,
 		Size:            descriptor.Size,
 	}
-	return writeResolve(cmd.OutOrStdout(), opts.format, record)
+	return writeResolve(cmd.OutOrStdout(), format, record)
 }
 
 func writeResolve(w io.Writer, format string, record resolveRecord) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(record)

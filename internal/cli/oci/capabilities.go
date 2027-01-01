@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -57,7 +56,8 @@ It needs a registry: an oci-layout:// directory has no server to ask.`,
 }
 
 func runCapabilities(cmd *cobra.Command, reference string, opts capabilitiesOptions) error {
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -73,11 +73,11 @@ func runCapabilities(cmd *cobra.Command, reference string, opts capabilitiesOpti
 		ReferrersAPI: capabilities.ReferrersAPI,
 		Detail:       capabilities.Detail,
 	}
-	return writeCapabilities(cmd.OutOrStdout(), opts.format, record)
+	return writeCapabilities(cmd.OutOrStdout(), format, record)
 }
 
 func writeCapabilities(w io.Writer, format string, record capabilitiesRecord) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(record)

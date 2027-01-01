@@ -157,10 +157,10 @@ func TestCommand_FailurePath(t *testing.T) {
 	}{
 		{name: "no database URL", args: nil, want: "--db-url is required and must not be empty"},
 		{name: "empty database URL", args: []string{"--db-url", ""}, want: "--db-url is required and must not be empty"},
-		{name: "unknown format", args: []string{"--db-url", "sqlite:///:memory:", "--format", "yaml"}, want: "--format must be table or json"},
-		{name: "unknown deployment", args: []string{"--db-url", "sqlite:///:memory:", "--deployment", "other"}, want: "--deployment must be self-managed or managed"},
-		{name: "unknown floor", args: []string{"--db-url", "sqlite:///:memory:", "--min-severity", "severe"}, want: `--min-severity: unknown severity "severe"`},
-		{name: "unknown threshold", args: []string{"--db-url", "sqlite:///:memory:", "--fail-severity", "High"}, want: `--fail-severity: unknown severity "High"`},
+		{name: "unknown format", args: []string{"--db-url", "sqlite:///:memory:", "--format", "yaml"}, want: `invalid --format value "yaml": expected table or json`},
+		{name: "unknown deployment", args: []string{"--db-url", "sqlite:///:memory:", "--deployment", "other"}, want: `invalid --deployment value "other": expected self-managed or managed`},
+		{name: "unknown floor", args: []string{"--db-url", "sqlite:///:memory:", "--min-severity", "severe"}, want: `invalid --min-severity value "severe": expected none, low, medium, high, or critical`},
+		{name: "unknown threshold", args: []string{"--db-url", "sqlite:///:memory:", "--fail-severity", "highest"}, want: `invalid --fail-severity value "highest": expected none, low, medium, high, or critical`},
 		{name: "malformed ignore", args: []string{"--db-url", "sqlite:///:memory:", "--ignore", "GHSA-1234"}, want: `--ignore: invalid or repeated ignored advisory ID "GHSA-1234"`},
 		{name: "repeated ignore", args: []string{"--db-url", "sqlite:///:memory:", "--ignore", "CVE-2026-9547", "--ignore", "CVE-2026-9547"}, want: `--ignore: invalid or repeated ignored advisory ID "CVE-2026-9547"`},
 		// An unreachable PostgreSQL target would be written as a scan error; an

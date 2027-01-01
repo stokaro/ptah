@@ -18,10 +18,10 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 
 	"github.com/spf13/pflag"
 
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
 )
 
@@ -57,25 +57,17 @@ func RegisterFormatFlag(flags *pflag.FlagSet, target *string) {
 // names what the push wrote, and printing none would hand a caller an empty
 // value where it expects one.
 func ParseFormat(value, destination string) (Format, error) {
-	format := Format(strings.ToLower(strings.TrimSpace(value)))
-	switch format {
-	case FormatText:
-		return format, nil
-	case FormatJSON, FormatReference:
-		if ociartifact.IsLayoutRef(destination) {
-			return "", fmt.Errorf(
-				"--%s %s prints a pinned oci:// reference, and an %s destination has none; push to a registry, or use --%s %s",
-				FormatFlag, format, ociartifact.LayoutScheme, FormatFlag, FormatText,
-			)
-		}
-		return format, nil
-	default:
-		return "", unsupportedFormat(value)
+	format, err := flagvalue.OneOf(FormatFlag, value, FormatText, FormatJSON, FormatReference)
+	if err != nil {
+		return "", err
 	}
-}
-
-func unsupportedFormat(value string) error {
-	return fmt.Errorf("unsupported output format %q: expected text, json, or reference", value)
+	if format != FormatText && ociartifact.IsLayoutRef(destination) {
+		return "", fmt.Errorf(
+			"--%s %s prints a pinned oci:// reference, and an %s destination has none; push to a registry, or use --%s %s",
+			FormatFlag, format, ociartifact.LayoutScheme, FormatFlag, FormatText,
+		)
+	}
+	return format, nil
 }
 
 // record is the document --format json prints.
@@ -146,7 +138,7 @@ func Write(w io.Writer, format Format, result ociartifact.PushResult, version, t
 			Version:         version,
 		})
 	default:
-		return unsupportedFormat(string(format))
+		return fmt.Errorf("unsupported push receipt format %q", format)
 	}
 }
 

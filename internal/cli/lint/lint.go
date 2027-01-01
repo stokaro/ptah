@@ -192,12 +192,16 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return writeError(cmd, opts.format, opts.failOn, err)
 	}
-	if err := migrationlintreport.ValidateFormat(opts.format); err != nil {
+	format, err := migrationlintreport.ParseFormat(opts.format)
+	if err != nil {
 		return writeError(cmd, formatText, opts.failOn, err)
 	}
-	if err := migrationlintreport.ValidateFailOn(opts.failOn); err != nil {
+	opts.format = format
+	failOn, err := migrationlintreport.ParseFailOn(opts.failOn)
+	if err != nil {
 		return writeError(cmd, opts.format, failOnError, err)
 	}
+	opts.failOn = failOn
 	advisoryLocation, err := advisorysource.ParseLocation(opts.advisorySource)
 	if err != nil {
 		return writeError(cmd, opts.format, opts.failOn, fmt.Errorf("--%s: %w", advisorySourceFlag, err))
@@ -467,17 +471,9 @@ func writeServerVersionNotice(w io.Writer, format string, report migrationlintre
 // ReportSetupFailure reports an error that stopped the command before it ran,
 // such as a provider that did not start, the way the command reports its own
 // errors. JSON failures go to stdout with a diagnostic on stderr.
-// A format or threshold the command would refuse falls back to its default, as
-// the command's own validation does.
 func ReportSetupFailure(cmd *cobra.Command, err error) error {
 	format, _ := cmd.Flags().GetString("format")
-	if migrationlintreport.ValidateFormat(format) != nil {
-		format = formatText
-	}
 	failOn, _ := cmd.Flags().GetString("fail-on")
-	if migrationlintreport.ValidateFailOn(failOn) != nil {
-		failOn = failOnError
-	}
 	return writeError(cmd, format, failOn, err)
 }
 
@@ -485,7 +481,19 @@ func ReportSetupFailure(cmd *cobra.Command, err error) error {
 // error. The report carries the words every other command reports err with, so an
 // interrupted lint says that it was canceled and not which call noticed it
 // first. The returned error wraps err.
+//
+// An error can arrive before the flags are read. A format or threshold the
+// command would refuse falls back to its default here, as the command's own
+// validation does.
 func writeError(cmd *cobra.Command, format, failOn string, err error) error {
+	format, formatErr := migrationlintreport.ParseFormat(format)
+	if formatErr != nil {
+		format = formatText
+	}
+	failOn, failOnErr := migrationlintreport.ParseFailOn(failOn)
+	if failOnErr != nil {
+		failOn = failOnError
+	}
 	if format == formatJSON {
 		err = cmdutil.Fail(cmd, err)
 		cmdutil.WriteJSONFailure(cmd, "migrations lint", err)

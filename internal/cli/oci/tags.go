@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -41,7 +40,8 @@ manifest each one names. The reference can name an oci-layout:// directory.`,
 }
 
 func runTags(cmd *cobra.Command, reference string, opts tagsOptions) error {
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -52,11 +52,11 @@ func runTags(cmd *cobra.Command, reference string, opts tagsOptions) error {
 	if err != nil {
 		return err
 	}
-	return writeTags(cmd.OutOrStdout(), opts.format, ociartifact.SortedTags(tags))
+	return writeTags(cmd.OutOrStdout(), format, ociartifact.SortedTags(tags))
 }
 
 func writeTags(w io.Writer, format string, tags []string) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(tags)

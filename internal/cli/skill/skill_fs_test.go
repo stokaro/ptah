@@ -85,7 +85,7 @@ func TestInstall_FailurePath(t *testing.T) {
 		wantErr string
 	}{
 		{"no destination", []string{"install"}, `name the agent with --agent, or a skills directory with --skills-dir`},
-		{"unknown agent", []string{"install", "--agent", "windsurf"}, `unknown agent "windsurf"; use one of claude, codex, cursor, copilot`},
+		{"unknown agent", []string{"install", "--agent", "windsurf"}, `--agent: unknown agent "windsurf"; use one of claude, codex, cursor, copilot`},
 		{"agent and directory", []string{"install", "--agent", "claude", "--skills-dir", "x"},
 			`if any flags in the group \[agent skills-dir\] are set none of the others can be; \[agent skills-dir\] were all set`},
 		{"unknown skill", []string{"install", "missing", "--skills-dir", "x"}, `unknown skill "missing"; Ptah ships ptah-schema`},

@@ -71,7 +71,8 @@ func runReferrers(cmd *cobra.Command, reference string, opts referrerOptions) er
 	if _, err := ocireferrers.ArtifactType(opts.filter); err != nil {
 		return err
 	}
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -82,5 +83,5 @@ func runReferrers(cmd *cobra.Command, reference string, opts referrerOptions) er
 	if err != nil {
 		return fmt.Errorf("list OCI referrers: %w", err)
 	}
-	return ocireferrers.Write(cmd.OutOrStdout(), strings.ToLower(strings.TrimSpace(opts.format)), records)
+	return ocireferrers.Write(cmd.OutOrStdout(), strings.ToLower(strings.TrimSpace(format)), records)
 }

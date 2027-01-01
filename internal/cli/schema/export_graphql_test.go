@@ -209,8 +209,8 @@ func TestSchemaExportGraphQLOperationsFailurePath(t *testing.T) {
 		},
 		{
 			name:    "one bad value among good ones",
-			value:   "list,by-ID",
-			wantErr: `--graphql-operations: unknown GraphQL operation "by-ID": expected none, list, by-id, create-input, or update-input`,
+			value:   "list,by-key",
+			wantErr: `--graphql-operations: unknown GraphQL operation "by-key": expected none, list, by-id, create-input, or update-input`,
 		},
 	}
 

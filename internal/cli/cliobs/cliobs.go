@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/rundiag"
 	"ptah.run/migration/migrator"
 )
@@ -158,22 +159,19 @@ func Start(ctx context.Context, opts Options) (*Runtime, error) {
 	if logWriter == nil {
 		logWriter = os.Stderr
 	}
-	logFormat := strings.TrimSpace(opts.LogFormat)
-	if logFormat == "" {
-		logFormat = logFormatText
+	logFormat, err := flagvalue.Optional(LogFormatFlagName, opts.LogFormat, logFormatText, logFormatText, logFormatJSON)
+	if err != nil {
+		return nil, err
 	}
 
 	options := handlerOptions(logLevel, recordedRedaction(ctx))
 	var logger *slog.Logger
 	human := true
-	switch logFormat {
-	case logFormatText:
-		logger = slog.New(slog.NewTextHandler(logWriter, options))
-	case logFormatJSON:
+	if logFormat == logFormatJSON {
 		logger = slog.New(slog.NewJSONHandler(logWriter, options))
 		human = false
-	default:
-		return nil, fmt.Errorf("invalid --%s value %q: expected text or json", LogFormatFlagName, opts.LogFormat)
+	} else {
+		logger = slog.New(slog.NewTextHandler(logWriter, options))
 	}
 	logger = logger.With("correlation_id", newCorrelationID(), "command", opts.Command)
 
@@ -505,7 +503,7 @@ type OutputMode struct {
 // LogWriter reserves stdout for a command's document. A command without a
 // document can stream JSON log records there instead.
 func (mode OutputMode) LogWriter(stdout, stderr io.Writer) io.Writer {
-	if mode.LogFormat == logFormatJSON && !mode.JSONDocument {
+	if flagvalue.Is(mode.LogFormat, logFormatJSON) && !mode.JSONDocument {
 		return stdout
 	}
 	return stderr

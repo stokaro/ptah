@@ -39,7 +39,7 @@ func TestArtifactType_FailurePath(t *testing.T) {
 
 	_, err := ocireferrers.ArtifactType("schema")
 
-	c.Assert(err, qt.ErrorMatches, `unsupported referrer type "schema": expected all, lint, plan, or deployment`)
+	c.Assert(err, qt.ErrorMatches, `invalid --type value "schema": expected all, lint, plan, or deployment`)
 }
 
 func TestNewRecords_SortsAndClonesDescriptors(t *testing.T) {
@@ -136,5 +136,5 @@ func TestWrite_FailurePath(t *testing.T) {
 
 	err := ocireferrers.Write(&bytes.Buffer{}, "yaml", nil)
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }

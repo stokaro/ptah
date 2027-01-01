@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/lintdialect"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/migrationlintreport"
@@ -131,12 +132,16 @@ type sqlLintReport struct {
 }
 
 func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
+	format, err := flagvalue.OneOf("format", opts.format, formatText, formatJSON)
+	if err != nil {
+		return writeSQLLintError(cmd, formatText, err.Error())
+	}
+	opts.format = format
 	if err := validateSQLLintOptions(opts); err != nil {
 		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 	provider, provided := engineruntime.Selected(cmd.Context())
 	var normalizedDialect string
-	var err error
 	if provided {
 		normalizedDialect, err = providedDialect(provider, opts.dialect)
 	} else {
@@ -234,9 +239,6 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 // dialect is read afterwards, by builtInDialect or, when a provider serves the
 // run, by providedDialect.
 func validateSQLLintOptions(opts sqlLintOptions) error {
-	if opts.format != formatText && opts.format != formatJSON {
-		return fmt.Errorf("invalid --format value %q: expected text or json", opts.format)
-	}
 	if opts.version != "" && opts.dialect == "" {
 		return fmt.Errorf("--%s requires --dialect", serverversion.FlagName)
 	}

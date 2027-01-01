@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/mcpserver"
 	"ptah.run/internal/servertarget"
 )
@@ -301,7 +302,7 @@ func refuseDependent(cmd *cobra.Command, flags []dependentFlag, needs, reason st
 
 // resolveClasses maps the directory flags onto artifact classes.
 func resolveClasses(opts *Options) (map[agentpolicy.ArtifactClass]agentworkspace.ClassConfig, error) {
-	writable, err := writableClasses(opts.AllowWrite)
+	writable, err := artifactClasses(AllowWriteFlag, opts.AllowWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -352,15 +353,14 @@ func nameOverlappingFlags(opts *Options, err error) error {
 		outer.name, outer.dir, inner.name, inner.dir, err)
 }
 
-// writableClasses parses --allow-write, refusing a class this build does not
-// know rather than ignoring it.
-func writableClasses(values []string) ([]agentpolicy.ArtifactClass, error) {
+// artifactClasses parses a flag that lists artifact classes, refusing a class
+// this build does not know rather than ignoring it.
+func artifactClasses(flag string, values []string) ([]agentpolicy.ArtifactClass, error) {
 	classes := make([]agentpolicy.ArtifactClass, 0, len(values))
 	for _, value := range values {
-		class := agentpolicy.ArtifactClass(strings.TrimSpace(value))
-		if !slices.Contains(agentpolicy.ArtifactClasses(), class) {
-			return nil, fmt.Errorf("--%s: unknown artifact class %q; want migrations, schema or tests",
-				AllowWriteFlag, value)
+		class, err := flagvalue.OneOf(flag, value, agentpolicy.ArtifactClasses()...)
+		if err != nil {
+			return nil, err
 		}
 		classes = append(classes, class)
 	}
@@ -419,13 +419,16 @@ func buildWithoutWorkspace(opts *Options) (*agentapi.Session, func(), error) {
 // resolvePolicy assembles the invocation layer from the flags and the project
 // layer from the repository, in that order of authority.
 func resolvePolicy(opts *Options, root string) (*agentpolicy.Policy, error) {
-	writable, err := writableClasses(opts.AllowWrite)
+	writable, err := artifactClasses(AllowWriteFlag, opts.AllowWrite)
+	if err != nil {
+		return nil, err
+	}
+	deletes, err := artifactClasses(AllowDeleteFlag, opts.AllowDelete)
 	if err != nil {
 		return nil, err
 	}
 	deletable := make(map[agentpolicy.ArtifactClass]bool)
-	for _, value := range opts.AllowDelete {
-		class := agentpolicy.ArtifactClass(strings.TrimSpace(value))
+	for _, class := range deletes {
 		if !slices.Contains(writable, class) {
 			return nil, fmt.Errorf("--%s requires --%s for %q", AllowDeleteFlag, AllowWriteFlag, class)
 		}
@@ -545,10 +548,9 @@ func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 	if opts.AllowDatabaseInspect == "" {
 		return nil, nil //nolint:nilnil // "the operator said nothing" is not a rule and not a failure
 	}
-	verdict, known := inspectionVerdicts[opts.AllowDatabaseInspect]
-	if !known {
-		return nil, fmt.Errorf("--%s: unknown verdict %q; want ask or allow",
-			AllowDatabaseInspectFlag, opts.AllowDatabaseInspect)
+	requested, err := flagvalue.OneOf(AllowDatabaseInspectFlag, opts.AllowDatabaseInspect, "ask", "allow")
+	if err != nil {
+		return nil, err
 	}
 	class, err := databaseClass(opts.DatabaseClass)
 	if err != nil {
@@ -560,7 +562,7 @@ func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 	return &agentpolicy.Rule{
 		Capability: agentpolicy.DatabaseInspect,
 		Database:   class,
-		Verdict:    verdict,
+		Verdict:    inspectionVerdicts[requested],
 	}, nil
 }
 
@@ -577,15 +579,7 @@ var inspectionVerdicts = map[string]agentpolicy.Verdict{
 // databaseClass resolves the operator's classification, defaulting to the one
 // that grants nothing.
 func databaseClass(requested string) (agentpolicy.DatabaseClass, error) {
-	if requested == "" {
-		return agentpolicy.ClassUnclassified, nil
-	}
-	for _, known := range agentpolicy.DatabaseClasses() {
-		if string(known) == requested {
-			return known, nil
-		}
-	}
-	return "", fmt.Errorf("--%s: unknown class %q", DatabaseClassFlag, requested)
+	return flagvalue.Optional(DatabaseClassFlag, requested, agentpolicy.ClassUnclassified, agentpolicy.DatabaseClasses()...)
 }
 
 // readProjectPolicy reads the repository's own policy file, if it has one.

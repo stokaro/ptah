@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/capabilitysource"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/providerselect"
 	"ptah.run/internal/serverprofile"
@@ -82,7 +83,8 @@ func runCapabilities(cmd *cobra.Command, opts *options) error {
 	// Asked here rather than left to WriteProfile, which asks it again: a
 	// --format typo resolved after the dial reports a connection failure for a
 	// target the operator never meant to reach.
-	if err := validateFormat(opts.format); err != nil {
+	format, err := readFormat(opts.format)
+	if err != nil {
 		return err
 	}
 
@@ -131,7 +133,7 @@ func runCapabilities(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 
-	return WriteProfile(cmd.OutOrStdout(), opts.format, profile)
+	return WriteProfile(cmd.OutOrStdout(), format, profile)
 }
 
 // declaredLines are the release lines a provider declares, as the profile
@@ -209,14 +211,11 @@ func SessionReading(capabilities capability.Capabilities) serverprofile.Reading 
 	return serverprofile.Reading{Capabilities: capabilities, Reason: sessionRefinementReason}
 }
 
-// validateFormat rejects a format value both entry points have to reject the
-// same way. Two spellings of this message is how the pre-connect check and the
-// renderer come to disagree about which values exist.
-func validateFormat(format string) error {
-	if format != formatText && format != formatJSON {
-		return fmt.Errorf("invalid --format value %q: expected text or json", format)
-	}
-	return nil
+// readFormat reads a --format value both entry points have to read the same
+// way. Two lists of formats is how the pre-connect check and the renderer come
+// to disagree about which values exist.
+func readFormat(format string) (string, error) {
+	return flagvalue.OneOf("format", format, formatText, formatJSON)
 }
 
 // WriteProfile renders a profile to w in the named format, and is exported
@@ -235,7 +234,8 @@ func validateFormat(format string) error {
 // runCapabilities calls this, so the seam is the path the command takes rather
 // than a second renderer that can drift from it.
 func WriteProfile(w io.Writer, format string, profile serverprofile.Profile) error {
-	if err := validateFormat(format); err != nil {
+	format, err := readFormat(format)
+	if err != nil {
 		return err
 	}
 	if format == formatJSON {

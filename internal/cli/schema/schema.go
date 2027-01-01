@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/docsrender"
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/fileopen"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/goannotationexport"
 	"ptah.run/internal/graphqlrender"
 	"ptah.run/internal/openapirender"
@@ -79,6 +80,16 @@ const (
 	protoOnTypeMoveFlag           = "proto-on-type-move"
 	protoCommentsFlag             = "proto-comments"
 )
+
+// exportSourceFormats is every value --from takes, in the order its refusal
+// names them.
+var exportSourceFormats = []string{
+	exportFormatGo,
+	exportFormatYAML,
+	exportFormatHCL,
+	exportFormatSQL,
+	exportFormatDBML,
+}
 
 // exportTargetFormats is every value --to takes, in the order the flag's help
 // and validateExportOptions's refusal both name them.
@@ -218,8 +229,8 @@ The JSON Schema output describes the parsed representation of every supported
 }
 
 func runAnnotations(cmd *cobra.Command, format, outPath string) error {
-	if strings.TrimSpace(format) != "json-schema" {
-		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf("unsupported --format %q: expected json-schema", format), "format"))
+	if _, err := flagvalue.OneOf("format", format, "json-schema"); err != nil {
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, "format"))
 	}
 	runtime, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
@@ -476,11 +487,16 @@ type exportOptions struct {
 
 //nolint:gocognit,gocyclo // Each export format selects its own input validation and output writer.
 func runExport(cmd *cobra.Command, opts exportOptions) error {
-	// Normalize format selectors up front so validation and routing agree; an
-	// untrimmed --to must never fall through routing while still reaching the
-	// annotation-cleanup step below.
-	opts.from = strings.TrimSpace(opts.from)
-	opts.to = strings.TrimSpace(opts.to)
+	// Normalize format selectors up front so validation and routing agree; a
+	// --to in another spelling must never fall through routing while still
+	// reaching the annotation-cleanup step below. A value that names no format
+	// stays as written, for the refusal below to quote.
+	if from, err := flagvalue.OneOf(exportFromFlag, opts.from, append(slices.Clone(exportSourceFormats), exportSourceDB)...); err == nil {
+		opts.from = from
+	}
+	if to, err := flagvalue.OneOf(exportToFlag, opts.to, exportTargetFormats...); err == nil {
+		opts.to = to
+	}
 	// Resolved on every export, not only the ones that reach the html branch
 	// with --open. A malformed value is a configuration error the operator
 	// should hear about the first time they run the command, not on the day
@@ -726,8 +742,8 @@ func validateExportOptions(opts exportOptions) error {
 	if opts.dialect != "" && platform.NormalizeDialect(opts.dialect) == "" {
 		return fmt.Errorf("unsupported --%s %q", exportDialectFlag, opts.dialect)
 	}
-	if !slices.Contains(exportTargetFormats, opts.to) {
-		return fmt.Errorf("unsupported --to %q: expected %s", opts.to, exportTargetList())
+	if _, err := flagvalue.OneOf(exportToFlag, opts.to, exportTargetFormats...); err != nil {
+		return err
 	}
 	if opts.to == exportFormatHCL && strings.TrimSpace(opts.outPath) == "" {
 		return fmt.Errorf("--out is required for --%s %s", exportToFlag, exportFormatHCL)

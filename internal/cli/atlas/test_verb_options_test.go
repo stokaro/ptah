@@ -251,7 +251,7 @@ func TestCompatCommand_TestVerbsForwardReportFormat(t *testing.T) {
 			// swallowed unknown values would run the default text report here
 			// and exit 0.
 			badOut, badErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--report", "nosuch"))
-			c.Assert(badErr, qt.ErrorMatches, `unsupported report format "nosuch": want text, json, or html`,
+			c.Assert(badErr, qt.ErrorMatches, `invalid --report value "nosuch": expected text, json, or html`,
 				qt.Commentf("%s", badOut))
 		})
 	}

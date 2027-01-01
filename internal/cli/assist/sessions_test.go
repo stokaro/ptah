@@ -125,7 +125,7 @@ func TestSessionsDelete_AnUnknownFormatRemovesNothing(t *testing.T) {
 	_, err := execute(c, configHome(c, profileFor("https://example.invalid/v1")),
 		"sessions", "delete", id, "--workspace", root, "--format", "bogus")
 
-	c.Assert(err, qt.ErrorMatches, `--format: unknown format "bogus"; want text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "bogus": expected text or json`)
 	c.Assert(sessionFiles(c, root), qt.DeepEquals, []string{id + ".jsonl"})
 }
 
@@ -189,7 +189,7 @@ func TestSessions_FailurePath(t *testing.T) {
 		{
 			name:    "an unknown output format",
 			args:    []string{"sessions", "list", "--format", "yaml"},
-			wantErr: `--format: unknown format "yaml"; want text or json`,
+			wantErr: `invalid --format value "yaml": expected text or json`,
 		},
 	}
 
