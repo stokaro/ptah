@@ -1204,7 +1204,7 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
-| `--version` | `string` | — | `PTAH_VERSION` | — |
+| `--version` | `stringArray` | `[]` | `PTAH_VERSION` | — |
 
 </div>
 

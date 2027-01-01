@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -220,21 +221,34 @@ func TestCompatCommand_MigrateRebaseForwardsToNative(t *testing.T) {
 	assertNativeValidatePasses(c, dir)
 }
 
-func TestCompatCommand_MigrateRebaseRejectsMultipleVersions(t *testing.T) {
+// A branch that added several migrations moves them in one run, in the order
+// they are named, as the version or as the file name. The checksum is written
+// once, after the last of them.
+func TestCompatCommand_MigrateRebaseMovesSeveralVersions(t *testing.T) {
 	c := qt.New(t)
-
+	dir := t.TempDir()
+	writeMigrateMaintFixture(c, dir)
+	c.Assert(os.WriteFile(filepath.Join(dir, "3_add_name.sql"), []byte("ALTER TABLE users ADD COLUMN name TEXT;\n"), 0o600), qt.IsNil)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
 	cmd := atlas.NewCompatCommand("atlas")
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"migrate", "rebase", "1", "2"})
+	cmd.SetArgs([]string{"migrate", "rebase", "--dir", "file://" + dir, "2_add_email.sql", "1"})
 
-	err := cmd.Execute()
+	err = cmd.Execute()
 
-	// Atlas documents a repeatable positional; Ptah forwards one migration per
-	// run and rejects the rest loudly instead of silently dropping them.
-	c.Assert(err, qt.ErrorMatches,
-		`atlas migrate rebase accepts multiple version arguments, but Ptah does not implement processing more than one per run yet`)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out.String()))
+	c.Assert(out.String(), qt.Matches, `(?s).*Rebased migration 2 to \d+.*Rebased migration 1 to \d+.*`)
+	c.Assert(strings.Count(out.String(), "Wrote "+dir+"/atlas.sum"), qt.Equals, 1)
+	entries, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 3)
+	c.Assert(filepath.Base(entries[0]), qt.Equals, "3_add_name.sql")
+	c.Assert(filepath.Base(entries[1]), qt.Matches, `\d{14}_add_email\.sql`)
+	c.Assert(filepath.Base(entries[2]), qt.Matches, `\d{14}_init\.sql`)
+	assertNativeValidatePasses(c, dir)
 }
 
 func TestCompatCommand_MigrateRebaseRejectsVersionRanges(t *testing.T) {

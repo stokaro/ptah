@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -29,12 +30,13 @@ import (
 type Options struct {
 	DBURL         string
 	MigrationsDir string
-	Version       string
-	DirFormat     string
-	Force         bool
-	AtlasEnv      string
-	ConfigPath    string
-	EnvName       string
+	// Versions are the migrations the command operates on, in the order given.
+	Versions   []string
+	DirFormat  string
+	Force      bool
+	AtlasEnv   string
+	ConfigPath string
+	EnvName    string
 
 	ConnectTimeout      string
 	MigrationsSchema    string
@@ -43,10 +45,24 @@ type Options struct {
 	RevisionTableFormat string
 }
 
-// RegisterFlags installs the shared maintenance flags on a command.
+// RegisterFlags installs the shared maintenance flags on a command that operates
+// on one migration.
 func RegisterFlags(flags *pflag.FlagSet, opts *Options) {
+	opts.Versions = make([]string, 1)
+	flags.StringVar(&opts.Versions[0], "version", "", "Migration version to operate on (required)")
+	registerSharedFlags(flags, opts)
+}
+
+// RegisterRepeatableFlags installs the shared maintenance flags on a command
+// that operates on several migrations in one run.
+func RegisterRepeatableFlags(flags *pflag.FlagSet, opts *Options) {
+	flags.StringArrayVar(&opts.Versions, "version", nil,
+		"Migration version to operate on; repeat the flag for more than one, in the order to act on them (required)")
+	registerSharedFlags(flags, opts)
+}
+
+func registerSharedFlags(flags *pflag.FlagSet, opts *Options) {
 	flags.StringVar(&opts.MigrationsDir, "migrations-dir", "./migrations", "Directory containing migration files")
-	flags.StringVar(&opts.Version, "version", "", "Migration version to operate on (required)")
 	flags.StringVar(&opts.DirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	flags.StringVar(&opts.DBURL, "db-url", "", "Database URL used to verify applied state (default: project database URL)")
 	flags.BoolVar(&opts.Force, "force", false, "Proceed even when the migration is already applied")
@@ -60,14 +76,16 @@ func RegisterFlags(flags *pflag.FlagSet, opts *Options) {
 	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.RevisionTableFormat)
 }
 
-// Resolved holds the validated directory, version, and format for an operation.
+// Resolved holds the validated directory, versions, and format for an operation.
+// It names at least one version, and exactly one for a command registered with
+// [RegisterFlags].
 type Resolved struct {
-	Dir     string
-	Version string
-	Format  migrationfile.DirFormat
+	Dir      string
+	Versions []string
+	Format   migrationfile.DirFormat
 }
 
-// Resolve validates the directory, parses the version, and parses the directory
+// Resolve validates the directory, requires a version, and parses the directory
 // format.
 func (o *Options) Resolve(cmd *cobra.Command) (Resolved, error) {
 	cfg, err := dbcli.LoadProjectConfig(cmd, o.ConfigPath)
@@ -83,14 +101,14 @@ func (o *Options) Resolve(cmd *cobra.Command) (Resolved, error) {
 	if err := cmdutil.StatDir(o.MigrationsDir); err != nil {
 		return Resolved{}, err
 	}
-	if o.Version == "" {
+	if len(o.Versions) == 0 || slices.Contains(o.Versions, "") {
 		return Resolved{}, fmt.Errorf("--version is required")
 	}
 	format, err := migrationfile.ParseDirFormat(o.DirFormat)
 	if err != nil {
 		return Resolved{}, err
 	}
-	return Resolved{Dir: o.MigrationsDir, Version: o.Version, Format: format}, nil
+	return Resolved{Dir: o.MigrationsDir, Versions: o.Versions, Format: format}, nil
 }
 
 func (o *Options) applyProjectConfig(cmd *cobra.Command, cfg projectconfig.Config) error {
@@ -122,9 +140,9 @@ const (
 	Edit
 )
 
-// Guard preserves applied history. A dirty migration still needs its files
-// for repair, but editing the SQL can be part of that repair.
-func (o *Options) Guard(ctx context.Context, w io.Writer, version string, format migrationfile.DirFormat, change Change) error {
+// Guard preserves applied history of each of versions. A dirty migration still
+// needs its files for repair, but editing the SQL can be part of that repair.
+func (o *Options) Guard(ctx context.Context, w io.Writer, versions []string, format migrationfile.DirFormat, change Change) error {
 	if o.DBURL == "" {
 		fmt.Fprintln(w, "warning: --db-url not provided; applied migration state was not verified")
 		return nil
@@ -181,7 +199,12 @@ func (o *Options) Guard(ctx context.Context, w io.Writer, version string, format
 	if err != nil {
 		return fmt.Errorf("error reading migrations: %w", err)
 	}
-	return checkHistory(files, revisions, version, change)
+	for _, version := range versions {
+		if err := checkHistory(files, revisions, version, change); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkHistory(files []migrationfile.File, revisions []migrator.MigrationRevision, version string, change Change) error {

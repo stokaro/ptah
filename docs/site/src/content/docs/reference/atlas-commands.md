@@ -75,7 +75,7 @@ listed.
 | `ptah-compat migrate ls` | List the migration files in the directory | — |
 | `ptah-compat migrate new` | Create a new migration file | — |
 | `ptah-compat migrate push` | Publish a migration directory to its configured repository | — |
-| `ptah-compat migrate rebase` | Move a migration to the end of history and update the directory checksum | — |
+| `ptah-compat migrate rebase` | Move migrations to the end of history and update the directory checksum | — |
 | `ptah-compat migrate rm` | Remove a migration file and update the directory checksum | — |
 | `ptah-compat migrate set` | Set migration revision state | — |
 | `ptah-compat migrate show` | Print the contents of one or more migration files | — |
@@ -1450,12 +1450,12 @@ directory checksum is rewritten afterwards. Atlas keeps `migrate edit` outside
 its community build, so this is a free Ptah capability rather than an Atlas CE
 stub.
 
-### `ptah-compat migrate rebase {name | version}`
+### `ptah-compat migrate rebase {name | version}...`
 
-Forwards to `ptah migrations rebase`: re-timestamps the selected migration
-past every existing version and rewrites the directory checksum. Multiple
-positional values and `a...b` version ranges are rejected loudly; forward one
-migration per run. Atlas keeps `migrate rebase` outside its community build,
+Forwards to `ptah migrations rebase`: re-timestamps the selected migrations
+past every existing version, in the order given, and rewrites the directory
+checksum once. If one of them cannot move, no file is renamed. An `a...b`
+version range is refused. Atlas keeps `migrate rebase` outside its community build,
 so this is a free Ptah capability rather than an Atlas CE stub.
 
 ### `ptah-compat migrate rm {name | version}`

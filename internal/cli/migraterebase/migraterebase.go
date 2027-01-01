@@ -26,7 +26,11 @@ greater than every existing version, so it applies after concurrently-merged
 work, then rewrites ptah.sum / atlas.sum. Because it changes the migration's
 version, it is only valid for an unapplied migration: it refuses a migration that
 is already applied in the database given by --db-url unless --force is passed;
-without --db-url it warns that applied state was not verified.`,
+without --db-url it warns that applied state was not verified.
+
+Repeat --version to move several migrations in one run. They go to the end in the
+order the flags are given, and the integrity file is rewritten once. When one of
+them cannot be moved, no file is renamed.`,
 		Args:          cmdutil.NoPositionalArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -34,7 +38,7 @@ without --db-url it warns that applied state was not verified.`,
 			return runRebase(cmd, opts)
 		},
 	}
-	migratemaint.RegisterFlags(cmd.Flags(), opts)
+	migratemaint.RegisterRepeatableFlags(cmd.Flags(), opts)
 	cmd.SetFlagErrorFunc(cmdutil.FlagErrorFunc)
 	return cmd
 }
@@ -44,21 +48,23 @@ func runRebase(cmd *cobra.Command, opts *migratemaint.Options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	dir, version, format := r.Dir, r.Version, r.Format
-	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format, migratemaint.RemoveOrRename); err != nil {
+	dir, format := r.Dir, r.Format
+	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), r.Versions, format, migratemaint.RemoveOrRename); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	newVersion, res, err := migrateops.Rebase(dir, version, format, migrationfile.AtlasTemplateData{Env: opts.AtlasEnv})
+	moved, res, err := migrateops.Rebase(dir, r.Versions, format, migrationfile.AtlasTemplateData{Env: opts.AtlasEnv})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if res.Checkpoint != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: migration %s moved past checkpoint %s. Verify that the checkpoint does not already contain this change.\n", version, res.Checkpoint)
-	}
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "Rebased migration %s to %d\n", version, newVersion)
-	for _, f := range res.Files {
-		fmt.Fprintf(out, "  %s/%s\n", dir, f)
+	for _, migration := range moved {
+		if migration.Checkpoint != "" {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: migration %s moved past checkpoint %s. Verify that the checkpoint does not already contain this change.\n", migration.Version, migration.Checkpoint)
+		}
+		fmt.Fprintf(out, "Rebased migration %s to %d\n", migration.Version, migration.NewVersion)
+		for _, f := range migration.Files {
+			fmt.Fprintf(out, "  %s/%s\n", dir, f)
+		}
 	}
 	fmt.Fprintf(out, "Wrote %s/%s\n", dir, res.SumFile)
 	return nil

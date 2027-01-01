@@ -115,16 +115,10 @@ type atlasPositionalArg struct {
 	// mapValue rewrites the positional value before it is appended as the
 	// native flag pair.
 	mapValue func(string) (string, error)
-	// variadic marks a positional Atlas documents as repeatable. Ptah forwards
-	// a single value and rejects multiple values loudly until multi-value
-	// forwarding is implemented.
-	variadic bool
-	// repeatable marks a variadic positional whose native flag accumulates
-	// every occurrence, so each value is forwarded as its own flag pair rather
-	// than refused. It is a second field rather than an inference from variadic
-	// because forwarding several values to a native flag that holds ONE would
-	// silently keep the last and drop the rest, which is the failure the
-	// refusal exists to prevent.
+	// repeatable marks a positional Atlas documents as repeatable, whose native
+	// flag accumulates every occurrence, so each value is forwarded as its own
+	// flag pair. Several values for a native flag that holds one are refused:
+	// forwarding them would silently keep the last and drop the rest.
 	repeatable bool
 	// mapAll, when set, maps every value given for the positional, none
 	// included, to native arguments in place of the rules above, and its
@@ -1071,21 +1065,22 @@ func atlasMigrateEditVerb() atlasVerb {
 
 // atlasMigrateRebaseVerb forwards `atlas migrate rebase` to the native
 // `ptah migrations rebase` command, which re-timestamps the selected migration
-// to the end of history and rewrites the directory checksum. Atlas documents a
-// repeatable {name | version} positional; Ptah forwards one migration per run
-// and rejects multiple values and version ranges loudly.
+// to the end of history and rewrites the directory checksum. The repeatable
+// {name | version} positional maps to the native --version, one flag pair per
+// value, so the migrations move in the order given and the checksum is written
+// once. Version ranges are refused.
 func atlasMigrateRebaseVerb() atlasVerb {
 	return atlasVerb{
 		use:        "rebase",
 		displayUse: "rebase [flags] {name | version}...",
-		short:      "Move a migration to the end of history and update the directory checksum",
+		short:      "Move migrations to the end of history and update the directory checksum",
 		native:     "migrations rebase",
 		factory:    migraterebase.NewMigrateRebaseCommand,
 		positionals: []atlasPositionalArg{{
 			name:       "version",
 			nativeName: "version",
 			mapValue:   atlasMigrateVersionValue,
-			variadic:   true,
+			repeatable: true,
 		}},
 		prefixArgs:          atlasMigrateMaintPrefixArgs(),
 		nativeOnlyFlags:     atlasMigrateMaintNativeOnlyFlags(),
@@ -1156,7 +1151,6 @@ func atlasMigrateShowVerb() atlasVerb {
 			name:       "version",
 			nativeName: "version",
 			mapValue:   atlasMigrateVersionValue,
-			variadic:   true,
 			repeatable: true,
 		}},
 		prefixArgs:       atlasMigrateReadPrefixArgs(),
@@ -2188,11 +2182,6 @@ func mapAtlasPositionalArgs(group string, verb atlasVerb, args []string) (remain
 				return nil, nil, err
 			}
 			return withoutPositionals, tail, nil
-		}
-		if positional.variadic {
-			return nil, nil, fmt.Errorf(
-				"atlas %s %s accepts multiple %s arguments, but Ptah does not implement processing more than one per run yet",
-				group, verb.use, positional.name)
 		}
 		return nil, nil, fmt.Errorf("atlas %s %s accepts one %s argument, got %q", group, verb.use, positional.name, positionals)
 	}
