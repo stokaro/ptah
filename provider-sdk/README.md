@@ -254,6 +254,10 @@ returns to 0.
   another outcome for the same reply. It raises the major. Making
   `Execution.applied_count` count something else would be one; so would
   refusing a reply that contract 25.0 accepts.
+- A check that starts to refuse what was never valid corrects the SDK and keeps
+  the version, such as one that refuses a grant on an object without a name.
+  The release notes name each such check, because a provider that sends such a
+  reply stops working with a newer host.
 - A release that changes only Go API keeps the contract version.
 
 **Additions are negotiated in both directions.** A minor adds vocabulary; it
