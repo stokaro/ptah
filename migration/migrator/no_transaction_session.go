@@ -38,14 +38,14 @@ func (m *Migrator) withNoTransactionSession(
 	if m.conn.Writer().IsDryRun() || m.noTransactionSession != nil {
 		return use(m)
 	}
-	if implicitCommitDialect(m.connectionDialect()) {
+	if m.witness() != nil {
 		return m.conn.WithSession(ctx, func(metadataConn *dbschema.DatabaseConnection) error {
 			metadataScoped := *m
 			metadataScoped.conn = metadataConn
 			if metadataScoped.migrationsSchema == "" {
 				metadataScoped.migrationsSchema = metadataScoped.connectionMetadataSchema()
 			}
-			if err := metadataScoped.refuseMySQLTemporaryMetadataShadow(ctx); err != nil {
+			if err := metadataScoped.refuseShadowedRecord(ctx); err != nil {
 				return err
 			}
 			return m.withBodySession(ctx, func(bodyConn *dbschema.DatabaseConnection) error {
@@ -124,8 +124,8 @@ func (m *Migrator) restoreSessionPrefix(
 	}
 	executionConn := m.noTransactionConnection()
 	statements := splitSQLStatementsForConnection(executionConn, migrationSQLForDirection(migration, direction))
-	if implicitCommitDialect(m.connectionDialect()) {
-		if index := unrestorableSessionRead(statements, resumeFrom-1, m.connectionDialect()); index >= 0 {
+	if reads := m.services().SessionReads; reads != nil {
+		if index := reads.UnrestorableRead(statements, resumeFrom-1); index >= 0 {
 			return fmt.Errorf(
 				"migration %d cannot reconstruct session state for statement %d. "+
 					"It may depend on session-local state that cannot be restored safely. "+
@@ -474,99 +474,4 @@ func isHashTemporaryIdentifier(token lexer.Token) bool {
 
 func matchesAnyKeyword(token lexer.Token, keywords ...string) bool {
 	return slices.ContainsFunc(keywords, token.MatchIdentifierValue)
-}
-
-// A fresh MySQL session cannot recover generated IDs or row counts. SET
-// can restore a literal or a system setting, but evaluating an expression
-// again can silently choose a different key.
-func unrestorableSessionRead(statements []string, prefix int, dialect string) int {
-	for index, statement := range statements {
-		tokens := significantSQLTokens(statement, dialect)
-		if len(tokens) == 0 {
-			continue
-		}
-		replay := tokens[0].MatchIdentifierValue("SET")
-		if index < prefix && !replay {
-			if writesUserVariable(tokens) {
-				return index
-			}
-			continue
-		}
-		for i, token := range tokens {
-			if matchesAnyKeyword(token, "LAST_INSERT_ID", "ROW_COUNT", "FOUND_ROWS") && i+1 < len(tokens) && tokens[i+1].Value == "(" {
-				return index
-			}
-		}
-		if replay && index < prefix && !restorableVariables(tokens) {
-			return index
-		}
-	}
-	return -1
-}
-
-// Even a durable INSERT or UPDATE can assign @name inside an expression.
-// The row commits, but replaying only an earlier SET restores the wrong
-// value. Outside SET, = is a comparison and := writes the variable.
-func writesUserVariable(tokens []lexer.Token) bool {
-	var userVariable bool
-	for i := 0; i < len(tokens); i++ {
-		token := tokens[i]
-		if token.Type == lexer.TokenString {
-			continue
-		}
-		switch token.Value {
-		case "@":
-			if i+1 < len(tokens) && tokens[i+1].Value == "@" {
-				i++
-				continue
-			}
-			if i > 0 && tokens[i-1].MatchIdentifierValue("INTO") {
-				return true
-			}
-			userVariable = true
-		case ":=", ":":
-			if userVariable && (token.Value == ":=" || i+1 < len(tokens) && tokens[i+1].Value == "=") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func restorableVariables(tokens []lexer.Token) bool {
-	for i := 1; i < len(tokens); i++ {
-		if tokens[i].Value != "@" {
-			continue
-		}
-		if i+1 < len(tokens) && tokens[i+1].Value == "@" {
-			i++
-			continue
-		}
-		end := i + 1
-		for end < len(tokens) && tokens[end].Value != "," && tokens[end].Value != ";" {
-			end++
-		}
-		assignment := tokens[i+1 : end]
-		equals := slices.IndexFunc(assignment, func(token lexer.Token) bool { return token.Value == "=" })
-		if equals < 0 || !restorableVariableValue(assignment[equals+1:]) {
-			return false
-		}
-		i = end
-	}
-	return true
-}
-
-var numericVariable = regexp.MustCompile(`^[0-9]+([.][0-9]+)?$`)
-
-func restorableVariableValue(value []lexer.Token) bool {
-	switch len(value) {
-	case 1:
-		return value[0].Type == lexer.TokenString || numericVariable.MatchString(value[0].Value) || matchesAnyKeyword(value[0], "NULL", "TRUE", "FALSE")
-	case 3:
-		return value[0].Value == "@" && value[1].Value == "@" && value[2].Type == lexer.TokenIdentifier
-	case 5:
-		return value[0].Value == "@" && value[1].Value == "@" && matchesAnyKeyword(value[2], "SESSION", "LOCAL", "GLOBAL") && value[3].Value == "." && value[4].Type == lexer.TokenIdentifier
-	default:
-		return false
-	}
 }

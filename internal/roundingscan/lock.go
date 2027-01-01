@@ -143,6 +143,33 @@ func Converts(dialect, statement string, change Change) bool {
 	return false
 }
 
+// ReferencedTables lists the tables the foreign keys of statement reference, in
+// the order written. A lock that limits the session to the tables it lists has
+// to list them: an ALTER that adds a foreign key while it converts a column
+// reads the parent on the same session.
+func ReferencedTables(dialect, statement string) []string {
+	tokens := words(dialect, statement)
+	var parents []string
+	for i := range tokens {
+		if keyword(tokens, i) != "references" || i+1 >= len(tokens) {
+			continue
+		}
+		name, ok := storedtype.TokenName(dialect, tokens[i+1])
+		if !ok {
+			continue
+		}
+		var schema string
+		if operator(tokens, i+2, ".") && i+3 < len(tokens) {
+			schema = name
+			if name, ok = storedtype.TokenName(dialect, tokens[i+3]); !ok {
+				continue
+			}
+		}
+		parents = append(parents, tableref.Canonical(schema, name))
+	}
+	return parents
+}
+
 // Tables lists the tables of changes, in the order each first appears.
 func Tables(changes []Change) []string {
 	grouped := byTable(changes)

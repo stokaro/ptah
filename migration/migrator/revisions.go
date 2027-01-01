@@ -2751,7 +2751,7 @@ func (m *Migrator) withTransactionalProgressRecorder(
 	startedAt time.Time,
 	direction MigrationDirection,
 ) context.Context {
-	if !implicitCommitDialect(m.connectionDialect()) || conn.Writer().IsDryRun() {
+	if m.witness() == nil || conn.Writer().IsDryRun() {
 		return ctx
 	}
 	marks := m.marksOf(migration, direction)
@@ -2860,7 +2860,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	if _, kept := errors.AsType[*committedProgressFailure](failure); direction == MigrationDirectionDown && !kept {
 		applied = rolledBackApplied(m.conn.Info().Dialect, txMode, applied)
 	}
-	if usesTransactionalProgressWitness(m.conn.Info().Dialect, txMode) {
+	if m.witnessIn(txMode) != nil {
 		revision, err := m.getMigrationRevision(recordCtx, migration)
 		if err != nil {
 			return fmt.Errorf("failed to read migration %d progress witness: %w", m.versionText(migration.Version), err)
@@ -2960,25 +2960,19 @@ func failureText(failure error) string {
 	return strings.TrimSpace(failure.Error())
 }
 
-func usesTransactionalProgressWitness(dialect string, txMode MigrationTxMode) bool {
-	return txMode == MigrationTxModeFile && implicitCommitDialect(dialect)
-}
-
 func (m *Migrator) restoreTransactionalRecoverySession(
 	ctx context.Context,
 	failure error,
 	txMode MigrationTxMode,
 ) error {
-	if !usesTransactionalProgressWitness(m.connectionDialect(), txMode) {
+	witness := m.witnessIn(txMode)
+	if witness == nil {
 		return nil
 	}
 	if _, rolledBack := migrationTransactionRollbackVersion(failure); !rolledBack {
 		return nil
 	}
-	if _, err := m.conn.ExecContext(ctx, "SET autocommit = 1"); err != nil {
-		return fmt.Errorf("failed to restore MySQL-family autocommit before recording migration recovery state: %w", err)
-	}
-	return nil
+	return witness.RestoreSession(ctx, m.conn)
 }
 
 func preservesProgressWitnessUnknownOutcome(

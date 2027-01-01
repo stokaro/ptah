@@ -27,3 +27,13 @@ type SessionEffects interface {
 	// without white space and comments, of which there is at least one.
 	SessionEffect(statement string, tokens []lexer.Token) SessionEffect
 }
+
+// SessionReads finds what a resumed run cannot put back in its new session.
+type SessionReads interface {
+	// UnrestorableRead returns the index of the first of statements that reads,
+	// or leaves for a later one to read, session state a new session cannot be
+	// given: a generated key, a row count, a variable an expression set. The
+	// first prefix statements ran in the session that is gone. It returns -1
+	// where there is none.
+	UnrestorableRead(statements []string, prefix int) int
+}

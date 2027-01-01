@@ -1117,7 +1117,7 @@ func (m *Migrator) revisionEngineClause() string {
 // Some targets cannot take one, for opposite reasons.
 //
 // On the MySQL family the server accepts the statement and Ptah then refuses
-// the table: requireTransactionalMetadataEngine reads the engine back and
+// the table: requireTransactionalRecord reads the engine back and
 // insists on InnoDB, because the revision table is the witness a migration was
 // applied and MyISAM has no transaction to roll a failed one back with. MySQL
 // DDL commits, and the create is `CREATE TABLE IF NOT EXISTS`, so refusing
@@ -1542,7 +1542,7 @@ func (m *Migrator) prepareRevisionTable(ctx context.Context) error {
 	// Check the engine before upgrading an existing table. ALTER TABLE itself
 	// commits on the MySQL family, so validating afterward could mutate metadata
 	// that Ptah has already decided is unsafe to use as a transaction witness.
-	if err := m.requireTransactionalMetadataEngine(ctx); err != nil {
+	if err := m.requireTransactionalRecord(ctx); err != nil {
 		return err
 	}
 	if m.revisionTableFormat.isAtlas() {
@@ -1662,7 +1662,7 @@ func (m *Migrator) inspectDryRunMetadata(ctx context.Context) (available, legacy
 	if !exists {
 		return false, false, nil
 	}
-	if err := m.requireTransactionalMetadataEngine(ctx); err != nil {
+	if err := m.requireTransactionalRecord(ctx); err != nil {
 		return false, false, err
 	}
 	if m.revisionTableFormat.isAtlas() {
@@ -1915,7 +1915,7 @@ func queryMigrationRows[T any](
 }
 
 func (m *Migrator) withMigrationMetadataSession(ctx context.Context, use func(*Migrator) error) error {
-	if !implicitCommitDialect(m.connectionDialect()) {
+	if m.witness() == nil {
 		return use(m)
 	}
 	return m.conn.WithSessionOrCurrent(ctx, func(conn *dbschema.DatabaseConnection) error {
@@ -1924,7 +1924,7 @@ func (m *Migrator) withMigrationMetadataSession(ctx context.Context, use func(*M
 		if scoped.migrationsSchema == "" {
 			scoped.migrationsSchema = scoped.connectionMetadataSchema()
 		}
-		if err := scoped.refuseMySQLTemporaryMetadataShadow(ctx); err != nil {
+		if err := scoped.refuseShadowedRecord(ctx); err != nil {
 			return err
 		}
 		return use(&scoped)
@@ -3640,7 +3640,7 @@ func (m *Migrator) applyUpMigrationObserved(
 	if txMode == MigrationTxModeNone {
 		return checksDeferred, m.applyUpMigrationNoTransaction(ctx, migration, startedAt, plan)
 	}
-	if usesTransactionalProgressWitness(m.connectionDialect(), txMode) && !m.conn.Writer().IsDryRun() {
+	if m.witnessIn(txMode) != nil && !m.conn.Writer().IsDryRun() {
 		ctx = withMigrationResume(ctx, plan.resumeFrom)
 		return checksDeferred, m.applyUpMigrationTransactionalWithPlan(ctx, migration, startedAt, plan)
 	}
@@ -3859,7 +3859,7 @@ func (m *Migrator) withTransactionalMigrationSession(
 		if scoped.migrationsSchema == "" {
 			scoped.migrationsSchema = scoped.connectionMetadataSchema()
 		}
-		if err := scoped.refuseMySQLTemporaryMetadataShadow(ctx); err != nil {
+		if err := scoped.refuseShadowedRecord(ctx); err != nil {
 			return err
 		}
 		if err := scoped.restoreNoTransactionSessionPrefix(
@@ -3870,10 +3870,7 @@ func (m *Migrator) withTransactionalMigrationSession(
 		); err != nil {
 			return fmt.Errorf("failed to restore session state for migration %d: %w", m.versionText(migration.Version), err)
 		}
-		if err := scoped.requireTransactionalTargetEngines(ctx); err != nil {
-			return err
-		}
-		if err := scoped.requireTransactionalTargetIsolation(ctx, migration, direction); err != nil {
+		if err := scoped.requireTransactionalTarget(ctx, migration, direction); err != nil {
 			return err
 		}
 		return use(&scoped)
@@ -4154,12 +4151,9 @@ func (m *Migrator) rollbackMigrationObserved(ctx context.Context, migration *Mig
 	if txMode == MigrationTxModeNone {
 		return m.rollbackMigrationNoTransaction(ctx, migration, startedAt, deleteSQL)
 	}
-	usesWitness := usesTransactionalProgressWitness(m.connectionDialect(), txMode)
+	usesWitness := m.witnessIn(txMode) != nil
 	if usesWitness {
-		if err := m.requireTransactionalTargetEngines(ctx); err != nil {
-			return err
-		}
-		if err := m.requireTransactionalTargetIsolation(ctx, migration, MigrationDirectionDown); err != nil {
+		if err := m.requireTransactionalTarget(ctx, migration, MigrationDirectionDown); err != nil {
 			return err
 		}
 	}
@@ -4204,7 +4198,7 @@ func (m *Migrator) rollbackMigrationTransactional(
 	startedAt time.Time,
 	deleteSQL string,
 ) error {
-	if usesTransactionalProgressWitness(m.connectionDialect(), MigrationTxModeFile) && !m.conn.Writer().IsDryRun() {
+	if m.witnessIn(MigrationTxModeFile) != nil && !m.conn.Writer().IsDryRun() {
 		return m.withTransactionalMigrationSession(
 			ctx,
 			migration,
