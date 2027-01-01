@@ -338,6 +338,11 @@ type postgresCleanupObject struct {
 	// other kind. A constraint is dropped through its table, so its own name is
 	// not enough to build the statement.
 	Qualifier string
+	// Table is the relation an index is on, or the one a column of which owns
+	// the sequence, in the object's schema: dropping the relation drops the
+	// object too. It is empty for a sequence no column owns and for every
+	// other kind.
+	Table string
 	// Statement is the DROP the server assembled with format().
 	Statement string
 }
@@ -572,11 +577,7 @@ func (c postgresCleanupCapabilities) dropObjects(
 		if err := refuseOutsideCleanupDependents(ctx, tx, objects); err != nil {
 			return err
 		}
-		indexTables, err := cleanupIndexTables(ctx, tx, objects)
-		if err != nil {
-			return err
-		}
-		return dropCleanupObjectsRetrying(ctx, tx, objects, indexTables)
+		return dropCleanupObjectsRetrying(ctx, tx, objects)
 	}
 	if c.retryFailedDDL {
 		// The retry loop drops each object inside a SAVEPOINT, so it needs a
@@ -590,7 +591,7 @@ func (c postgresCleanupCapabilities) dropObjects(
 		return dropCleanupObjects(ctx, sqlTx, objects)
 	}
 	if c.retryFailedDDLWithoutTransaction {
-		return dropCleanupObjectsRetrying(ctx, tx, objects, nil)
+		return dropCleanupObjectsRetrying(ctx, tx, objects)
 	}
 	err := dropCleanupObjectsOnce(ctx, tx, objects)
 	if err != nil && c.autocommitBeforeDDLOff {
@@ -881,7 +882,22 @@ func (w *PostgreSQLWriter) collectAllObjects(
 				END,
 				n.nspname,
 				c.relname,
-				NULL::text,
+				CASE c.relkind
+					WHEN 'i' THEN (
+						SELECT indexed.relname::text
+						FROM pg_index x
+						JOIN pg_class indexed ON indexed.oid = x.indrelid
+						WHERE x.indexrelid = c.oid
+					)
+					WHEN 'S' THEN (
+						SELECT owner.relname::text
+						FROM pg_depend d
+						JOIN pg_class owner ON owner.oid = d.refobjid AND owner.relnamespace = c.relnamespace
+						WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.objsubid = 0
+						  AND d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0 AND d.deptype IN ('a', 'i')
+						LIMIT 1
+					)
+				END,
 				{{DROP_EXPR_4}}
 			FROM pg_class c
 			JOIN managed_namespaces n ON n.oid = c.relnamespace
@@ -1020,7 +1036,12 @@ func scanCleanupObjects(rows *sql.Rows) ([]postgresCleanupObject, error) {
 		if err := rows.Scan(&object.Kind, &object.Schema, &object.Name, &qualifier, &object.Statement); err != nil {
 			return nil, fmt.Errorf("failed to scan schema object: %w", err)
 		}
-		object.Qualifier = qualifier.String
+		switch object.Kind {
+		case "index", "sequence":
+			object.Table = qualifier.String
+		default:
+			object.Qualifier = qualifier.String
+		}
 		objects = append(objects, object)
 	}
 	if err := rows.Err(); err != nil {
@@ -1695,23 +1716,46 @@ func execInSavepoint(ctx context.Context, tx *sql.Tx, statement string) (stateme
 	return nil, nil
 }
 
+// droppedRelations are the tables and materialized views a cleanup has dropped.
+// The server drops an index and a sequence a column owns with the relation, so
+// a drop of one afterwards, which IF EXISTS would accept, costs a round trip
+// and drops nothing.
+type droppedRelations map[cleanupKey]bool
+
+// add records object, which the server has dropped.
+func (d droppedRelations) add(object postgresCleanupObject) {
+	switch object.Kind {
+	case "table", "materialized view", "foreign table":
+		d[cleanupKey{relationFamily, object.Schema, object.Name}] = true
+	}
+}
+
+// took reports whether object went with a relation dropped before it.
+func (d droppedRelations) took(object postgresCleanupObject) bool {
+	return object.Table != "" && d[cleanupKey{relationFamily, object.Schema, object.Table}]
+}
+
 func dropCleanupObjectsOnce(
 	ctx context.Context,
 	tx cleanupConn,
 	objects []postgresCleanupObject,
 ) error {
+	dropped := make(droppedRelations)
 	for _, object := range objects {
-		if _, err := tx.ExecContext(ctx, object.Statement); err != nil {
-			return fmt.Errorf(
-				"failed to drop %s %s: SQL execution failed: %w\nSQL: %s",
-				object.Kind,
-				object.Name,
-				err,
-				object.Statement,
-			)
+		if dropped.took(object) {
+			continue
 		}
+		if _, err := tx.ExecContext(ctx, object.Statement); err != nil {
+			return refusedDrop(object, fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, object.Statement))
+		}
+		dropped.add(object)
 	}
 	return nil
+}
+
+// refusedDrop says which object a cleanup could not drop.
+func refusedDrop(object postgresCleanupObject, err error) error {
+	return fmt.Errorf("failed to drop %s %s: %w", object.Kind, object.Name, err)
 }
 
 func dropCleanupObjects(
@@ -1723,8 +1767,16 @@ func dropCleanupObjects(
 	// later internal dependent disappear before its dependency is retried,
 	// while an external or unknown dependency eventually stops all progress
 	// and causes the outer transaction to roll back.
+	dropped := make(droppedRelations)
 	return retryCleanupObjects(ctx, objects, func(object postgresCleanupObject) (dropErr, controlErr error) {
-		return tryDropCleanupObject(ctx, tx, object)
+		if dropped.took(object) {
+			return nil, nil
+		}
+		dropErr, controlErr = tryDropCleanupObject(ctx, tx, object)
+		if dropErr == nil && controlErr == nil {
+			dropped.add(object)
+		}
+		return dropErr, controlErr
 	})
 }
 
@@ -1745,30 +1797,24 @@ func dropCleanupObjects(
 // gone (stokaro/ptah#1901).
 //
 // Each drop the server accepts stays committed, so the error that ends the
-// cleanup names every drop that ran before it. indexTables names the table of
-// each index the cleanup lists, where the caller read it: an index whose table
-// the cleanup has dropped went with that table, so its drop, which IF EXISTS
-// would accept and which would drop nothing, is not sent and not named.
+// cleanup names every drop that ran before it. An object that went with its
+// table ([droppedRelations]) is not among them.
 func dropCleanupObjectsRetrying(
 	ctx context.Context,
 	conn cleanupConn,
 	objects []postgresCleanupObject,
-	indexTables map[cleanupKey]cleanupKey,
 ) error {
 	var dropped []postgresCleanupObject
-	droppedTables := make(map[cleanupKey]bool)
+	relations := make(droppedRelations)
 	err := retryCleanupObjects(ctx, objects, func(object postgresCleanupObject) (dropErr, controlErr error) {
-		key := cleanupKey{relationFamily, object.Schema, object.Name}
-		if table, ok := indexTables[key]; ok && object.Kind == "index" && droppedTables[table] {
+		if relations.took(object) {
 			return nil, nil
 		}
 		if _, err := conn.ExecContext(ctx, object.Statement); err != nil {
 			return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, object.Statement), nil
 		}
 		dropped = append(dropped, object)
-		if object.Kind == "table" && object.Qualifier == "" {
-			droppedTables[key] = true
-		}
+		relations.add(object)
 		return nil, nil
 	})
 	if err != nil {
@@ -1778,58 +1824,6 @@ func dropCleanupObjectsRetrying(
 		))
 	}
 	return nil
-}
-
-// cleanupIndexTablesQuery asks which table each index of the schemas named
-// belongs to.
-const cleanupIndexTablesQuery = `
-	SELECT n.nspname, i.relname, t.relname
-	FROM pg_index x
-	JOIN pg_class i ON i.oid = x.indexrelid
-	JOIN pg_class t ON t.oid = x.indrelid
-	JOIN pg_namespace n ON n.oid = t.relnamespace
-	WHERE n.nspname IN (%s)`
-
-// cleanupIndexTables reads, through q, the table of each index among objects,
-// keyed and valued as relations. It answers nil when objects list no index.
-func cleanupIndexTables(
-	ctx context.Context,
-	q cleanupConn,
-	objects []postgresCleanupObject,
-) (map[cleanupKey]cleanupKey, error) {
-	var schemas []string
-	for _, object := range objects {
-		if object.Kind == "index" && !slices.Contains(schemas, object.Schema) {
-			schemas = append(schemas, object.Schema)
-		}
-	}
-	if len(schemas) == 0 {
-		return nil, nil
-	}
-	placeholders := make([]string, 0, len(schemas))
-	args := make([]any, 0, len(schemas))
-	for i, schema := range schemas {
-		placeholders = append(placeholders, fmt.Sprintf("$%d", i+1))
-		args = append(args, schema)
-	}
-	rows, err := q.QueryContext(ctx, fmt.Sprintf(cleanupIndexTablesQuery, strings.Join(placeholders, ", ")), args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the tables of the cleanup's indexes: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	tables := make(map[cleanupKey]cleanupKey)
-	for rows.Next() {
-		var schema, index, table string
-		if err := rows.Scan(&schema, &index, &table); err != nil {
-			return nil, fmt.Errorf("failed to read the tables of the cleanup's indexes: %w", err)
-		}
-		tables[cleanupKey{relationFamily, schema, index}] = cleanupKey{relationFamily, schema, table}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read the tables of the cleanup's indexes: %w", err)
-	}
-	return tables, nil
 }
 
 // droppedCleanupObjects names the objects of dropped in the order they were
@@ -1879,16 +1873,11 @@ func retryCleanupObjects(
 		for _, object := range pending {
 			dropErr, controlErr := attempt(object)
 			if controlErr != nil {
-				return fmt.Errorf(
-					"failed to drop %s %s: %w",
-					object.Kind,
-					object.Name,
-					errors.Join(dropErr, controlErr),
-				)
+				return refusedDrop(object, errors.Join(dropErr, controlErr))
 			}
 			if dropErr != nil {
 				if firstDropErr == nil {
-					firstDropErr = fmt.Errorf("failed to drop %s %s: %w", object.Kind, object.Name, dropErr)
+					firstDropErr = refusedDrop(object, dropErr)
 				}
 				remaining = append(remaining, object)
 			}

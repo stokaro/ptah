@@ -1200,22 +1200,6 @@ func TestWriterDropAllTables_CockroachRefusesACreateStatementItCannotRead_Failur
 	}
 }
 
-// cleanupIndexTablesMarker is what the CockroachDB cleanup's read of the table
-// of each index it lists selects, and no other statement does.
-const cleanupIndexTablesMarker = "x.indexrelid"
-
-// withIndexTables answers the read of the table of each index with rows, one
-// per index: its schema, its name and its table's name, and every other query
-// with next.
-func withIndexTables(next dbtest.QueryHandler, rows [][]driver.Value) dbtest.QueryHandler {
-	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		if strings.Contains(query, cleanupIndexTablesMarker) {
-			return dbtest.QueryResult{Columns: []string{"nspname", "index", "table"}, Rows: rows}, nil
-		}
-		return next(query, args)
-	}
-}
-
 // An index whose table the cleanup has dropped went with it, so the cleanup
 // sends no drop for it and does not name it among the drops before a failure.
 // An index whose table is still there is dropped, and named.
@@ -1223,15 +1207,12 @@ func TestWriterDropAllTables_CockroachNamesOnlyTheDropsThatRan_FailurePath(t *te
 	c := qt.New(t)
 	var statements []string
 	db := dbtest.OpenWithExec(t,
-		withIndexTables(cockroachCleanupQuery("on", [][]driver.Value{
+		cockroachCleanupQuery("on", [][]driver.Value{
 			{"table", "public", "a_keep", nil, `DROP TABLE IF EXISTS "public"."a_keep" RESTRICT`},
 			{"table", "public", "m_shared", nil, `DROP TABLE IF EXISTS "public"."m_shared" RESTRICT`},
-			{"index", "public", "a_keep_pkey", nil, `DROP INDEX IF EXISTS "public"."a_keep_pkey" RESTRICT`},
-			{"index", "public", "m_shared_idx", nil, `DROP INDEX IF EXISTS "public"."m_shared_idx" RESTRICT`},
-		}, nil, nil), [][]driver.Value{
-			{"public", "a_keep_pkey", "a_keep"},
-			{"public", "m_shared_idx", "m_shared"},
-		}),
+			{"index", "public", "a_keep_pkey", "a_keep", `DROP INDEX IF EXISTS "public"."a_keep_pkey" RESTRICT`},
+			{"index", "public", "m_shared_idx", "m_shared", `DROP INDEX IF EXISTS "public"."m_shared_idx" RESTRICT`},
+		}, nil, nil),
 		recordingExec(&statements, refusingDrop("m_shared")),
 	)
 	writer := postgres.NewPostgreSQLWriter(db.SQL, "public")
