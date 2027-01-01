@@ -240,6 +240,32 @@ ALTER TABLE c DROP FOREIGN KEY IF EXISTS FK;
 ALTER TABLE c DROP COLUMN a;`,
 	},
 	{
+		name:    "an index that lost a column takes the place of a key's index",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));
+CREATE TABLE c (id int PRIMARY KEY, a int, b int, FOREIGN KEY ixb (b) REFERENCES p(id), CONSTRAINT fab FOREIGN KEY (a, b) REFERENCES p(x, y));
+ALTER TABLE c DROP FOREIGN KEY fab;
+ALTER TABLE c DROP COLUMN a;`,
+		wantIdx: "fab(b)",
+	},
+	{
+		name:    "an index that lost a column gives way to a declared one",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));
+CREATE TABLE c (id int PRIMARY KEY, a int, b int, KEY kb (b), CONSTRAINT fab FOREIGN KEY (a, b) REFERENCES p(x, y));
+ALTER TABLE c DROP FOREIGN KEY fab;
+ALTER TABLE c DROP COLUMN a;`,
+		wantIdx: "kb(b)",
+	},
+	{
+		name:    "an index dropped with the key it stands under",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, b int, CONSTRAINT fk FOREIGN KEY (b) REFERENCES p(id));
+CREATE INDEX i4 ON c (b);
+ALTER TABLE c DROP KEY i4, DROP CONSTRAINT fk;`,
+	},
+	{
 		name:    "the index a dropped key left loses a column",
 		engines: bothMySQLEngines,
 		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));

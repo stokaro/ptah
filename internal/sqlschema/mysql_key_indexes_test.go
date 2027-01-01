@@ -299,6 +299,47 @@ func TestRead_KeyIndexLosesADroppedColumn_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRead_KeyIndexThatLostAColumnMeetsAnother_HappyPath drops the first column
+// of the index `fab (a, b)` that a dropped key left, beside another index that
+// begins with b. Of two indexes the server built it keeps the longer one, or the
+// later of two equal ones, and an index the file declares stays. Every row was
+// read back from MySQL 26.10.0 and MariaDB 12.3.3.
+func TestRead_KeyIndexThatLostAColumnMeetsAnother_HappyPath(t *testing.T) {
+	const (
+		fab  = "CONSTRAINT fab FOREIGN KEY (a, b) REFERENCES p(x, y)"
+		drop = "ALTER TABLE c DROP FOREIGN KEY fab;\nALTER TABLE c DROP COLUMN a;"
+	)
+	tests := []struct {
+		name, dialect string
+		elements      string
+		want          []string
+	}{
+		{name: "an earlier key's index", dialect: platform.MySQL, elements: "FOREIGN KEY ixb (b) REFERENCES p(id), " + fab, want: []string{"fab(b)"}},
+		{name: "a later key's index", dialect: platform.MySQL, elements: fab + ", FOREIGN KEY ixb (b) REFERENCES p(id)", want: []string{"ixb(b)"}},
+		{name: "a longer index", dialect: platform.MySQL, elements: "FOREIGN KEY ixb (b, z) REFERENCES p(x, y), " + fab, want: []string{"ixb(b,z)"}},
+		{name: "an earlier key's index", dialect: platform.MariaDB, elements: "CONSTRAINT f1 FOREIGN KEY (b) REFERENCES p(id), " + fab, want: []string{"fab(b)"}},
+		// The comparison knows the index of a key the file holds by the key.
+		{name: "a later key's index", dialect: platform.MariaDB, elements: fab + ", CONSTRAINT f1 FOREIGN KEY (b) REFERENCES p(id)"},
+		{name: "a declared index", dialect: platform.MySQL, elements: "KEY kb (b), " + fab, want: []string{"kb(b)"}},
+		{name: "a declared index", dialect: platform.MariaDB, elements: "KEY kb (b), " + fab, want: []string{"kb(b)"}},
+		{name: "a UNIQUE", dialect: platform.MySQL, elements: "UNIQUE KEY ub (b), " + fab, want: []string{"ub(b)"}},
+		// MySQL does not let a descending part stand in for an ascending one.
+		{name: "a descending index", dialect: platform.MySQL, elements: "KEY kb (b DESC), " + fab, want: []string{"fab(b)", "kb(b)"}},
+		{name: "a descending index", dialect: platform.MariaDB, elements: "KEY kb (b DESC), " + fab, want: []string{"kb(b)"}},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(keyIndexParents+
+				"CREATE TABLE c (id int PRIMARY KEY, a int, b int, z int, "+test.elements+");\n"+drop), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(keysOf(database, "c"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // columnWithForeignKey is the name of the last column that carries a foreign
 // key of its own, or "".
 func columnWithForeignKey(database schemamodel.Database) string {
@@ -360,6 +401,32 @@ func TestRead_DropColumnWithItsOwnForeignKey_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(database.Fields, qt.HasLen, 2)
 			c.Assert(columnWithForeignKey(database), qt.Equals, "")
+		})
+	}
+}
+
+// TestRead_DropIndexWithItsForeignKey_HappyPath drops the last index under a
+// foreign key together with the key. MariaDB 12.3.3 and 10.11 and MySQL 26.10.0
+// accept it in either order: they ask about the table the whole statement leaves.
+func TestRead_DropIndexWithItsForeignKey_HappyPath(t *testing.T) {
+	const onColumn = "CREATE TABLE c (id int PRIMARY KEY, a int, b int REFERENCES p(id));\nCREATE INDEX i4 ON c (b);\n"
+	const onTable = "CREATE TABLE c (id int PRIMARY KEY, a int, b int, CONSTRAINT fk FOREIGN KEY (b) REFERENCES p(id));\nCREATE INDEX i4 ON c (b);\n"
+	tests := []struct{ name, dialect, sql string }{
+		{name: "a column's key", dialect: platform.MariaDB, sql: onColumn + "ALTER TABLE c DROP KEY i4, DROP CONSTRAINT c_ibfk_1;"},
+		{name: "a column's key, the key first", dialect: platform.MariaDB, sql: onColumn + "ALTER TABLE c DROP CONSTRAINT c_ibfk_1, DROP KEY i4;"},
+		{name: "a table's key", dialect: platform.MariaDB, sql: onTable + "ALTER TABLE c DROP KEY i4, DROP CONSTRAINT fk;"},
+		{name: "a table's key", dialect: platform.MySQL, sql: onTable + "ALTER TABLE c DROP KEY i4, DROP FOREIGN KEY fk;"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(keyIndexParents+test.sql), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(keysOf(database, "c"), qt.HasLen, 0)
+			c.Assert(columnWithForeignKey(database), qt.Equals, "")
+			c.Assert(foreignKeyNames(database), qt.HasLen, 0)
 		})
 	}
 }

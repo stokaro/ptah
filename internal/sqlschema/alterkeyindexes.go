@@ -259,14 +259,17 @@ func (t alterTarget) declareKeyIndex(built keyIndex) {
 // for foreign keys that an earlier statement dropped, and out of the model's
 // declarations of them. Measured on MariaDB 10.11.20 and 12.3.3 and MySQL
 // 26.10.0, DROP COLUMN a leaves nothing of the index `fk (a)`, and makes `fk (a,
-// b)` the index `fk (b)`.
+// b)` the index `fk (b)`, which then takes or gives the place of another one;
+// see [alterTarget.settleKeyIndexes].
 func (t alterTarget) dropFromKeyIndexes(column string) {
+	shortened := false
 	for i := range t.keys.entries {
 		entry := &t.keys.entries[i]
 		if entry.table != t.qualified || !slices.Contains(entry.columns, column) {
 			continue
 		}
 		entry.columns = slices.DeleteFunc(slices.Clone(entry.columns), func(name string) bool { return name == column })
+		shortened = true
 		if len(entry.columns) == 0 {
 			t.removeModelIndex(entry.name)
 			continue
@@ -276,6 +279,48 @@ func (t alterTarget) dropFromKeyIndexes(column string) {
 	t.keys.entries = slices.DeleteFunc(t.keys.entries, func(entry keyIndex) bool {
 		return entry.table == t.qualified && len(entry.columns) == 0
 	})
+	if shortened {
+		t.settleKeyIndexes()
+	}
+}
+
+// settleKeyIndexes takes out the indexes the server built for the table's
+// foreign keys that another index stands in for, as the server does when it
+// builds the table anew without a column. Each index meets the earlier ones by
+// the rule [alterTarget.buildKeyIndex] states: it gives way to an index the table
+// declares and to a longer one that begins with its columns, and otherwise it
+// replaces every one its own columns begin with. Measured on MySQL 26.10.0 and
+// MariaDB 12.3.3, with `fab (a, b)` left by a dropped key before DROP COLUMN a:
+//
+//	beside fab (a, b)               indexes of c afterward
+//	FOREIGN KEY ixb (b), earlier    fab (b)
+//	FOREIGN KEY ixb (b), later      ixb (b)
+//	FOREIGN KEY ixb (b, z)          ixb (b, z)
+//	KEY kb (b)                      kb (b)
+func (t alterTarget) settleKeyIndexes() {
+	naming, ok := namingFor(t.sourcePlatform)
+	if !ok {
+		return
+	}
+	declared, built := t.declaredCoverage(""), t.keys.onTable(t.qualified)
+	t.keys.forgetTable(t.qualified)
+	for _, entry := range built {
+		if declared.covers(entry.columns, naming) || t.keys.reusable(t.qualified, entry.columns, naming) {
+			t.removeKeyIndex(entry)
+			continue
+		}
+		for _, released := range t.keys.releaseCoveredBy(t.qualified, ascending(entry.columns), naming) {
+			t.removeModelIndex(released.name)
+		}
+		t.keys.add(entry)
+	}
+}
+
+// removeKeyIndex takes built out of the model where the model declares it.
+func (t alterTarget) removeKeyIndex(built keyIndex) {
+	if built.declared {
+		t.removeModelIndex(built.name)
+	}
 }
 
 // updateKeyIndex gives the model's declaration of built the columns built has.

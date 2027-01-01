@@ -1,6 +1,7 @@
 package schemadiff_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -149,4 +150,68 @@ func TestPlan_OracleColumnKeyOverDroppedPrimaryKey_HappyPath(t *testing.T) {
 		"ALTER TABLE P DROP CONSTRAINT PG_PK",
 		"-- Modify table: p\n-- Modify column p.a: unique: false -> true\nALTER TABLE p MODIFY (a NUMBER(10) UNIQUE)",
 	})
+}
+
+// TestPlan_OracleUnnamedPrimaryKeyUnderForeignKey_HappyPath drops a primary key
+// that Oracle named, or moves it to another column, together with the foreign key
+// that references it. The read leaves such a key to the flags of its columns, so
+// the diff holds no removal of it, and the foreign key still leaves first.
+func TestPlan_OracleUnnamedPrimaryKeyUnderForeignKey_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, parent string
+		want         []string
+	}{
+		{name: "the key is dropped", parent: "CREATE TABLE pu (a NUMBER(10) NOT NULL, b NUMBER(10) NOT NULL, c NUMBER(10) NOT NULL);", want: []string{
+			"ALTER TABLE PV DROP CONSTRAINT PV_FK",
+			"ALTER TABLE pu DROP PRIMARY KEY",
+		}},
+		{name: "the key moves", parent: "CREATE TABLE pu (a NUMBER(10) NOT NULL, b NUMBER(10) NOT NULL, c NUMBER(10) NOT NULL, PRIMARY KEY (c));", want: []string{
+			"ALTER TABLE PV DROP CONSTRAINT PV_FK",
+			"ALTER TABLE pu DROP PRIMARY KEY",
+			"ALTER TABLE pu ADD CONSTRAINT pu_pkey PRIMARY KEY (c)",
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := must.Must(builtin.New())
+			desired, _, err := sqlschema.ReadWith(c.Context(), []byte(test.parent+"\nCREATE TABLE pv (x NUMBER(10), y NUMBER(10));"),
+				platform.Oracle, nil, sqlschema.Options{Owners: runtime.SQL()})
+			c.Assert(err, qt.IsNil)
+			current := &catalog.Database{
+				Tables: []catalog.Table{
+					{Name: "PU", Columns: []catalog.Column{
+						{Name: "A", DataType: "NUMBER(10)", IsNullable: "NO", IsPrimaryKey: true, PrimaryKeyPosition: 2},
+						{Name: "B", DataType: "NUMBER(10)", IsNullable: "NO", IsPrimaryKey: true, PrimaryKeyPosition: 1},
+						{Name: "C", DataType: "NUMBER(10)", IsNullable: "NO"},
+					}},
+					{Name: "PV", Columns: []catalog.Column{
+						{Name: "X", DataType: "NUMBER(10)", IsNullable: "YES"}, {Name: "Y", DataType: "NUMBER(10)", IsNullable: "YES"},
+					}},
+				},
+				Constraints: []catalog.Constraint{{
+					Name: "PV_FK", TableName: "PV", Type: "FOREIGN KEY", ColumnNames: []string{"X", "Y"},
+					ForeignTable: new("PU"), ForeignColumns: []string{"B", "A"},
+				}},
+			}
+			diff := must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, current, platform.Oracle, runtime))
+
+			plan, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), runtime, diff, platform.Oracle,
+				planext.Options{Capabilities: capability.ForDialect(platform.Oracle)})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(withoutComments(plan), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// withoutComments is statements without the comment lines in front of them.
+func withoutComments(statements []string) []string {
+	bare := make([]string, len(statements))
+	for i, statement := range statements {
+		for line := range strings.SplitSeq(statement, "\n") {
+			bare[i] += map[bool]string{false: line}[strings.HasPrefix(line, "--")]
+		}
+	}
+	return bare
 }

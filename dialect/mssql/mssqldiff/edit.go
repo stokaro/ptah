@@ -122,8 +122,14 @@ func mayBeOneName(a, b string) bool {
 // jointLetters gives one spelling to the ASCII letters that a collation can have
 // as one, measured over all of sys.fn_helpcollations() on SQL Server 2022: v and
 // w in Estonian and Finnish_Swedish collations that ignore accents, i and y in
-// such Frisian ones, and f and g in Welsh ones.
-var jointLetters = strings.NewReplacer("w", "v", "y", "i", "g", "f")
+// such Frisian ones, and f and g in Welsh ones. Hungarian_100 has a doubled
+// digraph and its short form as one, so ccs is cscs; each short form is here
+// before the letters, with its long form as they spell it. Over every string of
+// up to four letters no collation joins any other two.
+var jointLetters = strings.NewReplacer(
+	"ddzs", "dzsdzs", "ccs", "cscs", "ddz", "dzdz", "ggy", "fifi", "lly", "lili", "nny", "nini", "ssz", "szsz", "tty", "titi", "zzs", "zszs",
+	"w", "v", "y", "i", "g", "f",
+)
 
 func ascii(name string) bool {
 	return !strings.ContainsFunc(name, func(r rune) bool { return r > unicode.MaxASCII })
