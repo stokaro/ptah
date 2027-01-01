@@ -146,10 +146,17 @@ func (t *Target) URL() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read the address of database target %q: %w", t.name, err)
 	}
-	if boundAddress(current) != boundAddress(t.url) {
+	started, startedUnclear := boundAddress(t.url)
+	bound, unclear := boundAddress(current)
+	switch {
+	case bound == started:
+		return current, nil
+	case unclear || startedUnclear:
+		return "", fmt.Errorf("database target %q: %w; a raw @ or # in the address can be the cause too, because the login "+
+			"cannot be told from the rest then: write it as %%40 or %%23", t.name, ErrMoved)
+	default:
 		return "", fmt.Errorf("database target %q: %w", t.name, ErrMoved)
 	}
-	return current, nil
 }
 
 // Set is the collection of targets one process was configured with.

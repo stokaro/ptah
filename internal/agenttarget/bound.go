@@ -19,15 +19,15 @@ import (
 // parser finds it in the same place. The display of an address is no measure: it
 // hides more than a driver takes for a login, so two databases can have one
 // display. Where the login cannot be told from the rest, the bound part is the
-// whole address.
-func boundAddress(address string) string {
+// whole address, and unclear reports that an "@" or a "#" in it can be the reason.
+func boundAddress(address string) (bound string, unclear bool) {
 	if mysqlURL, err := atlasurl.ParseMySQLURL(address); err == nil {
-		return boundMySQLAddress(mysqlURL)
+		return boundMySQLAddress(mysqlURL), false
 	}
 	scheme, rest, found := strings.Cut(address, "://")
 	parsed, err := atlasurl.Parse(address)
 	if !found || err != nil || !readOneWay(address, parsed) {
-		return address
+		return address, strings.ContainsAny(address, "@#")
 	}
 	if parsed.User != nil {
 		_, rest, _ = strings.Cut(rest, "@")
@@ -39,7 +39,7 @@ func boundAddress(address string) string {
 	if hasQuery {
 		location += "?" + withoutSecretParameters(query)
 	}
-	return scheme + "://" + location
+	return scheme + "://" + location, false
 }
 
 // boundMySQLAddress is the driver's own reading of the address without its
