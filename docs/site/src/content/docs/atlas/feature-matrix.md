@@ -488,7 +488,7 @@ is genuinely absent and the difference column names the issue that owns it.
 | Hosted Schema Docs (schema documentation) | 🔷 | ❌ | ✅ | `ptah schema export --to markdown` writes reference documentation locally: a section per table with columns, types, defaults, keys, comments, indexes and enums. Not a hosted service. |
 | Repository storage in atlas.hcl (`repo { url, backup }`) | ✅ | ❌ | ✅ | `url` takes `oci://`, `s3://`, `gs://` or `azureblob://`; backups serve reads only when the primary is unavailable. A failed backup write fails the push, where Atlas documents a warning. |
 | Reviewer approval and policy workflows | ✅ | ❌ | ✅ | `ptah schema approve` signs a plan with an SSH key; `--require-approval` refuses to apply one that does not verify against a committed allowed_signers file. No identity service. |
-| Schema monitoring, hosted UI, login | 🔷 | ❌ | ✅ | `ptah schema serve` shows drift live and `schema export --to html` writes the same view as one file. No login, and none intended (stokaro/ptah#1857). |
+| Schema monitoring, hosted UI, login | 🔷 | ❌ | ✅ | `ptah schema serve` shows drift live and sends no alerts; use a [scheduled check](../../versioned/drift/#run-the-check-on-a-schedule). No login, and none intended (stokaro/ptah#1857). |
 
 </div>
 
