@@ -1449,13 +1449,15 @@ resolves against the selected env's block the same way.
 An `oci://` root such as `oci://registry.example.com/acme` takes credentials
 from `ptah oci login`, `PTAH_OCI_USERNAME` and `PTAH_OCI_PASSWORD`, or Docker's
 credential configuration, and `PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1` reaches a
-local registry. A bucket root such as `s3://bucket/path?region=...` takes the
+local registry. An `ecr://` root signs in to
+[a private Amazon ECR registry](../../operate/amazon-ecr/) with the AWS
+credentials of the environment. A bucket root such as `s3://bucket/path?region=...` takes the
 parameters and credentials
 [Store artifacts in object storage](../../operate/object-storage/#choose-a-reference)
 lists.
 
-A root carries no credentials: an `oci://` root with a user name or password,
-or a bucket URL with user information, is refused.
+A root carries no credentials: an `oci://` or `ecr://` root with a user name or
+password, or a bucket URL with user information, is refused.
 
 **One storage, never two.** A `url` beside `PTAH_ATLAS_REGISTRY` is refused
 rather than ranked, because either order would read from a store the other
@@ -1507,12 +1509,12 @@ a pipeline does not fall through to another store:
 
 ```text
 atlas.hcl env.migration.repo at atlas.hcl:5: the repository storage
-"ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry" uses the scheme "ecr", which Ptah
-does not support; the supported schemes are oci://, s3://, gs:// and azureblob://
+"ftp://files.example/registry" uses the scheme "ftp", which Ptah does not support; the supported
+schemes are oci://, ecr://, s3://, gs:// and azureblob://
 ```
 
 **An explicit location takes the backups too.** A `migration.dir` that names
-an `oci://`, `s3://`, `gs://` or `azureblob://` artifact beneath `url` is
+an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://` artifact beneath `url` is
 mirrored at the same path in each backup, as the `atlas://` reference naming
 that repository would be. A location outside `url` has no backup.
 
@@ -1552,7 +1554,7 @@ push` publish to a bucket; see
 `name` is type-checked and reported as having no effect.
 `PTAH_ATLAS_STRICT_COMPAT=1` leaves `url` and `backup` unread, as the community
 binary does, and so refuses them as ignored names. It also refuses a
-`migration.dir` that names an `oci://`, `s3://`, `gs://` or `azureblob://`
+`migration.dir` that names an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://`
 location, in the community binary's words, when a command opens the
 directory:
 
@@ -1775,7 +1777,7 @@ supported.
 
 Parent-relative paths that resolve outside the project root, absolute paths
 outside it, and symbolic links that leave it fail as `outside allowed root`.
-A `migration.dir` with `oci://`, `s3://`, `gs://`, `azureblob://` or `atlas://`
+A `migration.dir` with `oci://`, `ecr://`, `s3://`, `gs://`, `azureblob://` or `atlas://`
 is read from that storage. Any other URI scheme fails when a command needs the
 value; an explicit CLI path flag still wins before URI validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails

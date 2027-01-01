@@ -138,7 +138,7 @@ The supported attributes map to Ptah settings as follows:
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
 | `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` reads the block too. Strict compatibility refuses it |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
-| `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
+| `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` or `ecr://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
 | `env.migration.repo.backup` | Storage roots read, in order, when `url` is unavailable. Strict compatibility leaves it unread |
 | `env.schema.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
 
@@ -524,8 +524,8 @@ absolute project values must resolve inside that directory after symbolic-link
 resolution. Explicit CLI `--dir` values keep CLI semantics and resolve relative
 to the process working directory unless they are absolute.
 
-A `migration.dir` can also name a remote directory. An `oci://`, `s3://`,
-`gs://` or `azureblob://` directory is pulled, and an `atlas://` directory is
+A `migration.dir` can also name a remote directory. An `oci://`, `ecr://`,
+`s3://`, `gs://` or `azureblob://` directory is pulled, and an `atlas://` directory is
 read from the storage that `env.migration.repo.url` or `PTAH_ATLAS_REGISTRY`
 names. Any other URI scheme is rejected.
 

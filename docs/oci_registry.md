@@ -354,6 +354,11 @@ oci://registry.example/team/repository@sha256:<64-lowercase-hex-characters>
 oci://registry.example/team/repository:tag@sha256:<64-lowercase-hex-characters>
 ```
 
+`ecr://` in place of `oci://` names a repository in a private Amazon ECR registry
+and signs in with the AWS credential chain instead of a registry login. It takes
+an optional `?role_arn=<role ARN>` behind the tag or the digest. See
+[Store artifacts in Amazon ECR](site/src/content/docs/operate/amazon-ecr.md).
+
 An unqualified reference resolves to `:latest`:
 
 ```text
@@ -446,7 +451,8 @@ components.
 Ptah resolves a registry challenge through three sources, in this order: the
 environment, Ptah's own credential store, and Docker's credential
 configuration. A later source answers only when the ones before it hold nothing
-for that registry, so a credential that works today keeps working.
+for that registry, so a credential that works today keeps working. An `ecr://`
+reference asks none of them: it signs in with the AWS credential chain.
 
 ### `ptah oci login`
 

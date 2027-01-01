@@ -50,7 +50,7 @@ func Open(ctx context.Context, reference string, storage atlasregistry.Storage) 
 
 // pull resolves the reference and fetches the artifact it names.
 //
-// An `oci://`, `s3://`, `gs://` or `azureblob://` reference is already a
+// An `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://` reference is already a
 // location: it carries the store, the repository and the tag, so it skips
 // [atlasregistry.ResolveIn], which exists to compose those from the
 // configured storage for a bare `atlas://` repository. Composing anyway would

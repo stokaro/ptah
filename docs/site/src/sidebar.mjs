@@ -268,6 +268,7 @@ export const sidebar = [
       { slug: 'operate/trace-migrations' },
       { slug: 'operate/database-credentials' },
       { slug: 'operate/oci-registry', label: 'Use OCI registries' },
+      { slug: 'operate/amazon-ecr', label: 'Use Amazon ECR' },
       { slug: 'operate/object-storage', label: 'Use object storage' },
       { slug: 'operate/deployment-reports', label: 'Record deployments' },
       { slug: 'operate/git-sources', label: 'Pull from Git' },

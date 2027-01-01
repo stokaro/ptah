@@ -303,10 +303,10 @@ func TestObjectStorageAtlasRepoE2E(t *testing.T) {
 	t.Run("an unsupported scheme is refused", func(t *testing.T) {
 		c := qt.New(t)
 		database := filepath.Join(c.TempDir(), "unsupported.db")
-		writeAtlasProject(c, work, repoProject(database, "prod", "ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry"))
+		writeAtlasProject(c, work, repoProject(database, "prod", "ftp://files.example/registry"))
 		out, err := runInDir(ctx, work, binaries.compat, nil, "migrate", "apply", "--env", "prod")
 		c.Assert(err, qt.IsNotNil)
-		c.Assert(out, qt.Contains, `uses the scheme "ecr", which Ptah does not support`)
+		c.Assert(out, qt.Contains, `uses the scheme "ftp", which Ptah does not support`)
 	})
 
 	// A certificate nothing trusts is an answer about the configuration. The

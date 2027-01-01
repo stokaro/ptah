@@ -4033,7 +4033,7 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // directory and a verb that never opens it is unaffected, as on that binary.
 func (p atlasParser) migrationDirValue(value string, storage atlasregistry.Storage) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	artifact := atlasregistry.IsOCIReference(trimmed) || artifactstore.IsReference(trimmed)
+	artifact := atlasregistry.IsRegistryReference(trimmed) || artifactstore.IsReference(trimmed)
 	if !atlasregistry.IsReference(trimmed) && !artifact {
 		return normalizeAtlasMigrationDir(value), nil
 	}

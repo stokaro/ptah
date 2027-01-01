@@ -39,6 +39,7 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationstate"
+	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/providerurl"
@@ -340,7 +341,7 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 	if err != nil {
 		return replay, nil, err
 	}
-	if strings.HasPrefix(dir, "oci://") {
+	if ociartifact.IsArtifactRef(dir) {
 		return replay, nil, fmt.Errorf("--migrations-dir requires a local directory for --replay")
 	}
 	replay.migrationsDir, err = resolveGenerateOutputDir(dir, cfg)

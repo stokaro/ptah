@@ -57,7 +57,7 @@ func NewMigrateValidateCommand() *cobra.Command {
 	cmd := newMigrateValidateCommand(
 		src,
 		runNativeValidate,
-		"Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files",
+		"Local directory, or an oci://, ecr://, s3://, gs:// or azureblob:// reference containing migration files",
 	)
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &src.plainHTTP)
 	dbcli.RegisterReplayFlags(cmd.Flags(), &src.replay)

@@ -23,7 +23,7 @@ type boundRelease struct {
 
 // bindRelease resolves raw to an immutable release.
 //
-// An oci://, s3://, gs:// or azureblob:// reference is pulled once to learn
+// An oci://, ecr://, s3://, gs:// or azureblob:// reference is pulled once to learn
 // the manifest digest it names now,
 // and every target run is handed the digest-pinned reference, so a tag moved
 // during the rollout changes nothing it runs. A local directory is captured

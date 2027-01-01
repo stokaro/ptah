@@ -248,7 +248,7 @@ whole pending up batch in one transaction on supported dialects, or
 func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files (required)")
+	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory, or an oci://, ecr://, s3://, gs:// or azureblob:// reference containing migration files (required)")
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Show what migrations would be applied without actually running them")
 	flags.BoolVar(&opts.verbose, verboseFlag, false, "Enable verbose output")
 	flags.BoolVar(

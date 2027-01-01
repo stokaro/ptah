@@ -43,7 +43,9 @@ An oci:// reference names a Ptah migration artifact, which is validated and
 reconstructed byte-for-byte. Authentication comes from "ptah oci login", the
 PTAH_OCI_USERNAME and PTAH_OCI_PASSWORD environment variables, or Docker's
 credential configuration, whichever holds a credential for the registry;
---plain-http is intended only for explicitly trusted local registries.
+--plain-http is intended only for explicitly trusted local registries. An ecr://
+reference names a private Amazon ECR repository and signs in with the AWS
+credential chain.
 
 An s3://, gs:// or azureblob:// reference names the same artifact kept in
 object storage, for example s3://bucket/teams/app:v1?region=us-east-1, with

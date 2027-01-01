@@ -1,11 +1,12 @@
-// Package cloudtoken mints the short-lived IAM credentials an atlas.hcl
-// project can name as a database password.
+// Package cloudtoken mints short-lived credentials from the identity a cloud
+// provider gives the process: the database passwords an atlas.hcl project can
+// name, and the login of a private Amazon ECR registry.
 //
 // It sits below the CLI because nothing here is Atlas-shaped: an RDS auth
-// token is an AWS SigV4 presigned request, and a Cloud SQL token and an Azure
-// database token are OAuth2 access tokens, each defined by the cloud provider
-// and usable by any client.
-// The project-config layer only decides where the value is spelled
+// token is an AWS SigV4 presigned request, a Cloud SQL token and an Azure
+// database token are OAuth2 access tokens, and an ECR login is the answer of
+// the ECR API, each defined by the cloud provider and usable by any client.
+// The project-config layer only decides where a database token is spelled
 // (stokaro/ptah#1617).
 package cloudtoken
 

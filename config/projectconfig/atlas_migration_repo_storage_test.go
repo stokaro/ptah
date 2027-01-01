@@ -69,9 +69,9 @@ func TestAtlasMigrationRepoStorage_FailurePath(t *testing.T) {
 	}{
 		{
 			name:    "an unsupported url scheme is refused while the file is read",
-			url:     `"ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry"`,
+			url:     `"ftp://files.example/registry"`,
 			backup:  `[]`,
-			wantErr: `atlas\.hcl env\.migration\.repo at atlas\.hcl:5: the repository storage "ecr://.*" uses the scheme "ecr", which Ptah does not support; the supported schemes are oci://, s3://, gs:// and azureblob://`,
+			wantErr: `atlas\.hcl env\.migration\.repo at atlas\.hcl:5: the repository storage "ftp://.*" uses the scheme "ftp", which Ptah does not support; the supported schemes are oci://, ecr://, s3://, gs:// and azureblob://`,
 		},
 		{
 			name:    "an unsupported backup scheme",

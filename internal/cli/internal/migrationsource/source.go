@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
@@ -206,7 +205,7 @@ func resolve(ctx context.Context, raw string, opts Options) (Source, error) {
 	if virtual, ok := virtualFromContext(ctx, raw); ok {
 		return resolveVirtual(virtual, opts)
 	}
-	if strings.HasPrefix(raw, ociartifact.Scheme) {
+	if ociartifact.IsRegistryRef(raw) {
 		return resolveOCI(ctx, raw, opts)
 	}
 	if artifactstore.IsReference(raw) {

@@ -34,7 +34,7 @@ owns:
 ---
 
 Ptah can store migration directories and desired schemas as OCI 1.1 artifacts
-in GHCR, ECR, GAR, Harbor, Docker Hub, a local `registry:2`, another
+in GHCR, [ECR](../amazon-ecr/), GAR, Harbor, Docker Hub, a local `registry:2`, another
 OCI-compliant registry, or [object storage](../object-storage/). A registry
 credential comes from the environment, from `ptah oci login` or from the Docker
 credential store. There is no Ptah account.
