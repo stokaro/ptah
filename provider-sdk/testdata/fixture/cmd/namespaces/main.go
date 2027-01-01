@@ -20,7 +20,8 @@
 // program does. FIXTURE_NAMESPACE_VIEWS=true has the engine carry views as
 // well; see views.go. FIXTURE_SESSION_SCHEMA is the default schema each session
 // reports in place of main, which stays the engine's own, as a connection that
-// names a schema does.
+// names a schema does. FIXTURE_NAMESPACE_PLANS=declarations has the engine plan
+// the creation of declared objects; see declarations.go.
 package main
 
 import (
@@ -82,6 +83,10 @@ func main() {
 	}
 	if mode != "off" {
 		server.CommonObjects = owner
+	}
+	if os.Getenv("FIXTURE_NAMESPACE_PLANS") == "declarations" {
+		planDeclarations(description)
+		server.Declarations, server.SchemaValidator = owner, owner
 	}
 	if err := runtime.Serve(server); err != nil {
 		fmt.Fprintln(os.Stderr, err)

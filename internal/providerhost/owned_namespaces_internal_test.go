@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -223,45 +224,70 @@ func TestDeclaredNamespaceCreations_HappyPath(t *testing.T) {
 		Tables: []schemamodel.Table{{Name: "t", Schema: "app"}, {Name: "u", Schema: "audit"}, {Name: "v"}},
 		Views:  []schemamodel.View{{Name: "reports.daily", Body: "SELECT 1"}}}
 
-	exact := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact}
-	nodes, err := namespaceTarget().declaredNamespaceCreations(source, exact)
+	nodes, err := namespaceTarget().declaredNamespaceCreations(source)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(createdNames(nodes), qt.DeepEquals, [][2]string{{"app", "Application"}, {"audit", ""}, {"reports", ""}})
-	nodes, err = commonObjectTarget(everyCommonKind...).declaredNamespaceCreations(&schemamodel.Database{Tables: source.Tables}, exact)
+	nodes, err = commonObjectTarget(everyCommonKind...).declaredNamespaceCreations(&schemamodel.Database{Tables: source.Tables})
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodes, qt.HasLen, 0)
 }
 
+// foldingTarget is namespaceTarget with an engine that ignores ASCII case in
+// the names of its tables and schemas.
+func foldingTarget() *target {
+	result := namespaceTarget()
+	result.engine.Identifiers.TableNames = protocol.IdentifierRules_ASCII_CASE_INSENSITIVE
+	return result
+}
+
 // The engine's rules decide which names are one schema, as they do for a
 // plan: an engine that ignores ASCII case creates a schema once however often
-// and however its name is spelled, and never its default one. The schema a
-// session resolved is not that one: it is created with its comment.
+// and however its name is spelled, and never its default one.
 func TestDeclaredNamespaceCreationsFollowTheIdentifierRules(t *testing.T) {
-	folding := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
-	exact := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact}
 	source := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app", Comment: "Application"}},
 		Tables:    []schemamodel.Table{{Name: "t", Schema: "App"}, {Name: "u", Schema: "AUDIT"}, {Name: "v", Schema: "Main"}},
 		Sequences: []schemamodel.Sequence{{Name: "s", Schema: "audit"}},
 		Views:     []schemamodel.View{{Name: "APP.daily", Body: "SELECT 1"}}}
 	for _, test := range []struct {
-		name      string
-		source    *schemamodel.Database
-		semantics identifier.Semantics
-		want      [][2]string
+		name   string
+		source *schemamodel.Database
+		target *target
+		want   [][2]string
 	}{
-		{name: "case is ignored", source: source, semantics: folding, want: [][2]string{{"app", "Application"}, {"AUDIT", ""}}},
-		{name: "case matters", source: source, semantics: exact,
+		{name: "case is ignored", source: source, target: foldingTarget(), want: [][2]string{{"app", "Application"}, {"AUDIT", ""}}},
+		{name: "case matters", source: source, target: namespaceTarget(),
 			want: [][2]string{{"app", "Application"}, {"APP", ""}, {"AUDIT", ""}, {"App", ""}, {"Main", ""}, {"audit", ""}}},
-		{name: "the default schema in another case", source: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "Main"}}}, semantics: folding},
-		{name: "the schema a session resolved", source: source, want: [][2]string{{"app", "Application"}, {"AUDIT", ""}},
-			semantics: identifier.Semantics{DefaultSchema: "app", TableNames: identifier.ComparisonASCIIInsensitive}},
+		{name: "the default schema in another case", source: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "Main"}}}, target: foldingTarget()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := namespaceTarget().declaredNamespaceCreations(test.source, test.semantics)
+			nodes, err := test.target.declaredNamespaceCreations(test.source)
 			c.Assert(err, qt.IsNil)
 			c.Assert(createdNames(nodes), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A render through the engine's own planning follows the engine's rules too,
+// whatever its caller says of names: a render without a session compares them
+// exactly, and one of a session takes that session's default schema, which is
+// created with its comment like any other.
+func TestAuthoredCreationsFollowTheIdentifierRules(t *testing.T) {
+	source := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "Main"}, {Name: "app", Comment: "Application"}},
+		Views: []schemamodel.View{{Name: "APP.daily", Body: "SELECT 1"}}}
+	for _, test := range []struct {
+		name      string
+		semantics identifier.Semantics
+	}{
+		{name: "without a session", semantics: identifier.Semantics{TableNames: identifier.ComparisonExact}},
+		{name: "with a session in schema app", semantics: identifier.Semantics{DefaultSchema: "app", TableNames: identifier.ComparisonASCIIInsensitive}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			creation, err := foldingTarget().authoredCreationContext(renderer.SchemaRequest{Target: "fixture", Schema: source, Identifiers: test.semantics})
+			c.Assert(err, qt.IsNil)
+			c.Assert(createdNames(creation.nodes[:creation.creationStart]), qt.DeepEquals, [][2]string{{"app", "Application"}})
 		})
 	}
 }
@@ -283,7 +309,7 @@ func TestDeclaredNamespaceCreations_FailurePath(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := row.target.declaredNamespaceCreations(row.source, identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact})
+			nodes, err := row.target.declaredNamespaceCreations(row.source)
 			c.Assert(err, qt.ErrorMatches, row.want)
 			c.Assert(nodes, qt.IsNil)
 		})
@@ -301,17 +327,15 @@ func twoSpellings(first, second schemamodel.Schema) *schemamodel.Database {
 // what both state.
 func TestTwoSpellingsOfOneSchema_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	rules := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
 	declared := twoSpellings(schemamodel.Schema{Comment: "Application"}, schemamodel.Schema{Comment: "Application"})
 
-	nodes, err := namespaceTarget().declaredNamespaceCreations(declared, rules)
+	nodes, err := foldingTarget().declaredNamespaceCreations(declared)
 	c.Assert(err, qt.IsNil)
 	c.Assert(createdNames(nodes), qt.DeepEquals, [][2]string{{"app", "Application"}})
 }
 
 // What only one of two spellings states has no place in the one creation.
 func TestTwoSpellingsOfOneSchema_FailurePath(t *testing.T) {
-	rules := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
 	const refusal = `duplicate feature identity: schemas "app" and "App" are one schema on the fixture engine, and their declarations differ`
 	for _, row := range []struct {
 		name          string
@@ -325,7 +349,7 @@ func TestTwoSpellingsOfOneSchema_FailurePath(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := namespaceTarget().declaredNamespaceCreations(twoSpellings(row.first, row.second), rules)
+			nodes, err := foldingTarget().declaredNamespaceCreations(twoSpellings(row.first, row.second))
 			c.Assert(err, qt.ErrorMatches, refusal)
 			c.Assert(nodes, qt.IsNil)
 		})
