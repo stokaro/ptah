@@ -62,3 +62,40 @@ func TestIssue_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, "issue a server certificate: name at least one host")
 	c.Assert(empty, qt.DeepEquals, testpki.Leaf{})
 }
+
+// TestIssue_Chains verifies a certificate of an intermediate authority against
+// the root, with the intermediate at hand and without it.
+func TestIssue_Chains(t *testing.T) {
+	c := qt.New(t)
+	root, err := testpki.NewAuthority("testpki root")
+	c.Assert(err, qt.IsNil)
+	intermediate, err := root.NewIntermediate("testpki intermediate")
+	c.Assert(err, qt.IsNil)
+	leaf, err := intermediate.Issue("127.0.0.1")
+	c.Assert(err, qt.IsNil)
+
+	_, err = leaf.Certificate.Verify(x509.VerifyOptions{Roots: root.Pool(), Intermediates: intermediate.Pool()})
+	c.Assert(err, qt.IsNil)
+	_, err = leaf.Certificate.Verify(x509.VerifyOptions{Roots: root.Pool()})
+	c.Assert(err, qt.ErrorAs, new(x509.UnknownAuthorityError))
+}
+
+// TestIssue_RefusedCertificates generates certificates a client refuses, each
+// for its own reason.
+func TestIssue_RefusedCertificates(t *testing.T) {
+	c := qt.New(t)
+	authority, err := testpki.NewAuthority("testpki refused")
+	c.Assert(err, qt.IsNil)
+
+	expired, err := authority.IssueExpired("127.0.0.1")
+	c.Assert(err, qt.IsNil)
+	_, err = expired.Certificate.Verify(x509.VerifyOptions{Roots: authority.Pool()})
+	var invalid x509.CertificateInvalidError
+	c.Assert(err, qt.ErrorAs, &invalid)
+	c.Assert(invalid.Reason, qt.Equals, x509.Expired)
+
+	selfSigned, err := testpki.SelfSigned("127.0.0.1")
+	c.Assert(err, qt.IsNil)
+	_, err = selfSigned.Certificate.Verify(x509.VerifyOptions{Roots: authority.Pool()})
+	c.Assert(err, qt.ErrorAs, new(x509.UnknownAuthorityError))
+}

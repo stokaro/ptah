@@ -543,6 +543,13 @@ func (r Runner) mysqlDumpClientArgs(ctx context.Context, opts Options, server at
 	switch {
 	case demand == atlasurl.MySQLTLSOptional:
 		return args, nil
+	case demand == atlasurl.MySQLTLSVerifiedCA && mariaDB:
+		return nil, errors.New("the database URL leaves out the host name with ssl-mode=VERIFY_CA, and the mysqldump on PATH " +
+			"is MariaDB's, which has no option that verifies the certificate authority without the host name; " +
+			"remove ssl-mode where the server's certificate names the host of the URL, " +
+			"use the mysqldump of MySQL for a MySQL server, or remove the hook")
+	case demand == atlasurl.MySQLTLSVerifiedCA:
+		args = append(args, "--ssl-mode=VERIFY_CA", "--ssl-ca", server.CAFile())
 	case demand == atlasurl.MySQLTLSVerified && mariaDB:
 		args = append(args, "--ssl", "--ssl-verify-server-cert", "--ssl-ca", server.CAFile())
 	case demand == atlasurl.MySQLTLSVerified:

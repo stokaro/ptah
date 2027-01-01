@@ -921,8 +921,16 @@ func TestStrictCERefusesTheCABundleParameter(t *testing.T) {
 		c.Assert(atlascompatpolicy.StrictCE().ValidateURL(raw), qt.ErrorMatches, `.*does not support ssl-cert and ssl-key`)
 		c.Assert(atlascompatpolicy.Full().ValidateURL(raw), qt.IsNil)
 	})
+	t.Run("a mode without a private CA", func(t *testing.T) {
+		c := qt.New(t)
+		const raw = "mysql://app@localhost:3306/shop?ssl_mode=VERIFY_IDENTITY"
+		c.Assert(atlascompatpolicy.StrictCE().ValidateURL(raw), qt.ErrorMatches,
+			`Atlas Community Edition strict compatibility does not support the ssl-mode URL parameter`)
+		c.Assert(atlascompatpolicy.Full().ValidateURL(raw), qt.IsNil)
+	})
 	for _, rawURL := range []string{
 		"mysql://app@localhost:3306/shop?ssl-ca=/etc/mysql/ca.pem",
+		"mysql://app@localhost:3306/shop?ssl-ca=/etc/mysql/ca.pem&ssl-mode=VERIFY_CA",
 		" mariadb://app@localhost:3306/shop?tls=true&ssl-ca=ca.pem ",
 		"maria://app@tcp(localhost:3306)/shop?ssl-ca=/etc/mysql/ca.pem",
 		"mysql://app@localhost:3306/shop?SSL_CA=/etc/mysql/ca.pem",

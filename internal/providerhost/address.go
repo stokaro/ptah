@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"errors"
+	"strings"
 
 	"ptah.run/internal/atlasurl"
 )
@@ -16,12 +17,19 @@ var errProviderCABundle = errors.New("the database URL sets ssl-ca, which only P
 // protocol has no way to say that the provider verifies the server against the
 // bundle. Handing the URL on could connect without the verification it asks
 // for, so every request that carries an address checks it first.
+//
+// An address is read without the space around it, as the host reads the scheme
+// that selects the provider.
 func checkProviderAddress(address string) error {
+	address = strings.TrimSpace(address)
 	if atlasurl.NamesMySQLCABundle(address) {
 		return errProviderCABundle
 	}
 	if atlasurl.NamesMySQLClientCertificate(address) {
 		return errors.New("the provider cannot apply ssl-cert and ssl-key. Use the built-in MySQL connector for client certificates")
+	}
+	if atlasurl.NamesMySQLTLSMode(address) {
+		return errors.New("the provider cannot apply ssl-mode. Use the built-in MySQL connector to verify the server's certificate")
 	}
 	return nil
 }

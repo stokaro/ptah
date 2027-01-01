@@ -107,11 +107,11 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 238 capabilities below:
+Across the 239 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 219 |
+| Ptah supports it fully | 220 |
 | Ptah supports it with a stated limitation | 8 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
@@ -119,7 +119,7 @@ Across the 238 capabilities below:
 | Ptah implements it openly where Atlas gates it behind Pro or Cloud | 75 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
-| An Atlas column is ❔ — not established by this page's evidence | 23 |
+| An Atlas column is ❔ — not established by this page's evidence | 24 |
 
 Every 🟡 and every ❌ in the Ptah column names its specific limitation and the
 issue that owns it, reproduced against a binary built from this repository;
@@ -386,6 +386,7 @@ seven of them as open capabilities regardless.
 | PostgreSQL view and materialized view owners | ✅ | ❌ | ❔ | A declared owner, from Go, YAML or SQL `ALTER VIEW ... OWNER TO`, is applied in place and kept through a rebuild; an undeclared one is unmanaged. HCL has no spelling. |
 | Role membership and its ADMIN, INHERIT and SET options | ✅ | ❌ | ❔ | PostgreSQL 16+ plans admin, inherit and set in place. Earlier versions, MySQL 8, ClickHouse and Oracle support ADMIN only. SQL Server manages membership without options. |
 | Roles, grants, and row-level security | ✅ | ❌ | ✅ | Roles and grants wherever the `role_management` key is true, which the preset matrix names. Row-level security on the PostgreSQL family, SQL Server and ClickHouse; the rest have no such object. |
+| Server verification without the host name for MySQL and MariaDB (`ssl-mode`) | ✅ | ❌ | ❔ | `ssl-mode=VERIFY_CA` checks the certificate against `ssl-ca` and leaves out the host name. The community binary sends it to the server as a variable; strict mode refuses it. |
 | Spanner PostgreSQL interface (spanner) | ✅ | ❌ | ✅ | Served only by the optional official Spanner provider, through the PostgreSQL interface and PGAdapter. Best effort, measured on the emulator; without it a selection reports provider_missing. |
 | SQL Server alias types and table types | ✅ | ❌ | ✅ | SQL and HCL support scalar aliases and table types with columns and an unnamed primary key. A column dependency stops replacement. |
 | SQL Server and Azure SQL (sqlserver, mssql, tsql) | ✅ | ❌ | ✅ | Use azuresql:// or fedauth for Microsoft Entra ID. SQL Server supports tables, views, triggers, synonyms, sequences, users, roles, grants, row security, functions and extended properties. |

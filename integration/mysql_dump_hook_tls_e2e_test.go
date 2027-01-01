@@ -100,6 +100,41 @@ func TestMySQLDumpHookE2E_TheBackupComesFromAVerifiedServer(t *testing.T) {
 	}
 }
 
+// TestMySQLDumpHookE2E_TheHostNameIsLeftOut writes a backup from a server whose
+// certificate names another host, where the URL leaves the host name out.
+func TestMySQLDumpHookE2E_TheHostNameIsLeftOut(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	installMySQLDump(c, server)
+	server.present(c, "another-host", "elsewhere.example")
+	_, err := server.admin.ExecContext(c.Context(), "GRANT SHOW_ROUTINE ON *.* TO '"+tlsMySQLUser+"'@'%'")
+	c.Assert(err, qt.IsNil)
+
+	t.Run("the signing authority", func(t *testing.T) {
+		c := qt.New(t)
+
+		results, err := preflight.Runner{}.Execute(c.Context(), mysqlDumpHook(server.url(server.host, verifyCA(server.bundle)), c.TempDir()))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(results, qt.HasLen, 1)
+		backup, err := os.ReadFile(results[0].Artifact)
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(backup), qt.Contains, "CREATE TABLE `tls_probe`")
+	})
+
+	t.Run("an unrelated authority", func(t *testing.T) {
+		c := qt.New(t)
+		dir := c.TempDir()
+
+		_, err := preflight.Runner{}.Execute(c.Context(), mysqlDumpHook(server.url(server.host, verifyCA(server.unrelated)), dir))
+
+		c.Assert(err, qt.ErrorMatches, `(?s)up pre-flight mysqldump hook failed: .*certificate verify failed.*`)
+		entries, err := os.ReadDir(dir)
+		c.Assert(err, qt.IsNil)
+		c.Assert(entries, qt.HasLen, 0)
+	})
+}
+
 // TestMySQLDumpHookE2E_AnUnverifiedServerGetsNoBackup presents the hook with a
 // certificate the bundle did not sign, and then with one for another host.
 // mysqldump refuses both, and no file stays.

@@ -225,13 +225,11 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 		dsn.Database = target.Schema
 	}
 
-	if route.tool == ToolPTOSC && dsn.TLS != atlasurl.MySQLTLSOptional {
+	if warning, refusal := tlsRefusal(route.tool, dsn.TLS); refusal != nil {
 		if !e.plainAsked(route.fallback, directives) {
-			return false, fmt.Errorf("cannot build %s invocation: %w; no ALTER TABLE was applied", binary, errPTOSCTakesNoTLS)
+			return false, fmt.Errorf("cannot build %s invocation: %w; no ALTER TABLE was applied", binary, refusal)
 		}
-		e.logger.Warn("online-DDL tool takes no TLS settings and the database URL demands TLS; "+
-			"fallback=plain runs a plain ALTER TABLE; use gh-ost, which takes the TLS settings of the URL, or fallback=error to refuse it",
-			"tool", route.tool, "table", target.Table)
+		e.logger.Warn(warning, "tool", route.tool, "table", target.Table)
 		return false, nil
 	}
 
@@ -407,10 +405,10 @@ func buildGhostArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 	return toolInvocation{args: append(args, "--execute"), cleanup: cleanup}, nil
 }
 
-// ghostTLSArgs hands gh-ost the TLS the database URL demands. With --ssl gh-ost
-// refuses a server without TLS and verifies the certificate and the host name,
-// against the system's authorities or those of --ssl-ca, as Ptah's own
-// connection does.
+// ghostTLSArgs hands gh-ost the TLS the database URL demands, where tlsRefusal
+// did not refuse it. With --ssl gh-ost refuses a server without TLS and verifies
+// the certificate and the host name, against the system's authorities or those
+// of --ssl-ca, as Ptah's own connection does.
 func ghostTLSArgs(dsn DSN) []string {
 	switch {
 	case dsn.TLS == atlasurl.MySQLTLSOptional:
@@ -461,10 +459,37 @@ func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 // the rows to a server nothing verified, or over a connection in plaintext. A
 // plain ALTER TABLE runs on Ptah's own connection, which follows the URL, so
 // fallback=plain lets that take the statement, where somebody wrote it.
-var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give " +
+var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with tls, ssl-ca or ssl-mode, and Ptah has no TLS setting to give " +
 	"pt-online-schema-change, so the tool could connect without verifying the server or without encryption; " +
 	"use gh-ost, which takes the TLS settings of the URL, or let Ptah run a plain ALTER TABLE on its own connection with the directive " +
 	DirectiveFallback + "=" + FallbackPlain + " or with fallback: " + FallbackPlain + " under online_ddl")
+
+// errToolsCompareHostName refuses both tools for a URL with ssl-mode=VERIFY_CA.
+// gh-ost verifies the certificate with the host name, or with
+// --ssl-allow-insecure not at all, so it would either fail on the server the
+// URL accepts or run against one nothing verified.
+var errToolsCompareHostName = errors.New("the database URL leaves out the host name with ssl-mode=VERIFY_CA, and Ptah has no " +
+	"setting to give gh-ost or pt-online-schema-change that verifies the certificate authority alone; " +
+	"remove ssl-mode and use gh-ost where the server's certificate names the host of the URL, " +
+	"or let Ptah run a plain ALTER TABLE on its own connection with the directive " +
+	DirectiveFallback + "=" + FallbackPlain + " or with fallback: " + FallbackPlain + " under online_ddl")
+
+// tlsRefusal says why tool cannot be held to the TLS the database URL demands,
+// and what to log where a plain ALTER TABLE takes the statement over. The
+// refusal is nil for a tool that can.
+func tlsRefusal(tool string, demand atlasurl.MySQLTLS) (warning string, refusal error) {
+	switch {
+	case demand == atlasurl.MySQLTLSVerifiedCA:
+		return "online-DDL tool cannot verify the certificate authority without the host name, " +
+			"as ssl-mode=VERIFY_CA of the database URL asks; fallback=plain runs a plain ALTER TABLE; " +
+			"remove ssl-mode and use gh-ost where the server's certificate names the host, or fallback=error to refuse it", errToolsCompareHostName
+	case tool == ToolPTOSC && demand != atlasurl.MySQLTLSOptional:
+		return "online-DDL tool takes no TLS settings and the database URL demands TLS; " +
+			"fallback=plain runs a plain ALTER TABLE; use gh-ost, which takes the TLS settings of the URL, or fallback=error to refuse it", errPTOSCTakesNoTLS
+	default:
+		return "", nil
+	}
+}
 
 func validateToolInvocation(tool string, dsn DSN, target AlterTarget) error {
 	if tool != ToolPTOSC {
