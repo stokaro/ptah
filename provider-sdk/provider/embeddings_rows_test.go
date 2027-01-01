@@ -750,12 +750,17 @@ func TestValidateEmbeddingSearchResult_FailurePath(t *testing.T) {
 	c.Assert(provider.ValidateEmbeddingSearchResult(request, nil), qt.ErrorIs, provider.ErrProtocol)
 }
 
+// An unfinished page may hold no row as long as its token advances the walk.
+func TestEmbeddingVerificationPageWithoutRowsMakesProgress_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	req, page := verificationExchange()
+	page.Rows = nil
+	c.Assert(provider.ValidateEmbeddingVerificationPage(req, page), qt.IsNil)
+}
+
 func TestEmbeddingVerificationPageMakesProgress_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	req, page := verificationExchange()
 	req.PageToken = page.NextPageToken
-	c.Assert(provider.ValidateEmbeddingVerificationPage(req, page), qt.ErrorIs, provider.ErrProtocol)
-	req.PageToken = ""
-	page.Rows = nil
-	c.Assert(provider.ValidateEmbeddingVerificationPage(req, page), qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(provider.ValidateEmbeddingVerificationPage(req, page), qt.ErrorMatches, ".*unfinished verification page repeats the page token of its request.*")
 }

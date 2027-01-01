@@ -425,8 +425,8 @@ func ValidateRowPageReply(request *protocol.ReadRowsRequest, result *protocol.Ro
 		len(result.GetNextPageToken()) > maxPageToken || !utf8.ValidString(result.GetNextPageToken()) {
 		return fmt.Errorf("%w: row page completion disagrees with its next page token", ErrProtocol)
 	}
-	if !result.GetComplete() && (len(result.GetRows()) == 0 || result.GetNextPageToken() == request.GetPageToken()) {
-		return fmt.Errorf("%w: unfinished row page must contain rows and advance its token", ErrProtocol)
+	if !result.GetComplete() && result.GetNextPageToken() == request.GetPageToken() {
+		return fmt.Errorf("%w: unfinished row page repeats the page token of its request", ErrProtocol)
 	}
 	if len(result.GetRows()) > int(request.GetMaxRows()) {
 		return fmt.Errorf("%w: row page holds more rows than its bound", ErrProtocol)

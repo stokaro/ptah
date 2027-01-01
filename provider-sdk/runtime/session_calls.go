@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
 
@@ -28,6 +29,11 @@ type sessionCall[Q proto.Message, R proto.Message] struct {
 	transaction    string
 	validateInput  func(Q) error
 	validateOutput func(Q, R) error
+	// reasons returns the reply with the provider's reason it may carry under
+	// the negotiated description. Both halves apply it, so either one alone
+	// keeps an unnegotiated or a malformed reason out of the host's error. It
+	// is nil for a reply that carries none.
+	reasons func(*protocol.Description, R) R
 	// uncertain returns the error joined to every failure that leaves a
 	// write's effect unknown: a lost or rejected reply. It is nil for a read.
 	uncertain func() error
@@ -69,7 +75,16 @@ func (s sessionCall[Q, R]) call(ctx context.Context, c *Client, request Q, invok
 	if err := s.validateOutput(request, result); err != nil {
 		return zero, s.join(err)
 	}
-	return proto.CloneOf(result), nil
+	return s.accepted(c.description, result), nil
+}
+
+// accepted is the caller's own copy of a reply the output check accepted,
+// with the reason it may carry.
+func (s sessionCall[Q, R]) accepted(description *protocol.Description, result R) R {
+	if s.reasons != nil {
+		result = s.reasons(description, result)
+	}
+	return proto.CloneOf(result)
 }
 
 func (s sessionCall[Q, R]) join(err error) error {
@@ -104,7 +119,7 @@ func (s sessionCall[Q, R]) serve(ctx context.Context, server *serverAdapter, req
 	if err := s.validateOutput(request, result); err != nil {
 		return zero, invalidReply(err)
 	}
-	return proto.CloneOf(result), nil
+	return s.accepted(server.negotiated(), result), nil
 }
 
 // invalidReply refuses a reply of the provider that its validator refused

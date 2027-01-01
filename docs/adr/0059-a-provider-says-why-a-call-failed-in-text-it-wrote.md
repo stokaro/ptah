@@ -208,3 +208,13 @@ always is.
   (InvalidArgument): streaming query capability was not established` for the
   measurement above, and a busy lock reads `provider lock outcome is BUSY:
   another YDB session holds the lock`.
+
+## Amendments
+
+[ADR 0061](0061-a-failed-execution-says-why-in-text-the-provider-wrote.md)
+extends this decision, under the same feature, to the replies that report a
+failure without failing the call: the results of an execution and of a
+transaction from contract 25.18, and the results of a write to the revision
+table, the migration log, the tag store and the record of repeatable migrations
+from contract 26.10 (stokaro/ptah#9243). The `message` of each of these results
+stays unshown.

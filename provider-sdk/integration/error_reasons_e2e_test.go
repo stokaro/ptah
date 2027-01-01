@@ -90,3 +90,54 @@ func TestIndependentProviderReasons(t *testing.T) {
 		})
 	}
 }
+
+// An independent provider's reasons for a refused store reach a host that
+// lists the feature, after an outcome that stays a confirmed refusal, and
+// nothing of the message and the diagnostic_code beside them. A host that does
+// not list it reads the outcome alone. Each error names the store.
+func TestIndependentProviderReasonsForARefusedStore(t *testing.T) {
+	tests := []struct {
+		name         string
+		hostFeatures []string
+		wantHistory  string
+		wantLog      string
+		wantTags     string
+		wantRecord   string
+	}{
+		{name: "a host that lists the feature", hostFeatures: []string{provider.ErrorReasonsFeature, provider.RepeatableRecordFeature},
+			wantHistory: "provider history outcome is REFUSED: the revision table has another layout",
+			wantLog:     "provider migration log outcome is REJECTED: the store has a trigger",
+			wantTags:    "provider migration tag store outcome is REJECTED: the store has a trigger",
+			wantRecord:  "provider repeatable migration record outcome is REFUSED: another owner holds the record"},
+		{name: "a host that does not list it", hostFeatures: []string{provider.RepeatableRecordFeature},
+			wantHistory: "provider history outcome is REFUSED",
+			wantLog:     "provider migration log outcome is REJECTED",
+			wantTags:    "provider migration tag store outcome is REJECTED",
+			wantRecord:  "provider repeatable migration record outcome is REFUSED"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			client := start(c, reasonsOptions(c, test.hostFeatures...))
+			session := open(c, client, "refuse").GetId()
+
+			history, err := client.PrepareHistory(c.Context(), &protocol.PrepareHistoryRequest{RequestId: "history",
+				Scope: &protocol.HistoryScope{SessionId: session, Table: "schema_migrations", Format: protocol.HistoryScope_NATIVE}})
+			c.Assert(err, qt.ErrorIs, provider.ErrExecution)
+			c.Assert(err.Error(), qt.Equals, test.wantHistory)
+			c.Assert(history.GetOutcome(), qt.Equals, protocol.HistoryResult_REFUSED)
+			_, err = client.PrepareMetadata(c.Context(), &protocol.PrepareMetadataRequest{RequestId: "log",
+				Scope: &protocol.MetadataScope{SessionId: session, Table: "schema_migrations_log", Kind: protocol.MetadataScope_LOG}})
+			c.Assert(err, qt.ErrorIs, provider.ErrExecution)
+			c.Assert(err.Error(), qt.Equals, test.wantLog)
+			_, err = client.PrepareMetadata(c.Context(), &protocol.PrepareMetadataRequest{RequestId: "tags",
+				Scope: &protocol.MetadataScope{SessionId: session, Table: "schema_migrations_tags", Kind: protocol.MetadataScope_TAGS}})
+			c.Assert(err, qt.ErrorIs, provider.ErrExecution)
+			c.Assert(err.Error(), qt.Equals, test.wantTags)
+			_, err = client.PrepareRepeatables(c.Context(), &protocol.PrepareRepeatablesRequest{RequestId: "record",
+				Scope: &protocol.RepeatableScope{SessionId: session, Table: "schema_migrations_repeatable"}})
+			c.Assert(err, qt.ErrorIs, provider.ErrExecution)
+			c.Assert(err.Error(), qt.Equals, test.wantRecord)
+		})
+	}
+}

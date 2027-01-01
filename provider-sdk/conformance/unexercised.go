@@ -64,7 +64,8 @@ var shownFeatures = map[string][]string{
 	provider.ReplayTrustFeature:          {"OpenRequest.trusted_sql", "ReplayScope.trusted_sql"},
 	provider.DevRealmsFeature:            {"ProvisionDevRequest.address"},
 	// A reason reaches the run as a status detail too; see [run.reasonUsed].
-	provider.ErrorReasonsFeature: {"Execution.diagnostic", "TransactionResult.diagnostic", "LockResult.diagnostic"},
+	provider.ErrorReasonsFeature: {"Execution.diagnostic", "TransactionResult.diagnostic", "LockResult.diagnostic",
+		"HistoryResult.diagnostic", "MetadataResult.diagnostic", "RepeatableResult.diagnostic"},
 }
 
 // writtenFeatures say what a source fragment of a document in the given format
@@ -122,6 +123,7 @@ var plannedFeatures = map[string]func(*protocol.ModelPlanning) bool{
 // description are all there is to them.
 var describedFeatures = []string{
 	provider.QueryDialectFeature, provider.QueryLexicalFeature, provider.QueryLexicalDollarsFeature, provider.QueryLexicalIdentifierEscapesFeature,
+	provider.QueryLexicalTextFeature,
 	provider.SecurityAdvisorySnapshotFeature, provider.SQLStatementFactsFeature, provider.RoundingFeature, provider.RoundingReadingsFeature,
 	provider.ConnectionCapabilitySourceFeature, provider.OmissionCountsFeature, provider.DefaultCapabilitiesFeature, provider.ModelPredecessorsFeature,
 	provider.OwnPredecessorsFeature, provider.LinkedReleaseLinesFeature, provider.EnumColumnsFeature, provider.ScopeSelectionsFeature,

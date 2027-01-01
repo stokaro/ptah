@@ -22,14 +22,21 @@ import (
 
 // suiteSDK is the SDK release whose conformance suite checks a provider of the
 // in-tree SDK, and whose fixture provider the in-tree suite checks. It is the
-// oldest release that ships the suite, so the two sides of each run are as many
-// minors apart as the suite can measure. When the contract freezes as v1 it
-// names the first v1 release and stays there (ADR 0102). It is a module query,
-// under the module path that release declares.
-const suiteSDK = "github.com/stokaro/ptah/provider-sdk@v0.26.0"
+// newest release of contract 26.0, so the two sides of each run are as many
+// minors apart as one major allows. When the contract freezes as v1 it names
+// the first v1 release and stays there (ADR 0102). It is a module query, under
+// the module path that release declares.
+const suiteSDK = sdkModule + "@v0.45.1"
 
 // suiteContract is the contract suiteSDK speaks, the one its suite reports.
-const suiteContract = "25.28"
+const suiteContract = "26.0"
+
+// refusedSuiteSDK is the oldest SDK release that ships the suite. It speaks
+// contract 25.28, so each side of a run refuses the other.
+const refusedSuiteSDK = "github.com/stokaro/ptah/provider-sdk@v0.26.0"
+
+// refusedSuiteContract is the contract refusedSuiteSDK speaks.
+const refusedSuiteContract = "25.28"
 
 // conformanceCommand is the directory of the suite's command in the SDK module.
 const conformanceCommand = "cmd/ptah-provider-conformance"
@@ -145,6 +152,56 @@ func exercisedChecks() []string {
 	return []string{"bootstrap.start", "negotiation.description", "calls.render-create", "calls.render-nullable-key", "live.open", "live.inspect", "live.changes.items"}
 }
 
+// checkWithReleasedSuite returns the command that runs the suite of release
+// against the fixture provider built with the in-tree SDK.
+func checkWithReleasedSuite(c *qt.C, release string) *exec.Cmd {
+	c.Helper()
+	suite := buildReleasedSuite(c, release)
+	binary := buildFixture(c, "provider")
+	run := exec.CommandContext(c.Context(), suite, "-json", "-executable", binary, "-provider-id", "example.org/fixture", // #nosec G204 -- the test built both executables
+		"-require", strings.Join(fixtureRequiredFeatures(), ","), "-fixtures", writeSuiteFixtures(c))
+	run.Env = append(os.Environ(), "PTAH_CONFORMANCE_ADDRESS="+fixtureDatabase(c))
+	return run
+}
+
+// The suite of a release of contract 26.0 acts as a strict host of that
+// contract against the fixture provider built with the in-tree SDK: a provider
+// of a later minor serves a host of the first one, offline and live.
+func TestReleasedSuiteChecksAProviderOfThisSDK(t *testing.T) {
+	c := qt.New(t)
+
+	stdout, err := checkWithReleasedSuite(c, suiteSDK).Output()
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", stdout))
+	var report conformance.Report
+	c.Assert(json.Unmarshal(stdout, &report), qt.IsNil)
+	c.Assert(report.Contract, qt.Equals, suiteContract)
+	outcomes := statuses(&report)
+	for _, id := range exercisedChecks() {
+		c.Assert(outcomes[id], qt.Equals, conformance.Passed, qt.Commentf("check %s", id))
+	}
+}
+
+// The in-tree suite acts as a strict host of the in-tree contract against the
+// fixture provider built with a release of contract 26.0: a host of a later
+// minor serves a provider of the first one.
+func TestThisSuiteChecksAProviderOfTheReleasedSDK(t *testing.T) {
+	c := qt.New(t)
+	binary := buildReleasedFixture(c, suiteSDK, "provider")
+
+	report, err := conformance.Check(c.Context(), fixtureConformance(c, binary))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Err(), qt.IsNil)
+	c.Assert(report.Contract, qt.Equals, provider.ContractString(provider.Contract()))
+	c.Assert(report.Provider, qt.IsNotNil)
+	c.Assert(report.Provider.MinContract, qt.Equals, suiteContract)
+	outcomes := statuses(report)
+	for _, id := range exercisedChecks() {
+		c.Assert(outcomes[id], qt.Equals, conformance.Passed, qt.Commentf("check %s", id))
+	}
+}
+
 // The suite of a release of contract 25 acts as a strict host of that
 // contract. The fixture provider built with the in-tree SDK speaks contract 26
 // and refuses its handshake, so the run fails at the negotiation and no check
@@ -152,18 +209,13 @@ func exercisedChecks() []string {
 // contract gets, whatever it reads from it.
 func TestReleasedSuiteIsRefusedByAProviderOfThisSDK(t *testing.T) {
 	c := qt.New(t)
-	suite := buildReleasedSuite(c, suiteSDK)
-	binary := buildFixture(c, "provider")
-	run := exec.CommandContext(c.Context(), suite, "-json", "-executable", binary, "-provider-id", "example.org/fixture", // #nosec G204 -- the test built both executables
-		"-require", strings.Join(fixtureRequiredFeatures(), ","), "-fixtures", writeSuiteFixtures(c))
-	run.Env = append(os.Environ(), "PTAH_CONFORMANCE_ADDRESS="+fixtureDatabase(c))
 
-	stdout, err := run.Output()
+	stdout, err := checkWithReleasedSuite(c, refusedSuiteSDK).Output()
 
 	c.Assert(err, qt.ErrorMatches, "exit status 1")
 	var report conformance.Report
 	c.Assert(json.Unmarshal(stdout, &report), qt.IsNil)
-	c.Assert(report.Contract, qt.Equals, suiteContract)
+	c.Assert(report.Contract, qt.Equals, refusedSuiteContract)
 	c.Assert(statuses(&report)["bootstrap.start"], qt.Equals, conformance.Failed)
 	c.Assert(details(&report)["bootstrap.start"], qt.Contains, "incompatible provider protocol revision")
 }
@@ -173,7 +225,7 @@ func TestReleasedSuiteIsRefusedByAProviderOfThisSDK(t *testing.T) {
 // and the report names the contract this suite speaks.
 func TestThisSuiteIsRefusedByAProviderOfTheReleasedSDK(t *testing.T) {
 	c := qt.New(t)
-	binary := buildReleasedFixture(c, suiteSDK, "provider")
+	binary := buildReleasedFixture(c, refusedSuiteSDK, "provider")
 
 	report, err := conformance.Check(c.Context(), fixtureConformance(c, binary))
 

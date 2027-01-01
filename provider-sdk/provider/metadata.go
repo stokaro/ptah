@@ -165,9 +165,11 @@ func ValidateMutateMetadataRequest(request *protocol.MutateMetadataRequest) erro
 	return fmt.Errorf("%w: metadata mutation does not match its store", ErrProtocol)
 }
 
-// validateMetadataResult binds every receipt to its exact request.
+// validateMetadataResult binds every receipt to its exact request. It accepts a
+// diagnostic of any shape and length, for the reason [ValidateHistoryResult]
+// does, so the bound on a receipt leaves the diagnostic out.
 func validateMetadataResult(scope *protocol.MetadataScope, requestID string, result *protocol.MetadataResult) error {
-	if result == nil || !proto.Equal(scope, result.GetScope()) || requestID != result.GetRequestId() || proto.Size(result) > MaxMetadataBytes {
+	if result == nil || !proto.Equal(scope, result.GetScope()) || requestID != result.GetRequestId() || oversizedReceipt(result) {
 		return fmt.Errorf("%w: metadata receipt changed request identity", ErrProtocol)
 	}
 	switch result.GetOutcome() {
@@ -179,6 +181,17 @@ func validateMetadataResult(scope *protocol.MetadataScope, requestID string, res
 		return fmt.Errorf("%w: inconsistent metadata deletion receipt", ErrProtocol)
 	}
 	return nil
+}
+
+// oversizedReceipt reports a receipt that exceeds MaxMetadataBytes without its
+// diagnostic. Only a receipt that exceeds it with the diagnostic is copied.
+func oversizedReceipt(result *protocol.MetadataResult) bool {
+	if proto.Size(result) <= MaxMetadataBytes {
+		return false
+	}
+	facts := proto.CloneOf(result)
+	facts.Diagnostic = nil
+	return proto.Size(facts) > MaxMetadataBytes
 }
 
 // ValidatePrepareMetadataResult refuses preparation receipts claiming deletion.
@@ -203,16 +216,50 @@ func ValidateMutateMetadataResult(request *protocol.MutateMetadataRequest, resul
 	return nil
 }
 
-// CheckMetadataResult reports the confirmed outcome without retrying a write.
-func CheckMetadataResult(result *protocol.MetadataResult) error {
-	switch result.GetOutcome() {
-	case protocol.MetadataResult_APPLIED:
-		return nil
-	case protocol.MetadataResult_REJECTED:
-		return ErrExecution
-	default:
-		return ErrOutcomeUnknown
+// MetadataError records a write to a migration log or a tag store that did not
+// apply. REJECTED wraps ErrExecution: nothing changed. Any other outcome wraps
+// ErrOutcomeUnknown, and the zero value records one. Kind says which store the
+// write addressed. Reason is the provider's reason for the outcome, from the
+// result's diagnostic, and is empty when the result gave none,
+// ErrorReasonsFeature was not negotiated, or the result was malformed.
+type MetadataError struct {
+	Kind    protocol.MetadataScope_Kind
+	Outcome protocol.MetadataResult_Outcome
+	Reason  string
+}
+
+// Error names the store and the outcome, followed by the provider's reason
+// when there is one.
+func (e *MetadataError) Error() string {
+	store := "migration metadata"
+	switch e.Kind {
+	case protocol.MetadataScope_LOG:
+		store = "migration log"
+	case protocol.MetadataScope_TAGS:
+		store = "migration tag store"
 	}
+	return withReason(fmt.Sprintf("provider %s outcome is %s", store, e.Outcome), e.Reason)
+}
+
+// Unwrap distinguishes a confirmed refusal from an uncertain write.
+func (e *MetadataError) Unwrap() error {
+	if e.Outcome == protocol.MetadataResult_REJECTED {
+		return ErrExecution
+	}
+	return ErrOutcomeUnknown
+}
+
+// CheckMetadataResult accepts only a confirmed application. Any other outcome
+// returns a [*MetadataError] that names the store and never permits a retry.
+// It expects a receipt [ValidatePrepareMetadataResult] or
+// [ValidateMutateMetadataResult] accepted. The error carries the result's
+// diagnostic in MetadataError.Reason when ValidateDiagnostic accepts it; as
+// with CheckExecution, the negotiation is the transport's to enforce.
+func CheckMetadataResult(result *protocol.MetadataResult) error {
+	if result.GetOutcome() == protocol.MetadataResult_APPLIED {
+		return nil
+	}
+	return &MetadataError{Kind: result.GetScope().GetKind(), Outcome: result.GetOutcome(), Reason: resultReason(result.GetDiagnostic())}
 }
 
 // ValidateLookupMetadataTagRequest refuses unbound or malformed tag reads.

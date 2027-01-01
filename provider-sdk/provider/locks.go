@@ -152,10 +152,7 @@ type LockError struct {
 // Error reports the outcome, and the provider's reason when there is one,
 // without including connection or lock identifiers.
 func (e *LockError) Error() string {
-	if e.Reason != "" {
-		return fmt.Sprintf("provider lock outcome is %s: %s", e.Outcome, e.Reason)
-	}
-	return fmt.Sprintf("provider lock outcome is %s", e.Outcome)
+	return withReason(fmt.Sprintf("provider lock outcome is %s", e.Outcome), e.Reason)
 }
 
 // Unwrap distinguishes contention, lost ownership, refusal, and uncertainty.
