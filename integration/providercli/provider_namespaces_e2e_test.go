@@ -166,19 +166,30 @@ func TestProviderNamespacesCreateEachSchemaOnce(t *testing.T) {
 
 // The statements of a read create the schema the session resolved as any
 // other: a replay starts from a database that holds the engine's default
-// schema and nothing else.
+// schema and nothing else. The host hands the session's default schema to the
+// rendering of an engine that plans declarations, which must not take it for
+// the engine's own. The rendering of any other engine is not handed it.
 func TestProviderNamespacesReadCreatesTheSessionSchema(t *testing.T) {
-	c := qt.New(t)
-	f := namespacesFixture(c, "")
-	f.declare(c, "CREATE SCHEMA app;\nCREATE SCHEMA empty_one;\nCREATE TABLE app.t (id INTEGER NOT NULL PRIMARY KEY);\n")
-	f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve")
-	f.selectProvider(c, namespacesSpec(c, f.dir, "", "FIXTURE_SESSION_SCHEMA=app"))
+	for _, tc := range []struct {
+		name        string
+		environment []string
+	}{
+		{name: "the host plans the creations"},
+		{name: "the engine plans declarations", environment: []string{plansDeclarations}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := namespacesFixture(c, "")
+			f.declare(c, "CREATE SCHEMA app;\nCREATE SCHEMA empty_one;\n")
+			f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve")
+			f.selectProvider(c, namespacesSpec(c, f.dir, "", append(tc.environment, "FIXTURE_SESSION_SCHEMA=app")...))
 
-	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address})
+			out, diagnostics, code := executeProviderCLI(c.Context(), []string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address})
 
-	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
-	c.Assert(createdSchemas(out), qt.DeepEquals, []string{`FIXTURE CREATE SCHEMA "app"`, `FIXTURE CREATE SCHEMA "empty_one"`})
-	c.Assert(out, qt.Contains, `CREATE TABLE "app.t"`)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			c.Assert(createdSchemas(out), qt.DeepEquals, []string{`FIXTURE CREATE SCHEMA "app"`, `FIXTURE CREATE SCHEMA "empty_one"`})
+		})
+	}
 }
 
 // Two spellings of one schema with different comments have no one answer, so

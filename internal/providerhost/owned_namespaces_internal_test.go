@@ -336,6 +336,8 @@ func TestTwoSpellingsOfOneSchema_HappyPath(t *testing.T) {
 
 // What only one of two spellings states has no place in the one creation.
 func TestTwoSpellingsOfOneSchema_FailurePath(t *testing.T) {
+	node, err := schemaext.Facets{}.With(heldNode{})
+	qt.New(t).Assert(err, qt.IsNil)
 	const refusal = `duplicate feature identity: schemas "app" and "App" are one schema on the fixture engine, and their declarations differ`
 	for _, row := range []struct {
 		name          string
@@ -346,6 +348,8 @@ func TestTwoSpellingsOfOneSchema_FailurePath(t *testing.T) {
 		{name: "two comments", first: schemamodel.Schema{Comment: "first"}, second: schemamodel.Schema{Comment: "second"}},
 		{name: "a character set", second: schemamodel.Schema{Charset: "utf8mb4"}},
 		{name: "a collation", second: schemamodel.Schema{Collate: "binary"}},
+		{name: "a facet on the second", second: schemamodel.Schema{Facets: node}},
+		{name: "a facet on the first", first: schemamodel.Schema{Facets: node}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
