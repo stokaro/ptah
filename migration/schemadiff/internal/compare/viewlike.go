@@ -58,6 +58,10 @@ type viewLikeFamily[LA ~[]D, LM ~[]M, D, C, M any] struct {
 	Carry func(C, string) D
 }
 
+// plainViewFamily and [materializedViewFamily] hold all of a family but Compare,
+// which the walk over them sets: [plainViewFamilyFor] and
+// [materializedViewFamilyFor] compare definitions, and [ViewQueryPairs] collects
+// the queries.
 var plainViewFamily = viewLikeFamily[
 	difftypes.ViewChanges, []difftypes.ViewDiff,
 	schemamodel.View, catalog.View, difftypes.ViewDiff,
@@ -77,7 +81,6 @@ var plainViewFamily = viewLikeFamily[
 	CurrentQualifiedName: catalog.View.QualifiedName,
 	ModifiedName:         func(viewDiff difftypes.ViewDiff) string { return viewDiff.ViewName },
 
-	Compare: ViewDefinitionsWithDialect,
 	Changed: func(viewDiff difftypes.ViewDiff) bool { return len(viewDiff.Changes) > 0 },
 	Carry:   viewFromCatalog,
 }
@@ -107,7 +110,6 @@ var materializedViewFamily = viewLikeFamily[
 	CurrentQualifiedName: catalog.MaterializedView.QualifiedName,
 	ModifiedName:         func(viewDiff difftypes.MaterializedViewDiff) string { return viewDiff.ViewName },
 
-	Compare: MaterializedViewDefinitionsWithDialect,
 	Changed: func(viewDiff difftypes.MaterializedViewDiff) bool { return len(viewDiff.Changes) > 0 },
 	Carry:   matViewFromCatalog,
 }
@@ -203,10 +205,10 @@ func (h heldOwners) compare(changes map[string]string, kind objectowner.Kind, sc
 		return held
 	}
 	if !known {
-		changes[difftypes.OwnerChange] = "(unknown) -> " + declared
+		changes[difftypes.OwnerChange] = difftypes.ChangeText("(unknown)", declared)
 		return held
 	}
-	changes[difftypes.OwnerChange] = held + " -> " + declared
+	changes[difftypes.OwnerChange] = difftypes.ChangeText(held, declared)
 	return held
 }
 
@@ -256,18 +258,6 @@ func CurrentOwners(database *catalog.Database, target string) []difftypes.OwnerR
 	return owners
 }
 
-// Views compares view definitions between generated and database schemas.
-func Views(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	ViewsWithDialect(desired, current, diff, "")
-}
-
-// ViewsWithDialect compares view definitions with dialect-aware normalization
-// for catalog readback forms that are semantically equivalent to Ptah-rendered
-// view SQL.
-func ViewsWithDialect(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff, dialect string) {
-	compareViewLikesByName(plainViewFamilyFor(desired, nil, ViewSession{}, nil, "", heldOwnersOf(current, "", dialect)), desired, current, diff, dialect)
-}
-
 // ViewsWithSemantics compares view identity with the live database's resolved
 // default schema while retaining dialect-aware SQL-body normalization.
 //
@@ -288,40 +278,6 @@ func ViewsWithSemantics(
 ) {
 	bodySchema := semantics.Normalize(dialect).DefaultSchema
 	compareViewLikesByIdentity(plainViewFamilyFor(desired, spelled, session, rules, bodySchema, heldOwnersOf(database, bodySchema, dialect)), desired, database, diff, dialect, semantics)
-}
-
-// MaterializedViews compares materialized view definitions between generated
-// and database schemas.
-func MaterializedViews(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	MaterializedViewsWithDialect(desired, current, diff, "")
-}
-
-// MaterializedViewsWithDialect compares materialized-view definitions with
-// dialect-aware body normalization, matching identity the way
-// [ViewsWithDialect] does.
-//
-// The two kinds have to agree about what a name means. A declaration that names
-// its object without a schema is the ordinary spelling, and a catalog reports
-// every object with one, so matching only on the qualified form makes an
-// unchanged object BOTH added and removed. Measured through
-// MaterializedViewsWithSemantics with a ClickHouse read, a declaration of
-// "user_stats" against a database holding "ptah_test.user_stats":
-//
-//	MaterializedViewsAdded   = [user_stats]
-//	MaterializedViewsRemoved = [ptah_test.user_stats]
-//	MaterializedViewsModified = []
-//
-// The planner answers that with a CREATE before the removal, and ClickHouse
-// refuses it -- "Table ... already exists. (TABLE_ALREADY_EXISTS)" -- while the
-// plain view beside it, which matches bare names against a uniquely-named
-// database view, reports nothing at all.
-func MaterializedViewsWithDialect(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	dialect string,
-) {
-	compareViewLikesByName(materializedViewFamilyFor(desired, nil, ViewSession{}, nil, heldOwnersOf(database, "", dialect)), desired, database, diff, dialect)
 }
 
 // MaterializedViewsWithSemantics compares materialized-view identities using

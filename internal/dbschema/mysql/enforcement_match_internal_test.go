@@ -59,7 +59,7 @@ func TestEnforcedExpr_AsksWhereTheColumnExists(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			reader := NewMySQLReaderWithCapabilities(nil, "app", test.caps)
+			reader := NewMySQLReaderWithCapabilities(nil, test.caps)
 
 			c.Assert(reader.enforcedExpr(), qt.Equals, test.want)
 		})

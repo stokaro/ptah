@@ -11,6 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/dbschema/schematx"
 	"ptah.run/internal/sqliteforeignkeys"
 )
 
@@ -197,22 +198,18 @@ func (s *foreignKeySession) restore() {
 // setting a rebuild may turn on around its rename, are put back the way they
 // were found whether the transaction commits or rolls back.
 func (w *Writer) BeginTransactionWithoutForeignKeys(ctx context.Context) (catalog.SchemaTransaction, error) {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would begin transaction with foreign keys disabled")
-		return &transactionWriter{schema: w.schema, dryRun: true}, nil
+	opened := &transactionWriter{beginContext: ctx}
+	var begin schematx.Beginner
+	if w.db != nil || w.conn != nil {
+		begin = func(ctx context.Context) (*sql.Tx, error) { return opened.beginWithoutForeignKeys(ctx, w) }
 	}
-	if w.db == nil && w.conn == nil {
-		return nil, fmt.Errorf("no database connection")
-	}
-	tx, err := w.beginWithoutForeignKeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return tx, nil
+	return w.transaction(ctx, "transaction with foreign keys disabled", begin, opened)
 }
 
-func (w *Writer) beginWithoutForeignKeys(ctx context.Context) (*transactionWriter, error) {
-	conn, release, err := w.acquireCleanupConnection(ctx)
+// beginWithoutForeignKeys begins a transaction of writer with foreign keys off
+// on its connection, and keeps in w what has to be given back when it ends.
+func (w *transactionWriter) beginWithoutForeignKeys(ctx context.Context, writer *Writer) (*sql.Tx, error) {
+	conn, release, err := writer.acquireCleanupConnection(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: acquire rebuild connection: %w", err)
 	}
@@ -234,7 +231,7 @@ func (w *Writer) beginWithoutForeignKeys(ctx context.Context) (*transactionWrite
 
 	session := &foreignKeySession{
 		conn: conn, release: release, enabled: enabled, enforced: enabled,
-		legacyAlter: legacyAlter, schema: w.cleanupSchema(), ctx: ctx,
+		legacyAlter: legacyAlter, schema: writer.cleanupSchema(), ctx: ctx,
 	}
 	// Read before the transaction begins, so it does not start as a reader that
 	// SQLite may refuse to let write.
@@ -250,10 +247,8 @@ func (w *Writer) beginWithoutForeignKeys(ctx context.Context) (*transactionWrite
 		session.restore()
 		return nil, fmt.Errorf("sqlite: begin rebuild transaction: %w", err)
 	}
-	return &transactionWriter{
-		beginContext: ctx, tx: tx, schema: w.schema, session: session,
-		rename: renameSetting{found: legacyAlter, known: true},
-	}, nil
+	w.session, w.rename = session, renameSetting{found: legacyAlter, known: true}
+	return tx, nil
 }
 
 func releaseError(release func() error) error {
@@ -277,13 +272,13 @@ func releaseError(release func() error) error {
 // [Writer.BeginTransactionWithoutForeignKeys] begins it. One that ran a
 // statement can no longer honor the pragma, and refuses it.
 //
-// The caller holds w.mu.
-func (w *transactionWriter) suspendForeignKeys(ctx context.Context, statement string) error {
+// It runs as part of [transactionWriter.execute], with the transaction locked.
+func (w *transactionWriter) suspendForeignKeys(ctx context.Context, open *schematx.Open, statement string) error {
 	if w.session != nil || !sqliteforeignkeys.Suspends([]string{statement}) {
 		return nil
 	}
 	var enforced bool
-	if err := w.tx.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enforced); err != nil {
+	if err := open.Tx.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enforced); err != nil {
 		return fmt.Errorf("sqlite: read foreign keys setting: %w", err)
 	}
 	if !enforced {
@@ -296,14 +291,11 @@ func (w *transactionWriter) suspendForeignKeys(ctx context.Context, statement st
 				"or run the statements outside a transaction on one session",
 		)
 	}
-	if err := w.tx.Rollback(); err != nil {
+	if err := open.Tx.Rollback(); err != nil {
 		return fmt.Errorf("sqlite: begin the transaction again with foreign keys off: %w", err)
 	}
-	w.tx = nil
-	reopened, err := w.owner.beginWithoutForeignKeys(w.beginContext)
-	if err != nil {
-		return err
-	}
-	w.tx, w.session, w.rename = reopened.tx, reopened.session, reopened.rename
-	return nil
+	// Nil where the transaction cannot begin again, which leaves it closed.
+	var err error
+	open.Tx, err = w.beginWithoutForeignKeys(w.beginContext, w.owner)
+	return err
 }

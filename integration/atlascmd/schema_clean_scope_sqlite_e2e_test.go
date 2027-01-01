@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/clirun"
 )
 
 // With foreign keys on, SQLite deletes the rows of a table before it drops it,
@@ -58,7 +59,7 @@ INSERT INTO free VALUES (1);`
 // table two kept tables reference, before it drops anything, and refuses the
 // dry run of it too.
 func TestSchemaCleanScopeSQLite_FailurePathE2E(t *testing.T) {
-	compat := buildSchemaInspectBinary(qt.New(t), "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(qt.New(t), clirun.Compat)
 	tests := []struct {
 		name string
 		args []string
@@ -88,7 +89,7 @@ func TestSchemaCleanScopeSQLite_FailurePathE2E(t *testing.T) {
 // leaves the rows of the others. Strict mode runs the same plan for a cleanup
 // without a selector.
 func TestSchemaCleanScopeSQLite_HappyPathE2E(t *testing.T) {
-	compat := buildSchemaInspectBinary(qt.New(t), "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(qt.New(t), clirun.Compat)
 	const parentFirst = `CREATE TABLE a_parent (id INTEGER PRIMARY KEY);
 CREATE TABLE z_child (id INTEGER PRIMARY KEY, pid INTEGER NOT NULL REFERENCES a_parent(id));
 INSERT INTO a_parent VALUES (1);

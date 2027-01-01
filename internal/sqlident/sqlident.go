@@ -422,12 +422,22 @@ func Qualified(dialect, schema, name string) string {
 
 // SplitQualified splits a dotted name whose parts may be double-quoted, as the
 // PostgreSQL family writes one, into its parts. It reads no other quote style:
-// a backticked part is split at its dots. A dot inside a quoted part is
-// part of the name, and a doubled quote inside a quoted part is SQL's escape for
-// a literal quote and does not end the part. Each part keeps its quotes.
+// a backticked part is split at its dots. [SplitQuoted] reads the styles the
+// caller names.
+func SplitQualified(name string) []string {
+	return SplitQuoted(name, `"`)
+}
+
+// SplitQuoted splits a dotted name into its parts at the dots that stand
+// outside a quoted part. openers holds the characters that open one: a double
+// quote, a backtick, and a bracket, which a closing bracket ends. A character
+// that openers leaves out is part of the name, and so is every quote
+// character inside a part another one opened: with openers "\"`" the name
+// "a`b"."c" has two parts. A doubled closing character is SQL's escape for a
+// literal one and does not end the part. Each part keeps its quotes.
 //
 // Each part is a SLICE of the input, never a character-by-character copy. The
-// two delimiters this scan recognizes are ASCII, and UTF-8 is self
+// delimiters this scan recognizes are ASCII, and UTF-8 is self
 // synchronizing -- no byte of a multi-byte sequence is ever below 0x80 -- so a
 // byte scan can find them without decoding, and slicing hands every other byte
 // back exactly as it arrived. A form that accumulated `string(character)` from
@@ -438,22 +448,35 @@ func Qualified(dialect, schema, name string) string {
 // valid UTF-8 -- a Latin-1 schema file, say -- decodes to U+FFFD per bad byte
 // and would be rewritten just as silently. A splitter owes its caller the bytes
 // it was given.
-func SplitQualified(name string) []string {
+func SplitQuoted(name, openers string) []string {
 	var parts []string
 	start := 0
-	inQuotes := false
+	var closer byte
 	for i := 0; i < len(name); i++ {
+		character := name[i]
 		switch {
-		case name[i] == '"' && inQuotes && i+1 < len(name) && name[i+1] == '"':
+		case closer != 0 && character != closer:
+			// A quoted part holds its dots and the other quote characters.
+		case closer != 0 && i+1 < len(name) && name[i+1] == closer:
 			i++
-		case name[i] == '"':
-			inQuotes = !inQuotes
-		case name[i] == '.' && !inQuotes:
+		case closer != 0:
+			closer = 0
+		case character == '.':
 			parts = append(parts, name[start:i])
 			start = i + 1
+		case strings.IndexByte(openers, character) >= 0:
+			closer = closingQuote(character)
 		}
 	}
 	return append(parts, name[start:])
+}
+
+// closingQuote is the character that ends a part opener opens.
+func closingQuote(opener byte) byte {
+	if opener == '[' {
+		return ']'
+	}
+	return opener
 }
 
 // UnquoteDoubleQuoted removes one level of double quoting from one name part,

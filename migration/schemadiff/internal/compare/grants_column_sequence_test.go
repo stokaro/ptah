@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // The database holds products, created as items and renamed: its id column
@@ -80,8 +80,8 @@ func TestGrants_ColumnSequenceMatchesUnderEitherName(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(renamedSerialDesired([]string{"app"}, test.declared...),
-				renamedSerialDatabase("items_id_seq", "items_code_seq"), diff, postgresSemantics())
+			on(c, platform.Postgres).under(postgresSemantics()).grants(renamedSerialDesired([]string{"app"}, test.declared...),
+				renamedSerialDatabase("items_id_seq", "items_code_seq"), diff)
 
 			c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 			c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -98,7 +98,7 @@ func TestGrants_ColumnSequencePlansUnderTheDatabaseName(t *testing.T) {
 		c := qt.New(t)
 		diff := &difftypes.SchemaDiff{}
 
-		compare.GrantsWithSemantics(renamedSerialDesired(nil, "products_id_seq"), renamedSerialDatabase(), diff, postgresSemantics())
+		on(c, platform.Postgres).under(postgresSemantics()).grants(renamedSerialDesired(nil, "products_id_seq"), renamedSerialDatabase(), diff)
 
 		c.Assert(sequenceGrantTargets(diff.GrantsAdded), qt.DeepEquals, []string{"SEQUENCE items_id_seq"})
 		c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -107,7 +107,7 @@ func TestGrants_ColumnSequencePlansUnderTheDatabaseName(t *testing.T) {
 		c := qt.New(t)
 		diff := &difftypes.SchemaDiff{}
 
-		compare.GrantsWithSemantics(renamedSerialDesired([]string{"app"}), renamedSerialDatabase("items_code_seq"), diff, postgresSemantics())
+		on(c, platform.Postgres).under(postgresSemantics()).grants(renamedSerialDesired([]string{"app"}), renamedSerialDatabase("items_code_seq"), diff)
 
 		c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 		c.Assert(sequenceGrantTargets(diff.GrantsRemoved), qt.DeepEquals, []string{"SEQUENCE items_code_seq"})
@@ -116,7 +116,7 @@ func TestGrants_ColumnSequencePlansUnderTheDatabaseName(t *testing.T) {
 		c := qt.New(t)
 		diff := &difftypes.SchemaDiff{}
 
-		compare.GrantsWithSemantics(renamedSerialDesired(nil, "products_id_seq"), &catalog.Database{}, diff, postgresSemantics())
+		on(c, platform.Postgres).under(postgresSemantics()).grants(renamedSerialDesired(nil, "products_id_seq"), &catalog.Database{}, diff)
 
 		c.Assert(sequenceGrantTargets(diff.GrantsAdded), qt.DeepEquals, []string{"SEQUENCE products_id_seq"})
 	})
@@ -143,7 +143,7 @@ func TestGrants_ColumnSequenceDeclaredOnItsOwn(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithSemantics(desired, database, diff, postgresSemantics())
+	on(c, platform.Postgres).under(postgresSemantics()).grants(desired, database, diff)
 
 	c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 	c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -164,7 +164,7 @@ func TestGrants_StandaloneSequenceKeepsItsName(t *testing.T) {
 		Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"USAGE"}, OnSequence: "invoice_seq"}},
 	}
 
-	compare.GrantsWithSemantics(desired, database, diff, postgresSemantics())
+	on(c, platform.Postgres).under(postgresSemantics()).grants(desired, database, diff)
 
 	c.Assert(sequenceGrantTargets(diff.GrantsAdded), qt.DeepEquals, []string{"SEQUENCE invoice_seq"})
 }

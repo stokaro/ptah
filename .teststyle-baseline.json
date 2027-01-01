@@ -625,12 +625,6 @@
       "count": 2
     },
     {
-      "path": "migration/schemadiff/internal/compare/compare_test.go",
-      "function": "TestColumnByName_EdgeCases",
-      "kind": "if",
-      "count": 1
-    },
-    {
       "path": "migration/schemadiff/internal/compare/fk_constraints_test.go",
       "function": "TestConstraints_FieldLevelForeignKey",
       "kind": "if",

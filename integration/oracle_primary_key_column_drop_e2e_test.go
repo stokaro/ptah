@@ -4,11 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // oracleKeyColumnDropCases are a table held by the account and a declaration of it
@@ -100,8 +101,7 @@ func TestOraclePrimaryKeyColumnDropE2E_KeyLeavesBeforeItsColumn(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	for _, test := range oracleKeyColumnDropCases {
 		t.Run(test.name, func(t *testing.T) {

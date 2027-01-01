@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // oracleKeysQuery reads the primary and unique keys of the tables the key
@@ -54,8 +56,7 @@ func TestOracleKeyOverHeldColumnsE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE kl (id NUMBER(10) PRIMARY KEY, a VARCHAR2(20) UNIQUE)`,
@@ -120,8 +121,7 @@ func TestOracleSecondKeyOverColumnsE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	schemaPath := writeDeclaredSchema(c, `CREATE TABLE ka (id NUMBER(10) PRIMARY KEY);
 CREATE TABLE kp (a NUMBER(10) PRIMARY KEY UNIQUE);

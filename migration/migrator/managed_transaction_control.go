@@ -34,7 +34,7 @@ func (m *Migrator) refuseBodyForItsMode(migration *Migration, direction Migratio
 	if err := m.validateManagedTransactionSQL(migration, direction, own.mode); err != nil {
 		return err
 	}
-	if !usesTransactionalProgressWitness(m.connectionDialect(), own.mode) {
+	if m.witnessIn(own.mode) == nil {
 		return nil
 	}
 	return m.validateTransactionalProgressSQL(migration, direction)

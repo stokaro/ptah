@@ -32,7 +32,9 @@ import (
 	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/oraclecollation"
+	"ptah.run/internal/planner/changenode"
 	"ptah.run/internal/planner/columnchange"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/keyrelease"
@@ -229,148 +231,7 @@ func isPrimaryKeyConstraint(constraint schemamodel.Constraint) bool {
 }
 
 func (p *Planner) addForeignKeyConstraintsForNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
-	return p.addForeignKeyConstraints(
-		result,
-		diff.TablesAdded.Qualified(diff.DeclaredUserTypes, p.targetDialect()).InDependencyOrder(),
-		diff.DeclaredTables,
-		tablelookup.ScopeOf(p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect()).DefaultSchema),
-	)
-}
-
-// addForeignKeyConstraints adds foreign key constraints via ALTER TABLE statements
-// addForeignKeyConstraints adds foreign key constraints via ALTER TABLE
-// statements, for the tables this plan creates.
-//
-// Each creation carries the columns whose references become constraints and the
-// self-references the declaration recorded for it. What it cannot carry is the
-// table a reference POINTS AT -- usually one this diff does not touch -- so the
-// declared table list travels on the diff instead (stokaro/ptah#2315).
-func (p *Planner) addForeignKeyConstraints(
-	result []ast.Node,
-	creations difftypes.TableChanges,
-	declaredTables []schemamodel.Table,
-	scope tablelookup.Scope,
-) []ast.Node {
-	for _, creation := range creations {
-		result = p.addRegularForeignKeys(result, creation, declaredTables, scope)
-		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables, scope)
-	}
-
-	return result
-}
-
-// addRegularForeignKeys adds regular (non-self-referencing) foreign key constraints
-func (p *Planner) addRegularForeignKeys(
-	result []ast.Node,
-	creation difftypes.TableCreation,
-	declaredTables []schemamodel.Table,
-	scope tablelookup.Scope,
-) []ast.Node {
-	table := creation.Table
-	for _, field := range creation.Fields {
-		if !isRegularForeignKeyField(field, table) {
-			continue
-		}
-
-		parsed := schemaprep.ParseForeignKeyReference(field.Foreign)
-		if parsed == nil {
-			continue
-		}
-		fkRef := astForeignKeyReference(parsed)
-		if tablelookup.ResolveReference(declaredTables, table, fkRef.Table, scope) == table.QualifiedName() {
-			continue
-		}
-		fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
-		withFieldForeignKeyClauses(fkRef, field)
-		result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), foreignKeyName(table.Name, field), []string{field.Name}, fkRef))
-	}
-	return result
-}
-
-// addSelfReferencingForeignKeys adds self-referencing foreign key constraints
-func (p *Planner) addSelfReferencingForeignKeys(
-	result []ast.Node,
-	creation difftypes.TableCreation,
-	declaredTables []schemamodel.Table,
-	scope tablelookup.Scope,
-) []ast.Node {
-	table := creation.Table
-	for _, selfRefFK := range creation.SelfReferencingForeignKeys {
-		parsed := schemaprep.ParseForeignKeyReference(selfRefFK.Foreign)
-		if parsed != nil {
-			fkRef := astForeignKeyReference(parsed)
-			fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
-			modelast.WithSelfReferenceClauses(fkRef, selfRefFK)
-			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
-		}
-	}
-
-	return result
-}
-
-// isRegularForeignKeyField checks if a field is a regular foreign key field for the given table.
-//
-// A field-level foreign= annotation is a foreign key whether or not an explicit
-// foreign_key_name= was supplied; when omitted the planner derives the
-// conventional fk_<table>_<column> name (see foreignKeyName) so the constraint
-// is actually created with a stable, named identity. MySQL in particular needs
-// a known name to later emit ALTER TABLE ... DROP FOREIGN KEY for action drift
-// (issue #189).
-func isRegularForeignKeyField(field schemamodel.Field, table schemamodel.Table) bool {
-	return field.StructName == table.StructName && field.Foreign != ""
-}
-
-// withFieldForeignKeyClauses gives fkRef what the field declares about its
-// foreign key beyond the reference: the actions, the deferral, the MATCH type
-// and enforcement. A reference built with fewer adds a key that checks what
-// the declaration said it does not (stokaro/ptah#3853).
-func withFieldForeignKeyClauses(fkRef *ast.ForeignKeyRef, field schemamodel.Field) {
-	fkRef.OnDelete = field.OnDelete
-	fkRef.OnUpdate = field.OnUpdate
-	fkRef.Deferrable = field.Deferrable
-	fkRef.Initially = field.Initially
-	fkRef.Match = field.ForeignKeyMatch
-	fkRef.NotEnforced = field.ForeignKeyNotEnforced
-}
-
-func astForeignKeyReference(reference *schemaprep.ForeignKeyReference) *ast.ForeignKeyRef {
-	return &ast.ForeignKeyRef{
-		Table:   reference.Table,
-		Column:  reference.Column,
-		Columns: slices.Clone(reference.Columns),
-	}
-}
-
-// foreignKeyName returns the constraint name to use for a field-level foreign
-// key: the explicit foreign_key_name= when set, otherwise the conventional
-// fk_<table>_<column> name shared with the schemadiff comparator and the down
-// path via schemaprep.GenerateForeignKeyName.
-func foreignKeyName(tableName string, field schemamodel.Field) string {
-	if field.ForeignKeyName != "" {
-		return field.ForeignKeyName
-	}
-	return schemaprep.GenerateForeignKeyName(tableName, field.Name)
-}
-
-// selfReferencingForeignKeyName returns the constraint name for a
-// self-referencing field-level foreign key, deriving the conventional
-// fk_<table>_<field> name when foreign_key_name= was omitted.
-func selfReferencingForeignKeyName(tableName string, fk schemamodel.SelfReferencingFK) string {
-	if fk.ForeignKeyName != "" {
-		return fk.ForeignKeyName
-	}
-	return schemaprep.GenerateForeignKeyName(tableName, fk.FieldName)
-}
-
-// createForeignKeyAlterStatement creates an ALTER TABLE statement for adding a foreign key constraint
-func (p *Planner) createForeignKeyAlterStatement(tableName, constraintName string, columns []string, fkRef *ast.ForeignKeyRef) *ast.AlterTableNode {
-	fkRef.Name = constraintName
-	fkConstraint := ast.NewForeignKeyConstraint(constraintName, columns, fkRef)
-
-	return &ast.AlterTableNode{
-		Name:       tableName,
-		Operations: []ast.AlterOperation{&ast.AddConstraintOperation{Constraint: fkConstraint}},
-	}
+	return append(result, constraintplan.ForeignKeysOf(diff, p.targetDialect()).OfNewTables(diff.TablesAdded)...)
 }
 
 func (p *Planner) addNewTableColumns(
@@ -466,24 +327,10 @@ func (p *Planner) addNewTableColumns(
 // keys exist, including keys on other tables altered by this migration.
 func (p *Planner) addForeignKeysForNewColumns(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	scope := tablelookup.ScopeOf(p.targetDialect(), semantics.DefaultSchema)
+	foreignKeys := constraintplan.ForeignKeysOf(diff, p.targetDialect())
 	for _, change := range diff.TablesModified {
-		if len(change.ColumnsAdded) == 0 {
-			continue
-		}
-		table := findGeneratedTable(diff.DeclaredTables, change.TableName, semantics)
-		if table == nil {
-			continue
-		}
-		for _, field := range change.ColumnsAdded {
-			parsed := schemaprep.ParseForeignKeyReference(field.Foreign)
-			if parsed == nil {
-				continue
-			}
-			ref := astForeignKeyReference(parsed)
-			ref.Table = tablelookup.WrittenReference(diff.DeclaredTables, *table, ref.Table, scope)
-			withFieldForeignKeyClauses(ref, field)
-			result = append(result, p.createForeignKeyAlterStatement(change.TableName, foreignKeyName(table.Name, field), []string{field.Name}, ref))
+		if table := findGeneratedTable(diff.DeclaredTables, change.TableName, semantics); table != nil {
+			result = append(result, foreignKeys.OfNewColumns(*table, change)...)
 		}
 	}
 	return result
@@ -510,7 +357,7 @@ func (p *Planner) modifyExistingColumns(
 		// Oracle's nullability clause is not idempotent, so a MODIFY that
 		// changes nothing is a statement waiting to fail (stokaro/ptah#2168).
 		if !commentRidesAlong {
-			result = appendColumnComment(result, tableDiff.TableName, colDiff)
+			result = changenode.AppendColumnComment(result, tableDiff.TableName, colDiff)
 			if len(colDiff.Changes) == 0 {
 				continue
 			}
@@ -588,9 +435,9 @@ func (p *Planner) modifyExistingColumns(
 			TypeNarrows:            colDiff.TypeNarrows,
 			TypeNarrowingKnown:     colDiff.PreviousType != "",
 			RemovesCheckProtection: removesMariaDBColumnCheck(p.targetDialect(), colDiff),
-			PreviousNullable:       previousColumnNullable(colDiff.Changes["nullable"]),
+			PreviousNullable:       columnchange.WasTrue(colDiff.Changes["nullable"]),
 			HasPreviousNullable:    colDiff.Changes["nullable"] != "",
-			PreviousUnique:         previousColumnNullable(colDiff.Changes["unique"]),
+			PreviousUnique:         columnchange.WasTrue(colDiff.Changes["unique"]),
 			HasPreviousUnique:      colDiff.Changes["unique"] != "",
 			PreviousDefault:        previousDefault,
 			HasPreviousDefault:     defaultChanged,
@@ -696,7 +543,7 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 // replaced by the same default under the declared name, through the batch
 // that reads the old name from the catalog when it runs.
 func sqlServerDefaultRename(table string, modify *ast.ModifyColumnOperation, change string) []ast.Node {
-	held, declared, found := strings.Cut(change, " -> ")
+	held, declared, found := difftypes.CutChange(change)
 	changed := modify.Changed
 	if !found || declared == "" || changed.Type || changed.Default {
 		return nil
@@ -864,7 +711,7 @@ func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
 // no column on its own, so each remedy is a migration written by hand
 // ([columnReplacement]).
 func refuseUnalterableType(tableName string, colDiff difftypes.ColumnDiff) error {
-	changed, _, found := strings.Cut(colDiff.Changes["type"], " -> ")
+	changed, _, found := difftypes.CutChange(colDiff.Changes["type"])
 	current := cmp.Or(strings.TrimSpace(colDiff.PreviousType), strings.TrimSpace(changed))
 	declared := declaredTypeOf(colDiff)
 	table, column := bracketed(tableName), bracketed(colDiff.ColumnName)
@@ -1062,7 +909,7 @@ func declaredTypeOf(colDiff difftypes.ColumnDiff) string {
 // ([difftypes.ColumnDiff.PreviousType]) and the declared one is what the
 // renderer writes for the declaration, where the change carries them.
 func typeChangeOf(colDiff difftypes.ColumnDiff) (held, declared string, found bool) {
-	held, declared, found = strings.Cut(colDiff.Changes["type"], " -> ")
+	held, declared, found = difftypes.CutChange(colDiff.Changes["type"])
 	if !found {
 		return "", "", false
 	}
@@ -1476,22 +1323,6 @@ func (p *Planner) columnCommentRidesWithTheColumn() bool {
 	}
 }
 
-// appendColumnComment emits a column's comment transition as a statement of its
-// own, for the dialects that need one.
-func appendColumnComment(result []ast.Node, table string, colDiff difftypes.ColumnDiff) []ast.Node {
-	if colDiff.CommentChange == nil {
-		return result
-	}
-	return append(result, &ast.AlterTableNode{
-		Name: table,
-		Operations: []ast.AlterOperation{&ast.SetCommentOperation{
-			Column:     colDiff.ColumnName,
-			Comment:    colDiff.CommentChange.Desired,
-			HasCurrent: colDiff.CommentChange.Current != "",
-		}},
-	})
-}
-
 // tableCollationNode is the change of the table's default collation, with
 // its default character set where that changes too, and nil where the diff
 // carries none. It goes before the table's column statements: a column added
@@ -1600,20 +1431,6 @@ func newCharset(change *difftypes.CharsetChange) string {
 	return change.Desired
 }
 
-// appendTableComment emits the table's comment transition, if it has one.
-func appendTableComment(result []ast.Node, tableDiff difftypes.TableDiff) []ast.Node {
-	if tableDiff.CommentChange == nil {
-		return result
-	}
-	return append(result, &ast.AlterTableNode{
-		Name: tableDiff.TableName,
-		Operations: []ast.AlterOperation{&ast.SetCommentOperation{
-			Comment:    tableDiff.CommentChange.Desired,
-			HasCurrent: tableDiff.CommentChange.Current != "",
-		}},
-	})
-}
-
 // modifyExistingTables plans the column changes of every modified table.
 //
 // Column drops are returned separately rather than appended to result: they run
@@ -1639,7 +1456,7 @@ func (p *Planner) modifyExistingTables(
 		// column to change anything about it, and MODIFY COLUMN already
 		// carries the comment -- which is why only the table half is emitted
 		// here while PostgreSQL emits both (stokaro/ptah#2168).
-		inPlace := appendTableComment(nil, tableDiff)
+		inPlace := changenode.AppendTableComment(nil, tableDiff)
 
 		// Add new columns and modify existing ones
 		now, later := p.behindTheirKeys(diff, tableDiff, keys, released)
@@ -1776,15 +1593,6 @@ type affectedForeignKey struct {
 	ref *ast.ForeignKeyRef
 }
 
-// constraintHostKey is the comparison value the DIFF carries for a constraint.
-//
-// It was this planner's own derivation, folding nothing on the argument that
-// both spellings arrived already normalized. The criterion that comment named
-// -- the diff carrying its identities rather than its spellings -- is met, so
-// the derivation is gone and the carried value is the key
-// (stokaro/ptah#1345, stokaro/ptah#1663).
-type constraintHostKey = difftypes.ConstraintIdentity
-
 // columnTypeForeignKeyPlan holds the foreign-key statements the planner emits
 // around column changes on MySQL/MariaDB (issue #694).
 //
@@ -1800,7 +1608,7 @@ type constraintHostKey = difftypes.ConstraintIdentity
 type columnTypeForeignKeyPlan struct {
 	drops   []ast.Node
 	readds  []ast.Node
-	dropped map[constraintHostKey]struct{}
+	dropped map[difftypes.ConstraintIdentity]struct{}
 }
 
 // planColumnTypeForeignKeyChanges determines which foreign keys a column change
@@ -1828,7 +1636,7 @@ type columnTypeForeignKeyPlan struct {
 //     on an unchanged key. This planner owns both the pre-drop and the
 //     post-MODIFY re-add.
 func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) columnTypeForeignKeyPlan {
-	plan := columnTypeForeignKeyPlan{dropped: make(map[constraintHostKey]struct{})}
+	plan := columnTypeForeignKeyPlan{dropped: make(map[difftypes.ConstraintIdentity]struct{})}
 	if diff == nil {
 		return plan
 	}
@@ -1872,7 +1680,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		if table := findGeneratedTable(diff.DeclaredTables, fk.table, semantics); table != nil {
 			fk.ref.Table = tablelookup.WrittenReference(diff.DeclaredTables, *table, fk.ref.Table, scope)
 		}
-		readd := p.createForeignKeyAlterStatement(fk.table, name, fk.columns, fk.ref)
+		readd := constraintplan.AddForeignKey(fk.table, name, fk.columns, fk.ref)
 		plan.readds = append(plan.readds, readd)
 		if !disabled {
 			continue
@@ -1901,7 +1709,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 type serverNamedForeignKeys struct {
 	// held is the server-named key the database holds for a dropped key,
 	// keyed as the plan keys the dropped key.
-	held map[constraintHostKey]catalog.Constraint
+	held map[difftypes.ConstraintIdentity]catalog.Constraint
 	// tables is every foreign key the database holds on a table of a dropped
 	// key, keyed by the table's identity.
 	tables map[string][]catalog.Constraint
@@ -1923,7 +1731,7 @@ type serverNamedForeignKeys struct {
 // adds it back unnamed.
 func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeignKey, semantics identifier.Semantics) serverNamedForeignKeys {
 	found := serverNamedForeignKeys{
-		held:      make(map[constraintHostKey]catalog.Constraint),
+		held:      make(map[difftypes.ConstraintIdentity]catalog.Constraint),
 		tables:    make(map[string][]catalog.Constraint),
 		semantics: semantics,
 	}
@@ -1937,7 +1745,7 @@ func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeig
 	}
 	type member struct{ table, name string }
 	claimed := make(map[member]bool)
-	decided := make(map[constraintHostKey]bool)
+	decided := make(map[difftypes.ConstraintIdentity]bool)
 	for _, fk := range fks {
 		table := semantics.QualifiedTableIdentityKey(fk.table)
 		for _, held := range found.tables[table] {
@@ -2029,11 +1837,11 @@ func identityKeys(names []string, semantics identifier.Semantics) []string {
 // error 547 on a row the key refuses, and without one the key comes back
 // enabled where the database kept it disabled. The plan's validations and
 // disables then act on the state the database holds.
-func (p *Planner) heldDisabledConstraints(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[constraintHostKey]bool {
+func (p *Planner) heldDisabledConstraints(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[difftypes.ConstraintIdentity]bool {
 	if !p.capabilities().Has(capability.DisabledConstraints) {
 		return nil
 	}
-	held := make(map[constraintHostKey]bool)
+	held := make(map[difftypes.ConstraintIdentity]bool)
 	for _, table := range diff.TablesModified {
 		for _, constraint := range table.Current.Constraints {
 			if constraint.Disabled {
@@ -2115,7 +1923,7 @@ func (p *Planner) releaseForeignKeysOverDroppedKeys(diff *difftypes.SchemaDiff, 
 		return
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	renamed := make(map[constraintHostKey]bool)
+	renamed := make(map[difftypes.ConstraintIdentity]bool)
 	for _, add := range diff.ConstraintsAdded {
 		if add.RenamedFrom != "" {
 			renamed[constraintscope.Identity(semantics, add.TableName, add.RenamedFrom)] = true
@@ -2155,7 +1963,7 @@ func (p *Planner) releaseForeignKeysOverColumnKeyDrops(diff *difftypes.SchemaDif
 	for _, table := range diff.TablesModified {
 		for _, column := range table.ColumnsModified {
 			change, changed := column.Changes["unique"]
-			if !changed || !previousColumnNullable(change) {
+			if !changed || !columnchange.WasTrue(change) {
 				continue
 			}
 			key := semantics.QualifiedTableIdentityKey(table.TableName)
@@ -2193,10 +2001,10 @@ func dropsColumnKeyWithColumnChange(dialect string) bool {
 func collectColumnTypeForeignKeyActions(
 	diff *difftypes.SchemaDiff,
 	typeChanged map[string]map[string]struct{},
-	addedHosts, removedHosts map[constraintHostKey]struct{},
+	addedHosts, removedHosts map[difftypes.ConstraintIdentity]struct{},
 	semantics identifier.Semantics,
 ) (drops, readds []affectedForeignKey) {
-	seen := make(map[constraintHostKey]struct{})
+	seen := make(map[difftypes.ConstraintIdentity]struct{})
 	foreignKeyRemovalDetails := foreignKeyRemovalDetailsByHost(diff, semantics)
 
 	// Existing foreign keys drawn from the schema handed to the planner: the
@@ -2302,9 +2110,9 @@ func sortAffectedForeignKeys(fks []affectedForeignKey) {
 func foreignKeyConstraintDiffHosts(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-) (added, removed map[constraintHostKey]struct{}) {
-	added = make(map[constraintHostKey]struct{})
-	removed = make(map[constraintHostKey]struct{})
+) (added, removed map[difftypes.ConstraintIdentity]struct{}) {
+	added = make(map[difftypes.ConstraintIdentity]struct{})
+	removed = make(map[difftypes.ConstraintIdentity]struct{})
 	for _, info := range diff.ConstraintsAdded {
 		if strings.EqualFold(info.Type, "FOREIGN KEY") {
 			added[info.Identity] = struct{}{}
@@ -2446,8 +2254,8 @@ func foreignKeyRemovalTouchesBlockingChange(
 func foreignKeyRemovalDetailsByHost(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-) map[constraintHostKey]difftypes.ForeignKeyRemovalInfo {
-	details := make(map[constraintHostKey]difftypes.ForeignKeyRemovalInfo, len(diff.ForeignKeysRemovedWithTables))
+) map[difftypes.ConstraintIdentity]difftypes.ForeignKeyRemovalInfo {
+	details := make(map[difftypes.ConstraintIdentity]difftypes.ForeignKeyRemovalInfo, len(diff.ForeignKeysRemovedWithTables))
 	for _, info := range diff.ForeignKeysRemovedWithTables {
 		if len(info.Columns) == 0 || info.ForeignTable == "" || len(info.ForeignColumns) == 0 {
 			continue
@@ -2682,21 +2490,6 @@ func (p *Planner) replacesIndexInOneStatement(
 		return false
 	}
 	return len(removals) == 1 && semantics.IndexIdentityKey(removals[0].Name) == semantics.IndexIdentityKey(ref.Name)
-}
-
-// changeIndexVisibility shows or hides from the optimizer each index whose
-// visibility the comparison found changed, in place; see
-// [difftypes.SchemaDiff.IndexVisibilityChanged].
-func changeIndexVisibility(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
-	for _, change := range diff.IndexVisibilityChanged {
-		result = append(result, &ast.AlterTableNode{
-			Name: change.TableName,
-			Operations: []ast.AlterOperation{&ast.AlterIndexVisibilityOperation{
-				IndexName: change.Name, Invisible: change.Invisible,
-			}},
-		})
-	}
-	return result
 }
 
 func (p *Planner) removeIndexes(
@@ -3169,14 +2962,14 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 5. Add new indexes
 	result = p.addNewIndexes(result, diff, otherIndexes, uniquesRebuilt, autoIncrement, separated)
-	result = changeIndexVisibility(result, diff)
+	result = changenode.AppendIndexVisibility(result, diff.IndexVisibilityChanged)
 
 	// 5.5. Add new constraints (must be done after tables and columns exist).
 	// fkPlan.dropped suppresses the drop half of any FK modification whose
 	// pre-MODIFY drop was already emitted at step 4, and the keys
 	// DroppedWithColumns finds the drop of a key step 4.7 took with its column, and
 	// released the drop of a key step 4a took ahead of the column changes.
-	alreadyDropped := make(map[constraintHostKey]struct{}, len(fkPlan.dropped))
+	alreadyDropped := make(map[difftypes.ConstraintIdentity]struct{}, len(fkPlan.dropped))
 	maps.Copy(alreadyDropped, fkPlan.dropped)
 	maps.Copy(alreadyDropped, checks.dropped)
 	maps.Copy(alreadyDropped, constraintsAhead)
@@ -3524,15 +3317,6 @@ func (p *Planner) removeMaterializedViews(result []ast.Node, diff *difftypes.Sch
 //   - PRIMARY KEY: Composite primary key constraints
 //   - FOREIGN KEY: Table-level foreign key constraints
 //
-// # Field-Level Fallbacks
-//
-// The schemadiff comparator synthesizes field-level check= and foreign= drift
-// into diff.ConstraintsAdded by name only — those constraints never reach
-// generated.Constraints. addNewConstraints therefore falls back to resolving
-// the constraint from the field annotations (mirroring the PostgreSQL planner)
-// so an existing-column CHECK/FK drift is actually re-emitted instead of being
-// silently dropped.
-//
 // # Modifications (DROP-before-ADD)
 //
 // A constraint name present in BOTH ConstraintsAdded and ConstraintsRemoved is
@@ -3554,31 +3338,34 @@ func (p *Planner) removeMaterializedViews(result []ast.Node, diff *difftypes.Sch
 func (p *Planner) addNewConstraints(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	bracketDropped map[constraintHostKey]struct{},
+	bracketDropped map[difftypes.ConstraintIdentity]struct{},
 	leftovers []difftypes.ConstraintRemovalInfo,
 	releasedIndexes map[difftypes.IndexRef]struct{},
 	taken *takeoverLedger,
 	keyColumns keyColumnDrops,
 	autoIncrement autoIncrementKeys,
 ) ([]ast.Node, error) {
-	state := newConstraintPlanState(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
-	state.indexesNamedByForeignKeys = indexesNamedByForeignKeys(diff, p.targetDialect())
-	state.diff = diff
-	state.releasedIndexes = releasedIndexes
-	state.taken = taken
-	state.keyColumns, state.autoIncrement = keyColumns, autoIncrement
+	state := constraintPlanState{
+		State:                     constraintplan.New(diff, p.targetDialect()),
+		indexesNamedByForeignKeys: indexesNamedByForeignKeys(diff, p.targetDialect()),
+		diff:                      diff,
+		releasedIndexes:           releasedIndexes,
+		taken:                     taken,
+		keyColumns:                keyColumns,
+		autoIncrement:             autoIncrement,
+	}
 
 	// A foreign key whose column also changes type was already dropped before
 	// the column modifications (issue #694, step 4). Seeding those (table, name)
-	// keys into droppedForModify makes the re-add paths below skip the now
+	// keys as dropped makes the re-add paths below skip the now
 	// redundant drop while still emitting the ADD with the new definition —
 	// MySQL has no IF EXISTS guard on constraint drops, so a duplicate drop
 	// would abort the migration.
-	maps.Copy(state.droppedForModify, bracketDropped)
+	maps.Copy(state.Dropped, bracketDropped)
 	// A CHECK a stopped replacement left goes before every addition, the ADD
 	// under its name among them ([Planner.replacementLeftovers]).
 	for _, leftover := range leftovers {
-		result = p.appendScopedDrop(result, leftover, state.droppedForModify, state.semantics)
+		result = p.appendConstraintDrop(result, leftover, state.Dropped)
 	}
 
 	addKeys := func(result []ast.Node) []ast.Node {
@@ -3604,9 +3391,9 @@ func (p *Planner) addNewConstraints(
 		created := diff.TablesAdded.Names()
 		additions = slices.DeleteFunc(slices.Clone(additions), func(add difftypes.ConstraintAdditionInfo) bool {
 			inside := add.Type == "UNIQUE" && clusteredConstraint(add.Type, add.Facets) &&
-				objectlookup.Contains(created, add.TableName, state.semantics)
+				objectlookup.Contains(created, add.TableName, state.Semantics)
 			if inside {
-				state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+				state.MarkPlanned(add)
 			}
 			return inside
 		})
@@ -3620,26 +3407,17 @@ func (p *Planner) addNewConstraints(
 	if p.isMySQLFamily() {
 		result = addKeys(result)
 	}
-	result, err := p.addNamedConstraintsByKind(result, diff, state, nonForeignKeyConstraints)
-	if err != nil {
-		return nil, err
-	}
 	result = p.addForeignKeyConstraintsWithTables(result, diff.ConstraintsAdded, state)
-	result, err = p.addNamedConstraintsByKind(result, diff, state, foreignKeyConstraints)
-	if err != nil {
+	if err := state.RefuseUnplanned(diff.ConstraintsAdded, p.targetDialect()); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
-type constraintKindFilter int
-
-const (
-	nonForeignKeyConstraints constraintKindFilter = iota
-	foreignKeyConstraints
-)
-
+// constraintPlanState is the shared state of the steps that add constraints,
+// with what the engines of this planner add to it.
 type constraintPlanState struct {
+	constraintplan.State
 	// indexesNamedByForeignKeys is what [indexesNamedByForeignKeys] answers.
 	indexesNamedByForeignKeys map[difftypes.IndexRef]struct{}
 	// diff is the plan's diff, which says what an index takes over from.
@@ -3652,94 +3430,7 @@ type constraintPlanState struct {
 	// keyColumns is the column drops a statement replacing a primary key holds.
 	keyColumns keyColumnDrops
 	// autoIncrement is the keys and the column changes that share a statement.
-	autoIncrement      autoIncrementKeys
-	semantics          identifier.Semantics
-	removedNames       map[string]struct{}
-	removalByTableName map[constraintHostKey]difftypes.ConstraintRemovalInfo
-	removalsByName     map[string][]difftypes.ConstraintRemovalInfo
-	addedHostsByName   map[string]map[string]struct{}
-	handled            map[string]struct{}
-	droppedForModify   map[constraintHostKey]struct{}
-}
-
-func newConstraintPlanState(
-	diff *difftypes.SchemaDiff,
-	semantics identifier.Semantics,
-) constraintPlanState {
-	// A constraint name present in BOTH ConstraintsAdded and ConstraintsRemoved
-	// is a modification (the comparator expresses a changed constraint as
-	// remove + add of the same name — e.g. an on_delete change on a field-level
-	// FK, issue #189). Its old definition must be dropped before the re-add or
-	// the ADD CONSTRAINT collides with the still-present constraint of the same
-	// name (errno 1826 for FKs / 3822 for CHECKs).
-	removedNames := make(map[string]struct{}, len(diff.ConstraintsRemoved))
-	for _, name := range constraintscope.RemovalNames(diff) {
-		removedNames[semantics.IndexIdentityKey(name)] = struct{}{}
-	}
-
-	// Removal info keyed by (table, name) so a same-name modification can be
-	// dropped from each owning table with the correct FK-aware syntax before
-	// being re-added. A mixin-shared FK name with on_delete/on_update drift on
-	// >=2 host tables produces one ConstraintsRemoved entry per host
-	// (same Name, distinct TableName); keying the map on the name alone would
-	// collapse them to the last host, so only that host's old FK would be
-	// dropped and the other hosts' ADD CONSTRAINT would collide with the
-	// still-present same-named constraint ("Duplicate foreign key constraint
-	// name", errno 1826). Keying on (table, name) keeps one removal per host so
-	// each host gets its own DROP FOREIGN KEY. A single-host name still resolves
-	// to exactly one entry, so #189 stays byte-identical (one DROP + one ADD).
-	removalByTableName := make(map[constraintHostKey]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
-	for _, info := range diff.ConstraintsRemoved {
-		removalByTableName[info.Identity] = info
-	}
-
-	// Removal info grouped by bare name, so the name-only ConstraintsAdded loop
-	// below can scope a modified non-FK constraint's DROP to its concrete host
-	// table(s). The comparator records every removal in
-	// ConstraintsRemoved in lockstep with the bare ConstraintsRemoved
-	// list, so a modified constraint's host is normally known here even though
-	// the bare loop iterates names alone.
-	removalsByName := make(map[string][]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
-	for _, info := range diff.ConstraintsRemoved {
-		name := semantics.IndexIdentityKey(info.Name)
-		removalsByName[name] = append(removalsByName[name], info)
-	}
-
-	// Hosts actually being re-ADDED under each name. A modified constraint's
-	// pre-drop must hit only those hosts — NOT every host that merely has a
-	// removal entry for the name. In the MIXED case (issue #207; postgres
-	// sibling #206) a shared name is a modify on host A (re-added) and a PURE
-	// removal on host B (not re-added): B's drop is owned by removeConstraints,
-	// and MySQL has no IF EXISTS on constraint drops to absorb a duplicate, so
-	// dropping B here as well would abort the migration on the second drop.
-	addedHostsByName := make(map[string]map[string]struct{}, len(diff.ConstraintsAdded))
-	for _, add := range diff.ConstraintsAdded {
-		if add.TableName == "" {
-			// An addition entry with no recorded host is hostless: a "" host
-			// would match no removal entry, so keeping it here would make
-			// emitModifyDropForName filter out every REAL removal host and
-			// skip a required pre-drop. Treat the name as if it had no
-			// recorded addition hosts at all.
-			continue
-		}
-		name := semantics.IndexIdentityKey(add.Name)
-		hosts := addedHostsByName[name]
-		if hosts == nil {
-			hosts = make(map[string]struct{})
-			addedHostsByName[name] = hosts
-		}
-		hosts[semantics.QualifiedTableIdentityKey(add.TableName)] = struct{}{}
-	}
-
-	return constraintPlanState{
-		semantics:          semantics,
-		removedNames:       removedNames,
-		removalByTableName: removalByTableName,
-		removalsByName:     removalsByName,
-		addedHostsByName:   addedHostsByName,
-		handled:            make(map[string]struct{}),
-		droppedForModify:   make(map[constraintHostKey]struct{}),
-	}
+	autoIncrement autoIncrementKeys
 }
 
 func (p *Planner) addPrimaryKeyConstraintsWithTables(
@@ -3760,10 +3451,10 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		}
 		// The CREATE TABLE holds it (see [isPrimaryKeyConstraint]), or the column's own
 		// statement does.
-		if objectlookup.Contains(created, add.TableName, state.semantics) ||
-			keyWrittenWithItsColumn(diff, add, state.semantics) || p.writesKeyWithAddedColumn(diff, add, state.semantics) ||
+		if objectlookup.Contains(created, add.TableName, state.Semantics) ||
+			keyWrittenWithItsColumn(diff, add, state.Semantics) || p.writesKeyWithAddedColumn(diff, add, state.Semantics) ||
 			state.autoIncrement.adds(difftypes.IndexRef{Name: add.Name, TableName: add.TableName}) {
-			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			state.MarkPlanned(add)
 			continue
 		}
 		// The key holds its columns already, so the name is all that moves, and
@@ -3773,8 +3464,8 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		// name's removal to this step.
 		// A key renamed ahead of the column changes, where it held the name a
 		// CHECK comes back under, is renamed once ([Planner.planColumnChangeChecks]).
-		if _, renamedAhead := state.droppedForModify[constraintscope.Identity(state.semantics, add.TableName, add.RenamedFrom)]; add.RenamedFrom != "" && renamedAhead {
-			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+		if add.RenamedFrom != "" && state.Dropped.Has(constraintscope.Identity(state.Semantics, add.TableName, add.RenamedFrom)) {
+			state.MarkPlanned(add)
 			continue
 		}
 		if add.RenamedFrom != "" {
@@ -3782,13 +3473,13 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 				Name:       add.TableName,
 				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},
 			})
-			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			state.MarkPlanned(add)
 			continue
 		}
 		alter := withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{
 			Constraint: p.primaryKeyAdditionNode(diff, add),
 		})
-		if info, modified := state.removalByTableName[add.Identity]; modified {
+		if info, modified := state.Replaced(add); modified {
 			result = p.dropReplacedPrimaryKey(result, alter, info, state)
 		}
 		if len(alter.OneStatement) > 0 {
@@ -3797,7 +3488,7 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		warnings := state.keyColumns.withKeyReplacement(add.TableName, alter)
 		result = append(result, state.autoIncrement.withStart(add.TableName, alter)...)
 		result = append(append(result, alter), warnings...)
-		state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+		state.MarkPlanned(add)
 	}
 	return result
 }
@@ -3815,63 +3506,10 @@ func (p *Planner) primaryKeyAdditionNode(diff *difftypes.SchemaDiff, add difftyp
 	}
 	primaryKey.Deferrable, primaryKey.Initially = add.Deferrable, add.Initially
 	primaryKey.UsingMethod = add.UsingMethod
+	primaryKey.WithoutOverlaps = add.WithoutOverlaps
 	primaryKey.Facets = p.primaryKeyFacetsForAddition(add, diff)
 	primaryKey.Comment = add.Comment
 	return primaryKey
-}
-
-// addNamedConstraintsByKind refuses an addition the record-driven passes could
-// not render.
-//
-// A comparison describes every constraint it adds, the ones synthesized from a
-// field's `check=` and `foreign=` included: they are folded into the same map
-// before the comparison runs, so they reach the diff as records. A name arriving
-// here has no body, and a diff that names a constraint it does not describe is a
-// caller error.
-//
-// Resolving such a name against a declaration handed to the planner rests on an
-// input shape -- a diff of names, planned against a schema that describes them
-// -- that is withdrawn, which is what lets a planner take no declaration
-// (stokaro/ptah#2315). The PostgreSQL planner made the same withdrawal first.
-func (p *Planner) addNamedConstraintsByKind(
-	result []ast.Node,
-	diff *difftypes.SchemaDiff,
-	state constraintPlanState,
-	kind constraintKindFilter,
-) ([]ast.Node, error) {
-	wantForeignKey := kind == foreignKeyConstraints
-	for _, constraintName := range constraintscope.AdditionNames(diff) {
-		constraintIdentity := state.semantics.IndexIdentityKey(constraintName)
-		if _, done := state.handled[constraintIdentity]; done {
-			continue
-		}
-		if constraintRecordIsForeignKey(diff.ConstraintsAdded, constraintName) != wantForeignKey {
-			continue
-		}
-		message := fmt.Sprintf(
-			"%s: constraint %q is added without a definition the planner can render; "+
-				"a diff has to describe the constraints it names",
-			ptaherr.ErrInvalidSchemaDiff, constraintName,
-		)
-		return nil, (schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{{
-			Code: schemavalidation.InvalidSchema, Kind: "constraint", Object: constraintName, Message: message,
-		}}}).Err(p.targetDialect())
-	}
-	return result, nil
-}
-
-// constraintRecordIsForeignKey answers which of the two passes a named addition
-// belongs to, from the record the comparison carries for it.
-//
-// A record carrying no kind answers false, so such a name is refused once, by
-// the non-foreign-key pass, rather than by both.
-func constraintRecordIsForeignKey(additions difftypes.ConstraintAdditions, name string) bool {
-	for _, add := range additions {
-		if add.Name == name {
-			return strings.EqualFold(add.Type, "FOREIGN KEY")
-		}
-	}
-	return false
 }
 
 func (p *Planner) addForeignKeyConstraintsWithTables(
@@ -3891,9 +3529,8 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 		// For a modification, emit the DROP FOREIGN KEY from this exact host
 		// table before its re-add — only when this host's (table, name) is in
 		// the removal set; a pure-add host gets no phantom drop.
-		key := add.Identity
-		if info, modified := state.removalByTableName[key]; modified {
-			result = p.appendScopedDrop(result, info, state.droppedForModify, state.semantics)
+		if info, modified := state.Replaced(add); modified {
+			result = p.appendConstraintDrop(result, info, state.Dropped)
 		}
 		ref := difftypes.IndexRef{Name: add.Name, TableName: add.TableName}
 		if _, held := state.indexesNamedByForeignKeys[ref]; held {
@@ -3911,9 +3548,9 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 				result = append(result, ast.NewDropIndex(add.Name).SetTable(add.TableName))
 			}
 		}
-		foreignKey := p.foreignKeyAdditionNode(add)
+		foreignKey := constraintplan.ForeignKeyAddition(add)
 		result = append(result, withTakeovers(add.TableName, state.taken.drops(add.Replaces), foreignKey.Operations[0]))
-		state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+		state.MarkPlanned(add)
 	}
 	return result
 }
@@ -3924,8 +3561,6 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 	rebuiltIndexes map[difftypes.IndexRef]struct{},
 	state constraintPlanState,
 ) []ast.Node {
-	removalByTableName, handled, droppedForModify := state.removalByTableName, state.handled, state.droppedForModify
-	semantics, taken := state.semantics, state.taken
 	for _, add := range additions {
 		// A record this pass owns is HANDLED whether or not it renders. The two
 		// nil answers below are different facts: "the diff does not describe
@@ -3934,7 +3569,7 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		// warning. Marking only the rendered ones would refuse the second
 		// (stokaro/ptah#2315).
 		if constraintRecordDescribes(add) {
-			handled[semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			state.MarkPlanned(add)
 		}
 		// A CHECK the server named takes the name the author wrote in place
 		// ([difftypes.ConstraintAdditionInfo.RenamedFrom]), and
@@ -3942,8 +3577,8 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		//
 		// One a SQL Server column change dropped out of its way has no old
 		// name left to rename, so it is added under the name the author wrote.
-		_, dropped := droppedForModify[constraintscope.Identity(semantics, add.TableName, add.RenamedFrom)]
-		if add.Type == "CHECK" && add.RenamedFrom != "" && !dropped {
+		if add.Type == "CHECK" && add.RenamedFrom != "" &&
+			!state.Dropped.Has(constraintscope.Identity(state.Semantics, add.TableName, add.RenamedFrom)) {
 			result = append(result, &ast.AlterTableNode{
 				Name:       add.TableName,
 				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},
@@ -3970,31 +3605,31 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		if constraint == nil {
 			continue
 		}
-		key := add.Identity
-		info, modified := removalByTableName[key]
-		if _, dropped := droppedForModify[key]; !dropped && p.addsCheckFirst(add, modified) {
-			droppedForModify[key] = struct{}{}
+		info, modified := state.Replaced(add)
+		if !state.Dropped.Has(add.Identity) && p.addsCheckFirst(add, modified) {
+			state.Dropped.Claim(add.Identity)
 			result = append(result, p.replacedCheck(add, constraint, p.dropConstraintNode(info))...)
-			handled[semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			state.MarkPlanned(add)
 			continue
 		}
 		if p.isMySQLFamily() && add.Type == "UNIQUE" && state.autoIncrement.replacesCounterKey(state.diff, add) {
 			ref := difftypes.IndexRef{Name: add.Name, TableName: add.TableName}
-			_, dropped := droppedForModify[key]
 			_, index := rebuiltIndexes[ref]
-			if (modified && !dropped) || index {
-				droppedForModify[key] = struct{}{}
-				drops := taken.drops(append(slices.Clone(add.Replaces), ref))
+			if (modified && !state.Dropped.Has(add.Identity)) || index {
+				state.Dropped.Claim(add.Identity)
+				drops := state.taken.drops(append(slices.Clone(add.Replaces), ref))
 				result = append(result, withTakeovers(add.TableName, drops, &ast.AddConstraintOperation{Constraint: constraint}))
 				continue
 			}
 		}
 		if modified {
-			result = p.appendScopedDrop(result, info, droppedForModify, semantics)
+			result = p.appendConstraintDrop(result, info, state.Dropped)
 		}
-		result = p.dropIndexRebuiltAsConstraint(result, add, rebuiltIndexes)
-		result = append(result, withTakeovers(add.TableName, taken.drops(add.Replaces), &ast.AddConstraintOperation{Constraint: constraint}))
-		handled[semantics.IndexIdentityKey(add.Name)] = struct{}{}
+		if drop := constraintplan.RebuiltIndexDrop(add, rebuiltIndexes, p.capabilities()); drop != nil {
+			result = append(result, drop)
+		}
+		result = append(result, withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{Constraint: constraint}))
+		state.MarkPlanned(add)
 	}
 	return result
 }
@@ -4045,36 +3680,11 @@ func indexesNamedByForeignKeys(diff *difftypes.SchemaDiff, dialect string) map[d
 	return named
 }
 
-// dropIndexRebuiltAsConstraint drops the key this UNIQUE constraint addition is
-// about to rebuild, before the addition rather than after it.
-//
-// A unique key and its constraint are one catalog row here, so
-// `ADD CONSTRAINT ... UNIQUE` collides with a key of that name on that table:
-// MySQL 9.7.1 answers `Error 1061 (42000): Duplicate key name 'uq_users_email'`.
-// The pipeline emits constraint additions before index removals, so the drop is
-// emitted here and [Planner.removeIndexes] leaves it alone; see
-// [difftypes.SchemaDiff.IndexRemovalsRebuiltAsUniqueConstraints].
-func (p *Planner) dropIndexRebuiltAsConstraint(
-	result []ast.Node,
-	add difftypes.ConstraintAdditionInfo,
-	rebuiltIndexes map[difftypes.IndexRef]struct{},
-) []ast.Node {
-	ref := difftypes.IndexRef{Name: add.Name, TableName: add.TableName}
-	if _, rebuilt := rebuiltIndexes[ref]; !rebuilt {
-		return result
-	}
-	dropIndexNode := ast.NewDropIndex(ref.Name).SetTable(ref.TableName)
-	if p.capabilities().Has(capability.DropIndexIfExists) {
-		dropIndexNode.SetIfExists()
-	}
-	return append(result, dropIndexNode)
-}
-
 func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *ast.ConstraintNode {
 	if add.TableName == "" {
 		return nil
 	}
-	name := writtenAdditionName(add)
+	name := constraintplan.WrittenName(add)
 	switch add.Type {
 	case "CHECK":
 		if add.CheckExpression == "" || !p.capabilities().Has(capability.CheckConstraintsEnforced) {
@@ -4094,6 +3704,8 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 		}
 		unique := ast.NewUniqueConstraint(name, add.Columns...)
 		unique.Deferrable, unique.Initially = add.Deferrable, add.Initially
+		// The renderer refuses it. Left out, an ordinary key goes in.
+		unique.WithoutOverlaps = add.WithoutOverlaps
 		unique.Facets = add.Facets
 		return unique
 	default:
@@ -4101,62 +3713,16 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 	}
 }
 
-// writtenAdditionName is the name an added constraint is written with: none
-// for one whose name the server chose, which a down migration restores. That
-// name belongs to the database it was read from. Written out, it fails where
-// another constraint already holds it, with ORA-02264 on Oracle, and keeps a
-// server-chosen name on a constraint a later migration then finds by it.
-func writtenAdditionName(add difftypes.ConstraintAdditionInfo) string {
-	if add.GeneratedName {
-		return ""
-	}
-	return add.Name
-}
-
-// appendScopedDrop appends a single table-qualified, type-aware constraint
-// drop (ALTER TABLE <host> DROP FOREIGN KEY <name> / DROP CONSTRAINT <name>),
-// deduped per (table, name) via dropped so a constraint name shared across
-// host tables is dropped once per host and never twice for the same host.
-// MySQL accepts no IF EXISTS on these drops, so exactly-once emission is what
-// keeps a duplicate drop from aborting the migration.
-func (p *Planner) appendScopedDrop(
-	result []ast.Node,
-	info difftypes.ConstraintRemovalInfo,
-	dropped map[constraintHostKey]struct{},
-	semantics identifier.Semantics,
+// appendConstraintDrop drops the constraint info describes from its table, with
+// the syntax its type takes, unless the plan has dropped it. This family takes
+// no IF EXISTS on the statement, so a second drop would abort the migration.
+func (p *Planner) appendConstraintDrop(
+	result []ast.Node, info difftypes.ConstraintRemovalInfo, dropped constraintplan.Drops,
 ) []ast.Node {
-	dedupKey := info.Identity
-	if _, done := dropped[dedupKey]; done {
+	if !dropped.Claim(info.Identity) {
 		return result
 	}
-	dropped[dedupKey] = struct{}{}
 	return append(result, p.dropConstraintNode(info))
-}
-
-// foreignKeyAdditionNode builds the ALTER TABLE ADD CONSTRAINT node for a
-// table-qualified field-level FK addition (ConstraintsAdded). The
-// concrete table comes from the comparator, so this is correct for FK names
-// that repeat across the many tables embedding an inline-relation mixin
-// (issue #197), unlike the legacy field scan keyed on a Go struct name.
-func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *ast.AlterTableNode {
-	fkRef := &ast.ForeignKeyRef{
-		Table:    add.ForeignTable,
-		Column:   add.ForeignColumn,
-		Columns:  add.ForeignColumns,
-		OnDelete: add.OnDelete,
-		OnUpdate: add.OnUpdate,
-		// Carried so the renderer refuses the list this family cannot write,
-		// rather than the planner dropping it here. The same holds for the
-		// deferral and enforcement, which neither engine takes on a foreign
-		// key, and the MATCH type MySQL keeps (stokaro/ptah#3853).
-		Deferrable:  add.Deferrable,
-		Initially:   add.Initially,
-		Match:       add.Match,
-		NotEnforced: add.NotEnforced,
-	}
-	node := p.createForeignKeyAlterStatement(add.TableName, writtenAdditionName(add), add.Columns, fkRef)
-	node.Operations[0].(*ast.AddConstraintOperation).Constraint.Facets = add.Facets
-	return node
 }
 
 // checkNotEnforcedMessage says why a CHECK is skipped, naming the release
@@ -4206,14 +3772,10 @@ func (p *Planner) checkNotEnforcedMessage() string {
 // removal as a modify owned by addNewConstraints and skips it, leaving B's
 // stale constraint in place forever (issue #207; postgres sibling #206).
 //
-// A name that is re-added with NO recorded host (ConstraintsAdded carries the
-// name but ConstraintsAdded has no entry — reverse/down and
-// hand-built diffs) is skipped entirely: addNewConstraints already dropped
-// every recorded removal host for it (see emitModifyDropForName), and MySQL
-// accepts no DROP ... IF EXISTS to absorb a duplicate drop, so a second drop
-// here would abort the migration. Exactly-once emission per (table, name) —
-// split between the two functions and deduped inside each — is what stands in
-// for postgres's IF EXISTS idempotency guard.
+// MySQL accepts no DROP ... IF EXISTS to absorb a duplicate drop, so a second
+// drop would abort the migration. Exactly-once emission per (table, name),
+// split between the two functions and deduped inside each, is what stands in
+// for the IF EXISTS guard PostgreSQL has.
 //
 // FK removals are still emitted when the owning table is also being dropped.
 // MySQL/MariaDB do not support PostgreSQL-style DROP TABLE CASCADE, and mutual
@@ -4223,27 +3785,13 @@ func (p *Planner) checkNotEnforcedMessage() string {
 func (p *Planner) removeConstraints(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	bracketDropped map[constraintHostKey]struct{},
+	bracketDropped map[difftypes.ConstraintIdentity]struct{},
 ) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	// (table, name) pairs being re-added — modifications owned by
-	// addNewConstraints — plus, per name, how many hosts were recorded at all.
-	modifyHosts := make(map[constraintHostKey]struct{}, len(diff.ConstraintsAdded))
-	addedHostCounts := make(map[string]int, len(diff.ConstraintsAdded))
+	// (table, name) pairs being re-added: modifications addNewConstraints owns.
+	modifyHosts := make(map[difftypes.ConstraintIdentity]struct{}, len(diff.ConstraintsAdded))
 	for _, add := range diff.ConstraintsAdded {
-		if add.TableName == "" {
-			// Hostless addition entries do not count as recorded hosts —
-			// mirroring addedHostsByName in addNewConstraints — so the
-			// hostless-re-add rule below still engages and this side keeps
-			// skipping the hosts the add side already dropped.
-			continue
-		}
 		modifyHosts[add.Identity] = struct{}{}
-		addedHostCounts[semantics.IndexIdentityKey(add.Name)]++
-	}
-	addedBareNames := make(map[string]struct{}, len(diff.ConstraintsAdded))
-	for _, name := range constraintscope.AdditionNames(diff) {
-		addedBareNames[semantics.IndexIdentityKey(name)] = struct{}{}
 	}
 
 	droppedTables := make(map[string]struct{}, len(diff.TablesRemoved))
@@ -4252,7 +3800,7 @@ func (p *Planner) removeConstraints(
 	}
 
 	renamed := renamedPrimaryKeys(diff, semantics)
-	dropped := make(map[constraintHostKey]struct{})
+	dropped := make(constraintplan.Drops)
 	for _, info := range foreignKeysFirst(diff.ConstraintsRemoved) {
 		if info.TableName == "" {
 			// No host recorded: there is no valid table-qualified ALTER TABLE
@@ -4275,17 +3823,11 @@ func (p *Planner) removeConstraints(
 			// of the additions. Do not drop it a second time.
 			continue
 		}
-		nameIdentity := semantics.IndexIdentityKey(info.Name)
-		if _, added := addedBareNames[nameIdentity]; added && addedHostCounts[nameIdentity] == 0 {
-			// Hostless re-add: addNewConstraints already dropped every
-			// recorded removal host for this name.
-			continue
-		}
 		if _, droppedTable := droppedTables[semantics.QualifiedTableIdentityKey(info.TableName)]; droppedTable &&
 			!strings.EqualFold(info.Type, "FOREIGN KEY") {
 			continue
 		}
-		result = p.appendScopedDrop(result, info, dropped, semantics)
+		result = p.appendConstraintDrop(result, info, dropped)
 	}
 	return result
 }
@@ -4295,8 +3837,8 @@ func (p *Planner) removeConstraints(
 // the removals, because a rollback reads it there to rename the key back, so the
 // removal step has to leave it alone: after the rename the old name is gone, and on
 // SQL Server its drop answers Msg 3728, `'rich_pkey' is not a constraint`.
-func renamedPrimaryKeys(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[constraintHostKey]struct{} {
-	renamed := make(map[constraintHostKey]struct{})
+func renamedPrimaryKeys(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[difftypes.ConstraintIdentity]struct{} {
+	renamed := make(map[difftypes.ConstraintIdentity]struct{})
 	for _, add := range diff.ConstraintsAdded {
 		if add.RenamedFrom == "" {
 			continue
@@ -4398,13 +3940,6 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 	}
 }
 
-// previousColumnNullable reads the value before the change out of a boolean
-// change the comparison spells `before -> after`, such as nullable or unique.
-func previousColumnNullable(change string) bool {
-	before, _, ok := strings.Cut(change, " -> ")
-	return ok && strings.TrimSpace(before) == "true"
-}
-
 // changedMaterializedViewNames lists every materialized view the diff touches,
 // sorted and deduplicated so the refusal reads the same on every run.
 func changedMaterializedViewNames(diff *difftypes.SchemaDiff) []string {
@@ -4441,12 +3976,11 @@ func constraintRecordDescribes(add difftypes.ConstraintAdditionInfo) bool {
 // foreign key needs the primary index, even if the next statement restores it.
 func (p *Planner) dropReplacedPrimaryKey(result []ast.Node, alter *ast.AlterTableNode, info difftypes.ConstraintRemovalInfo, state constraintPlanState) []ast.Node {
 	if p.targetDialect() != platform.MySQL && p.targetDialect() != platform.MariaDB {
-		return p.appendScopedDrop(result, info, state.droppedForModify, state.semantics)
+		return p.appendConstraintDrop(result, info, state.Dropped)
 	}
-	if _, done := state.droppedForModify[info.Identity]; done {
+	if !state.Dropped.Claim(info.Identity) {
 		return result
 	}
-	state.droppedForModify[info.Identity] = struct{}{}
 	alter.Operations = append([]ast.AlterOperation{dropPrimaryKeyOperation(info, p.capabilities())}, alter.Operations...)
 	return result
 }

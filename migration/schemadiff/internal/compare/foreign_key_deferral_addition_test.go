@@ -7,9 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // multiColumnDeferrableDeclaration is a description whose child table declares a
@@ -82,9 +80,9 @@ func TestConstraints_AnAddedForeignKeyCarriesItsDeferral(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.ConstraintsWithSemantics(
+			on(c, "postgres").constraints(
 				multiColumnDeferrableDeclaration(tt.deferrable, tt.initially),
-				emptyChildCatalog(), diff, nil, identifier.ForDialect("postgres"))
+				emptyChildCatalog(), diff)
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
 			added := diff.ConstraintsAdded[0]

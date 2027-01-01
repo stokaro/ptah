@@ -14,7 +14,7 @@ import (
 
 // synthesizeFieldLevelCheckConstraints turns each field-level `check=`
 // annotation on an existing database column into a synthetic
-// schemamodel.Constraint of type CHECK so the standard Constraints() diff path
+// schemamodel.Constraint of type CHECK so the standard [ConstraintsWithRules] diff path
 // can compare it against the introspected CHECK from pg_constraint.
 //
 // The constraint name is the one [schemaprep.ColumnCheckNames] answers for the
@@ -30,7 +30,7 @@ import (
 // Precedence: an explicit table-level constraint declared via
 // `//ptah:schema:constraint` that happens to share the synthesized
 // name wins — synthesis never clobbers it. See the guard in
-// Constraints() where genConstraints is populated.
+// [ConstraintsWithRules] where genConstraints is populated.
 func synthesizeFieldLevelCheckConstraints(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -496,7 +496,7 @@ func livePrimaryKey(
 
 // synthesizeFieldLevelForeignKeyConstraints turns each field-level `foreign=`
 // annotation on an existing database column into a synthetic
-// schemamodel.Constraint of type FOREIGN KEY so the standard Constraints() diff
+// schemamodel.Constraint of type FOREIGN KEY so the standard [ConstraintsWithRules] diff
 // path can compare it against the introspected FK from
 // information_schema.referential_constraints. This is what makes on_delete /
 // on_update drift on a pre-existing field-level FK observable (issue #189).
@@ -515,7 +515,7 @@ func livePrimaryKey(
 //
 // Precedence: an explicit table-level constraint declared via
 // `//ptah:schema:constraint` that happens to share the synthesized name
-// wins — synthesis never clobbers it (see the guard in Constraints()).
+// wins — synthesis never clobbers it (see the guard in [ConstraintsWithRules]).
 func synthesizeFieldLevelForeignKeyConstraints(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -540,9 +540,9 @@ func synthesizeFieldLevelForeignKeyConstraints(
 	// f.StructName therefore produced a constraint targeting the Go struct
 	// name (ALTER TABLE TenantGroupAwareEntityID ...) once per embedding host,
 	// all collapsed onto the same bogus name (issue #197). Resolving via the
-	// same CREATE-path embedded expansion that TableColumns uses gives one
-	// field per real host table with the host's StructName, so each embedding
-	// table gets its own correctly-targeted FK.
+	// same CREATE-path embedded expansion that [TableColumnsWithSemantics] uses
+	// gives one field per real host table with the host's StructName, so each
+	// embedding table gets its own correctly-targeted FK.
 	//
 	// dedupe guards against a host that both declares a field directly and
 	// inherits one of the same (table, constraint name) from a mixin.

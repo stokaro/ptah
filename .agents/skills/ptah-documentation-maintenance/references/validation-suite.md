@@ -47,6 +47,8 @@ go test ./internal/cmdref -count=1
 scripts/check-feature-inventory.sh
 scripts/check-docsync.sh
 scripts/check-examples.sh
+node scripts/check-atlas-documented-names.mjs --selftest
+node scripts/check-atlas-documented-names.mjs --table
 # These need ptah built into bin/.
 PTAH_BIN=bin/ptah scripts/check-source-equivalence.sh
 PTAH_BIN=bin/ptah scripts/check-source-equivalence-selftest.sh

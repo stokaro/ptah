@@ -36,7 +36,7 @@ func TestConstraintsActionsConformanceFixture_RoundTrip_MySQL(t *testing.T) {
 	createSQL := renderConformanceSQL(c, target, platform.MySQL)
 	execConformanceSQL(c, db, createSQL, "constraints/actions")
 
-	reader := mysqlreader.NewMySQLReader(db, "")
+	reader := mysqlreader.NewMySQLReader(db)
 	liveSchema, err := reader.ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	liveSchema = filterConformanceSchema(liveSchema, constraintsActionsConformanceTables())

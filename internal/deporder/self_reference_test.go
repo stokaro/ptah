@@ -9,14 +9,14 @@ import (
 	"ptah.run/internal/deporder"
 )
 
-// TestGeneratedSelfReferencingForeignKeys_DerivesWhatFinalizeWouldHave is
+// TestTableGraphSelfReferences_DerivesWhatFinalizeWouldHave is
 // stokaro/ptah#2471.
 //
 // A declaration assembled in memory has an empty SelfReferencingForeignKeys
 // map, and an empty map is indistinguishable from a table that has no
 // self-reference. The table was created, the plan reported success, and the
 // constraint was not there.
-func TestGeneratedSelfReferencingForeignKeys_DerivesWhatFinalizeWouldHave(t *testing.T) {
+func TestTableGraphSelfReferences_DerivesWhatFinalizeWouldHave(t *testing.T) {
 	tests := []struct {
 		name   string
 		schema *schemamodel.Database
@@ -67,21 +67,21 @@ func TestGeneratedSelfReferencingForeignKeys_DerivesWhatFinalizeWouldHave(t *tes
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			derived := deporder.GeneratedSelfReferencingForeignKeys(test.schema)
+			derived := deporder.TableGraph(test.schema).SelfReferences
 
 			c.Assert(derived["nodes"], qt.DeepEquals, []schemamodel.SelfReferencingFK{test.want})
 		})
 	}
 }
 
-// TestGeneratedSelfReferencingForeignKeys_AReferenceToAnotherTableIsNotOne is
+// TestTableGraphSelfReferences_AReferenceToAnotherTableIsNotOne is
 // the control.
 //
 // Every row above is satisfied by a derivation that recorded every foreign key
 // as a self-reference. A reference to another table produces a dependency edge
 // instead, and recording it here would make the planner emit a constraint the
 // table creation already carries.
-func TestGeneratedSelfReferencingForeignKeys_AReferenceToAnotherTableIsNotOne(t *testing.T) {
+func TestTableGraphSelfReferences_AReferenceToAnotherTableIsNotOne(t *testing.T) {
 	c := qt.New(t)
 	schema := &schemamodel.Database{
 		Tables: []schemamodel.Table{
@@ -94,19 +94,19 @@ func TestGeneratedSelfReferencingForeignKeys_AReferenceToAnotherTableIsNotOne(t 
 		},
 	}
 
-	derived := deporder.GeneratedSelfReferencingForeignKeys(schema)
+	derived := deporder.TableGraph(schema).SelfReferences
 
 	c.Assert(derived["nodes"], qt.HasLen, 0)
 	c.Assert(derived["owners"], qt.HasLen, 0)
 }
 
-// TestGeneratedSelfReferencingForeignKeys_KeepsWhatTheDeclarationCarries is the
+// TestTableGraphSelfReferences_KeepsWhatTheDeclarationCarries is the
 // other direction.
 //
 // A finalized declaration already holds the map. The derivation unions rather
 // than replaces, so a self-reference Finalize recorded and the fields no longer
 // express -- one written into the map directly -- is not lost.
-func TestGeneratedSelfReferencingForeignKeys_KeepsWhatTheDeclarationCarries(t *testing.T) {
+func TestTableGraphSelfReferences_KeepsWhatTheDeclarationCarries(t *testing.T) {
 	c := qt.New(t)
 	carried := schemamodel.SelfReferencingFK{
 		FieldName: "manager_id", Foreign: "nodes(id)", ForeignKeyName: "fk_nodes_manager",
@@ -118,18 +118,18 @@ func TestGeneratedSelfReferencingForeignKeys_KeepsWhatTheDeclarationCarries(t *t
 		},
 	}
 
-	derived := deporder.GeneratedSelfReferencingForeignKeys(schema)
+	derived := deporder.TableGraph(schema).SelfReferences
 
 	c.Assert(derived["nodes"], qt.DeepEquals, []schemamodel.SelfReferencingFK{carried})
 }
 
-// TestGeneratedSelfReferencingForeignKeys_DoesNotRecordOneTwice is what makes
+// TestTableGraphSelfReferences_DoesNotRecordOneTwice is what makes
 // the union safe on a finalized declaration.
 //
 // Finalize fills the map from the same fields this reads, so every entry would
 // otherwise be derived a second time and the planner would emit the constraint
 // twice.
-func TestGeneratedSelfReferencingForeignKeys_DoesNotRecordOneTwice(t *testing.T) {
+func TestTableGraphSelfReferences_DoesNotRecordOneTwice(t *testing.T) {
 	c := qt.New(t)
 	both := schemamodel.SelfReferencingFK{
 		FieldName: "parent_id", Foreign: "nodes(id)", ForeignKeyName: "fk_nodes_parent",
@@ -145,12 +145,12 @@ func TestGeneratedSelfReferencingForeignKeys_DoesNotRecordOneTwice(t *testing.T)
 		},
 	}
 
-	derived := deporder.GeneratedSelfReferencingForeignKeys(schema)
+	derived := deporder.TableGraph(schema).SelfReferences
 
 	c.Assert(derived["nodes"], qt.HasLen, 1)
 }
 
-// TestGeneratedSelfReferencingForeignKeys_LeavesATableLevelConstraintAlone is
+// TestTableGraphSelfReferences_LeavesATableLevelConstraintAlone is
 // the boundary of the derivation above, and it is a boundary rather than a gap.
 //
 // [schemamodel.BuildDependencyGraph] refuses the same projection at its own
@@ -163,7 +163,7 @@ func TestGeneratedSelfReferencingForeignKeys_DoesNotRecordOneTwice(t *testing.T)
 // under one constraint name, and the composite form emitted a second statement
 // naming the column `"owner_a, owner_b"`, which no table has
 // (stokaro/ptah#2583).
-func TestGeneratedSelfReferencingForeignKeys_LeavesATableLevelConstraintAlone(t *testing.T) {
+func TestTableGraphSelfReferences_LeavesATableLevelConstraintAlone(t *testing.T) {
 	tests := []struct {
 		name        string
 		columns     []string
@@ -185,18 +185,18 @@ func TestGeneratedSelfReferencingForeignKeys_LeavesATableLevelConstraintAlone(t 
 				}},
 			}
 
-			c.Assert(deporder.GeneratedSelfReferencingForeignKeys(schema)["nodes"], qt.HasLen, 0)
+			c.Assert(deporder.TableGraph(schema).SelfReferences["nodes"], qt.HasLen, 0)
 		})
 	}
 }
 
-// TestGeneratedSelfReferencingForeignKeys_StillDerivesAFieldReference is the
+// TestTableGraphSelfReferences_StillDerivesAFieldReference is the
 // control that keeps the removal above from reading as "the derivation was
 // dropped".
 //
 // A field's `foreign=` is carried by no other pool, so it is the shape
 // stokaro/ptah#2471 was about and the one that still has to be derived.
-func TestGeneratedSelfReferencingForeignKeys_StillDerivesAFieldReference(t *testing.T) {
+func TestTableGraphSelfReferences_StillDerivesAFieldReference(t *testing.T) {
 	c := qt.New(t)
 	schema := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "Node", Name: "nodes"}},
@@ -206,14 +206,14 @@ func TestGeneratedSelfReferencingForeignKeys_StillDerivesAFieldReference(t *test
 		}},
 	}
 
-	derived := deporder.GeneratedSelfReferencingForeignKeys(schema)["nodes"]
+	derived := deporder.TableGraph(schema).SelfReferences["nodes"]
 
 	c.Assert(derived, qt.HasLen, 1)
 	c.Assert(derived[0].FieldName, qt.Equals, "parent_id")
 	c.Assert(derived[0].ForeignKeyName, qt.Equals, "fk_nodes_parent")
 }
 
-func TestGeneratedSelfReferencingForeignKeys_RelationWithActions(t *testing.T) {
+func TestTableGraphSelfReferences_RelationWithActions(t *testing.T) {
 	c := qt.New(t)
 	raw := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "Node", Name: "nodes"}},
@@ -229,6 +229,6 @@ func TestGeneratedSelfReferencingForeignKeys_RelationWithActions(t *testing.T) {
 		FieldName: "x_parent_id", Foreign: "nodes(id)", ForeignKeyName: "fk_node_x_parent_id",
 		OnDelete: "CASCADE", OnUpdate: "RESTRICT",
 	}}
-	c.Check(deporder.GeneratedSelfReferencingForeignKeys(raw)["nodes"], qt.DeepEquals, want)
-	c.Check(deporder.GeneratedSelfReferencingForeignKeys(finalized)["nodes"], qt.DeepEquals, want)
+	c.Check(deporder.TableGraph(raw).SelfReferences["nodes"], qt.DeepEquals, want)
+	c.Check(deporder.TableGraph(finalized).SelfReferences["nodes"], qt.DeepEquals, want)
 }

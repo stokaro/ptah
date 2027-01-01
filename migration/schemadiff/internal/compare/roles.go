@@ -3,6 +3,7 @@ package compare
 import (
 	"fmt"
 	"sort"
+	"strconv"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
@@ -283,7 +284,7 @@ func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.
 		roleDiff.Changes["database_user"] = fmt.Sprintf("%t -> %t", database.DatabaseUser, desired.DatabaseUser)
 	}
 	if desired.LoginName != database.LoginName {
-		roleDiff.Changes["login_name"] = fmt.Sprintf("%q -> %q", database.LoginName, desired.LoginName)
+		roleDiff.Changes["login_name"] = difftypes.ChangeText(strconv.Quote(database.LoginName), strconv.Quote(desired.LoginName))
 	}
 	if desired.Login != database.Login {
 		roleDiff.Changes["login"] = fmt.Sprintf("%t -> %t", database.Login, desired.Login)
@@ -352,7 +353,7 @@ func compareRoleAccess(desired schemamodel.Role, database catalog.Role, changes 
 			before = "infinity"
 		}
 		if desired.ValidUntil != before {
-			changes["valid_until"] = before + " -> " + desired.ValidUntil
+			changes["valid_until"] = difftypes.ChangeText(before, desired.ValidUntil)
 		}
 	}
 }

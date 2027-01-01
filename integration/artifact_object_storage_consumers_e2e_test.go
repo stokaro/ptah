@@ -32,7 +32,7 @@ func TestObjectStorageMigrationsUpE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	reference := s3TestRoot(c, endpoint) + "/app:prod" + s3Query(endpoint)
 	work := c.TempDir()
 
@@ -54,7 +54,7 @@ func TestObjectStorageSchemaFileE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	reference := canonicalObjectReference(c, s3TestRoot(c, endpoint)+"/schema:v1"+s3Query(endpoint))
 	work := c.TempDir()
 	schemaFile := filepath.Join(work, "schema.sql")
@@ -98,7 +98,7 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 	defer cancel()
 	registry := requiredOCIRegistry(t)
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	proxy := startTCPProxy(c, registry)
 	repository := uniqueBucketName(c) + "/schema"
 	primary := "oci://" + strings.TrimPrefix(proxy.URL(), "http://") + "/" + repository + ":v1"
@@ -171,7 +171,7 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 	defer cancel()
 	registry := requiredOCIRegistry(t)
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	proxy := startTCPProxy(c, registry)
 	namespace := "oci://" + strings.TrimPrefix(proxy.URL(), "http://") + "/" + uniqueBucketName(c)
 	backupRoot := s3TestRoot(c, endpoint) + s3Query(endpoint)

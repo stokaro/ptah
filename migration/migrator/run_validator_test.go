@@ -127,6 +127,39 @@ func TestMigratorWithStatementValidator_HappyPath(t *testing.T) {
 	c.Assert(removed.statements, qt.HasLen, 0)
 }
 
+// A run validates its bodies once, whatever transaction mode it uses and
+// whether it is a preview: the validator is asked about each statement of the
+// two bodies one time.
+func TestMigratorWithStatementValidator_HappyPathAsksOnceInEveryTransactionMode(t *testing.T) {
+	first, second := "CREATE TABLE a (id INTEGER PRIMARY KEY)", "CREATE TABLE b (id INTEGER PRIMARY KEY)"
+	history := fstest.MapFS{"1_a.sql": {Data: []byte(first + ";\n")}, "2_b.sql": {Data: []byte(second + ";\n")}}
+	tests := []struct {
+		name   string
+		mode   migrator.MigrationTxMode
+		dryRun bool
+	}{
+		{name: "file", mode: migrator.MigrationTxModeFile},
+		{name: "none", mode: migrator.MigrationTxModeNone},
+		{name: "all", mode: migrator.MigrationTxModeAll},
+		{name: "all dry run", mode: migrator.MigrationTxModeAll, dryRun: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn := sqliteConnection(c, "once.db")
+			mig, err := migrator.NewFSMigrator(conn, history, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
+			c.Assert(err, qt.IsNil)
+			conn.SchemaWriter().SetDryRun(test.dryRun)
+			validator := &statementValidatorRecorder{}
+
+			err = mig.WithStatementValidator(validator).WithTransactionMode(test.mode).MigrateUp(c.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(validator.statements, qt.DeepEquals, []string{first, second})
+		})
+	}
+}
+
 // boundaryNamingValidator names the first statement of every body as the
 // body's own transaction control, and records what it validates.
 type boundaryNamingValidator struct {

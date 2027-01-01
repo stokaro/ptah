@@ -71,7 +71,7 @@ func (s namesakeServer) read(c *qt.C, folding catalog.NameFolding, databases []s
 func (s namesakeServer) readIn(c *qt.C, ctx context.Context, folding catalog.NameFolding, databases []string) (*catalog.Database, error) {
 	c.Helper()
 	db := dbtest.Open(c, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, s.answer))
-	reader := mysql.NewMySQLReader(db.SQL, "")
+	reader := mysql.NewMySQLReader(db.SQL)
 	reader.SetSchemas(databases)
 	reader.SetNameFolding(folding)
 	return reader.ReadSchemaContext(ctx)

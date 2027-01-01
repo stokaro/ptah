@@ -37,7 +37,7 @@ func TestReader_GrantProjectionIncludesAddressableLogins(t *testing.T) {
 			answer := dbtest.MySQLSession(test.version, dbtest.MySQLAllGrants, test.catalog)
 			db := dbtest.Open(c, recordLoginGrantQuery(test.marker, &queried, answer))
 
-			_, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "app", capability.MySQL84()).ReadSchemaContext(t.Context())
+			_, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(queried, qt.Contains, test.want)

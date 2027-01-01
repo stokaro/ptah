@@ -4,11 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestOracleAddSequenceE2E_AppliesEveryClause applies a declaration whose ALTER
@@ -20,8 +21,7 @@ func TestOracleAddSequenceE2E_AppliesEveryClause(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{`CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY)`})
 	schemaPath := writeDeclaredSchema(c, "CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY);\n"+

@@ -119,26 +119,3 @@ func Actions(ref *ast.ForeignKeyRef) string {
 	}
 	return text
 }
-
-// SplitQualified preserves dots inside quoted parts and the original bytes.
-// A doubled quote stays inside the same part.
-func SplitQualified(name string) []string {
-	var parts []string
-	start := 0
-	var quote byte
-	for i := range len(name) {
-		ch := name[i]
-		switch {
-		case quote != 0:
-			if ch == quote {
-				quote = 0
-			}
-		case ch == '"' || ch == '`':
-			quote = ch
-		case ch == '.':
-			parts = append(parts, name[start:i])
-			start = i + 1
-		}
-	}
-	return append(parts, name[start:])
-}

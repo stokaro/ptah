@@ -92,8 +92,7 @@ func TestGrants_Columns(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(&test.desired, &catalog.Database{Grants: test.database}, diff,
-				identifier.ForDialect(platform.Postgres))
+			on(c, platform.Postgres).grants(&test.desired, &catalog.Database{Grants: test.database}, diff)
 
 			c.Assert(plannedColumnGrants(diff.GrantsAdded), qt.DeepEquals, append(make([]plannedColumnGrant, 0), test.wantAdded...))
 			c.Assert(plannedColumnGrants(diff.GrantsRemoved), qt.DeepEquals, append(make([]plannedColumnGrant, 0), test.wantRemoved...))

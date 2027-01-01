@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -47,7 +48,7 @@ func TestSchemaCleanScopeRefusesUnselectedPostgresDependents(t *testing.T) {
 	}
 	dbschema.CloseAndWarn(conn)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdout, stderr, code := runAtlasBinary(
 		compat,
 		nil,
@@ -72,7 +73,7 @@ func TestSchemaCleanScopeOrdersSelectedPostgresViewDependencies(t *testing.T) {
 		"CREATE VIEW z_child AS SELECT id FROM a_base",
 	)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdout, stderr, code := runAtlasBinary(
 		compat,
 		nil,
@@ -99,7 +100,7 @@ func TestSchemaCleanScopeRollsBackPostgresPlanWhenRestrictRefuses(t *testing.T) 
 		"CREATE VIEW hidden_blocker AS SELECT id FROM z_blocked",
 	)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdout, stderr, code := runAtlasBinary(
 		compat,
 		nil,
@@ -226,7 +227,7 @@ func TestSchemaCleanScopeRollsBackWhenAForeignKeyBlocksTheDrop(t *testing.T) {
 	// fixture's shape instead, which is a second thing to keep in step.
 	before := postgresCleanupDependencyCount(t, scopedURL)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdout, stderr, code := runAtlasBinary(
 		compat,
 		nil,

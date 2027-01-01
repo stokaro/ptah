@@ -251,6 +251,51 @@ jobs:
             ${{ env.GO_MOD_CACHE }}
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
+  # A pull request does not wait for a macOS runner. It compiles every source
+  # and test file for macOS, which a Linux runner can do, and the tests run on
+  # macOS when the change is on master.
+  macos-compile:
+    name: macos-compile
+    needs: scope
+    if: github.event_name != 'pull_request' || needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Install dependencies
+        run: go mod download
+      - name: Compile and vet every package for macOS, tests included
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+        run: go vet -tags integration ./...
+
+  macos-unit-tests:
+    name: macos-unit-tests
+    needs: scope
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Install dependencies
+        run: go mod download
+      - name: Run the tests that depend on the operating system
+        run: |
+          set -euo pipefail
+          scripts/list-macos-test-packages.sh >"$RUNNER_TEMP/packages.txt"
+          xargs go test -count=1 -timeout 15m <"$RUNNER_TEMP/packages.txt"
+
   js-wasm-build:
     name: js-wasm-build
     needs: scope
@@ -352,7 +397,7 @@ jobs:
   unit-test-gate:
     name: Unit test gate
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [scope, unit-tests, schema-census, windows-unit-tests, js-wasm-build, build-tags]
+    needs: [scope, unit-tests, schema-census, windows-unit-tests, macos-compile, js-wasm-build, build-tags]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -364,6 +409,7 @@ jobs:
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           SCHEMA_CENSUS_RESULT: ${{ needs.schema-census.result }}
           WINDOWS_UNIT_RESULT: ${{ needs.windows-unit-tests.result }}
+          MACOS_COMPILE_RESULT: ${{ needs.macos-compile.result }}
           JS_WASM_RESULT: ${{ needs.js-wasm-build.result }}
           BUILD_TAGS_RESULT: ${{ needs.build-tags.result }}
         run: |
@@ -374,5 +420,6 @@ jobs:
             --scoped "unit-tests=$UNIT_RESULT" \
             --scoped "schema-census=$SCHEMA_CENSUS_RESULT" \
             --scoped "windows-unit-tests=$WINDOWS_UNIT_RESULT" \
+            --scoped "macos-compile=$MACOS_COMPILE_RESULT" \
             --scoped "js-wasm-build=$JS_WASM_RESULT" \
             --scoped "build-tags=$BUILD_TAGS_RESULT"

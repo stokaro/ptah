@@ -16,6 +16,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -146,9 +147,7 @@ func TestPostgresExtensionTypeModifierReplaysE2E(t *testing.T) {
 	// And the property the read exists for. The document Ptah writes has to
 	// produce the database it was read from, in a database that shares nothing
 	// with it.
-	repoRoot := e2eRepoRoot(t)
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	dir := c.TempDir()
 	documentPath := filepath.Join(dir, "source.hcl")

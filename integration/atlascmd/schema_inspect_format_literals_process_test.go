@@ -24,7 +24,7 @@ import (
 // inspected schema, and the `json` and `hcl` helpers write the schema.
 func TestCompatBinarySchemaInspectFormatLiterals(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	emptyDB := filepath.Join(dir, "empty.db")
 	populatedDB := filepath.Join(dir, "populated.db")
@@ -96,7 +96,7 @@ func TestCompatBinarySchemaInspectFormatLiterals(t *testing.T) {
 
 func TestCompatBinarySchemaInspectBareProjectFormatIsLiteralText(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	dbPath := filepath.Join(dir, "populated.db")
 	createSchemaInspectSQLiteDatabase(c, dbPath,
@@ -126,7 +126,7 @@ func TestCompatBinarySchemaInspectBareProjectFormatIsLiteralText(t *testing.T) {
 // adapter from narrowing the native Ptah surface.
 func TestNativeBinarySchemaInspectBareFormatsStillRender(t *testing.T) {
 	c := qt.New(t)
-	native := buildSchemaInspectBinary(c, "ptah", "ptah.run/cmd/ptah")
+	native := clirun.Build(c, clirun.Ptah)
 	dir := c.TempDir()
 	emptyDB := filepath.Join(dir, "empty.db")
 	populatedDB := filepath.Join(dir, "populated.db")
@@ -179,7 +179,7 @@ func TestNativeBinarySchemaInspectBareFormatsStillRender(t *testing.T) {
 // adapter's compact `schemas` report.
 func TestNativeBinarySchemaInspectJSONWritesTheDesiredModel(t *testing.T) {
 	c := qt.New(t)
-	native := buildSchemaInspectBinary(c, "ptah", "ptah.run/cmd/ptah")
+	native := clirun.Build(c, clirun.Ptah)
 	emptyDB := filepath.Join(c.TempDir(), "empty.db")
 	createSchemaInspectSQLiteDatabase(c, emptyDB)
 
@@ -201,15 +201,6 @@ func TestNativeBinarySchemaInspectJSONWritesTheDesiredModel(t *testing.T) {
 	c.Assert(document.FeatureCoverage["representation"], qt.Equals, "desired")
 	c.Assert(document.Schemas, qt.HasLen, 1)
 	c.Assert(document.Schemas[0].Name, qt.Equals, "main")
-}
-
-func buildSchemaInspectBinary(c *qt.C, name, packagePath string) string {
-	c.Helper()
-	path := filepath.Join(c.TempDir(), name)
-	cmd := exec.Command("go", "build", "-o", path, packagePath)
-	out, err := cmd.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("build %s: %s", name, out))
-	return path
 }
 
 func runSchemaInspectProcess(binary, dir string, args ...string) (stdout, stderr string, runErr error) {

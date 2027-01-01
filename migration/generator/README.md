@@ -492,10 +492,12 @@ exactly one of them:
   it is given, and the DOWN direction is given the pre-change database schema, so
   carrying the entry across is what restores the prior definition. The recorded
   `old -> new` description is flipped so the diff reads truthfully in the DOWN
-  direction, and a view's recorded prior body is exchanged for the UP
-  migration's target body, because that is the state the database is in when the
-  rollback runs. A table or column comment transition swaps its current and
-  desired text so the down statement restores the prior comment.
+  direction. `difftypes.CutChange` splits it, so a value that contains an arrow
+  of its own, such as a JSON expression, stays whole. A view's recorded prior
+  body is exchanged for the UP migration's target body, because that is the state
+  the database is in when the rollback runs. A table or column comment transition
+  swaps its current and desired text so the down statement restores the prior
+  comment.
 - **Derived entries are rebuilt** from the pre-change database rather than
   swapped, because a rollback must restore the prior body rather than the new
   one. This covers the table-qualified constraint collections. The recorded

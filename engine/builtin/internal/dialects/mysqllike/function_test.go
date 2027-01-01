@@ -9,14 +9,13 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 	"ptah.run/internal/renderdiag"
 )
 
 // newRenderer builds the shared renderer for one member of the family.
 func newRenderer(dialect string) *mysqllike.Renderer {
-	return mysqllike.NewWithCapabilities(dialect, &bufwriter.Writer{}, capability.ForDialect(dialect))
+	return mysqllike.New(dialect)
 }
 
 // TestVisitNode_DropFunctionQualifiedNameIsTwoIdentifiers pins the quoting of a
@@ -207,8 +206,8 @@ func TestVisitNode_CreateFunctionInJavaScriptOnAnOlderServer(t *testing.T) {
 	for _, node := range routines {
 		t.Run(node.Name, func(t *testing.T) {
 			c := qt.New(t)
-			older := mysqllike.NewWithCapabilities("mysql", &bufwriter.Writer{}, capability.MySQL8029())
-			current := mysqllike.NewWithCapabilities("mysql", &bufwriter.Writer{}, capability.MySQL84())
+			older := mysqllike.NewWithCapabilities("mysql", capability.MySQL8029())
+			current := mysqllike.NewWithCapabilities("mysql", capability.MySQL84())
 
 			err := older.VisitNode(&node)
 
@@ -522,7 +521,7 @@ func TestVisitNode_CreateFunctionKeepsTheDataAccessTheTargetAccepts(t *testing.T
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 				caps := capability.ForDialect(dialect).With(capability.UncheckedFunctionDataAccess, test.unchecked)
-				r := mysqllike.NewWithCapabilities(dialect, &bufwriter.Writer{}, caps)
+				r := mysqllike.NewWithCapabilities(dialect, caps)
 				sink := &renderdiag.Sink{}
 				r.ReportOmissionsTo(sink)
 
@@ -605,7 +604,7 @@ func TestVisitNode_AlterCharacteristicsHappyPath(t *testing.T) {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 				caps := capability.ForDialect(dialect).With(capability.UncheckedFunctionDataAccess, test.unchecked)
-				r := mysqllike.NewWithCapabilities(dialect, &bufwriter.Writer{}, caps)
+				r := mysqllike.NewWithCapabilities(dialect, caps)
 
 				err := r.VisitNode(test.node)
 

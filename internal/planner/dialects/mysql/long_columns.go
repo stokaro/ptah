@@ -66,7 +66,7 @@ func (p *Planner) behindTheirKeys(
 // full-text index and from an index that cannot hold its new width or type.
 // The replacement is created after the type change using the regular index
 // phase. An index still needed by a foreign key or counter keeps its ordering.
-func (p *Planner) releaseIncompatibleIndexes(diff *difftypes.SchemaDiff, droppedKeys map[constraintHostKey]struct{}, keys autoIncrementKeys) keyrelease.Releases {
+func (p *Planner) releaseIncompatibleIndexes(diff *difftypes.SchemaDiff, droppedKeys map[difftypes.ConstraintIdentity]struct{}, keys autoIncrementKeys) keyrelease.Releases {
 	if !p.isMySQLFamily() {
 		return keyrelease.Releases{}
 	}
@@ -114,7 +114,7 @@ func largeVarchar(dataType string) bool {
 	return err == nil && length > 768
 }
 
-func indexHeldByForeignKey(diff *difftypes.SchemaDiff, index catalog.Index, dropped map[constraintHostKey]struct{}, keys autoIncrementKeys) bool {
+func indexHeldByForeignKey(diff *difftypes.SchemaDiff, index catalog.Index, dropped map[difftypes.ConstraintIdentity]struct{}, keys autoIncrementKeys) bool {
 	onTable := keys.tableKey(index.QualifiedTableName())
 	covers := func(table string, columns []string) bool {
 		return keys.tableKey(table) == onTable && len(columns) > 0 && len(columns) <= len(index.Columns) &&

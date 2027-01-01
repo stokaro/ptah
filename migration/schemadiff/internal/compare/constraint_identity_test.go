@@ -7,9 +7,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_AModificationCarriesOneIdentityUnderTwoSpellings is what the
@@ -30,11 +30,10 @@ func TestConstraints_AModificationCarriesOneIdentityUnderTwoSpellings(t *testing
 	semantics := identifier.ForDialect("postgres")
 	diff := &difftypes.SchemaDiff{}
 
-	compare.ConstraintsWithSemantics(
+	on(c, platform.Postgres).under(semantics).constraints(
 		widgetDeclaringScopeOn("tenant"),
 		widgetCatalogHoldingScopeOn("tenant", "code"),
-		diff, nil, semantics,
-	)
+		diff)
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)

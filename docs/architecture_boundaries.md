@@ -240,8 +240,9 @@ database or tool name from a dialect name, since all are strings.
 which are dialect spellings. It is engine knowledge in shared code all the
 same.
 
-The shared set starts at the neutral layer, the shared SQL reader, and `core`,
-`migration`, `dbschema` and `catalog`. It adds every package those link through
+The shared set starts at the neutral layer, the shared SQL reader, `core`,
+`migration`, `dbschema`, `catalog`, and the commands under `internal/cli`. It
+adds every package those link through
 shared packages only, so a helper that a shared package starts to link is
 measured without an edit to the rule. Packages come from `go list`, kept to
 directories that hold a git-tracked Go file. The set leaves out:
@@ -250,6 +251,9 @@ directories that hold a git-tracked Go file. The set leaves out:
 - the built-in bundle: a package with a path segment that begins with
   `builtin`, such as `internal/builtinlowering`;
 - `core/platform` itself, which declares dialect identity;
+- `internal/capabilityprobe` and `internal/atlascompatpolicy`, whose subject is a
+  list of engines: the release lines with what was measured on each, and what the
+  Atlas community binary does on each engine it has;
 - a package with a path segment that names an engine. The segment begins with a
   spelling `NormalizeDialect` accepts, the name of a `dialect/` owner, or one of
   the abbreviations `pg` and `ora`. That covers the per-engine readers

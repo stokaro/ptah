@@ -182,7 +182,7 @@ func TestGrantSourceOf(t *testing.T) {
 				return dbtest.QueryResult{Columns: []string{"column_name"}, Rows: rows}, nil
 			})
 
-			source, err := NewMySQLReader(db.SQL, "app").grantSourceOf(t.Context(), sessionAccount{mariaDB: test.mariaDB})
+			source, err := NewMySQLReader(db.SQL).grantSourceOf(t.Context(), sessionAccount{mariaDB: test.mariaDB})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(source.tables, qt.Equals, test.wantTables)

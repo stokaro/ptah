@@ -35,7 +35,7 @@ type columnKeyHolders struct {
 func (p *Planner) columnKeyHoldersOf(
 	diff *difftypes.SchemaDiff,
 	found keyrelease.Releases,
-	dropped map[constraintHostKey]struct{},
+	dropped map[difftypes.ConstraintIdentity]struct{},
 ) columnKeyHolders {
 	holders := columnKeyHolders{
 		semantics: diff.EffectiveIdentifierSemantics(p.targetDialect()),
@@ -80,7 +80,7 @@ func (h columnKeyHolders) key(table, column string) string {
 func (h columnKeyHolders) foreignKeyStandsOn(
 	table difftypes.TableDiff,
 	name string,
-	dropped map[constraintHostKey]struct{},
+	dropped map[difftypes.ConstraintIdentity]struct{},
 ) bool {
 	columns := h.columnsOf(table, name)
 	if len(columns) == 0 {

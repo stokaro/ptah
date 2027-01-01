@@ -12,6 +12,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // replayFailureProject is the project file of the community binary's own
@@ -88,8 +90,7 @@ func TestAtlasMigrateLintReplayFailureE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
 
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 
 	t.Run("a base the bundled engine refuses is reported as a replay error", func(t *testing.T) {
 		c := qt.New(t)

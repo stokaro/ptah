@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgreservedrole"
@@ -537,7 +538,7 @@ func TestGrantsComparison(t *testing.T) {
 		database := &catalog.Database{}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsAdded, qt.DeepEquals, []difftypes.GrantRef{
 			{Role: "app_role", Privilege: "USAGE", ObjectType: "SCHEMA", ObjectName: "public"},
@@ -563,7 +564,7 @@ func TestGrantsComparison(t *testing.T) {
 		}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 		c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -583,7 +584,7 @@ func TestGrantsComparison(t *testing.T) {
 		}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsRemoved, qt.DeepEquals, []difftypes.GrantRef{
 			{Role: "app_role", Privilege: "DELETE", ObjectType: "TABLE", ObjectName: "users"},
@@ -604,7 +605,7 @@ func TestGrantsComparison(t *testing.T) {
 		}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 		c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -623,7 +624,7 @@ func TestGrantsComparison(t *testing.T) {
 		}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 		c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -647,7 +648,7 @@ func TestGrantsComparison(t *testing.T) {
 		}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 		c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
@@ -667,7 +668,7 @@ func TestGrantsComparison(t *testing.T) {
 		}
 		diff := &difftypes.SchemaDiff{}
 
-		compare.Grants(desired, database, diff)
+		on(c, platform.Postgres).grants(desired, database, diff)
 
 		c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 		c.Assert(diff.GrantsRemoved, qt.DeepEquals, []difftypes.GrantRef{

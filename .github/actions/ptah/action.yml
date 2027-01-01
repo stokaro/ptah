@@ -1,6 +1,38 @@
 name: Ptah migration plan
 description: Generate and comment Ptah schema migration plans on pull requests.
 inputs:
+  working-directory:
+    description: >-
+      Directory the project file and every relative path of the other inputs
+      start at. Empty is the root of the checkout.
+    required: false
+    default: ""
+  env:
+    description: >-
+      Environment of the project file, passed as --env to every command that
+      reads the file. With env set, db-url and dev-url may both be left out and
+      the environment names the database.
+    required: false
+    default: ""
+  config:
+    description: >-
+      Project file, a ptah.yaml or an .hcl file, passed as --config. Empty reads
+      ptah.yaml and atlas.hcl of the working directory. A Ptah release whose
+      migrations lint takes only a lint policy there lints without it, and the
+      log says so.
+    required: false
+    default: ""
+  vars:
+    description: Variables of the project file as name=value, one per line, passed as --var.
+    required: false
+    default: ""
+  lint-dev-url:
+    description: >-
+      Disposable database on which lint replays the migrations, passed as
+      --dev-url to migrations lint. Ptah resets it. Empty lints the files
+      without a replay.
+    required: false
+    default: ""
   version:
     description: Ptah release tag to download, or latest.
     required: false
@@ -9,6 +41,15 @@ inputs:
     description: Existing Ptah binary path. When set, release download is skipped.
     required: false
     default: ""
+  verify-signature:
+    description: >-
+      Verify the Sigstore signature of the release's checksums.txt before the
+      archive is unpacked. Needs cosign on PATH, for example from
+      sigstore/cosign-installer. The step fails when the signature does not
+      match, when cosign is missing, and when there is no signed archive to
+      verify.
+    required: false
+    default: "false"
   setup-go:
     description: Set up the Go toolchain before running Ptah.
     required: false
@@ -21,8 +62,8 @@ inputs:
     default: ""
   go-version-file:
     description: >-
-      Go module file the toolchain is read from, relative to the calling
-      repository. Used when go-version is empty.
+      Go module file the toolchain is read from, relative to the working
+      directory. Used when go-version is empty.
     required: false
     default: go.mod
   dir:
@@ -187,8 +228,13 @@ runs:
       env:
         GO_VERSION: ${{ inputs.go-version }}
         GO_VERSION_FILE: ${{ inputs.go-version-file }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: |
         set -euo pipefail
+        case "$GO_VERSION_FILE" in
+          "" | /*) ;;
+          *) GO_VERSION_FILE="${WORKING_DIRECTORY:+${WORKING_DIRECTORY%/}/}$GO_VERSION_FILE" ;;
+        esac
         if [ -n "$GO_VERSION" ]; then
           printf 'version=%s\n' "$GO_VERSION" >>"$GITHUB_OUTPUT"
           printf 'file=\n' >>"$GITHUB_OUTPUT"
@@ -219,6 +265,8 @@ runs:
       env:
         PTAH_VERSION: ${{ inputs.version }}
         PTAH_BINARY_PATH: ${{ inputs.binary-path }}
+        PTAH_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        PTAH_VERIFY_SIGNATURE: ${{ inputs.verify-signature }}
         GITHUB_TOKEN: ${{ github.token }}
         GITHUB_ACTION_PATH: ${{ github.action_path }}
       run: "$GITHUB_ACTION_PATH/install.sh"
@@ -228,6 +276,11 @@ runs:
       shell: bash
       env:
         PTAH_BIN: ${{ steps.install.outputs.ptah-bin }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_ENV: ${{ inputs.env }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_VARS: ${{ inputs.vars }}
+        INPUT_LINT_DEV_URL: ${{ inputs.lint-dev-url }}
         INPUT_DIR: ${{ inputs.dir }}
         INPUT_SCHEMA_FILE: ${{ inputs.schema-file }}
         INPUT_SCHEMA_CMD: ${{ inputs.schema-cmd }}
@@ -257,6 +310,7 @@ runs:
         PTAH_SAFETY_PATH: ${{ steps.run.outputs.safety-path }}
         PTAH_SAFETY_ERROR_PATH: ${{ steps.run.outputs.safety-error-path }}
         PTAH_LINT_PATH: ${{ steps.run.outputs.lint-path }}
+        PTAH_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         PTAH_LINT_ERROR_PATH: ${{ steps.run.outputs.lint-error-path }}
         PTAH_PLAN_EXIT_CODE: ${{ steps.run.outputs.plan-exit-code }}
         PTAH_SAFETY_EXIT_CODE: ${{ steps.run.outputs.safety-exit-code }}
@@ -278,6 +332,7 @@ runs:
         PTAH_SAFETY_PATH: ${{ steps.run.outputs.safety-path }}
         PTAH_SAFETY_ERROR_PATH: ${{ steps.run.outputs.safety-error-path }}
         PTAH_LINT_PATH: ${{ steps.run.outputs.lint-path }}
+        PTAH_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         PTAH_LINT_ERROR_PATH: ${{ steps.run.outputs.lint-error-path }}
         PTAH_PLAN_EXIT_CODE: ${{ steps.run.outputs.plan-exit-code }}
         PTAH_SAFETY_EXIT_CODE: ${{ steps.run.outputs.safety-exit-code }}

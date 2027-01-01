@@ -550,16 +550,18 @@ func markdownCells(row string) []string {
 // A dialect can be capability-measured before the integration runner has a
 // target for it. The declaration is what separates "probe-only on purpose" from
 // "somebody left the runner target blank" (stokaro/ptah#942). The table keeps
-// both shapes so the separation stays measured -- ClickHouse's 24.10 line is
-// probed without the runner moving onto it.
+// both shapes so the separation stays measured: the runner has no SQLite target,
+// and it runs on every ClickHouse and SQL Server line that has an image.
 func TestCIMatrix_ProbeOnlyCellsAreDeclaredAsSuch(t *testing.T) {
 	tests := []struct {
 		name      string
 		id        string
 		wantSuite bool
 	}{
-		{name: "clickhouse 24.10 is probe-only", id: "clickhouse-24-10", wantSuite: false},
+		{name: "sqlite is probe-only", id: "sqlite-3", wantSuite: false},
 		{name: "postgres runs the suite too", id: "postgres-18", wantSuite: true},
+		{name: "the oldest certified clickhouse runs it", id: "clickhouse-26-3", wantSuite: true},
+		{name: "sqlserver 2019 runs it", id: "sqlserver-15-0", wantSuite: true},
 	}
 
 	for _, tt := range tests {

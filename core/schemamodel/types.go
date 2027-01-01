@@ -2189,3 +2189,11 @@ type SelfReferencingFK struct {
 	Match          string // MATCH type, empty for MATCH SIMPLE
 	NotEnforced    bool   // Whether the server keeps the key without checking it
 }
+
+// SameConstraint reports whether k and other are one foreign key of one table:
+// the same column under the same constraint name. Two keys of a column under
+// different names are two constraints, and one key whose actions are spelled
+// twice is still one.
+func (k SelfReferencingFK) SameConstraint(other SelfReferencingFK) bool {
+	return k.FieldName == other.FieldName && k.ForeignKeyName == other.ForeignKeyName
+}

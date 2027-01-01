@@ -94,14 +94,14 @@ type holder struct {
 // the one the read reported, which is the table's default where the column takes
 // it.
 func transitionOf(table *difftypes.TableDiff, column, change string) string {
-	_, after, _ := strings.Cut(change, "->")
+	_, after, _ := difftypes.CutChange(change)
 	before := ""
 	for _, observed := range table.Current.Table.Columns {
 		if strings.EqualFold(observed.Name, column) {
 			before = cmp.Or(observed.EffectiveCollate, observed.Collate)
 		}
 	}
-	return cmp.Or(before, Inherited) + " -> " + cmp.Or(strings.TrimSpace(after), Inherited)
+	return difftypes.ChangeText(cmp.Or(before, Inherited), cmp.Or(strings.TrimSpace(after), Inherited))
 }
 
 // holderOf names the first object that keeps column from changing its

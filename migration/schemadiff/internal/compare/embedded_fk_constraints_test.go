@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_EmbeddedInlineMixinForeignKey covers issue #197 — a
@@ -113,7 +113,7 @@ func TestConstraints_EmbeddedInlineMixinForeignKey(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Constraints(desired, database, diff, nil)
+		on(c, platform.Postgres).constraints(desired, withPrimaryKeys(database), diff)
 
 		c.Assert(diff.ConstraintsAdded, qt.HasLen, 0, qt.Commentf("added=%v", diff.ConstraintsAdded))
 		c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0, qt.Commentf("removed=%v", diff.ConstraintsRemoved))
@@ -142,7 +142,7 @@ func TestConstraints_EmbeddedInlineMixinForeignKey(t *testing.T) {
 		// removal-info table names never contain the mixin struct. The removal
 		// slice is the structure the planner reads to build ALTER statements.
 		diff := &difftypes.SchemaDiff{}
-		compare.Constraints(desired, database, diff, nil)
+		on(c, platform.Postgres).constraints(desired, withPrimaryKeys(database), diff)
 		for _, info := range diff.ConstraintsRemoved {
 			c.Assert(info.TableName, qt.Not(qt.Equals), "Ownable",
 				qt.Commentf("removal must target a real table, got %q", info.TableName))
@@ -167,7 +167,7 @@ func TestConstraints_EmbeddedInlineMixinForeignKey(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Constraints(desired, database, diff, nil)
+		on(c, platform.Postgres).constraints(desired, withPrimaryKeys(database), diff)
 
 		c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"fk_entity_tenant"},
 			qt.Commentf("added=%v", diff.ConstraintsAdded))
@@ -216,7 +216,7 @@ func TestConstraints_EmbeddedInlineMixinForeignKey(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Constraints(gen3, &catalog.Database{Tables: dbTables, Constraints: dbConstraints}, diff, nil)
+		on(c, platform.Postgres).constraints(gen3, withPrimaryKeys(&catalog.Database{Tables: dbTables, Constraints: dbConstraints}), diff)
 
 		c.Assert(diff.ConstraintsAdded, qt.HasLen, 0, qt.Commentf("added=%v", diff.ConstraintsAdded))
 		c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0, qt.Commentf("removed=%v", diff.ConstraintsRemoved))
@@ -240,7 +240,7 @@ func TestConstraints_EmbeddedInlineMixinForeignKey(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Constraints(desired, database, diff, nil)
+		on(c, platform.Postgres).constraints(desired, withPrimaryKeys(database), diff)
 
 		c.Assert(diff.ConstraintsAdded, qt.HasLen, 0, qt.Commentf("added=%v", diff.ConstraintsAdded))
 		c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0, qt.Commentf("removed=%v", diff.ConstraintsRemoved))
@@ -290,7 +290,7 @@ func TestConstraints_FieldLevelForeignKeyOnDeleteNotStripped(t *testing.T) {
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.Constraints(desired, database, diff, nil)
+	on(c, platform.Postgres).constraints(desired, withPrimaryKeys(database), diff)
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0, qt.Commentf("CASCADE must not be stripped, added=%v", diff.ConstraintsAdded))
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0, qt.Commentf("CASCADE must not be stripped, removed=%v", diff.ConstraintsRemoved))

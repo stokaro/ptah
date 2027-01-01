@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_ACheckTheServerRegroupsIsNoChange holds a declared CHECK
@@ -37,7 +36,7 @@ func TestConstraints_ACheckTheServerRegroupsIsNoChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := quotedTextCheckDiff(test)
+			diff := quotedTextCheckDiff(c, test)
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 		})
@@ -69,7 +68,7 @@ func TestConstraints_ACheckWithAnotherValueIsAChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := quotedTextCheckDiff(test)
+			diff := quotedTextCheckDiff(c, test)
 
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"k"})
 		})
@@ -87,12 +86,10 @@ type generatedText struct {
 
 // generatedTextDiff compares a declared virtual column with the expression
 // the reader reported for it.
-func generatedTextDiff(test generatedText) map[string]string {
-	return compare.ColumnsWithDialect(
-		schemamodel.Field{Name: "d", Type: "varchar(40)", Nullable: true, GeneratedExpression: test.declared, GeneratedKind: "VIRTUAL"},
-		catalog.Column{Name: "d", DataType: "varchar", ColumnType: "varchar(40)", IsNullable: "YES", GeneratedKind: "VIRTUAL", GeneratedExpression: new(test.stored)},
-		test.dialect,
-	).Changes
+func generatedTextDiff(c *qt.C, test generatedText) map[string]string {
+	c.Helper()
+	return on(c, test.dialect).column(c, schemamodel.Field{Name: "d", Type: "varchar(40)", Nullable: true, GeneratedExpression: test.declared, GeneratedKind: "VIRTUAL"},
+		catalog.Column{Name: "d", DataType: "varchar", ColumnType: "varchar(40)", IsNullable: "YES", GeneratedKind: "VIRTUAL", GeneratedExpression: new(test.stored)}).Changes
 }
 
 // TestColumns_AGeneratedExpressionHoldingAStringIsNoChange holds a declared
@@ -109,7 +106,7 @@ func TestColumns_AGeneratedExpressionHoldingAStringIsNoChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(generatedTextDiff(test), qt.HasLen, 0)
+			c.Assert(generatedTextDiff(c, test), qt.HasLen, 0)
 		})
 	}
 }
@@ -128,7 +125,7 @@ func TestColumns_AGeneratedExpressionWithAnotherStringIsAChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(generatedTextDiff(test)["generated"], qt.Not(qt.Equals), "")
+			c.Assert(generatedTextDiff(c, test)["generated"], qt.Not(qt.Equals), "")
 		})
 	}
 }

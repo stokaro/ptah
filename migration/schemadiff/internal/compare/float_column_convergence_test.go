@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestTableColumns_FloatSpellingsConverge is the round trip that never ended.
@@ -66,7 +66,7 @@ func TestTableColumns_FloatSpellingsConverge(t *testing.T) {
 				{StructName: "Reading", Name: "x", Type: test.declared, Nullable: true},
 			}}
 
-			result := compare.TableColumns(genTable, dbTable, desired)
+			result := on(c, platform.Postgres).table(c, genTable, dbTable, desired)
 
 			c.Assert(floatTypeChanges(result.ColumnsModified), qt.DeepEquals, wantedChanges(test.want))
 		})

@@ -7,9 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestGrants_KeepsAManagedRolesImplicitPrivilege pins that a privilege a role
@@ -43,7 +41,7 @@ func TestGrants_KeepsAManagedRolesImplicitPrivilege(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("postgres"))
+			on(c, "postgres").grants(desired, database, diff)
 
 			c.Assert(diff.GrantsRemoved, qt.HasLen, test.wantRemoved)
 		})
@@ -69,7 +67,7 @@ func TestGrants_RevokesAnImplicitPrivilegeTheDeclarationRevokes(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("postgres"))
+	on(c, "postgres").grants(desired, database, diff)
 
 	c.Assert(diff.GrantsRemoved, qt.HasLen, 1)
 	c.Assert(diff.GrantsRemoved[0].Role, qt.Equals, "PUBLIC")

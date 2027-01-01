@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/dbreset"
-	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/dbschema/schematx"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sessiontx"
 	"ptah.run/internal/sqlident"
@@ -41,13 +40,14 @@ type Writer struct {
 	rename   renameSetting
 }
 
+// transactionWriter is a transaction of a SQLite writer: the shared one, with
+// the settings of the connection it borrowed. Its fields are read and written
+// with the shared transaction locked, as [schematx.Steps] runs.
 type transactionWriter struct {
-	beginContext     context.Context
-	canceledRollback bool
-	mu               sync.Mutex
-	tx               *sql.Tx
-	schema           string
-	dryRun           bool
+	schematx.RowTransaction
+	// beginContext is the context the transaction began with. The transaction
+	// that [transactionWriter.suspendForeignKeys] begins again takes it too.
+	beginContext context.Context
 	// session is the connection-level state this transaction borrowed, or nil
 	// when it borrowed none. It is verified before the commit and given back
 	// after the transaction ends, whichever way it ends.
@@ -115,7 +115,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 // is installed as its active executor.
 func (w *Writer) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
+		schematx.LogStatement(ctx, sqlExpr, args)
 		return nil, nil
 	}
 	if w.db == nil && w.conn == nil {
@@ -148,53 +148,47 @@ func (w *Writer) ResetSessionSettings(ctx context.Context) error {
 
 // BeginTransaction starts a transaction and returns a transaction-scoped writer.
 func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
+	var begin schematx.Beginner
+	if w.db != nil || w.conn != nil {
+		begin = w.beginTx
+	}
+	return w.transaction(ctx, "transaction", begin, &transactionWriter{beginContext: ctx, owner: w})
+}
+
+// transaction begins one with begin and completes opened with it. kind is what
+// a dry run says it would begin.
+func (w *Writer) transaction(ctx context.Context, kind string, begin schematx.Beginner, opened *transactionWriter) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would begin transaction")
-		return &transactionWriter{schema: w.schema, dryRun: true}, nil
+		opened.RowTransaction = schematx.RowTransaction{Transaction: schematx.DryRun(kind)}
+		return opened, nil
 	}
-	if w.db == nil && w.conn == nil {
-		return nil, fmt.Errorf("no database connection")
-	}
-	tx, err := w.beginTx(ctx)
+	tx, err := schematx.Begin(ctx, begin, schematx.Steps{
+		Execute: opened.execute, BeforeCommit: opened.beforeCommit, BeforeRollback: opened.resetRename,
+		Ended: func() { opened.session.restore() },
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema, owner: w}, nil
+	opened.RowTransaction = schematx.RowTransaction{Transaction: tx}
+	return opened, nil
 }
 
-// ExecuteSQL executes SQL against the transaction. A first statement that turns
+// execute runs sqlExpr in the open transaction. A first statement that turns
 // foreign keys off takes effect, and a later one is refused; see
 // [transactionWriter.suspendForeignKeys].
-func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
-	_, err := w.ExecContext(ctx, sqlExpr, args...)
-	return err
-}
-
-// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
-// that writes inside the transaction can count the rows its statement matched.
-// A dry run counts zero.
-func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return driver.RowsAffected(0), nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil, fmt.Errorf("transaction is closed")
-	}
-	if err := w.suspendForeignKeys(ctx, sqlExpr); err != nil {
+func (w *transactionWriter) execute(ctx context.Context, open *schematx.Open, sqlExpr string, args []any) (sql.Result, error) {
+	if err := w.suspendForeignKeys(ctx, open, sqlExpr); err != nil {
 		return nil, err
 	}
 	w.used = true
-	if err := w.rename.before(ctx, w.tx, sqlExpr); err != nil {
+	if err := w.rename.before(ctx, open.Tx, sqlExpr); err != nil {
 		return nil, err
 	}
 	// Of a text with several statements, the result is that of the last one.
 	var result sql.Result = driver.RowsAffected(0)
 	for _, statement := range w.session.statements(sqlExpr, args) {
-		err := w.session.execute(ctx, w.tx, statement, func() error {
-			ran, err := w.tx.ExecContext(ctx, statement, args...)
+		err := w.session.execute(ctx, open.Tx, statement, func() error {
+			ran, err := open.Tx.ExecContext(ctx, statement, args...)
 			if err != nil {
 				return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, statement)
 			}
@@ -215,18 +209,12 @@ func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, arg
 // off and left them so ends there as well, as it does in a transaction of its
 // own.
 func (w *transactionWriter) ResetSessionSettings(ctx context.Context) error {
-	if w.dryRun {
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	if err := w.session.endFile(ctx, w.tx); err != nil {
-		return err
-	}
-	return w.rename.reset(ctx, w.tx)
+	return w.Do(func(tx *sql.Tx) error {
+		if err := w.session.endFile(ctx, tx); err != nil {
+			return err
+		}
+		return w.rename.reset(ctx, tx)
+	})
 }
 
 // settingContext is the context the transaction gives a setting back on.
@@ -240,89 +228,39 @@ func (w *transactionWriter) settingContext() (context.Context, context.CancelFun
 	return context.WithTimeout(base, sessionRestoreTimeout)
 }
 
-// ScanRow reads one row in the transaction into dest, so a caller that writes
-// there can read back what it wrote. A query that finds no row returns
-// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
-func (w *transactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
-	if w.dryRun {
-		return sql.ErrNoRows
+// beforeCommit refuses the commit of a transaction that leaves a row without
+// its parent, or the connection with a renaming setting it did not have, and
+// rolls that transaction back. Returning the error alone would leave it open
+// with a caller that only logs a failed commit.
+func (w *transactionWriter) beforeCommit(tx *sql.Tx) error {
+	if err := w.session.verify(tx); err != nil {
+		return rolledBackFor(tx, err, "rebuild transaction")
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
+	// Committed with the setting changed, the connection would go back to the
+	// pool renaming tables under the rules the transaction left.
+	if err := w.resetRename(tx); err != nil {
+		return rolledBackFor(tx, err, "transaction")
 	}
-	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
+	return nil
 }
 
-// Commit commits the transaction.
-func (w *transactionWriter) Commit() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would commit transaction")
-		return nil
+// rolledBackFor rolls tx back for refusal and returns refusal, with the failure
+// of the rollback beside it. kind names the transaction in that failure.
+func rolledBackFor(tx *sql.Tx, refusal error, kind string) error {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return errors.Join(refusal, fmt.Errorf("sqlite: roll back %s: %w", kind, err))
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	if err := w.session.verify(w.tx); err != nil {
-		// The rebuild orphaned a row. Rolling back here rather than returning
-		// the error alone is what keeps the refusal meaningful: a caller that
-		// only logs a failed commit would otherwise leave the transaction open.
-		rollbackErr := w.tx.Rollback()
-		w.tx = nil
-		w.session.restore()
-		if rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			return errors.Join(err, fmt.Errorf("sqlite: roll back rebuild transaction: %w", rollbackErr))
-		}
-		return err
-	}
+	return refusal
+}
+
+// resetRename gives legacy_alter_table back while the transaction still holds
+// the connection. The setting is the connection's, so neither a commit nor a
+// rollback undoes it.
+func (w *transactionWriter) resetRename(tx *sql.Tx) error {
 	ctx, cancel := w.settingContext()
 	defer cancel()
-	if err := w.rename.reset(ctx, w.tx); err != nil {
-		// Committed, the connection would go back to the pool renaming tables
-		// under the rules the transaction left, so the transaction does not
-		// commit.
-		rollbackErr := w.tx.Rollback()
-		w.tx = nil
-		w.session.restore()
-		if rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-			return errors.Join(err, fmt.Errorf("sqlite: roll back transaction: %w", rollbackErr))
-		}
-		return err
-	}
-	err := w.tx.Commit()
-	w.tx = nil
-	w.session.restore()
-	return err
+	return w.rename.reset(ctx, tx)
 }
-
-// Rollback rolls back the transaction.
-func (w *transactionWriter) Rollback() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would rollback transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil
-	}
-	// The setting is the connection's, and a rollback does not undo it, so it
-	// is given back first, while the transaction still holds the connection.
-	ctx, cancel := w.settingContext()
-	defer cancel()
-	resetErr := w.rename.reset(ctx, w.tx)
-	err := w.tx.Rollback()
-	w.canceledRollback = w.beginContext != nil && w.beginContext.Err() != nil
-	w.tx = nil
-	w.session.restore()
-	return errors.Join(err, resetErr)
-}
-
-// IsDryRun reports whether dry-run mode is active.
-func (w *transactionWriter) IsDryRun() bool { return w.dryRun }
 
 type cleanupObject struct {
 	Name string
@@ -472,9 +410,9 @@ func (w *Writer) cleanUp(ctx context.Context, list func(*sql.Tx) ([]string, erro
 	if err != nil {
 		return err
 	}
-	txWriter := &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema}
+	cleanup, open := &transactionWriter{beginContext: ctx}, &schematx.Open{Tx: tx}
 	for _, statement := range statements {
-		if err := txWriter.ExecuteSQL(ctx, statement); err != nil {
+		if _, err := cleanup.execute(ctx, open, statement, nil); err != nil {
 			return fmt.Errorf("sqlite: clean up: %w", err)
 		}
 	}
@@ -743,22 +681,14 @@ func (w *Writer) SetDryRun(dryRun bool) { w.dryRun = dryRun }
 // IsDryRun reports whether dry-run mode is active.
 func (w *Writer) IsDryRun() bool { return w.dryRun }
 
-// RolledBackByCancellation reports cancellation of the database/sql transaction
-// context observed after Rollback. A canceled statement context is insufficient.
-func (w *transactionWriter) RolledBackByCancellation() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.canceledRollback
-}
-
 // SchemaQueryRunner binds schema and data reads to this live transaction.
 func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.dryRun || w.tx == nil {
+	var reads sqlrunner.Runner
+	_ = w.Do(func(tx *sql.Tx) error {
+		reads = transactionReads{Tx: sqlrunner.NewTx(tx), owner: w}
 		return nil
-	}
-	return transactionReads{Tx: sqlrunner.NewTx(w.tx), owner: w}
+	})
+	return reads
 }
 
 // A first PRAGMA can reopen the transaction with foreign keys off. Resolve
@@ -770,13 +700,13 @@ type transactionReads struct {
 }
 
 func (r transactionReads) current() sqlrunner.Tx {
-	r.owner.mu.Lock()
-	defer r.owner.mu.Unlock()
-	if r.owner.tx == nil {
-		return r.Tx
-	}
-	r.owner.used = true
-	return sqlrunner.NewTx(r.owner.tx)
+	current := r.Tx
+	_ = r.owner.Do(func(tx *sql.Tx) error {
+		r.owner.used = true
+		current = sqlrunner.NewTx(tx)
+		return nil
+	})
+	return current
 }
 
 func (r transactionReads) Query(query string, args ...any) (*sql.Rows, error) {

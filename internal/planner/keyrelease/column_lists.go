@@ -30,7 +30,7 @@ func UnderColumnKeys(diff *difftypes.SchemaDiff, dialect string) Releases {
 	gains := make(map[string]bool)
 	for _, table := range diff.TablesModified {
 		for _, column := range table.ColumnsModified {
-			before, after, changed := strings.Cut(column.Changes["unique"], " -> ")
+			before, after, changed := difftypes.CutChange(column.Changes["unique"])
 			if changed && strings.TrimSpace(before) == "false" && strings.TrimSpace(after) == "true" {
 				gains[semantics.QualifiedTableIdentityKey(table.TableName)+"\x00"+semantics.ColumnIdentityKey(column.ColumnName)] = true
 			}

@@ -14,6 +14,7 @@ import (
 	// the starting state does not depend on the provider under test.
 	_ "modernc.org/sqlite"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
 
@@ -23,7 +24,7 @@ import (
 func compatOperationsFixture(c *qt.C, mode, desiredTable string) (f compatProviderFixture, desired string) {
 	c.Helper()
 	binaries := compatProviderBinaries{
-		compat:      buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat"),
+		compat:      clirun.Build(c, clirun.Compat),
 		provider:    testutils.BuildFixtureProvider(c, "operation-models"),
 		environment: []string{"FIXTURE_RENDER_MODE=" + mode},
 	}

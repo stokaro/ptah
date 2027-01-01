@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestColumns_ADefaultIsNormalizedUnderOneType pins that a default is compared
@@ -61,7 +60,7 @@ func TestColumns_ADefaultIsNormalizedUnderOneType(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.ColumnsWithDialect(test.genCol, test.dbCol, test.dialect)
+			result := on(c, test.dialect).column(c, test.genCol, test.dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, test.want)
 		})
@@ -130,7 +129,7 @@ func TestColumns_AParenthesizedExpressionDefaultIsTheExpression(t *testing.T) {
 			c := qt.New(t)
 			dbCol := catalog.Column{Name: test.genCol.Name, DataType: test.genCol.Type, IsNullable: "YES", ColumnDefault: new(test.reported)}
 
-			result := compare.ColumnsWithDialect(test.genCol, dbCol, platform.SQLite)
+			result := on(c, platform.SQLite).column(c, test.genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, test.want)
 		})
@@ -238,7 +237,7 @@ func TestColumns_AnExpressionDefaultIsComparedByPrecedence(t *testing.T) {
 			genCol := schemamodel.Field{Name: "n", Type: "int", Nullable: true, DefaultExpr: test.declared}
 			dbCol := catalog.Column{Name: "n", DataType: "int", IsNullable: "YES", ColumnDefault: new(test.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, test.dialect)
+			result := on(c, test.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, test.want)
 		})
@@ -285,7 +284,7 @@ func TestColumns_AClickHouseIntervalDefaultIsItsCall(t *testing.T) {
 			genCol := schemamodel.Field{Name: "d", Type: "DateTime", DefaultExpr: test.declared}
 			dbCol := catalog.Column{Name: "d", DataType: "DateTime", IsNullable: "NO", ColumnDefault: new(test.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
+			result := on(c, platform.ClickHouse).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, test.want)
 		})
@@ -323,7 +322,7 @@ func TestColumns_AClickHouseArrayDefaultIsItsStoredSpelling(t *testing.T) {
 			genCol := schemamodel.Field{Name: "tags", Type: "Array(String)", DefaultExpr: test.declared}
 			dbCol := catalog.Column{Name: "tags", DataType: "Array(String)", IsNullable: "NO", ColumnDefault: new(test.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
+			result := on(c, platform.ClickHouse).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, test.want)
 		})
@@ -372,7 +371,7 @@ func TestColumns_AClickHouseTupleDefaultIsItsStoredSpelling(t *testing.T) {
 			genCol := schemamodel.Field{Name: "p", Type: "Tuple(UInt8, String)", DefaultExpr: test.declared}
 			dbCol := catalog.Column{Name: "p", DataType: "Tuple(UInt8, String)", IsNullable: "NO", ColumnDefault: new(test.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, platform.ClickHouse)
+			result := on(c, platform.ClickHouse).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, test.want)
 		})

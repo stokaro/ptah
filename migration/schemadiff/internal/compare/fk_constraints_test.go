@@ -9,10 +9,10 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_FieldLevelForeignKey covers issue #189 — on_delete /
@@ -21,7 +21,7 @@ import (
 // synthesizes a schemamodel.Constraint of type FOREIGN KEY from the field (for
 // columns that already exist in the introspected database) and lets the
 // matching DB-side FK through, so an action change runs through the standard
-// Constraints() → foreignKeyConstraintChanged path as a drop+add. An unchanged
+// ConstraintsWithRules → foreignKeyConstraintChanged path as a drop+add. An unchanged
 // FK — including the "" == NO ACTION default — stays a no-op.
 //
 // This is the diff/drift counterpart to the CREATE/ALTER-time emission fixed by
@@ -413,7 +413,7 @@ func TestConstraints_FieldLevelForeignKey(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Constraints(tt.desired, tt.database, diff, nil)
+			on(c, platform.Postgres).constraints(tt.desired, withPrimaryKeys(tt.database), diff)
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, len(tt.expected.ConstraintsAdded),
 				qt.Commentf("ConstraintsAdded=%v", diff.ConstraintsAdded))
@@ -445,8 +445,9 @@ func TestConstraints_FieldLevelForeignKey(t *testing.T) {
 func TestConstraints_FieldLevelForeignKeyDeduplicatesRepeatedIntrospectionColumns(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{
-		Tables: []schemamodel.Table{{StructName: "Area", Name: "ptah_area"}},
+		Tables: []schemamodel.Table{{StructName: "Area", Name: "ptah_area"}, {StructName: "Tenant", Name: "ptah_tenants"}},
 		Fields: []schemamodel.Field{
+			{StructName: "Tenant", Name: "id", Type: "TEXT", Primary: true},
 			{StructName: "Area", Name: "id", Type: "TEXT", Primary: true},
 			{
 				StructName:     "Area",
@@ -478,7 +479,7 @@ func TestConstraints_FieldLevelForeignKeyDeduplicatesRepeatedIntrospectionColumn
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Constraints(desired, database, diff, nil)
+	on(c, platform.Postgres).constraints(desired, withPrimaryKeys(database), diff)
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("added=%v removed=%v", diff.ConstraintsAdded, diff.ConstraintsRemoved))
 }

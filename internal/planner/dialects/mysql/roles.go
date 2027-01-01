@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/planner/changenode"
 	"ptah.run/internal/planner/rolemembership"
 )
 
@@ -230,7 +231,7 @@ func (p *Planner) columnGrantsGivenBack(diff *difftypes.SchemaDiff) (now, later 
 	created := newCreatedColumns(diff, spellings.semantics)
 	for _, kept := range columnGrantsRevokedWithTheirTable(diff, spellings) {
 		node := ast.NewGrantPrivilege(kept.grant.Role, kept.grant.ObjectType, kept.grant.ObjectName, []string{kept.grant.Privilege}).
-			SetColumns(grantColumns(kept.grant)).
+			SetColumns(changenode.GrantColumns(kept.grant)).
 			SetWithOption(kept.withOption)
 		if created.holds(kept.grant) {
 			later = append(later, node)
@@ -281,15 +282,6 @@ func newCreatedColumns(diff *difftypes.SchemaDiff, semantics identifier.Semantic
 func (c createdColumns) holds(grant difftypes.GrantRef) bool {
 	table := c.semantics.QualifiedTableIdentityKey(grant.ObjectName)
 	return c.tables[table] || c.columns[createdColumn{table: table, column: c.semantics.ColumnIdentityKey(grant.Column)}]
-}
-
-// grantColumns is the column list of the statement a grant reference plans:
-// its column, or none for a grant on the whole object.
-func grantColumns(grant difftypes.GrantRef) []string {
-	if grant.Column == "" {
-		return nil
-	}
-	return []string{grant.Column}
 }
 
 // revokeGrants emits the REVOKE statements: the grant options a diff takes
@@ -603,7 +595,7 @@ func (p *Planner) grantOptionRevocations(refs []difftypes.GrantRef) []*ast.Revok
 			objectName: grant.ObjectName,
 			arguments:  grant.Arguments,
 		}
-		columns := grantColumns(grant)
+		columns := changenode.GrantColumns(grant)
 		// Where the option covers the object, a column privilege holds it at
 		// its table too: measured on MySQL 8.4.13 and MariaDB 11.8.9,
 		// `GRANT INSERT (a) ON t TO r WITH GRANT OPTION` makes every column

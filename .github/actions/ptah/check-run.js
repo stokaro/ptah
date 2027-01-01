@@ -1,5 +1,9 @@
 const fs = require("fs");
+const findings = require("./findings.js");
 const unit = require("./unit.js");
+
+// GitHub takes this many annotations in one request.
+const annotationsPerRequest = 50;
 
 module.exports = async ({ github, context, core }) => {
   const { owner, repo } = context.repo;
@@ -13,14 +17,28 @@ module.exports = async ({ github, context, core }) => {
   }
 
   const check = buildCheckRun(headSha);
+  const annotations = findings.annotations(findings.read(process.env.PTAH_LINT_PATH));
+  let sent = 0;
+  // next adds the annotations that fit in one request to the output.
+  const next = () => {
+    const batch = annotations.slice(sent, sent + annotationsPerRequest);
+    return batch.length ? { ...check.output, annotations: batch } : check.output;
+  };
   try {
-    await github.rest.checks.create({
-      owner,
-      repo,
-      ...check,
-    });
+    const created = await github.rest.checks.create({ owner, repo, ...check, output: next() });
+    sent += annotationsPerRequest;
+    while (sent < annotations.length) {
+      await github.rest.checks.update({ owner, repo, check_run_id: created.data.id, output: next() });
+      sent += annotationsPerRequest;
+    }
   } catch (error) {
     core.warning(`Could not create Ptah check run: ${error.message}`);
+    // A pull request from a fork has no permission for a check run. The log
+    // command of the runner needs none.
+    for (const { path, start_line, annotation_level, title, message } of annotations.slice(sent)) {
+      const write = { failure: core.error, warning: core.warning }[annotation_level] || core.notice;
+      write(message, { title, file: path, startLine: start_line });
+    }
   }
 };
 

@@ -6,8 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
-	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
 
@@ -46,8 +44,7 @@ func TestVisitNode_AlterTableSetsTheTableComment(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			writer := &bufwriter.Writer{}
-			renderer := mysqllike.NewWithCapabilities("mysql", writer, capability.ForDialect("mysql"))
+			renderer := mysqllike.New("mysql")
 			alter := &ast.AlterTableNode{
 				Name:       "users",
 				Operations: []ast.AlterOperation{&ast.SetCommentOperation{Comment: tt.comment}},
@@ -69,8 +66,7 @@ func TestVisitNode_AlterTableSetsTheTableComment(t *testing.T) {
 // something plausible would hide it behind valid-looking SQL.
 func TestVisitNode_AlterTableSetColumnCommentIsRefused(t *testing.T) {
 	c := qt.New(t)
-	writer := &bufwriter.Writer{}
-	renderer := mysqllike.NewWithCapabilities("mysql", writer, capability.ForDialect("mysql"))
+	renderer := mysqllike.New("mysql")
 	alter := &ast.AlterTableNode{
 		Name: "users",
 		Operations: []ast.AlterOperation{

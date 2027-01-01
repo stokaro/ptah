@@ -12,7 +12,6 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/exprkey"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_ACheckIsComparedThroughTheServerWhenOneAnswered pins which
@@ -119,9 +118,7 @@ func TestConstraints_ACheckIsComparedThroughTheServerWhenOneAnswered(t *testing.
 				}},
 			}
 
-			compare.ConstraintsWithSemantics(declared, live, diff,
-				&config.CompareOptions{Dialect: platform.Postgres, CheckExpressions: test.checks},
-				checkSemantics())
+			on(c, platform.Postgres).withChecks(test.checks).under(checkSemantics()).constraints(declared, live, diff)
 
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.wantAdded)
 			c.Assert(diff.ConstraintsRemoved.Names(), qt.DeepEquals, test.wantRemove)

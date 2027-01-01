@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -37,8 +38,7 @@ func TestNativeRevisionFormatBesideAtlasHCL_SQLiteE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	for _, test := range revisionHistoryCases {
 		t.Run(test.name, func(t *testing.T) {
@@ -55,8 +55,7 @@ func TestNativeRevisionFormatBesideAtlasHCL_PostgreSQLE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
 	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	for _, test := range revisionHistoryCases {
 		t.Run(test.name, func(t *testing.T) {

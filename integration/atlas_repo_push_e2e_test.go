@@ -19,7 +19,7 @@ func TestCompatRepoPushMirrorsArtifacts_HappyPath(t *testing.T) {
 	gcsHost := requiredTestService(t, gcsEmulatorEnv)
 	azureConnection := requiredTestService(t, azureConnectionEnv)
 	registry := requiredOCIRegistry(t)
-	binaries := buildObjectStorageBinaries(c, c.Context(), e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	c.Setenv("PTAH_ATLAS_REGISTRY", "")
 	c.Setenv("PTAH_ATLAS_REGISTRY_PLAIN_HTTP", "1")
 	c.Setenv("PTAH_ATLAS_STRICT_COMPAT", "0")

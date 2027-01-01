@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
 
@@ -23,7 +24,7 @@ func TestCompatProviderExecutionInputs(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			f := newCompatProviderFixture(c, compatProviderBinaries{
-				compat:      buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat"),
+				compat:      clirun.Build(c, clirun.Compat),
 				provider:    testutils.BuildFixtureProvider(c, "operation-models"),
 				environment: []string{"FIXTURE_RENDER_MODE=native-cli", "FIXTURE_INPUT_MODE=stable"},
 			})
@@ -69,7 +70,7 @@ func TestCompatProviderExecutionInputs(t *testing.T) {
 func TestCompatProviderInputStatementsNameTheirChange_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newCompatProviderFixture(c, compatProviderBinaries{
-		compat:      buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat"),
+		compat:      clirun.Build(c, clirun.Compat),
 		provider:    testutils.BuildFixtureProvider(c, "operation-models"),
 		environment: []string{"FIXTURE_RENDER_MODE=native-cli", "FIXTURE_INPUT_MODE=stable"},
 	})

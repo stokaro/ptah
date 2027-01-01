@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	qt "github.com/frankban/quicktest"
 
@@ -219,4 +220,109 @@ func TestRunRespondsOnlyToRequestsInOrder(t *testing.T) {
 	c.Assert(messages, qt.HasLen, 4)
 	c.Assert(messages[0].Error.Code, qt.Equals, -32002)
 	c.Assert(messages[3].Error.Code, qt.Equals, -32600)
+}
+
+const documentURI = "file:///workspace/model.go"
+
+// runDocument opens text in a server, sends the messages and ends the session.
+// It returns the messages the server sent after its answer to initialize.
+func runDocument(c *qt.C, text string, messages ...map[string]any) []rpcMessage {
+	c.Helper()
+	input := framedMessage(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": make(map[string]any)}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": map[string]any{
+			"textDocument": map[string]any{"uri": documentURI, "text": text},
+		}})
+	for _, message := range messages {
+		input += framedMessage(message)
+	}
+	input += framedMessage(map[string]any{"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": make(map[string]any)}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "method": "exit"})
+	var out bytes.Buffer
+	c.Assert(RunWithOptions(c.Context(), strings.NewReader(input), &out, ServerOptions{Annotations: annotation.None()}), qt.IsNil)
+	received := readFramedMessages(c, out.String())
+	c.Assert(len(received) > 1, qt.IsTrue)
+	return received[1:]
+}
+
+// at is the request an editor sends with the cursor behind the first line's
+// text up to and including before. The protocol counts the cursor in UTF-16
+// units.
+func at(c *qt.C, method, text, before string) map[string]any {
+	c.Helper()
+	index := strings.Index(text, before)
+	c.Assert(index >= 0, qt.IsTrue, qt.Commentf("%q is not in %q", before, text))
+	units := len(utf16.Encode([]rune(text[:index+len(before)])))
+	return map[string]any{"jsonrpc": "2.0", "id": 2, "method": method, "params": map[string]any{
+		"textDocument": map[string]any{"uri": documentURI},
+		"position":     map[string]any{"line": 0, "character": units},
+	}}
+}
+
+func TestRunAnalyzesAChangedDocument(t *testing.T) {
+	c := qt.New(t)
+	changed := `//ptah:schema:field comment="привет" defaul="x"`
+
+	received := runDocument(c, `//ptah:schema:field name="id"`, map[string]any{
+		"jsonrpc": "2.0", "method": "textDocument/didChange", "params": map[string]any{
+			"textDocument":   map[string]any{"uri": documentURI},
+			"contentChanges": []any{map[string]any{"text": changed}},
+		},
+	})
+
+	c.Assert(received, qt.HasLen, 3)
+	c.Assert(decodeDiagnostics(c, received[0]).Diagnostics, qt.HasLen, 0)
+	after := decodeDiagnostics(c, received[1])
+	c.Assert(after.URI, qt.Equals, documentURI)
+	c.Assert(after.Diagnostics, qt.HasLen, 1)
+	c.Assert(after.Diagnostics[0].Code, qt.Equals, "PTAH002")
+	c.Assert(after.Diagnostics[0].Range.Start.Character, qt.Equals, len([]rune(changed[:strings.Index(changed, "defaul")])))
+}
+
+// The emoji takes two units in the protocol and four bytes in the document, and
+// each Cyrillic letter one unit and two bytes. A cursor taken as a byte offset
+// stands eight bytes too far left, which is inside the value of comment.
+func TestRunCompletesBehindTextOutsideASCII(t *testing.T) {
+	c := qt.New(t)
+	text := `//ptah:schema:field comment="Привет 😀" `
+
+	received := runDocument(c, text, at(c, "textDocument/completion", text, `😀" `))
+
+	c.Assert(received, qt.HasLen, 3)
+	raw, err := json.Marshal(received[1].Result)
+	c.Assert(err, qt.IsNil)
+	var items []struct {
+		Label string `json:"label"`
+	}
+	c.Assert(json.Unmarshal(raw, &items), qt.IsNil, qt.Commentf("%s", raw))
+	labels := make([]string, 0, len(items))
+	for _, item := range items {
+		labels = append(labels, item.Label)
+	}
+	c.Assert(labels, qt.Contains, "name")
+	c.Assert(labels, qt.Contains, "not_null")
+	c.Assert(labels, qt.Not(qt.Contains), "comment")
+}
+
+func TestRunHoversBehindTextOutsideASCII(t *testing.T) {
+	const annotated = `//ptah:schema:field comment="Привет 😀" name="id"`
+	for _, row := range []struct {
+		name, text, before string
+		known              bool
+	}{
+		{name: "on an attribute of an annotation", text: annotated, before: "na", known: true},
+		{name: "in code", text: `var greeting = "Привет 😀"` + "\n" + annotated, before: "😀", known: false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			received := runDocument(c, row.text, at(c, "textDocument/hover", row.text, row.before))
+
+			c.Assert(received, qt.HasLen, 3)
+			c.Assert(received[1].Error, qt.IsNil)
+			raw, err := json.Marshal(received[1].Result)
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Contains(string(raw), "ptah:schema:field"), qt.Equals, row.known, qt.Commentf("%s", raw))
+			c.Assert(string(raw) == "null", qt.Equals, !row.known, qt.Commentf("%s", raw))
+		})
+	}
 }

@@ -52,6 +52,8 @@ const (
 	// so a later revision-completion failure cannot undo it: the schema change
 	// stays visible and the revision row must become an accurate dirty record
 	// of a migration that is half done from Ptah's point of view.
+	// The migrator service of such a target checks that the record can be kept
+	// (see migratorext.TransactionWitness).
 	ImplicitCommit Class = "implicit_commit"
 
 	// NoTransaction marks targets that offer the migrator no transaction at

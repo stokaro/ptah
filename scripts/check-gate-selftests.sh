@@ -183,6 +183,10 @@ run_shell_selftest_case check-ci-scope-gate.sh \
 	"perl -0pi -e 's/local expected=skipped/local expected=\"\$JOB_RESULT\"/' scripts/check-ci-scope-gate.sh"
 
 # Break the unknown-claim check inside the inventory source.
+run_shell_selftest_case check-coverage.sh \
+	"the floor of a package not compared with its share" \
+	"perl -0pi -e 's/if \\(share < floor\\[name\\]\\)/if (0)/' scripts/check-coverage.sh"
+
 run_shell_selftest_case check-feature-inventory.sh \
 	"the unknown-claim refusal short-circuited inside applyClaims()" \
 	"perl -0pi -e 's/if !known \\{/if !known \\&\\& false \\{/' internal/featureinventory/pages.go"
@@ -411,7 +415,6 @@ for entry in "${adjacent[@]}"; do
 done
 
 uncovered=(
-	"check-coverage.sh	runs the whole test suite; minutes per fixture"
 	"check-documented-install.sh	installs the published module with go install, over the network"
 	"check-api-export-acceptance.sh	needs a built binary the throwaway worktree has none of"
 	"check-hcl-export-acceptance.sh	the same"

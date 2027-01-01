@@ -5,7 +5,6 @@ package generator
 
 import (
 	"slices"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -375,19 +374,6 @@ func reverseSchemaDiffWithPrior(
 	return reversed
 }
 
-func uniqueStringsPreserveOrder(values []string) []string {
-	result := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
-}
-
 // derefString returns the pointed-to string or "" when nil.
 func derefString(s *string) string {
 	if s == nil {
@@ -404,14 +390,15 @@ func stringSet(values []string) map[string]struct{} {
 	return set
 }
 
+// reverseChangeMap swaps the two sides of every change text. An entry that is
+// no change text, such as the one that says a role's password has to be set,
+// stays as it is.
 func reverseChangeMap(changes map[string]string) map[string]string {
 	reversed := make(map[string]string, len(changes))
 	for key, change := range changes {
-		parts := strings.Split(change, " -> ")
-		if len(parts) == 2 {
-			reversed[key] = parts[1] + " -> " + parts[0]
-		} else {
-			reversed[key] = change
+		reversed[key] = change
+		if before, after, found := difftypes.CutChange(change); found {
+			reversed[key] = difftypes.ChangeText(after, before)
 		}
 	}
 	return reversed
@@ -531,7 +518,7 @@ func priorTableDependencies(prior *schemamodel.Database) map[string][]string {
 	if prior == nil {
 		return nil
 	}
-	return deporder.GeneratedTableDependencies(prior)
+	return deporder.TableGraph(prior).Dependencies
 }
 
 // priorIndexChanges pairs each reference with the declaration the pre-change

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // applyReportShapeRow is one `ptah-compat migrate apply` run in a directory of
@@ -102,8 +104,7 @@ func TestAtlasMigrateApplyReportShapeE2E_Parity(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 	jsonFormat := []string{"--format", "{{ json . }}"}
 
 	tests := []applyReportShapeRow{
@@ -324,8 +325,7 @@ func TestAtlasMigrateApplyReportShapeE2E_RetainedDivergence(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 	flywayHistory := map[string]string{"V2__a.sql": "CREATE TABLE a (id int);\n"}
 	flywayAdded := map[string]string{"V10__b.sql": "CREATE TABLE b (id int);\n", "V1.5__c.sql": "CREATE TABLE c (id int);\n"}
 

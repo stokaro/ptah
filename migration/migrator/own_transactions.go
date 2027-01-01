@@ -341,8 +341,8 @@ func (m *Migrator) upTransactionRun(ctx context.Context, migration *Migration, m
 	if err := m.refuseBodyForItsMode(migration, MigrationDirectionUp, run); err != nil {
 		return ownTransactionRun{}, err
 	}
-	if usesTransactionalProgressWitness(m.connectionDialect(), run.mode) {
-		if err := m.requireTransactionalTarget(ctx, migration); err != nil {
+	if m.witnessIn(run.mode) != nil {
+		if err := m.requireTransactionalTarget(ctx, migration, MigrationDirectionUp); err != nil {
 			// Only a refusal of what the database holds says how the file
 			// ran. A failure to read the catalog says nothing about it.
 			var refusal *TransactionalTargetError

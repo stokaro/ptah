@@ -6,6 +6,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/schemaprep"
 )
 
 // pairGeneratedNameUniques lets a UNIQUE the server named answer for the
@@ -40,7 +41,7 @@ func pairGeneratedNameUniques(
 			if have.table != want.table ||
 				wanted.NotEnforced != held.NotEnforced ||
 				deferralChanged(wanted, held) ||
-				!sameColumnNames(semantics, wanted.Columns, held.ColumnNamesOrDefault()) {
+				!schemaprep.SameColumnNames(semantics, wanted.Columns, held.ColumnNamesOrDefault()) {
 				continue
 			}
 			dbConstraints[want] = held

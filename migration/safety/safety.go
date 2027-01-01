@@ -1671,7 +1671,7 @@ func aggregate(findings []Finding) []Finding {
 func narrowedTypes(columns []difftypes.ColumnDiff) int {
 	narrowed := 0
 	for _, column := range columns {
-		before, after, ok := strings.Cut(column.Changes["type"], " -> ")
+		before, after, ok := difftypes.CutChange(column.Changes["type"])
 		if column.TypeNarrows || (column.PreviousType == "" && ok && IsTypeNarrowing(before, after)) {
 			narrowed++
 		}
@@ -1696,7 +1696,7 @@ func convertedCharsets(columns []difftypes.ColumnDiff) int {
 func removedIdentities(columns []difftypes.ColumnDiff) int {
 	removed := 0
 	for _, column := range columns {
-		if strings.HasSuffix(column.Changes["identity"], " -> ") {
+		if _, after, changed := difftypes.CutChange(column.Changes["identity"]); changed && after == "" {
 			removed++
 		}
 	}
@@ -1705,14 +1705,14 @@ func removedIdentities(columns []difftypes.ColumnDiff) int {
 
 // vectorDimensionChanges counts the columns whose pgvector dimension changes.
 //
-// The transition is read from the diff's own `type` entry, which the comparator
-// writes as "old -> new". A column whose entry cannot be split that way is not
+// The transition is read from the diff's own `type` entry with
+// [difftypes.CutChange]. A column whose entry cannot be split that way is not
 // counted: reporting a change nobody can name would be worse than reporting
 // none, and the generic columns_modified finding still covers it.
 func vectorDimensionChanges(columns []difftypes.ColumnDiff) int {
 	changed := 0
 	for _, column := range columns {
-		before, after, ok := strings.Cut(column.Changes["type"], " -> ")
+		before, after, ok := difftypes.CutChange(column.Changes["type"])
 		if !ok {
 			continue
 		}

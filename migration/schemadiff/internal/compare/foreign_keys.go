@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/referentialaction"
+	"ptah.run/internal/schemaprep"
 )
 
 // foreignKeyConstraintChanged compares FOREIGN KEY constraint definitions.
@@ -72,9 +73,9 @@ func sameForeignKeyReference(
 	dbConstraint catalog.Constraint,
 	semantics identifier.Semantics,
 ) bool {
-	return sameColumnNames(semantics, genConstraint.Columns, uniqueStringsPreserveOrder(dbConstraint.ColumnNamesOrDefault())) &&
+	return schemaprep.SameColumnNames(semantics, genConstraint.Columns, schemaprep.WithoutRepeats(dbConstraint.ColumnNamesOrDefault())) &&
 		foreignTableRefMatches(genConstraint.ForeignTable, dbConstraint, semantics) &&
-		sameColumnNames(semantics, genConstraint.ForeignColumnsOrDefault(), uniqueStringsPreserveOrder(dbConstraint.ForeignColumnsOrDefault()))
+		schemaprep.SameColumnNames(semantics, genConstraint.ForeignColumnsOrDefault(), schemaprep.WithoutRepeats(dbConstraint.ForeignColumnsOrDefault()))
 }
 
 // normalizeMatchType spells a foreign key's MATCH type as FULL or PARTIAL,
@@ -142,20 +143,6 @@ func foreignTableRefMatches(
 	// compared unequal (stokaro/ptah#2219).
 	return semantics.QualifiedTableIdentityKey(desired) ==
 		semantics.QualifiedTableIdentityKey(dbConstraint.QualifiedForeignTableName())
-}
-
-// sameColumnNames compares two column lists in order, under the dialect's
-// column-name comparison.
-func sameColumnNames(semantics identifier.Semantics, left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for position, name := range left {
-		if semantics.ColumnIdentityKey(name) != semantics.ColumnIdentityKey(right[position]) {
-			return false
-		}
-	}
-	return true
 }
 
 // normalizeReferentialAction canonicalizes an ON DELETE / ON UPDATE action so

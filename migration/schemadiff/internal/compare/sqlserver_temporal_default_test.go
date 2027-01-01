@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // SQL Server preserves a default's function but may change its case when it
@@ -30,11 +29,9 @@ func TestColumns_SQLServerTemporalDefaultConverges(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "stamp", Type: "DATETIME2", Nullable: true, DefaultExpr: test.declared},
+			result := on(c, platform.SQLServer).column(c, schemamodel.Field{Name: "stamp", Type: "DATETIME2", Nullable: true, DefaultExpr: test.declared},
 				catalog.Column{Name: "stamp", DataType: "DATETIME2", ColumnType: "DATETIME2",
-					TypeIsDeclaredText: true, IsNullable: "YES", ColumnDefault: &test.held},
-				platform.SQLServer)
+					TypeIsDeclaredText: true, IsNullable: "YES", ColumnDefault: &test.held})
 			c.Assert(len(result.Changes) > 0, qt.Equals, test.change)
 		})
 	}
@@ -42,10 +39,8 @@ func TestColumns_SQLServerTemporalDefaultConverges(t *testing.T) {
 
 func TestColumns_SQLServerTemporalDefaultDoesNotMatchText(t *testing.T) {
 	c := qt.New(t)
-	result := compare.ColumnsWithDialect(
-		schemamodel.Field{Name: "stamp", Type: "DATETIME2", Nullable: true, Default: "GETDATE()"},
+	result := on(c, platform.SQLServer).column(c, schemamodel.Field{Name: "stamp", Type: "DATETIME2", Nullable: true, Default: "GETDATE()"},
 		catalog.Column{Name: "stamp", DataType: "DATETIME2", ColumnType: "DATETIME2",
-			TypeIsDeclaredText: true, IsNullable: "YES", ColumnDefault: new("getdate()")},
-		platform.SQLServer)
+			TypeIsDeclaredText: true, IsNullable: "YES", ColumnDefault: new("getdate()")})
 	c.Assert(result.Changes["default_expr"], qt.Not(qt.Equals), "")
 }

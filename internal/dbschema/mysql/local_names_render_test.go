@@ -118,7 +118,7 @@ func TestGeneratedMigration_NamesNoDatabaseOfTheRead(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 				renderedCatalog().answer))
-			read, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Authored(t.Context()))
+			read, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Authored(t.Context()))
 			c.Assert(err, qt.IsNil)
 
 			up, down := plannedRemoval(c, read, test.dialect)

@@ -520,6 +520,19 @@ require_refusal "a shared package naming a dialect constant" \
 rm -f "$target"
 require_acceptance "the repaired shared package"
 
+# The native commands belong to the set as well.
+target="$tree/internal/cli/skill/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package skill
+
+import "ptah.run/core/platform"
+
+func boundariesSelftestDefect(dialect string) bool { return dialect == platform.Postgres }
+GO
+require_refusal "a native command naming a dialect constant" \
+	'rule "shared-packages-name-dialects" grew in internal/cli/skill'
+rm "$target"
+
 # A package with recorded debt naming one more dialect is a package count that
 # grew, which a check of the total alone would also see; the move case below
 # is the one only a per-package check sees. The package is the first one the
@@ -582,7 +595,7 @@ rm -f "$target"
 
 # An owner, a per-engine helper and the built-in bundle may name engines. Each
 # is excluded from the shared set by a different clause.
-for dependency in dialect/postgres/pglint:pglint internal/pgname:pgname internal/builtinlowering:builtinlowering; do
+for dependency in dialect/postgres/pglint:pglint internal/pgname:pgname internal/builtinlowering:builtinlowering internal/capabilityprobe:capabilityprobe; do
   dir="${dependency%%:*}"
   name="${dependency##*:}"
   target="$tree/$dir/boundaries_selftest_owner.go"

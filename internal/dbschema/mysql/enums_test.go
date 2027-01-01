@@ -126,7 +126,7 @@ func TestReader_EnumsAreTheEnumColumnsOfTables_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			reader := mysql.NewMySQLReader(dbtest.Open(c, answerTypedColumns(test.columns, test.views...)).SQL, "")
+			reader := mysql.NewMySQLReader(dbtest.Open(c, answerTypedColumns(test.columns, test.views...)).SQL)
 
 			schema, err := reader.ReadSchemaContext(c.Context())
 

@@ -82,6 +82,17 @@ var addressForms = []addressForm{
 var mcpArgs = []string{"mcp", "--workspace", ".", "--dialect", "postgres", "--schema-dir", "models", "--migrations-dir", "native",
 	"--database-class", "dev", "--allow-database-inspect", "allow", "--database-url", "ADDRESS"}
 
+// otherDatabase is a second address of a command that wants two of one engine.
+// Nothing listens there either, and the command opens the address under test
+// first.
+const otherDatabase = "postgres://app@127.0.0.1:2/other"
+
+// probes are the forms every command runs with. Each reaches another reader of
+// the address: a URL that parses, one that does not, a driver's own DSN, a
+// keyword string, and the one engine beside a local SQLite file. The masking
+// code they share meets every form in TestEveryFormHidesThePasswordE2E.
+var probes = []string{"PostgreSQL URL", "PostgreSQL URL, escaped", "MySQL tcp", "libpq keywords", "libsql authToken"}
+
 // verbs are the commands that name an address, each in the output it can report
 // an error in. ADDRESS stands where the address under test goes.
 var verbs = []struct {
@@ -106,44 +117,98 @@ var verbs = []struct {
 	{name: "schema drift, JSON", target: clirun.Ptah, args: []string{"schema", "drift", "--db-url", "ADDRESS", "--root-dir", "models", "--format", "json"}},
 	{name: "schema diff", target: clirun.Ptah, args: []string{"schema", "diff", "--from", "ADDRESS", "--to", "schema.sql"}},
 	{name: "schema inspect", target: clirun.Ptah, args: []string{"schema", "inspect", "--db-url", "ADDRESS"}},
-	{name: "schema test, source", target: clirun.Ptah, args: []string{"schema", "test", "--source-db-url", "ADDRESS", "--dir", "tests"}},
+	{name: "schema test, source", target: clirun.Ptah, args: []string{"schema", "test", "--source-db-url", "ADDRESS", "--db-url", otherDatabase, "--dir", "tests"}},
 	{name: "seed", target: clirun.Ptah, args: []string{"seed", "--db-url", "ADDRESS", "--env", "dev", "--seeds-dir", "seeds"}},
-	{name: "inference status", target: clirun.Ptah, args: []string{"inference", "status", "--db-url", "ADDRESS", "--release", "r1", "--run-id", "r1"}},
-	{name: "mcp, until its input ends", target: clirun.Ptah, args: mcpArgs},
+	{name: "inference status", target: clirun.Ptah, args: []string{"inference", "status", "--db-url", "ADDRESS", "--spec", "inference.yaml", "--run-id", "r1"}},
 	{name: "compat migrate apply", target: clirun.Compat, args: []string{"migrate", "apply", "--url", "ADDRESS", "--dir", "file://migrations"}},
 	{name: "compat migrate status", target: clirun.Compat, args: []string{"migrate", "status", "--url", "ADDRESS", "--dir", "file://migrations", "--format", "{{ json . }}"}},
 	{name: "compat migrate diff", target: clirun.Compat, args: []string{"migrate", "diff", "x", "--to", "file://schema.sql", "--dev-url", "ADDRESS", "--dir", "file://migrations"}},
 	{name: "compat migrate lint", target: clirun.Compat, args: []string{"migrate", "lint", "--dev-url", "ADDRESS", "--latest", "1", "--dir", "file://migrations", "--format", "{{ json . }}"}},
 	{name: "compat schema inspect", target: clirun.Compat, args: []string{"schema", "inspect", "--url", "ADDRESS"}},
-	{name: "compat schema apply", target: clirun.Compat, args: []string{"schema", "apply", "--url", "ADDRESS", "--to", "file://schema.sql", "--auto-approve"}},
-	{name: "compat schema diff", target: clirun.Compat, args: []string{"schema", "diff", "--from", "ADDRESS", "--to", "file://schema.sql"}},
+	{name: "compat schema apply", target: clirun.Compat, args: []string{"schema", "apply", "--url", "ADDRESS", "--to", otherDatabase, "--auto-approve"}},
+	{name: "compat schema diff", target: clirun.Compat, args: []string{"schema", "diff", "--from", "ADDRESS", "--to", otherDatabase}},
 	{name: "compat schema clean", target: clirun.Compat, args: []string{"schema", "clean", "--url", "ADDRESS", "--auto-approve"}},
 	{name: "compat schema plan new", target: clirun.Compat, args: []string{"schema", "plan", "new", "--from", "ADDRESS", "--to", "file://schema.sql"}},
 	{name: "compat schema plan new, --to", target: clirun.Compat, args: []string{"schema", "plan", "new", "--from", "sqlite://t.db", "--to", "ADDRESS"}},
-	{name: "compat schema test", target: clirun.Compat, args: []string{"schema", "test", "--dev-url", "sqlite://d?mode=memory", "--url", "ADDRESS", "tests"}},
+	{name: "compat schema test", target: clirun.Compat, args: []string{"schema", "test", "--dev-url", otherDatabase, "--url", "ADDRESS", "tests"}},
 	{name: "compat schema stats", target: clirun.Compat, args: []string{"schema", "stats", "inspect", "--db-url", "ADDRESS"}},
 }
 
-// Whichever verb reads an address and whichever form holds the password, no part
-// of it reaches the standard output, the standard error or a file the run wrote.
-// Each verb has a directory of its own, so the verbs run side by side: this is a
-// little over a thousand processes, and nothing they reach listens.
+// probeForms returns the address forms that probes names.
+func probeForms(c *qt.C) []addressForm {
+	c.Helper()
+	forms := slices.DeleteFunc(slices.Clone(addressForms), func(form addressForm) bool { return !slices.Contains(probes, form.name) })
+	c.Assert(forms, qt.HasLen, len(probes))
+	return forms
+}
+
+// runWithForm runs a command with an address, holds everything it wrote to
+// having no part of the password, and returns what it did.
+func runWithForm(c *qt.C, dir string, target clirun.Target, args []string, form addressForm) clirun.Result {
+	c.Helper()
+	got := clirun.Run(c, target, clirun.Options{Dir: dir, Timeout: 30 * time.Second}, withAddress(args, form.address)...)
+	assertNoPassword(c, got.Stdout)
+	assertNoPassword(c, got.Stderr)
+	assertNoPasswordInFiles(c, dir)
+	return got
+}
+
+// reachedTheAddress reports whether a run failed on the address under test: it
+// names the port nothing listens on, in the refused connection or in the address
+// it shows without the password. A run that stopped earlier, at a flag or at
+// another input, does not.
+func reachedTheAddress(got clirun.Result) bool {
+	output := got.Stdout + got.Stderr
+	return got.ExitCode != 0 && (strings.Contains(output, refused) || strings.Contains(output, "port=1 password=redacted"))
+}
+
+// Whichever form holds the password, no part of it reaches the standard output,
+// the standard error or a file the run wrote.
+func TestEveryFormHidesThePasswordE2E(t *testing.T) {
+	dir := newWorkspace(qt.New(t))
+	for _, form := range addressForms {
+		t.Run(form.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := runWithForm(c, dir, clirun.Ptah, []string{"db", "read", "--db-url", "ADDRESS"}, form)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0)
+		})
+	}
+}
+
+// Whichever verb reads an address, it passes its errors through the code that
+// masks them. A command that stops before it opens the address proves nothing
+// here, so each one has to fail on the address with at least one of the probes.
+// Each verb has a directory of its own, so the verbs run side by side.
 func TestNoVerbPrintsAPasswordE2E(t *testing.T) {
+	forms := probeForms(qt.New(t))
 	for _, verb := range verbs {
 		t.Run(verb.name, func(t *testing.T) {
 			t.Parallel()
-			dir := newWorkspace(qt.New(t))
-			for _, form := range addressForms {
-				t.Run(form.name, func(t *testing.T) {
-					c := qt.New(t)
-
-					got := clirun.Run(c, verb.target, clirun.Options{Dir: dir, Timeout: 30 * time.Second}, withAddress(verb.args, form.address)...)
-
-					assertNoPassword(c, got.Stdout)
-					assertNoPassword(c, got.Stderr)
-					assertNoPasswordInFiles(c, dir)
-				})
+			c := qt.New(t)
+			dir := newWorkspace(c)
+			answers := make([]string, 0, len(forms))
+			reached := make([]bool, 0, len(forms))
+			for _, form := range forms {
+				got := runWithForm(c, dir, verb.target, verb.args, form)
+				answers = append(answers, form.name+": "+got.Stderr)
+				reached = append(reached, reachedTheAddress(got))
 			}
+			c.Assert(reached, qt.Contains, true, qt.Commentf("no form reached the address:\n%s", strings.Join(answers, "\n")))
+		})
+	}
+}
+
+// ptah mcp ends with its input and connects to nothing by itself. It still writes
+// what it was started with to its audit record. TestMCPPrintsNoPasswordE2E makes
+// it connect.
+func TestMCPWithoutACallPrintsNoPasswordE2E(t *testing.T) {
+	c := qt.New(t)
+	dir := newWorkspace(c)
+	for _, form := range probeForms(c) {
+		t.Run(form.name, func(t *testing.T) {
+			runWithForm(qt.New(t), dir, clirun.Ptah, mcpArgs, form)
 		})
 	}
 }

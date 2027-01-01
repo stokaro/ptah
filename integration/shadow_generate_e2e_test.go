@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -31,8 +32,7 @@ func TestMigrateGenerateShadowDatabaseE2E(t *testing.T) {
 	defer cancel()
 
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
@@ -116,23 +116,6 @@ func e2eRepoRoot(t *testing.T) string {
 		t.Fatal("failed to resolve test file path")
 	}
 	return filepath.Dir(filepath.Dir(file))
-}
-
-func buildPtah(c *qt.C, ctx context.Context, repoRoot, binaryPath string) {
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", binaryPath, "./cmd/ptah")
-	cmd.Dir = repoRoot
-	output, err := cmd.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("go build output:\n%s", string(output)))
-}
-
-// buildPtahCompat builds the ptah-compat binary, the drop-in Atlas
-// replacement that hosts the Atlas-compatible command tree removed from the
-// main ptah binary in #850.
-func buildPtahCompat(c *qt.C, ctx context.Context, repoRoot, binaryPath string) {
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", binaryPath, "./cmd/ptah-compat")
-	cmd.Dir = repoRoot
-	output, err := cmd.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("go build output:\n%s", string(output)))
 }
 
 func runPtah(ctx context.Context, repoRoot, binaryPath string, args ...string) (string, error) {

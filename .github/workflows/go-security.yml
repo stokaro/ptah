@@ -81,7 +81,7 @@ jobs:
     needs: scope
     if: github.event_name != 'pull_request' || needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -97,7 +97,9 @@ jobs:
         run: go mod download
 
       - name: Check coverage
-        run: scripts/check-coverage.sh
+        run: |
+          scripts/check-coverage.sh --selftest
+          scripts/check-coverage.sh
 
   security-gate:
     name: Security gate

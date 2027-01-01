@@ -118,7 +118,9 @@ ptah migrations lint --format json
 ```
 
 The text plan keeps the SQL in the pull request comment for reviewers; the
-separate JSON safety run drives the destructive-change gate. With
+separate JSON safety run drives the destructive-change gate. The comment and the
+job summary list each lint finding with its file, line and reason, and GitHub
+shows the findings on the changed lines. With
 `allow-destructive: "false"` (the default), a destructive plan fails the job
 after the comment is posted; lint failures also fail the job after the comment
 is posted.
@@ -332,6 +334,56 @@ nothing, which is why the checkout asks for history:
 
 `lint-git-base` wins when both are set.
 
+### Use the settings of a project file
+
+`env` selects an environment of `ptah.yaml` or `atlas.hcl`, and
+`working-directory` the directory of the service it belongs to. All relative
+paths of the other inputs start there. `config` names a project file with
+another name, and `vars` takes its variables, one `name=value` per line.
+
+```yaml
+- uses: stokaro/ptah-action@v1
+  with:
+    name: api
+    working-directory: services/api
+    env: ci
+    schema-file: schema.sql
+    lint-dev-url: sqlite:///${{ runner.temp }}/lint.db
+```
+
+`lint-dev-url` names a disposable database. Lint replays the migrations there,
+so it also finds a migration that cannot run. Ptah resets this database.
+
+### Repair a branch after another one added a migration
+
+When two branches each add a migration, the second one to merge has a conflict
+in `ptah.sum`. A second action merges the base branch, moves the branch's
+migrations after those of the base, and pushes the result. It changes nothing
+when the merge is clean, and it stops when any other file conflicts.
+
+```yaml
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  rebase:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: stokaro/ptah-action/rebase@v1
+        with:
+          migration-dir: migrations
+```
+
+A push with the workflow's own token starts no other workflow. Give
+`actions/checkout` the token of a GitHub App to run the checks on the new commit.
+
 ### Database, permissions, and pinning
 
 Set exactly one database input. Use `dev-url` to plan a pull request
@@ -360,6 +412,8 @@ against it. Then pass the same URL as `db-url`.
   still completes the local validation path.
 - Pin `version` to a release tag instead of `latest`, or point `binary-path`
   at a Ptah built from source earlier in the workflow.
+- `verify-signature: "true"` verifies who made the release, not only that the
+  download is complete. Run `sigstore/cosign-installer` in an earlier step.
 
 ## Any CI platform
 

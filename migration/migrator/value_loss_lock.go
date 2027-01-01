@@ -178,35 +178,9 @@ func (g *valueLossGuard) converting(statement string) []guardedCheck {
 		}
 	}
 	if len(matched) > 0 && g.lock.Session() {
-		matched[0].parents = referencedTables(statement, g.dialect)
+		matched[0].parents = roundingscan.ReferencedTables(g.dialect, statement)
 	}
 	return matched
-}
-
-// LOCK TABLES limits the session to its list. An ALTER adding a foreign
-// key while converting a column must reach the parent on the same session.
-func referencedTables(statement, dialect string) []string {
-	tokens := significantSQLTokens(statement, dialect)
-	var parents []string
-	for i, token := range tokens {
-		if !token.MatchIdentifierValue("REFERENCES") || i+1 >= len(tokens) {
-			continue
-		}
-		name, ok := mysqlMigrationIdentifierValue(tokens[i+1])
-		if !ok {
-			continue
-		}
-		var schema string
-		if i+3 < len(tokens) && tokens[i+2].Value == "." {
-			schema = name
-			name, ok = mysqlMigrationIdentifierValue(tokens[i+3])
-			if !ok {
-				continue
-			}
-		}
-		parents = append(parents, tableref.Canonical(schema, name))
-	}
-	return parents
 }
 
 // run runs statement, which converts the columns of checks, on conn after

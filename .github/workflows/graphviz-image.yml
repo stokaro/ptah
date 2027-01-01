@@ -10,12 +10,14 @@ name: Graphviz image
 on:
   push:
     branches: [master]
+    # A change of this workflow does not publish. Every build replaces the tag,
+    # and the base image is a tag and the packages have no version, so a build
+    # can bring another Graphviz or other fonts.
     paths:
       - docs/site/graphviz/Dockerfile
-      - .github/workflows/graphviz-image.yml
   # A rebuild without a Dockerfile change, for the case the registry lost the
-  # tag. The Dockerfile pins its base by digest, so a rebuild reproduces the
-  # same environment rather than picking up whatever moved.
+  # tag. It can differ from the lost image for the reason above, so render the
+  # committed SVGs again after it.
   workflow_dispatch:
 
 concurrency:

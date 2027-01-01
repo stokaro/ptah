@@ -12,7 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
-	"ptah.run/internal/exeext"
+	"ptah.run/internal/clirun"
 )
 
 // The project the rows below apply: a table t(id, a, b) with an index t_a on a,
@@ -32,19 +32,12 @@ const (
 	skippedIndexTA = "SKIP: DROP INDEX of t.t_a omitted by diff policy (skip: drop_index)"
 )
 
-// diffSkipBinaries are the two shipped programs, built once for the rows of a
-// test.
+// diffSkipBinaries are the two shipped programs.
 type diffSkipBinaries struct{ native, compat string }
 
-func buildDiffSkipBinaries(c *qt.C, ctx context.Context, repoRoot string) diffSkipBinaries {
+func buildDiffSkipBinaries(c *qt.C) diffSkipBinaries {
 	c.Helper()
-	binaries := diffSkipBinaries{
-		native: filepath.Join(c.TempDir(), "ptah"+exeext.Suffix),
-		compat: filepath.Join(c.TempDir(), "ptah-compat"+exeext.Suffix),
-	}
-	buildPtah(c, ctx, repoRoot, binaries.native)
-	buildPtahCompat(c, ctx, repoRoot, binaries.compat)
-	return binaries
+	return diffSkipBinaries{native: clirun.Build(c, clirun.Ptah), compat: clirun.Build(c, clirun.Compat)}
 }
 
 // diffSkipProjectDir is a working directory holding the desired schema and,
@@ -120,7 +113,7 @@ func TestSchemaApplyHonorsDiffSkipOnSQLiteE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	t.Cleanup(cancel)
-	binaries := buildDiffSkipBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildDiffSkipBinaries(c)
 
 	t.Run("native with the policy", func(t *testing.T) {
 		c := qt.New(t)
@@ -294,7 +287,7 @@ func TestSchemaApplyHonorsDiffSkipOnPostgreSQLE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	t.Cleanup(cancel)
-	binaries := buildDiffSkipBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildDiffSkipBinaries(c)
 
 	t.Run("a retained column keeps its dependencies", func(t *testing.T) {
 		c := qt.New(t)

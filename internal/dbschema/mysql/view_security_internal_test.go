@@ -30,7 +30,7 @@ func TestReadViews_CarriesSQLSecurityAndDefiner(t *testing.T) {
 		}, nil
 	})
 
-	read, err := NewMySQLReader(db.SQL, "app").readViews(t.Context(), "app", "mysql", map[string][]catalog.Column{"v": {{Name: "order_id"}, {Name: "q.ty"}}})
+	read, err := NewMySQLReader(db.SQL).readViews(t.Context(), "app", "mysql", map[string][]catalog.Column{"v": {{Name: "order_id"}, {Name: "q.ty"}}})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(read.views, qt.HasLen, 1)

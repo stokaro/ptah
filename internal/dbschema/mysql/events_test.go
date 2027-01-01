@@ -107,7 +107,7 @@ func TestReader_NamesTheEventsItFinds_HappyPath(t *testing.T) {
 			visible.events = map[string][]string{"fx": test.events}
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, test.grants, visible.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.UnmodeledObjects, qt.DeepEquals, test.want)
@@ -125,7 +125,7 @@ func TestReader_WholeServerSaysWhichDatabaseAnEventIsIn_HappyPath(t *testing.T) 
 	grants := []string{"GRANT ALL PRIVILEGES ON `r1`.* TO `app`@`%`", "GRANT SELECT, SHOW VIEW, TRIGGER, EXECUTE ON `r2`.* TO `app`@`%`", "GRANT SHOW_ROUTINE ON *.* TO `app`@`%`"}
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, grants, visible.answer))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{
@@ -154,7 +154,7 @@ func TestReader_LeavesEventsOutOfWhatItDoesNotAnswerFor_HappyPath(t *testing.T) 
 			visible.events = map[string][]string{"fx": {"e_a"}}
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, visible.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(test.ctx(t.Context()))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(test.ctx(t.Context()))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.UnmodeledObjects, qt.HasLen, 0)
@@ -182,7 +182,7 @@ func TestReader_AServerThatRefusesEventsDoesNotFailTheRead_HappyPath(t *testing.
 	handler := refusingEvents(fullCatalog(), refused, func() {})
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion, dbtest.MySQLAllGrants, handler))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Triggers, qt.HasLen, 1)
@@ -200,7 +200,7 @@ func TestReader_ACanceledRunStopsAtTheEventRead_FailurePath(t *testing.T) {
 	handler := refusingEvents(fullCatalog(), context.Canceled, cancel)
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, handler))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(ctx)
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(ctx)
 
 	c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta("failed to read events: ")+".*")
 	c.Assert(got, qt.IsNil)
