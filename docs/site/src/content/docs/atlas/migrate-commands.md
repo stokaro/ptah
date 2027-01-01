@@ -1957,11 +1957,11 @@ is one. `schema diff` and `schema apply` place it the same way. The first statem
 of such a plan, which checks that the user reads every row, is left out here:
 
 ```sql
-SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0);
+SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0) SETTINGS read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw';
 -- Modify "t" table
 -- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it; a SELECT ahead of it and one after it scan t for held rows the CHECK refuses
 ALTER TABLE `t` ADD CONSTRAINT `t_held` CHECK (v > 0);
-SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0);
+SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0) SETTINGS read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw';
 ```
 
 Views, routines, triggers, sequences, roles and the objects of a feature owner,

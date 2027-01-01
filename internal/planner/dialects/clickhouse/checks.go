@@ -138,13 +138,19 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 	return changes
 }
 
+// wholeRead are the settings that make a statement fail where a limit of the
+// user's settings would cut its read short. Under the overflow mode break the
+// server answers from the rows it has read by then, and a scan over a part of
+// the table finds nothing wrong with the rest.
+const wholeRead = "read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw'"
+
 // heldRowScan is the SELECT that stops the plan when table holds a row the
 // added CHECK refuses. throwIf takes only a constant message, which is why the
 // message names no count.
 func heldRowScan(added addedCheck) string {
-	return fmt.Sprintf("SELECT throwIf(count() > 0, %s) FROM %s WHERE NOT ifNull((%s), 0);",
+	return fmt.Sprintf("SELECT throwIf(count() > 0, %s) FROM %s WHERE NOT ifNull((%s), 0) SETTINGS %s;",
 		chcolumn.StringLiteral(fmt.Sprintf("%s is broken by rows %s holds", added.name, added.table)), quoteTable(added.table),
-		strings.TrimSpace(added.expression))
+		strings.TrimSpace(added.expression), wholeRead)
 }
 
 // hiddenRowGuards is one [hiddenRowGuard] step for each table the plan scans, in
@@ -168,11 +174,13 @@ func (p *Planner) hiddenRowGuards(builder objectidentity.Builder, additions []ad
 
 // hiddenRowGuard is the SELECT that stops the plan when the user running it
 // reads fewer rows than table stores: a row policy that applies to the user, or
-// a table filter or a read limit of the user's settings, hides the others from
-// the scans too. total_rows in system.tables is what the table stores, which
-// none of them filters. apply_deleted_mask = 0 counts the rows a lightweight
-// DELETE has hidden and final = 0 those a FINAL of the user's settings leaves
-// out, since total_rows counts both.
+// a table filter of the user's settings, hides the others from the scans too.
+// total_rows in system.tables is what the table stores, which neither of them
+// filters. A read limit does not show here, since the server can take count()
+// from the metadata of the table; [wholeRead] makes the scans fail on one.
+// apply_deleted_mask = 0 counts the rows a lightweight DELETE has hidden and
+// final = 0 those a FINAL of the user's settings leaves out, since total_rows
+// counts both.
 //
 // A table that receives writes is no reason to stop, and two counts of it never
 // describe one moment. So the statement takes the stored count on both sides of
@@ -216,12 +224,12 @@ func hiddenRowGuard(table string) string {
 		conditions = append(conditions, before+" > "+read(round), fmt.Sprintf("read%d < %s", round, stored(round+1)))
 		before = fmt.Sprintf("stored%d", round+1)
 	}
-	return fmt.Sprintf("SELECT throwIf(ifNull(%s, 0), %s) SETTINGS apply_deleted_mask = 0, final = 0;",
+	return fmt.Sprintf("SELECT throwIf(ifNull(%s, 0), %s) SETTINGS apply_deleted_mask = 0, final = 0, %s;",
 		strings.Join(conditions, " AND "),
 		chcolumn.StringLiteral("cannot add a CHECK to "+table+": the user running the plan does not read every row "+table+" stores, "+
 			"so the scan for rows the CHECK refuses would miss some. "+
-			"A row policy, or a filter or a limit in the user's settings, hides them. "+
-			"Run the plan as a user that reads every row, or plan without the scan"))
+			"A row policy, or a table filter in the user's settings, hides them. "+
+			"Run the plan as a user that reads every row, or plan without the scan"), wholeRead)
 }
 
 // scannedNote is the comment above the ADD CONSTRAINT of a CHECK the plan

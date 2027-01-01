@@ -79,6 +79,9 @@ func checkInsert(c *qt.C, conn *dbschema.DatabaseConnection, row string) error {
 	return err
 }
 
+// wholeRead are the settings that turn a read a limit cuts short into an error.
+const wholeRead = "read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw'"
+
 // hiddenRowGuard is the SELECT that stops the plan when the user running it
 // does not read every row table t stores.
 const hiddenRowGuard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
@@ -89,13 +92,13 @@ const hiddenRowGuard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM syst
 	"AND stored3 > ((SELECT count() + 0 + 0 FROM `t`) AS read3) AND read3 < " +
 	"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
-	"A row policy, or a filter or a limit in the user''s settings, hides them. " +
-	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0;\n"
+	"A row policy, or a table filter in the user''s settings, hides them. " +
+	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead + ";\n"
 
 // heldRowScan is the SELECT that stops the plan when table t holds a row the
 // CHECK name with condition refuses.
 func heldRowScan(name, condition string) string {
-	return fmt.Sprintf("SELECT throwIf(count() > 0, '%s is broken by rows t holds') FROM `t` WHERE NOT ifNull((%s), 0);\n", name, condition)
+	return fmt.Sprintf("SELECT throwIf(count() > 0, '%s is broken by rows t holds') FROM `t` WHERE NOT ifNull((%s), 0) SETTINGS "+wholeRead+";\n", name, condition)
 }
 
 // addedCheck is the plan text that adds the CHECK name with condition to
@@ -367,7 +370,7 @@ func TestApplyClickHouseTableChecks_AChangedCheckStopsAheadOfItsDrop(t *testing.
 			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0)
 			c.Assert(applied.Stderr, qt.Matches, "(?s).*code: 395, message: t_held is broken by rows t holds.*")
 			c.Assert(applied.Stderr, qt.Contains,
-				"\nSQL: SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 5), 0)\n")
+				"\nSQL: SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 5), 0) SETTINGS "+wholeRead+"\n")
 			c.Assert(catalogReadBack(c, url, []string{checkConstraints, "SELECT count() FROM t"}), qt.DeepEquals,
 				[][]string{{"CONSTRAINT t_held CHECK"}, {"1"}})
 			c.Assert(checkInsert(c, conn, "(9, -7, 'b')"), qt.ErrorMatches, "(?s).*code: 469, message: Constraint `t_held` .*")
@@ -411,6 +414,35 @@ func TestApplyClickHouseTableChecks_StopsWhereTheUserDoesNotReadEveryRow(t *test
 				c.Assert(catalogReadBack(c, url, []string{checkConstraints}), qt.DeepEquals, [][]string{{""}})
 			})
 		}
+	}
+}
+
+// TestApplyClickHouseTableChecks_StopsWhereALimitCutsTheScanShort adds a CHECK
+// to a table of 300000 rows while the last row breaks it and the user's settings
+// end a read after 20000 rows without an error. The server takes count() of the
+// whole table from metadata, so no comparison of counts shows the limit. The scan
+// fails on it with code 158, and the table keeps no CHECK nobody scanned for.
+func TestApplyClickHouseTableChecks_StopsWhereALimitCutsTheScanShort(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, url)
+			rebuildExec(c, conn, strings.TrimSuffix(createdT, ";\n"), "INSERT INTO t SELECT number, if(number = 299999, -5, 1) FROM numbers(300000)")
+			target, err := neturl.Parse(url)
+			c.Assert(err, qt.IsNil)
+			settings := target.Query()
+			settings.Set("max_rows_to_read", "20000")
+			settings.Set("read_overflow_mode", "break")
+			target.RawQuery = settings.Encode()
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target.String(), "--schema-file", writeSchemaSQL(c, checkedT), "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, historyComment(applied))
+			c.Assert(applied.Stderr, qt.Matches, "(?s).*code: 158, message: Limit for rows .*")
+			c.Assert(catalogReadBack(c, url, []string{checkConstraints}), qt.DeepEquals, [][]string{{""}})
+		})
 	}
 }
 
