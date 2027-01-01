@@ -46,6 +46,24 @@ func TestProviderStatementCommitRefusedBeforeItIsSentRollsBack(t *testing.T) {
 	c.Assert(storedArguments(c, path), qt.DeepEquals, []sql.NullString{{String: "kept", Valid: true}})
 }
 
+// The provider committed and its reply was lost. No rollback follows a commit
+// that was sent: it cannot undo the commit, and its answer would stand beside
+// the one outcome the caller has to act on.
+func TestProviderStatementCommitWithoutAReplyKeepsItsOutcome(t *testing.T) {
+	c := qt.New(t)
+	operator, path := faultyStatements(c, "devdb", "lost-commit")
+	tx, err := operator.BeginTx(c.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	_, err = tx.ExecContext(c.Context(), `INSERT INTO "arguments" VALUES ('sent')`)
+	c.Assert(err, qt.IsNil)
+
+	lost := tx.Commit()
+
+	c.Assert(lost, qt.ErrorMatches, `operation outcome is unknown: provider transaction outcome is UNKNOWN\nprovider finish transaction failed \(Unknown\)`)
+	c.Assert(lost, qt.ErrorIs, provider.ErrOutcomeUnknown)
+	c.Assert(storedArguments(c, path), qt.DeepEquals, []sql.NullString{{String: "sent", Valid: true}})
+}
+
 // A rollback that fails as well is reported beside the refusal.
 func TestProviderStatementCommitReportsTheFailedRollback(t *testing.T) {
 	c := qt.New(t)
