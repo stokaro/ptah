@@ -107,9 +107,15 @@ func TestReader_AKeyOracleNamedFollowsItsColumns_HappyPath(t *testing.T) {
 	read := readCompositeKeys(c)
 
 	spelled := catalogspelling.Spell(*read, platform.Oracle)
-	selections := must.Must(builtin.New()).Selections()
-	withoutKeyColumn := must.Must(atlasfilter.ExcludeDatabase(selections, read, []string{"*.b[type=column]"}))
-	withoutAnother := must.Must(atlasfilter.ExcludeDatabase(selections, read, []string{"GK.C[type=column]"}))
+	excluded := func(pattern string) *catalog.Database {
+		kept, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, atlasfilter.Scope{
+			Selections: must.Must(builtin.New()).Selections(), Exclude: []string{pattern}, Dialect: platform.Oracle,
+		})
+		c.Assert(err, qt.IsNil)
+		return kept
+	}
+	withoutKeyColumn := excluded("*.b[type=column]")
+	withoutAnother := excluded("GK.C[type=column]")
 
 	c.Assert(flaggedKeys(&spelled), qt.DeepEquals, map[string][]string{"GK": {`"b"`, "A"}, "GT": {"A", `"b"`}, "NK": {"A", `"b"`}, "WK": {"C", `"b"`, "A"}})
 	c.Assert(flaggedKeys(withoutKeyColumn), qt.DeepEquals, map[string][]string{"GK": nil, "GT": nil, "NK": nil, "WK": nil})

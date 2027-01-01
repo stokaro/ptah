@@ -1701,7 +1701,13 @@ func (s *exclusionState) removedHiddenKeys(schema *catalog.Database) []catalog.C
 // key: a plan would drop the server's key to reach a declaration without the
 // column, and a description would build another key. The desired side has the
 // same rule; see [exclusionState.excludeGeneratedPrimaryKeys].
+//
+// It returns none on a target whose flags say something else beside such a key
+// ([keyNaming.flagged]): ClickHouse flags the columns of a table's sorting key.
 func (s *exclusionState) removedFlaggedKeys(schema *catalog.Database) []catalog.Constraint {
+	if !keyNamings.Get(s.dialect).flagged {
+		return nil
+	}
 	described := make(map[string]bool)
 	for _, constraint := range schema.Constraints {
 		if indexbacking.KindOf(constraint.Type) == indexbacking.PrimaryKey {
@@ -2316,6 +2322,9 @@ type keyNaming struct {
 	// primaryKeyNullable is Comparison.PrimaryKeyNullable: a key column holds
 	// no NOT NULL the declaration did not write.
 	primaryKeyNullable bool
+	// flagged is Comparison.GeneratedKeyIsColumnFlag: a read leaves a key the
+	// server named to the flags of its columns.
+	flagged bool
 }
 
 // keyNamings derives each dialect's key naming once per registry. An unknown
@@ -2327,6 +2336,7 @@ var keyNamings = descriptortable.New(func(described descriptor.Dialect) keyNamin
 		primaryKeyName:         described.Comparison.PrimaryKeyName,
 		primaryKeySuffix:       described.IndexNaming.PrimaryKeySuffix,
 		primaryKeyNullable:     described.Comparison.PrimaryKeyNullable,
+		flagged:                described.Comparison.GeneratedKeyIsColumnFlag,
 	}
 })
 
