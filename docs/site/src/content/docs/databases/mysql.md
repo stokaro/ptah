@@ -1613,6 +1613,10 @@ signed by an authority of the bundle.
 The dump program reads the certificate and key at the paths in the URL.
 Use the hook only with a program you trust to read those files.
 
+A command you name with `--pre-up-hook` or `--pre-down-hook` receives the URL as
+text in `PTAH_DB_URL`. Ptah cannot hold that command to the TLS settings of the
+URL. If it connects to the server, apply them there.
+
 A provider manifest can claim a MySQL-family engine, such as `mysql`, and a
 command can name it with `--provider-engine`. The provider is then handed the URL as
 text, and Ptah's connector does not take part. Ptah refuses a URL with

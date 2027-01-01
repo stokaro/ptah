@@ -369,6 +369,7 @@ func TestExecuteStatement_PTOSCRefusesAnAddressThatDemandsTLS(t *testing.T) {
 	}{
 		{name: "a CA bundle", directives: directive, query: "?ssl-ca=/etc/mysql/ca.pem"},
 		{name: "the system's authorities", directives: directive, query: "?tls=true"},
+		{name: "the system's authorities by ssl-mode", directives: directive, query: "?ssl-mode=VERIFY_IDENTITY"},
 		{name: "encryption alone", directives: directive, query: "?tls=skip-verify"},
 		{name: "a dry run", directives: directive, query: "?tls=true", dryRun: true},
 		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}, query: "?tls=skip-verify"},

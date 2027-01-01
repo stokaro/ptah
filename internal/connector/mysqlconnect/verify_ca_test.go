@@ -203,6 +203,7 @@ func TestConnect_VerifyCA_FailurePath_Authority(t *testing.T) {
 		presented tls.Certificate
 	}{
 		{name: "another authority", presented: issue(c, other, "127.0.0.1")},
+		{name: "another authority the server presents itself", presented: withIntermediate(issue(c, other, "127.0.0.1"), other)},
 		{name: "self-signed", presented: selfSigned.TLS},
 		{name: "an intermediate the server does not present", presented: issue(c, intermediate, "127.0.0.1")},
 		{name: "another authority beside the trusted one", presented: withIntermediate(issue(c, other, "127.0.0.1"), authority)},

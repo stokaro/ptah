@@ -36,20 +36,26 @@ type Authority struct {
 
 // NewAuthority generates a self-signed authority whose subject is commonName.
 func NewAuthority(commonName string) (*Authority, error) {
-	return newAuthority(commonName, nil)
+	return newAuthority(commonName, elliptic.P256(), nil)
+}
+
+// NewAuthorityOnCurve is [NewAuthority] with a key on curve. FIPS 140-3 mode
+// allows no key on P-224.
+func NewAuthorityOnCurve(commonName string, curve elliptic.Curve) (*Authority, error) {
+	return newAuthority(commonName, curve, nil)
 }
 
 // NewIntermediate generates an authority that a signs. A server whose
 // certificate the intermediate issued presents both, because a client that
 // trusts a alone cannot link the two without it.
 func (a *Authority) NewIntermediate(commonName string) (*Authority, error) {
-	return newAuthority(commonName, a)
+	return newAuthority(commonName, elliptic.P256(), a)
 }
 
-// newAuthority generates an authority signed by parent, or by itself when
-// parent is nil.
-func newAuthority(commonName string, parent *Authority) (*Authority, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// newAuthority generates an authority with a key on curve, signed by parent, or
+// by itself when parent is nil.
+func newAuthority(commonName string, curve elliptic.Curve, parent *Authority) (*Authority, error) {
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate authority key: %w", err)
 	}

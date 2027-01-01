@@ -33,7 +33,7 @@ func installOnlineDDLTool(c *qt.C, name string) string {
 // demands TLS, which pt-online-schema-change cannot be given, so the run stops
 // before the tool and before the table, unless the policy says plain.
 func TestMigrationsUpThresholdRoutingUnderTLSE2E(t *testing.T) {
-	const refusal = "the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give pt-online-schema-change"
+	const refusal = "the database URL demands TLS, with tls, ssl-ca or ssl-mode, and Ptah has no TLS setting to give pt-online-schema-change"
 	tests := []struct {
 		name        string
 		policy      string

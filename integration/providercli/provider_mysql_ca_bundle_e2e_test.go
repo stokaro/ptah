@@ -217,3 +217,16 @@ func TestProviderOfMySQLRefusesACABundleForADevRealm_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestProviderOfMySQLRefusesASpacedURLForADevRealm_FailurePath refuses a URL
+// with a space before it, whose scheme still selects the provider.
+func TestProviderOfMySQLRefusesASpacedURLForADevRealm_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	address := " " + mysqlFileAddress("localhost", filepath.Join(c.TempDir(), "shop.db"), "ssl-mode=VERIFY_IDENTITY")
+
+	realm, release, err := mysqlRealmOwner(c).EnterRealm(c.Context(), address)
+
+	c.Assert(err, qt.ErrorMatches, `the provider cannot apply ssl-mode\. .*`)
+	c.Assert(realm, qt.Equals, "")
+	c.Assert(release, qt.IsNil)
+}

@@ -1,9 +1,15 @@
 package cabundle
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/fips140"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"slices"
 )
 
 // VerifyAuthorityOnly makes config accept a server whose certificate chains to
@@ -15,6 +21,11 @@ import (
 // verification is turned off and replaced by a VerifyConnection callback. Both
 // are set here, so a caller cannot set one without the other. The callback also
 // runs on a resumed session, where VerifyPeerCertificate does not.
+//
+// In the FIPS 140-3 mode of Go, crypto/tls also refuses a chain with a key that
+// mode does not allow, and so does the callback. The other process-wide policy,
+// the tlsauth setting of GODEBUG, reaches the server's own certificate alone
+// here, and not the authorities above it.
 //
 // A config without RootCAs trusts nothing here. It does not stand for the
 // authorities of the system: they sign certificates for every host, so one of
@@ -41,13 +52,35 @@ func verifyAuthority(presented []*x509.Certificate, roots *x509.CertPool) error 
 	for _, certificate := range presented[1:] {
 		intermediates.AddCert(certificate)
 	}
-	_, err := presented[0].Verify(x509.VerifyOptions{
+	chains, err := presented[0].Verify(x509.VerifyOptions{
 		Roots:         roots,
 		Intermediates: intermediates,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
+	if err == nil && fips140.Enabled() && !slices.ContainsFunc(chains, allowedByFIPS) {
+		err = errors.New("no certificate chain has only keys that FIPS 140-3 mode allows")
+	}
 	if err != nil {
 		return &tls.CertificateVerificationError{UnverifiedCertificates: presented, Err: err}
 	}
 	return nil
+}
+
+// allowedByFIPS reports whether crypto/tls allows every key of chain in FIPS
+// 140-3 mode. It exports no such answer, so the kinds are listed here. A kind
+// this list lacks is refused: crypto/tls also allows ML-DSA, which the oldest Go
+// release Ptah compiles with does not have.
+func allowedByFIPS(chain []*x509.Certificate) bool {
+	return !slices.ContainsFunc(chain, func(certificate *x509.Certificate) bool {
+		switch key := certificate.PublicKey.(type) {
+		case *rsa.PublicKey:
+			return key.N.BitLen() < 2048
+		case *ecdsa.PublicKey:
+			return !slices.Contains([]elliptic.Curve{elliptic.P256(), elliptic.P384(), elliptic.P521()}, key.Curve)
+		case ed25519.PublicKey:
+			return false
+		default:
+			return true
+		}
+	})
 }

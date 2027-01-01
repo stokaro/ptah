@@ -459,7 +459,7 @@ func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 // the rows to a server nothing verified, or over a connection in plaintext. A
 // plain ALTER TABLE runs on Ptah's own connection, which follows the URL, so
 // fallback=plain lets that take the statement, where somebody wrote it.
-var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give " +
+var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with tls, ssl-ca or ssl-mode, and Ptah has no TLS setting to give " +
 	"pt-online-schema-change, so the tool could connect without verifying the server or without encryption; " +
 	"use gh-ost, which takes the TLS settings of the URL, or let Ptah run a plain ALTER TABLE on its own connection with the directive " +
 	DirectiveFallback + "=" + FallbackPlain + " or with fallback: " + FallbackPlain + " under online_ddl")
