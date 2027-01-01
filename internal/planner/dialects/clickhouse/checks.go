@@ -41,6 +41,11 @@ import (
 // the scan before it fails, so a retried apply plans it and stops again. A plan
 // requested without scans writes none and says so above each ADD.
 //
+// A scan reads the table as the user running the plan, and finds nothing in the
+// rows that user does not see. So a statement ahead of everything else the plan
+// does to the table stops it when the user reads fewer rows than the table
+// stores ([hiddenRowGuard]).
+//
 // A table the plan creates or rebuilds takes its CHECKs in its CREATE TABLE
 // ([withDeclaredChecks]), and a table the plan drops takes its CHECKs with it,
 // so neither has a statement here. Only CHECK is planned: ClickHouse's other
@@ -103,7 +108,8 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 			additions = append(additions, addedCheck{table: addition.TableName, name: addition.Name, expression: addition.CheckExpression})
 		}
 	}
-	var ahead []columnStep
+	var guards, ahead []columnStep
+	guarded := make(map[objectidentity.Key]bool)
 	for _, added := range additions {
 		add := columnStep{table: added.table, alter: alterTable(added.table, &ast.AddConstraintOperation{Constraint: &ast.ConstraintNode{
 			Type: ast.CheckConstraint, Name: added.name, Expression: added.expression,
@@ -120,7 +126,12 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 		// the statement a failed scan reports is the scan alone.
 		first := ast.NewRawSQL(heldRowScan(added))
 		add.before = []ast.Node{&ast.CommentNode{Text: scannedNote(added), ExplainsNext: true}}
-		if columnsChange[tableID(builder, added.table).Key()] {
+		table := tableID(builder, added.table).Key()
+		if !guarded[table] {
+			guarded[table] = true
+			guards = append(guards, columnStep{table: added.table, before: []ast.Node{ast.NewRawSQL(hiddenRowGuard(added.table))}})
+		}
+		if columnsChange[table] {
 			add.before = append([]ast.Node{first}, add.before...)
 		} else {
 			ahead = append(ahead, columnStep{table: added.table, before: []ast.Node{first}})
@@ -128,7 +139,7 @@ func (p *Planner) planCheckChanges(ctx context.Context, diff *difftypes.SchemaDi
 		add.after = []ast.Node{ast.NewRawSQL(heldRowScan(added))}
 		changes.additions = append(changes.additions, add)
 	}
-	changes.drops = append(ahead, changes.drops...)
+	changes.drops = slices.Concat(guards, ahead, changes.drops)
 	rundiag.Settle(ctx, rundiag.UnscannedChecks)
 	return changes
 }
@@ -140,6 +151,44 @@ func heldRowScan(added addedCheck) string {
 	return fmt.Sprintf("SELECT throwIf(count() > 0, %s) FROM %s WHERE NOT ifNull((%s), 0);",
 		chcolumn.StringLiteral(fmt.Sprintf("%s is broken by rows %s holds", added.name, added.table)), quoteTable(added.table),
 		strings.TrimSpace(added.expression))
+}
+
+// hiddenRowGuard is the SELECT that stops the plan when the user running it
+// reads fewer rows than table stores: a row policy that applies to the user, or
+// a table filter or a read limit of the user's settings, hides the others from
+// the scans too. total_rows in system.tables is what the table stores, which
+// none of them filters. apply_deleted_mask = 0 counts the rows a lightweight
+// DELETE has hidden and final = 0 those a FINAL of the user's settings leaves
+// out, since total_rows counts both.
+//
+// A table that receives writes is no reason to stop, and two counts of it never
+// describe one moment. The server takes the counts in the order the statement
+// names them, and the condition asks for a stored count above the read ones on
+// both sides of it, twice. An INSERT between two counts raises the later one
+// and a merge that removes rows lowers it, so either alone leaves a comparison
+// that does not hold. Measured with six sessions writing, on 24.10 and 26.12:
+// none of 3067 runs over a MergeTree and a ReplacingMergeTree table stopped,
+// and comparing one read count with one stored count stopped up to half.
+//
+// Only an engine of the MergeTree family counts its stored rows exactly. For
+// any other table the sum is NULL and the condition false.
+func hiddenRowGuard(table string) string {
+	database, name := tableCatalogNames(table)
+	// A scalar subquery runs once however often a statement repeats it, so a
+	// count that has to be taken again is spelled another way. The statement
+	// begins with SELECT, which the rehearsal on a dev database takes for a
+	// read of the catalog.
+	read := func(again string) string { return "(SELECT count()" + again + " FROM " + quoteTable(table) + ")" }
+	stored := func(again string) string {
+		return "(SELECT sum(total_rows)" + again + " FROM system.tables WHERE database = " + database + " AND name = " + name + " AND engine LIKE '%MergeTree')"
+	}
+	hidden := read("") + " < (" + stored("") + " AS stored1) AND stored1 > (" + read(" + 0") + " AS read2) AND read2 < (" +
+		stored(" + 0") + " AS stored2) AND stored2 > " + read(" + 0 + 0")
+	return fmt.Sprintf("SELECT throwIf(ifNull(%s, 0), %s) SETTINGS apply_deleted_mask = 0, final = 0;", hidden,
+		chcolumn.StringLiteral("cannot add a CHECK to "+table+": the user running the plan does not read every row "+table+" stores, "+
+			"so the scan for rows the CHECK refuses would miss some. "+
+			"A row policy, or a filter or a limit in the user's settings, hides them. "+
+			"Run the plan as a user that reads every row, or plan without the scan"))
 }
 
 // scannedNote is the comment above the ADD CONSTRAINT of a CHECK the plan

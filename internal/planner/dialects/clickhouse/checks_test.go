@@ -78,6 +78,17 @@ func checkStatementsWith(c *qt.C, opts planext.Options, desired *schemamodel.Dat
 	return statements
 }
 
+// hiddenRowGuard is the SELECT that stops the plan when the user running it
+// does not read every row table t stores.
+const hiddenRowGuard = "SELECT throwIf(ifNull((SELECT count() FROM `t`) < " +
+	"((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
+	"AND stored1 > ((SELECT count() + 0 FROM `t`) AS read2) AND read2 < " +
+	"((SELECT sum(total_rows) + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored2) " +
+	"AND stored2 > (SELECT count() + 0 + 0 FROM `t`), 0), " +
+	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
+	"A row policy, or a filter or a limit in the user''s settings, hides them. " +
+	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0"
+
 // heldRowScan is the SELECT that stops the plan when table t holds a row the
 // CHECK name with condition refuses.
 func heldRowScan(name, condition string) string {
@@ -117,6 +128,7 @@ func TestGenerateMigrationAST_PlansCheckChangesAroundTheColumnChanges(t *testing
 	got := checkStatements(c, desired, current)
 
 	c.Assert(got, qt.DeepEquals, []string{
+		hiddenRowGuard,
 		"ALTER TABLE `t` DROP CONSTRAINT `t_named`",
 		"ALTER TABLE `t` DROP CONSTRAINT `t_u_check`",
 		"ALTER TABLE `t` ADD COLUMN `w` Int32",
@@ -139,11 +151,34 @@ func TestGenerateMigrationAST_PlansACheckOnlyChange(t *testing.T) {
 	got := checkStatements(c, desired, current)
 
 	c.Assert(got, qt.DeepEquals, []string{
+		hiddenRowGuard,
 		heldRowScan("t_check", "v > 1"),
 		"ALTER TABLE `t` DROP CONSTRAINT `t_check`",
 		scannedAdd("t_check", "v > 1"),
 		heldRowScan("t_check", "v > 1"),
 	})
+}
+
+// Two CHECKs added to one table read the same rows, so one guard serves both,
+// and each table has its own. It names the database a qualified table is in.
+func TestGenerateMigrationAST_GuardsEachScannedTableOnce(t *testing.T) {
+	c := qt.New(t)
+	desired := checkTable([]schemamodel.Field{int32Field("id", ""), int32Field("v", "")}, tableCheck("", "v > 1"), tableCheck("t_low", "v < 9"))
+	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "U", Name: "u", Schema: "shop", Engine: desired.Tables[0].Engine})
+	desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "U", Name: "id", Type: "Int32"})
+	desired.Constraints = append(desired.Constraints, schemamodel.Constraint{StructName: "U", Name: "u_id", Type: "CHECK", Table: "shop.u", CheckExpression: "id > 0"})
+	current := observedCheckTable([]string{"id", "v"})
+	other := observedCheckTable([]string{"id"}).Tables[0]
+	other.Schema, other.Name = "shop", "u"
+	current.Tables = append(current.Tables, other)
+
+	got := strings.Join(checkStatements(c, desired, current), "\n")
+
+	c.Assert(strings.Count(got, hiddenRowGuard), qt.Equals, 1)
+	c.Assert(strings.Count(got, "(SELECT count() FROM `shop`.`u`)"), qt.Equals, 1)
+	c.Assert(strings.Count(got, "database = 'shop' AND name = 'u'"), qt.Equals, 2)
+	c.Assert(strings.Count(got, "AS stored1"), qt.Equals, 2)
+	c.Assert(strings.Index(got, "AS stored1") < strings.Index(got, "is broken by rows"), qt.IsTrue)
 }
 
 // Dropping a column or changing its comment cannot change the values the new
@@ -184,6 +219,7 @@ func TestGenerateMigrationAST_ScansBeforeDroppingChecksForColumnMetadata(t *test
 			got := checkStatements(c, desired, current)
 
 			c.Assert(got, qt.DeepEquals, []string{
+				hiddenRowGuard,
 				heldRowScan("t_check", "v > 5"),
 				"ALTER TABLE `t` DROP CONSTRAINT `t_check`",
 				test.columnStep,
@@ -216,6 +252,7 @@ func TestGenerateMigrationAST_ScansAfterColumnDefinitionChanges(t *testing.T) {
 			got := checkStatements(c, desired, current)
 
 			c.Assert(got, qt.DeepEquals, []string{
+				hiddenRowGuard,
 				"ALTER TABLE `t` DROP CONSTRAINT `t_check`",
 				"ALTER TABLE `t` MODIFY COLUMN `v` " + test.definition,
 				heldRowScan("t_check", "v > 5"),
@@ -247,6 +284,7 @@ func TestGenerateMigrationAST_PlansNoScanWhenAskedWithout(t *testing.T) {
 		{
 			name: "a column change, scanned", schemas: columnChange,
 			want: []string{
+				hiddenRowGuard,
 				"ALTER TABLE `t` DROP CONSTRAINT `t_check`", "ALTER TABLE `t` ADD COLUMN `w` Int32",
 				heldRowScan("t_w_check", "w > 0"), scannedAdd("t_w_check", "w > 0"), heldRowScan("t_w_check", "w > 0"),
 				heldRowScan("t_check", "v > 1"), scannedAdd("t_check", "v > 1"), heldRowScan("t_check", "v > 1"),
@@ -262,6 +300,7 @@ func TestGenerateMigrationAST_PlansNoScanWhenAskedWithout(t *testing.T) {
 		{
 			name: "a CHECK only, scanned", schemas: checkOnly,
 			want: []string{
+				hiddenRowGuard,
 				heldRowScan("t_check", "v > 1"), "ALTER TABLE `t` DROP CONSTRAINT `t_check`",
 				scannedAdd("t_check", "v > 1"), heldRowScan("t_check", "v > 1"),
 			},
@@ -336,7 +375,7 @@ func TestGenerateMigrationAST_WarnsOfNoCheckItScans(t *testing.T) {
 	report.Flush()
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(got, qt.DeepEquals, []string{heldRowScan("t_check", "v > 1"), scannedAdd("t_check", "v > 1"), heldRowScan("t_check", "v > 1")})
+	c.Assert(got, qt.DeepEquals, []string{hiddenRowGuard, heldRowScan("t_check", "v > 1"), scannedAdd("t_check", "v > 1"), heldRowScan("t_check", "v > 1")})
 	c.Assert(stream.String(), qt.Equals, "")
 }
 
@@ -550,6 +589,7 @@ func TestGenerateMigrationAST_AnUnnamedCheckKeepsTheNameTheServerHoldsItUnder(t 
 			observedCheckTable([]string{"id", "v", "V"}, reportedCheck("t_check", "v > 0"))
 	}
 	neighborPlan := []string{
+		hiddenRowGuard,
 		heldRowScan("t_check", "v != 7"), heldRowScan("t_check2", "v < 10"),
 		"ALTER TABLE `t` DROP CONSTRAINT `t_check`",
 		scannedAdd("t_check", "v != 7"), heldRowScan("t_check", "v != 7"),
@@ -569,11 +609,13 @@ func TestGenerateMigrationAST_AnUnnamedCheckKeepsTheNameTheServerHoldsItUnder(t 
 		return checkTable([]schemamodel.Field{int32Field("id", ""), int32Field("v", "")}, tableCheck("", "v < 10")), current
 	}
 	elsewherePlan := []string{
+		hiddenRowGuard,
 		heldRowScan("t_check", "v < 10"), scannedAdd("t_check", "v < 10"), heldRowScan("t_check", "v < 10"),
 		"-- WARNING: dropping table will delete all data\nDROP TABLE IF EXISTS `u`",
 	}
 	noStatements := make([]string, 0)
 	recasedPlan := []string{
+		hiddenRowGuard,
 		heldRowScan("t_check", "V > 0"), "ALTER TABLE `t` DROP CONSTRAINT `t_check`",
 		scannedAdd("t_check", "V > 0"), heldRowScan("t_check", "V > 0"),
 	}
