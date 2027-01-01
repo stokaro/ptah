@@ -18,7 +18,9 @@
 // provider does not model does. FIXTURE_DEV_ENGINE and FIXTURE_DEV_PROVIDER_ID
 // serve the engine under another name and provider identity, as the devdb
 // program does. FIXTURE_NAMESPACE_VIEWS=true has the engine carry views as
-// well; see views.go.
+// well; see views.go. FIXTURE_SESSION_SCHEMA is the default schema each session
+// reports in place of main, which stays the engine's own, as a connection that
+// names a schema does.
 package main
 
 import (
@@ -70,6 +72,7 @@ func main() {
 		}
 	}
 	owner := &namespaces{Provider: &devdb.Provider{Dir: dir}, engine: engineName, carried: mode != "off", uninspected: mode == "uninspected", views: views,
+		sessionSchema: os.Getenv("FIXTURE_SESSION_SCHEMA"),
 		uninspectable: strings.FieldsFunc(os.Getenv("FIXTURE_UNINSPECTABLE_SCHEMAS"), func(r rune) bool { return r == ',' })}
 	owner.Engine = os.Getenv("FIXTURE_DEV_ENGINE")
 	server := runtime.Server{

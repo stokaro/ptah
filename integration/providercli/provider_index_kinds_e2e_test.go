@@ -4,6 +4,7 @@ package providercli_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/convert/goschematogo"
+	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/testutils"
 )
 
@@ -122,10 +124,30 @@ func TestProviderIndexTypesReceiveTheHeader(t *testing.T) {
 }
 
 // introspect writes the Go source of a database whose engine claims only
-// index types.
+// index types, and of one whose provider has such an engine beside its own:
+// the connection says which of the two writes the source.
 func TestProviderIntrospectOfIndexTypesWithoutADirective(t *testing.T) {
+	for _, test := range []struct {
+		name, environment string
+		engines           []providerconfig.Engine
+	}{
+		{name: "the only engine", environment: typesOnly, engines: []providerconfig.Engine{{ID: "fixture"}}},
+		{name: "an engine beside the connection's", environment: "FIXTURE_TREE_SECOND_ENGINE=types",
+			engines: []providerconfig.Engine{{ID: "fixture"}, {ID: "other-fixture"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) { introspectsTheItemsTable(t, test.environment, test.engines) })
+	}
+}
+
+func introspectsTheItemsTable(t *testing.T, environment string, engines []providerconfig.Engine) {
+	t.Helper()
 	c := qt.New(t)
-	f := newProviderCLI(c, fixtureSpec(c, "index-kinds", typesOnly))
+	spec := fixtureSpec(c, "index-kinds", environment)
+	f := newProviderCLI(c, spec)
+	manifest, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion,
+		Providers: []providerconfig.Installation{{Spec: spec, Engines: engines}}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(f.manifestPath, manifest, 0o600), qt.IsNil)
 	database, err := sql.Open("sqlite", f.databasePath)
 	c.Assert(err, qt.IsNil)
 	_, err = database.ExecContext(c.Context(), `CREATE TABLE "items" ("id" INTEGER NOT NULL PRIMARY KEY)`)

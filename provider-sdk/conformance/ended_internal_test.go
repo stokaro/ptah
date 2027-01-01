@@ -142,5 +142,19 @@ func TestCheck_ALivingProcessMayRefuse(t *testing.T) {
 	c.Assert(report.Err(), qt.IsNil)
 	living := &link{exited: func() bool { return false }}
 	refusal := status.Error(codes.Unavailable, "the lock server is busy")
-	c.Assert(living.failure(refusal), qt.Equals, refusal)
+	c.Assert(living.failure("TryLock", refusal), qt.Equals, refusal)
+	c.Assert(living.gone(), qt.IsNil)
+}
+
+// A later call on the same process names the one that ended it, which may be
+// a call no check reports.
+func TestALaterCallNamesTheOneThatEndedTheProcess(t *testing.T) {
+	c := qt.New(t)
+	dead := &link{exited: func() bool { return true }}
+	c.Assert(dead.gone(), qt.ErrorMatches, "the provider's process had already ended before the call")
+
+	c.Assert(dead.failure("Close", status.Error(codes.Unavailable, "EOF")), qt.Equals, errEnded)
+
+	c.Assert(dead.gone(), qt.ErrorIs, errAlreadyEnded)
+	c.Assert(dead.gone(), qt.ErrorMatches, "the provider's process had already ended before the call; it ended during Close")
 }

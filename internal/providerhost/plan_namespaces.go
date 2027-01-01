@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/tableref"
@@ -184,6 +185,28 @@ func (t *target) refuseUncarriedSchemas(desired *schemamodel.Database, current *
 	return nil
 }
 
+// refuseConflictingSchemas refuses two spellings of one schema that are not
+// declared alike. A schema is created once, as the first of them declares it,
+// so a plan or a render would leave out what the other one states, such as its
+// comment, without a word. A comparison validates the declaration it plans from
+// through declaredNamespaceCreations as well, so the two refuse alike.
+func (t *target) refuseConflictingSchemas(declared []schemamodel.Schema, semantics identifier.Semantics) error {
+	first := make(map[string]schemamodel.Schema, len(declared))
+	for _, schema := range declared {
+		key := semantics.TableIdentityKey(schema.Name)
+		known, seen := first[key]
+		if !seen {
+			first[key] = schema
+			continue
+		}
+		if known.Comment != schema.Comment || known.Charset != schema.Charset || known.Collate != schema.Collate || !known.Facets.Equal(schema.Facets) {
+			return fmt.Errorf("%w: schemas %q and %q are one schema on the %s engine, and their declarations differ", schemaext.ErrDuplicate,
+				known.Name, schema.Name, t.engine.GetId())
+		}
+	}
+	return nil
+}
+
 // heldSchemas are the schemas that hold an object, keyed as the engine
 // compares the schema part of a table's name. On an engine whose schemas nest,
 // a schema holds what a schema below it holds.
@@ -263,13 +286,17 @@ func (h heldSchemas) read(current *catalog.Database) {
 // for a render from nothing: each schema it declares other than the engine's
 // default one and, where the engine carries namespaces, each schema one of its
 // tables, views or sequences is in. semantics decides which names are one
-// schema, as it does for a plan, so each schema is created once. A declared
-// schema other than the default on an engine without namespaces is refused,
-// since nothing could create it.
+// schema, as it does for a plan, so each schema is created once. The default
+// schema in semantics may be one a session resolved. That one exists in the
+// session's database and not in the one a render starts from, so it is created
+// as well. A declared schema other than the engine's default on an engine
+// without namespaces is refused, since nothing could create it.
 func (t *target) declaredNamespaceCreations(source *schemamodel.Database, semantics identifier.Semantics) ([]ast.Node, error) {
+	if err := t.refuseConflictingSchemas(source.Schemas, semantics); err != nil {
+		return nil, err
+	}
 	existing := heldSchemas{keys: make(map[string]bool), semantics: semantics}
 	existing.hold(t.engine.GetDefaultSchema())
-	existing.hold(semantics.DefaultSchema)
 	created := heldSchemas{keys: maps.Clone(existing.keys), semantics: semantics}
 	var nodes []ast.Node
 	for _, namespace := range source.Schemas {

@@ -44,7 +44,24 @@ func TestCheck_NamesWhatTheRunDidNotExercise(t *testing.T) {
 		"data.seeds: ApplySeed, RecordSeed, ReadSeedLedger received no request but an empty one\n" +
 		"schema.common-objects: PrepareCommonObjects received no request but an empty one\n" +
 		"values.normalize: NormalizeValues received no request but an empty one\n" +
-		"no request or reply used engine.linked-release-lines, schema.enum-columns, units.statement-timeout; only the description and its negotiation were checked"})
+		"no request or reply used units.statement-timeout; only the description and its negotiation were checked\n" +
+		"no message shows whether the engine does what schema.common-table-identity.v1 says"})
+}
+
+// A feature a request uses by a field or a value of its own, as
+// render.file-units is used by the FILE form, counts as used although no
+// target_features names it.
+func TestCheck_AFeatureUsedByAFieldIsExercised(t *testing.T) {
+	c := qt.New(t)
+	server := newMemoryProvider(memoryDefects{}).fileServer(&memoryFormats{}, fileDefects{})
+	c.Assert(server.Description.Features, qt.Contains, provider.RenderFileUnitsFeature)
+	config := memoryConfig(conformance.InProcess(server), "file")
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statuses(report)["migrations.file-units"], qt.Equals, conformance.Passed)
+	c.Assert(exercised(c, report).Detail, qt.Not(qt.Contains), provider.RenderFileUnitsFeature)
 }
 
 // The checks that name a session the provider never opened do not exercise a

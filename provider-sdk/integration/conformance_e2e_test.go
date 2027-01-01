@@ -293,6 +293,32 @@ func TestConformanceCommandLiveCalls(t *testing.T) {
 	})
 }
 
+// A typed argument of a live call uses sessions.typed-arguments, which has no
+// RPC of its own and no target_features to name it.
+func TestConformanceCommandCountsATypedArgumentAsUsed(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+	for _, test := range []struct {
+		name, arguments string
+		unused          int
+	}{
+		{name: "a call that binds one", arguments: `,"typedArguments":[{"type":{"scalar":"INT64"},"value":{"int64Value":"1"}}]`},
+		{name: "a call that binds none", unused: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			arguments := fixtureArguments(c, "typed-arguments", `{"live":{"calls":[{"name":"select","method":"RunStatement",`+
+				`"request":{"requestId":"select","sql":"SELECT 1","access":"READ_ONLY","maxRows":1`+test.arguments+`}}]}}`)
+
+			_, report := liveReport(c, exec.CommandContext(c.Context(), command, arguments...))
+
+			c.Assert(report.Results, qt.Contains, conformance.Result{ID: "live.calls.select", Status: conformance.Passed})
+			position := slices.IndexFunc(report.Results, func(result conformance.Result) bool { return result.ID == "services.exercised" })
+			c.Assert(strings.Count(report.Results[position].Detail, provider.TypedArgumentsFeature), qt.Equals, test.unused)
+		})
+	}
+}
+
 func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	command := buildConformanceCommand(c)
@@ -342,6 +368,23 @@ func TestConformanceTellsACrashFromARefusal_FailurePath(t *testing.T) {
 		"Render failed under a host that lists no two-way feature: the provider's process ended during the call")
 	c.Assert(details["live.inspect"], qt.Contains, "the provider's process had already ended before the call")
 	c.Assert(details["calls.render-create"], qt.Equals, "")
+}
+
+// The same holds for a live unit the database refuses: the crash is in the
+// detail of the call that ended the process.
+func TestConformanceNamesACrashOnARefusedUnit_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "provider")
+	config := fixtureConformance(c, binary)
+	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_CRASH_ON_REFUSAL=execute"}})
+	config.Live.Refused = []*protocol.Unit{{ChangeId: "missing", Body: &protocol.Unit_Sql{Sql: `DROP TABLE "missing";`}}}
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failures(), qt.HasLen, 1, qt.Commentf("%v", report.Err()))
+	c.Assert(report.Failures()[0].ID, qt.Equals, "live.refused")
+	c.Assert(report.Failures()[0].Detail, qt.Contains, "refused unit 0 has no confirmed outcome: Execute refused: the provider's process ended during the call\n")
 }
 
 func TestConformanceRejectsStaleSession_FailurePath(t *testing.T) {

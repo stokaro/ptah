@@ -46,9 +46,11 @@ type EncodeRequest struct {
 	// [EncodeResult.FieldTypes]).
 	Fields []FieldDeclaration
 	// Target is the target the source is written for, as
-	// platform.NormalizeDialect spells it, or empty when the export names
-	// none. An owner may leave out what only another target reads, such as
-	// the limits of models the target never holds.
+	// platform.NormalizeDialect spells it, or as the export names it where
+	// that function knows no such target, such as an engine an executable
+	// provider serves. It is empty when the export names none. An owner may
+	// leave out what only another target reads, such as the limits of models
+	// the target never holds.
 	Target string
 }
 

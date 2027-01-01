@@ -17,6 +17,10 @@
 // types are all it reads of a Go source, and it claims the header kind "tree":
 // a file whose header does not describe the kind leaves every tree index set
 // of it unread.
+//
+// With FIXTURE_TREE_SECOND_ENGINE=types a second engine, other-fixture, claims
+// an index type of its own and no Go directive, beside the first one, which
+// claims both. No session opens it.
 package main
 
 import (
@@ -108,7 +112,29 @@ func description() *protocol.Description {
 			return format == protocol.SourceDocument_GO_ANNOTATIONS
 		})
 	}
+	if os.Getenv("FIXTURE_TREE_SECOND_ENGINE") == "types" {
+		description.Engines = append(description.Engines, secondEngine(engine))
+	}
 	return description
+}
+
+// secondEngine is an engine that writes Go annotations as the first one does,
+// and takes part in a Go source through its index type alone.
+func secondEngine(first *protocol.Engine) *protocol.Engine {
+	second := proto.CloneOf(first)
+	second.Id = "other-fixture"
+	second.YamlSourceKeys, second.GoSourceDirectives, second.HclSource = nil, nil, nil
+	second.Features = slices.DeleteFunc(second.Features, func(feature string) bool {
+		return feature == provider.HCLSourceFeature || feature == provider.EntryKeysFeature
+	})
+	for _, model := range second.ValueModels {
+		model.SourceFormats = nil
+		if model.GetKind() == treeKind {
+			model.SourceFormats = []protocol.SourceDocument_Format{protocol.SourceDocument_GO_ANNOTATIONS}
+		}
+	}
+	second.IndexKinds[0].Types = []string{"other tree"}
+	return second
 }
 
 func goTypesOnly() bool { return os.Getenv("FIXTURE_TREE_GO") == "types" }
