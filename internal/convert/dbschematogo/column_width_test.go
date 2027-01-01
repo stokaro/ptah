@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -77,7 +77,7 @@ func TestConvert_CarriesTheWidthIntoTheDescription(t *testing.T) {
 				Tables: []catalog.Table{{
 					Name: "probe", Schema: "public", Columns: []catalog.Column{test.column},
 				}},
-			}, "postgres", must.Must(builtin.New())))
+			}, "postgres", builtintest.Runtime()))
 
 			c.Assert(convertedFieldTypes(converted.Fields), qt.DeepEquals, []string{test.wantType})
 		})

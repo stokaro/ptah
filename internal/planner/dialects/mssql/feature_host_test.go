@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -18,7 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mssql"
 )
 
@@ -177,7 +176,7 @@ func TestPlanner_PlacesFeatureOperations(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := fixtureRuntime{Runtime: must.Must(builtin.New()), phase: test.phase, ordered: test.ordered}
+			runtime := fixtureRuntime{Runtime: builtintest.Runtime(), phase: test.phase, ordered: test.ordered}
 
 			nodes, err := mssql.New().GenerateMigrationAST(context.Background(), runtime, test.diff)
 
@@ -192,7 +191,7 @@ func TestPlanner_PlacesFeatureOperations(t *testing.T) {
 // neither owner sees the other's steps and the reader's change comes first.
 func TestPlanner_OrdersOwnersByTheirEffects(t *testing.T) {
 	c := qt.New(t)
-	runtime := fixtureRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseDependent}
+	runtime := fixtureRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseDependent}
 	diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{
 		fixtureRecord("shared", "example.org/reader", plangraph.Read), fixtureRecord("shared", "example.org/creator", plangraph.Create),
 	}}
@@ -208,7 +207,7 @@ func TestPlanner_OrdersOwnersByTheirEffects(t *testing.T) {
 // settings of a materialized view on SQL Server, which has no owner for them.
 func TestPlanner_FailurePath_RefusesUnhostedFeatureChanges(t *testing.T) {
 	c := qt.New(t)
-	runtime := fixtureRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseDependent}
+	runtime := fixtureRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseDependent}
 	diff := &difftypes.SchemaDiff{MaterializedViewsModified: []difftypes.MaterializedViewDiff{{ViewName: "daily",
 		FeatureChanges: []schemaext.ChangeRecord{fixtureRecord("daily", fixtureOwner, plangraph.Alter)}}}}
 

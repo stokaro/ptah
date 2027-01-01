@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -35,7 +34,7 @@ func TestConvertDBSchemaToGoSchema_RoleMembershipOptions(t *testing.T) {
 		},
 	}
 
-	database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "postgres", must.Must(builtin.New()))
+	database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	byName := make(map[string]schemamodel.Role)

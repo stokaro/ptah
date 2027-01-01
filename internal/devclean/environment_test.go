@@ -11,8 +11,8 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/devclean"
 )
 
@@ -48,7 +48,7 @@ func TestWithoutKeptStateLeavesWhatTheRunAdded(t *testing.T) {
 	current.Roles = append(current.Roles, catalog.Role{Name: "app"})
 	declared := &catalog.Database{Functions: []catalog.Function{{Schema: "auth", Name: "uid"}}}
 
-	got, err := devclean.WithoutKeptState(t.Context(), current, keptState(), declared, "public", must.Must(builtin.New()).Selections())
+	got, err := devclean.WithoutKeptState(t.Context(), current, keptState(), declared, "public", builtintest.Runtime().Selections())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(got.Schemas, qt.HasLen, 0)
@@ -70,7 +70,7 @@ func TestWithoutKeptStateWithoutAStartingPoint(t *testing.T) {
 	c := qt.New(t)
 	current := keptState()
 
-	got, err := devclean.WithoutKeptState(t.Context(), current, nil, nil, "public", must.Must(builtin.New()).Selections())
+	got, err := devclean.WithoutKeptState(t.Context(), current, nil, nil, "public", builtintest.Runtime().Selections())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(got, qt.Equals, current)
@@ -83,7 +83,7 @@ func TestBaselineWithoutStartingPointOfAClaimedURL(t *testing.T) {
 	c := qt.New(t)
 	current := keptState()
 
-	got, err := devclean.Baseline{}.WithoutStartingPoint(t.Context(), current, nil, "public", must.Must(builtin.New()).Selections())
+	got, err := devclean.Baseline{}.WithoutStartingPoint(t.Context(), current, nil, "public", builtintest.Runtime().Selections())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(got, qt.Equals, current)
@@ -117,7 +117,7 @@ func TestWithoutKeptStateMatchesFeatureObjectsInTheDefaultSchema(t *testing.T) {
 			current := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(aggregate("", "daily")))}
 			declared := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(test.declared...))}
 
-			got, err := devclean.WithoutKeptState(t.Context(), current, env, declared, "app", must.Must(builtin.New()).Selections())
+			got, err := devclean.WithoutKeptState(t.Context(), current, env, declared, "app", builtintest.Runtime().Selections())
 			c.Assert(err, qt.IsNil)
 
 			var names []string
@@ -161,7 +161,7 @@ func TestWithoutKeptStatePreservesDefaultPrivilegeScopes(t *testing.T) {
 			env := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(keptDefaultPrivilege(test.baseline)))}
 			declared := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(keptDefaultPrivilege(test.declared)))}
 
-			got, err := devclean.WithoutKeptState(t.Context(), current, env, declared, "public", must.Must(builtin.New()).Selections())
+			got, err := devclean.WithoutKeptState(t.Context(), current, env, declared, "public", builtintest.Runtime().Selections())
 			c.Assert(err, qt.IsNil)
 
 			var want []objectidentity.ID
@@ -196,7 +196,7 @@ func TestWithoutKeptStateKeepsAddedDefaultPrivilegeRights(t *testing.T) {
 			env := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(keptDefaultPrivilege("app")))}
 			declared := declaredBaselineACL(ref, test.declared)
 			current := &catalog.Database{FeatureObjects: currentObjects}
-			got, err := devclean.WithoutKeptState(t.Context(), current, env, declared, "public", must.Must(builtin.New()).Selections())
+			got, err := devclean.WithoutKeptState(t.Context(), current, env, declared, "public", builtintest.Runtime().Selections())
 			c.Assert(err, qt.IsNil)
 			c.Assert(must.Must(got.FeatureObjects.All()), qt.DeepEquals, []schemaext.Object{must.Must(pgdefaultprivilege.ObservedObject(ref, pgdefaultprivilege.Observed{Privileges: test.want}))})
 			c.Assert(must.Must(current.FeatureObjects.All()), qt.DeepEquals, must.Must(currentObjects.All()))
@@ -228,7 +228,7 @@ func TestWithoutKeptStateRoutineOverloads(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			got, err := devclean.WithoutKeptState(t.Context(), current, env, &catalog.Database{Functions: test.declared}, "public", must.Must(builtin.New()).Selections())
+			got, err := devclean.WithoutKeptState(t.Context(), current, env, &catalog.Database{Functions: test.declared}, "public", builtintest.Runtime().Selections())
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Functions, qt.DeepEquals, test.want)
 		})

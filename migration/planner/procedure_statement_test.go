@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -31,7 +31,7 @@ func TestGenerateSchemaDiffSQLStatements_EndsAProcedureWithItsNode(t *testing.T)
 			Name: "t_changed", Table: "t", Timing: "AFTER", Event: "INSERT", ForEach: "STATEMENT", Body: "EXEC do_it;",
 		}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.SQLServer, runtime))
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.SQLServer)

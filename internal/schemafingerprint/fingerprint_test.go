@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemafingerprint"
 )
 
@@ -34,7 +34,7 @@ func observedPolicy(name, filter string) schemaext.Object {
 
 func TestDesiredFingerprintBindsObjectsAndCoverage(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	empty := &schemamodel.Database{}
 	unknown := must.Must(schemafingerprint.Desired(t.Context(), runtime, empty))
 	empty.FeatureCoverage = must.Must(chschema.RowPolicyCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
@@ -150,7 +150,7 @@ func TestFingerprintRefusesMissingContextRuntimeAndCodecs(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(value, qt.Equals, "")
 	source := &catalog.Database{Facets: must.Must(schemaext.NewFacets(&facet{Number: 3}))}
-	value, err = schemafingerprint.Observed(t.Context(), must.Must(builtin.New()), source)
+	value, err = schemafingerprint.Observed(t.Context(), builtintest.Runtime(), source)
 	c.Assert(err, qt.ErrorIs, schemaext.ErrUnknownCodec)
 	c.Assert(value, qt.Equals, "")
 	values, err := source.Facets.Values()
@@ -166,7 +166,7 @@ func TestFingerprintRefusesMissingContextRuntimeAndCodecs(t *testing.T) {
 // for feature objects.
 func TestObservedFingerprintBindsThePlanningContext(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	a := observedPolicy("a", "tenant = 1")
 	b := observedPolicy("b", "tenant = 2")
 	known := must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
@@ -210,7 +210,7 @@ func notes(facts rowFacts) *catalog.Database {
 // that fingerprint alike, whatever their estimates, and a read keeps its own
 // statistics after it is fingerprinted.
 func TestObservedFingerprintIgnoresTheRowEstimateOfAPopulatedTable(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	for _, test := range []struct {
 		name        string
 		read, other rowFacts
@@ -236,7 +236,7 @@ func TestObservedFingerprintIgnoresTheRowEstimateOfAPopulatedTable(t *testing.T)
 // read in which an empty table holds rows fingerprints apart from the read
 // before.
 func TestObservedFingerprintBindsWhetherATableHoldsRows(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	for _, test := range []struct {
 		name        string
 		read, other rowFacts
@@ -283,7 +283,7 @@ func plainlyStored(list, stated, unread string) *chschema.ObservedViewStorage {
 // saved plan made by one account is applied by another, so what they are told
 // is no part of the fingerprint.
 func TestObservedFingerprintIsOneForEveryAccountThatReadsAView(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const list = "`day` Date"
 	for _, test := range []struct {
 		name        string
@@ -307,7 +307,7 @@ func TestObservedFingerprintIsOneForEveryAccountThatReadsAView(t *testing.T) {
 // The columns and the engine a view stores its rows with are part of the
 // schema, whichever account reads them.
 func TestObservedFingerprintBindsTheStorageOfAView(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := aggregated("`day` Date", "", "")
 	for _, test := range []struct {
 		name  string

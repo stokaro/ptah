@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 )
 
@@ -38,7 +38,7 @@ func TestGenerateMigrationAST_PlansACommentChangeAsItsOwnStatement(t *testing.T)
 	}
 	schemaDiff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{diff}}
 	desired := &schemamodel.Database{Tables: []schemamodel.Table{table}}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(context.Background(), runtime, withDeclaredTables(schemaDiff, desired))
 	c.Assert(err, qt.IsNil)

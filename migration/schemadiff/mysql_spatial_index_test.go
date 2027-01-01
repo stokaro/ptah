@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -80,7 +80,7 @@ func TestCompareWithDialect_MariaDBSpatialAgainstPlainIsAChange(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), spatialDesiredSchema("SPATIAL"),
 				spatialDatabaseSchema("BTREE"),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsTrue,
@@ -116,7 +116,7 @@ func TestCompareWithDialect_MariaDBMatchingSpatialIndexesAreSynced(t *testing.T)
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), spatialDesiredSchema("SPATIAL"),
 				spatialDatabaseSchema("SPATIAL"),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
@@ -150,7 +150,7 @@ func TestCompareWithDialect_MariaDBAPlainIndexIsSyncedAgainstAnyReportedMethod(t
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), spatialDesiredSchema(""),
 				spatialDatabaseSchema(test.method),
-				"mariadb", must.Must(builtin.New()),
+				"mariadb", builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))

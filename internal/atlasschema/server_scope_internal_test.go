@@ -17,9 +17,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlascheckform"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/schemacompare"
 )
@@ -37,7 +37,7 @@ func serverState(databases ...string) atlassource.State {
 	}
 	return atlassource.State{
 		Kind:        atlassource.KindDatabase,
-		Schema:      must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), database, platform.MySQL, must.Must(builtin.New()))),
+		Schema:      must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), database, platform.MySQL, builtintest.Runtime())),
 		DB:          database,
 		RealmScoped: true,
 		WholeServer: true,
@@ -51,7 +51,7 @@ func serverState(databases ...string) atlassource.State {
 func TestDiffResolvedStates_ComparesTheDatabasesOfTwoServers(t *testing.T) {
 	c := qt.New(t)
 
-	options := schemacompare.Options{Runtime: must.Must(builtin.New())}
+	options := schemacompare.Options{Runtime: builtintest.Runtime()}
 	compared, err := schemacompare.Compare(t.Context(), nil, serverState("r1", "r3"), serverState("r1", "r9"),
 		platform.MySQL, noCapabilities, schemacompare.DevServerSides{}, options)
 	c.Assert(err, qt.IsNil)
@@ -87,7 +87,7 @@ func TestDiffResolvedStates_RefusesAServerBesideOneDatabase(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			compared, err := schemacompare.Compare(t.Context(), nil, test.from, test.to, platform.MySQL, noCapabilities, schemacompare.DevServerSides{}, schemacompare.Options{Runtime: must.Must(builtin.New())})
+			compared, err := schemacompare.Compare(t.Context(), nil, test.from, test.to, platform.MySQL, noCapabilities, schemacompare.DevServerSides{}, schemacompare.Options{Runtime: builtintest.Runtime()})
 
 			var mismatch *ServerScopeMismatchError
 			c.Assert(err, qt.ErrorAs, &mismatch)

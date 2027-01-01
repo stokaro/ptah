@@ -17,7 +17,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/builtintest"
@@ -82,7 +81,7 @@ func TestDiffResolvedStates_ScopesAPolicyWhole(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			options := test.options
-			options.Runtime = must.Must(builtin.New())
+			options.Runtime = builtintest.Runtime()
 
 			compared, err := schemacompare.Compare(t.Context(), nil, read, declared, platform.SQLServer, noCapabilities, schemacompare.DevServerSides{}, options)
 
@@ -95,7 +94,7 @@ func TestDiffResolvedStates_ScopesAPolicyWhole(t *testing.T) {
 	t.Run("an exclusion of an unbound table", func(t *testing.T) {
 		c := qt.New(t)
 		_, err := schemacompare.Compare(t.Context(), nil, read, declared, platform.SQLServer, noCapabilities, schemacompare.DevServerSides{},
-			schemacompare.Options{Exclude: []string{"audit"}, Runtime: must.Must(builtin.New())})
+			schemacompare.Options{Exclude: []string{"audit"}, Runtime: builtintest.Runtime()})
 		c.Assert(err, qt.IsNil)
 	})
 }
@@ -108,9 +107,9 @@ func TestScopeInspectSchema_ScopesAPolicyWhole(t *testing.T) {
 	info := catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "dbo"}
 
 	split, _, splitErr := scopeInspectSchema(t.Context(), boundRead(), info,
-		InspectOptions{Exclude: []string{"invoices"}, Runtime: must.Must(builtin.New())})
+		InspectOptions{Exclude: []string{"invoices"}, Runtime: builtintest.Runtime()})
 	left, _, err := scopeInspectSchema(t.Context(), boundRead(), info,
-		InspectOptions{Exclude: []string{"orders", "invoices"}, Runtime: must.Must(builtin.New())})
+		InspectOptions{Exclude: []string{"orders", "invoices"}, Runtime: builtintest.Runtime()})
 
 	c.Assert(splitErr, qt.ErrorIs, featureselect.ErrPartialScope)
 	c.Assert(split, qt.IsNil)
@@ -125,8 +124,8 @@ func TestSelectPlanCurrent_ScopesAPolicyWhole(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "dbo"}
 
-	left, err := selectPlanCurrent(t.Context(), boundRead(), nil, []string{"orders", "invoices"}, info, must.Must(builtin.New()))
-	split, splitErr := selectPlanCurrent(t.Context(), boundRead(), nil, []string{"orders"}, info, must.Must(builtin.New()))
+	left, err := selectPlanCurrent(t.Context(), boundRead(), nil, []string{"orders", "invoices"}, info, builtintest.Runtime())
+	split, splitErr := selectPlanCurrent(t.Context(), boundRead(), nil, []string{"orders"}, info, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(left.FeatureObjects.Len(), qt.Equals, 0)
@@ -139,7 +138,7 @@ func TestSelectPlanCurrent_ScopesAPolicyWhole(t *testing.T) {
 // exclusion of every table it binds leaves it out of both sides.
 func TestSelectApplyStates_ScopesAPolicyWhole(t *testing.T) {
 	c := qt.New(t)
-	options := ApplyOptions{Runtime: must.Must(builtin.New())}
+	options := ApplyOptions{Runtime: builtintest.Runtime()}
 	target := schemascope.Target{Info: catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "dbo"}}
 
 	_, _, splitErr := selectApplyStates(t.Context(), target, boundRead(), boundDeclaration(),

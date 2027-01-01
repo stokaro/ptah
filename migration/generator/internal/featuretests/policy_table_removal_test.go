@@ -15,6 +15,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -56,7 +57,7 @@ func policyTableRemoval(c *qt.C, runtime generator.Runtime) generator.Bidirectio
 // theirs to account for it.
 func TestReverseTableRemovalRestoresARowSecurityPolicy_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	opts := policyTableRemoval(c, runtime)
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), opts)
@@ -81,7 +82,7 @@ type vocabularylessRuntime struct{ generator.Runtime }
 // the rollback is refused rather than planned without an owner for them.
 func TestReverseTableRemovalWithoutAttachedKinds_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := vocabularylessRuntime{must.Must(builtin.New())}
+	runtime := vocabularylessRuntime{builtintest.Runtime()}
 	opts := policyTableRemoval(c, runtime)
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), opts)

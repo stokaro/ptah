@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -31,7 +31,7 @@ func conditionSchema(condition string) *schemamodel.Database {
 
 func compareConditions(c *qt.C, from, to string) *difftypes.SchemaDiff {
 	c.Helper()
-	return must.Must(schemadiff.CompareSchemas(c.Context(), conditionSchema(to), conditionSchema(from), platform.Postgres, must.Must(builtin.New())))
+	return must.Must(schemadiff.CompareSchemas(c.Context(), conditionSchema(to), conditionSchema(from), platform.Postgres, builtintest.Runtime()))
 }
 
 // TestCompareSchemas_ACastThatChangesAConditionIsPlanned compares two
@@ -114,7 +114,7 @@ func TestCompareSchemas_AGeneratedExpressionAroundACast(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := must.Must(schemadiff.CompareSchemas(t.Context(), generated(test.to), generated(test.from), platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareSchemas(t.Context(), generated(test.to), generated(test.from), platform.Postgres, builtintest.Runtime()))
 
 			c.Assert(diff.TablesModified, qt.HasLen, test.changed)
 		})

@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -28,7 +28,7 @@ func TestConvert_DescribesAPrimaryKeyMethod(t *testing.T) {
 		}},
 	}
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "mariadb", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "mariadb", builtintest.Runtime()))
 
 	c.Assert(database.Tables[0].PrimaryKey, qt.DeepEquals, []string{"id"})
 	c.Assert(database.Tables[0].PrimaryKeyMethod, qt.Equals, "HASH")

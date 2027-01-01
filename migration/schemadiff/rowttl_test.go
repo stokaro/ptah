@@ -16,7 +16,7 @@ import (
 	"ptah.run/dialect/cockroachdb/crdbdiff"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/cockroachdb/crdbsource"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
@@ -157,7 +157,7 @@ func TestCompare_RowTTLTransitions(t *testing.T) {
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(
-				t.Context(), declaredTTL(test.desired), liveTTL(test.current), platform.CockroachDB, must.Must(builtin.New())))
+				t.Context(), declaredTTL(test.desired), liveTTL(test.current), platform.CockroachDB, builtintest.Runtime()))
 
 			change := rowTTLChangeOf(diff)
 
@@ -209,7 +209,7 @@ func TestCompare_ATTLOnlyDifferenceStillReachesTablesModified(t *testing.T) {
 	current := liveTTL(nil)
 	current.Tables[0].Columns = columnsMatching(desired)
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.CockroachDB, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.CockroachDB, builtintest.Runtime()))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsAdded, qt.HasLen, 0)
@@ -238,7 +238,7 @@ func TestCompare_RowTTLChangeCarriesBothSides(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(
 		t.Context(), declaredTTL(&crdbschema.Policy{ExpirationExpression: "expires_at"}),
 		liveTTL(&crdbschema.Policy{ExpirationExpression: "expires_at", JobCron: "@daily"}),
-		platform.CockroachDB, must.Must(builtin.New()),
+		platform.CockroachDB, builtintest.Runtime(),
 	))
 
 	change := rowTTLChangeOf(diff)
@@ -254,7 +254,7 @@ func TestCompare_RowTTLChangeIsIndependentOfTheSchemaItCameFrom(t *testing.T) {
 	c := qt.New(t)
 
 	desired := declaredTTL(&crdbschema.Policy{ExpirationExpression: "expires_at", SelectBatchSize: new(int64(10))})
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, liveTTL(nil), platform.CockroachDB, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, liveTTL(nil), platform.CockroachDB, builtintest.Runtime()))
 
 	change := rowTTLChangeOf(diff)
 	c.Assert(change, qt.IsNotNil)
@@ -276,7 +276,7 @@ func TestCompare_RowTTLASourceThatCannotDeclareOneLeavesItAlone(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), undescribedTTL(nil),
-		liveTTL(&crdbschema.Policy{ExpirationExpression: "expires_at"}), platform.CockroachDB, must.Must(builtin.New())))
+		liveTTL(&crdbschema.Policy{ExpirationExpression: "expires_at"}), platform.CockroachDB, builtintest.Runtime()))
 
 	c.Assert(rowTTLChangeOf(diff), qt.IsNil)
 }
@@ -293,7 +293,7 @@ func TestCompare_RowTTLSchemaFilesStatePolicyPresence(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			options := sqlschema.Options{Owners: runtime.SQL(), Vocabulary: runtime.CoverageVocabulary()}
 			before, _, err := sqlschema.ReadWith(t.Context(), []byte(test.before), platform.CockroachDB, nil, options)
 			c.Assert(err, qt.IsNil)
@@ -342,7 +342,7 @@ func TestCompare_RowTTLFailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), test.desired, test.current, test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), test.desired, test.current, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(diff, qt.IsNil)

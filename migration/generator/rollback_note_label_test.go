@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -25,7 +26,7 @@ import (
 // its kind; TestPlanBidirectionalSchemaDiff_ReplicationsRollBack pins that.
 func TestPlanBidirectionalSchemaDiff_RollbackNoteNamesTheOwnersModel(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.DesiredObject(pgextension.Ref("pg_trgm"),
 			pgextension.DesiredExtension{Schema: "public", Version: "1.6"})))),
@@ -53,7 +54,7 @@ func TestPlanBidirectionalSchemaDiff_RollbackNoteNamesTheOwnersModel(t *testing.
 // is all a file that runs no statement has to say.
 func TestPlanBidirectionalSchemaDiff_AnExactRollbackKeepsWhatItCannotUndo(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.DesiredObject(pgextension.Ref("pg_trgm"),
 			pgextension.DesiredExtension{Schema: "public", Version: "1.6"})))),

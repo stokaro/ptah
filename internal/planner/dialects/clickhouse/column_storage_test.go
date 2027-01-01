@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -37,7 +37,7 @@ type columnStorageFixture struct {
 
 func (f columnStorageFixture) plan(c *qt.C) ([]string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	storage := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id", PrimaryKey: "id", PartitionBy: "toYYYYMM(d)", Settings: "index_granularity = 8192"}
 	fields := []schemamodel.Field{
 		{Name: "id", StructName: "Event", Type: "UInt64"},

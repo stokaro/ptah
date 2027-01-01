@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -567,7 +567,7 @@ func TestPlanner_ColumnTypeChange_MariaDBGuardsDrop(t *testing.T) {
 	}
 
 	nodes, err := mysql.NewWithCapabilities(capability.MariaDB1011()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -603,7 +603,7 @@ func TestPlanner_ColumnTypeChange_ForeignKeysComeFromTheDiff(t *testing.T) {
 		}}
 
 		nodes, err := mysql.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 
@@ -633,7 +633,7 @@ func TestPlanner_ColumnTypeChange_ForeignKeysComeFromTheDiff(t *testing.T) {
 		diff.TablesModified[0].ColumnsModified[0].Desired = desired.Fields[1]
 
 		nodes, err := mysql.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 

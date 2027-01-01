@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -36,7 +36,7 @@ func TestConvert_CarriesTheTimescaleStateTheCatalogKept(t *testing.T) {
 			Definition: definition, MaterializedOnly: new(true), HypertableSchema: "public", HypertableName: "readings",
 		}))),
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Tables, qt.HasLen, 1)
 	hypertable, found := must.Must2(schemaext.FacetAs[*tsschema.DesiredHypertable](converted.Tables[0].Facets, tsschema.HypertableKind))

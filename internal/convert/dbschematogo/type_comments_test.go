@@ -8,8 +8,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -25,7 +25,7 @@ func TestConvert_CarriesUserTypeComments(t *testing.T) {
 			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "c"),
 				Value: &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "n", Type: "integer"}}, Comment: "composite note"}},
 			schemaext.Object{Ref: pgtype.Ref(pgtype.RangeKind, "", "r"), Value: &pgtype.ObservedRange{Subtype: "integer", Comment: "range note"}})),
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	domain, found, err := database.FeatureObjects.Get(pgtype.Ref(pgtype.DomainKind, "", "d"))
 	c.Assert(err, qt.IsNil)

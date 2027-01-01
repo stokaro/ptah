@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 var (
@@ -241,7 +240,7 @@ func TestAssess_ReadsAnArgumentTheServerRewrote(t *testing.T) {
 // record.
 func TestCodec_RoundTripsAChange(t *testing.T) {
 	c := qt.New(t)
-	codecs := must.Must(builtin.New()).Codecs()
+	codecs := builtintest.Runtime().Codecs()
 	change := &mssqldiff.SecurityPolicy{Before: observed(true, filter(orders, "[tenant_id]")), After: declared(filter(orders, "owner_id")),
 		Access: schemaext.AccessEffect{Access: schemaext.AccessUnknown, Reason: "another argument"}}
 

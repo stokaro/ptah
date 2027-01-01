@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/config"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/schemafile"
 	"ptah.run/migration/planner"
@@ -38,7 +37,7 @@ func TestCompositeSQLRetainsExplicitPostgresSettings(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			dir := t.TempDir()
 			write := func(name, contents string) schemafile.Source {
 				c.Helper()

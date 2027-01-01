@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/planner/dialects/mysql"
 )
@@ -41,7 +41,7 @@ func keyRemoval(table, name, constraintType string, columns ...string) difftypes
 // planOracle renders the plan of diff for Oracle 23.
 func planOracle(c *qt.C, diff *difftypes.SchemaDiff) string {
 	nodes, err := mysql.NewForDialect(platform.Oracle, capability.Oracle23()).
-		GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities(platform.Oracle, capability.Oracle23(), nodes...)
 	c.Assert(err, qt.IsNil)
@@ -152,7 +152,7 @@ func TestPlanner_PrimaryKeyName_HappyPath(t *testing.T) {
 			}}}
 
 			nodes, err := mysql.NewForDialect(test.dialect, test.caps).
-				GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+				GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQLWithCapabilities(test.dialect, test.caps, nodes...)
 

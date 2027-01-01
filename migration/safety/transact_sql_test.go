@@ -4,9 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -59,7 +58,7 @@ func TestAssessSQL_SQLServerJudgesEveryStatementTheServerRuns(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "sqlserver", []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), "sqlserver", []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -76,7 +75,7 @@ func TestAssessSQL_SQLServerJudgesEveryStatementTheServerRuns(t *testing.T) {
 func TestAssessSQL_SQLServerRatesTextItCannotReadDestructive(t *testing.T) {
 	c := qt.New(t)
 
-	got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "sqlserver", []string{"SELECT 1 END"})
+	got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), "sqlserver", []string{"SELECT 1 END"})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.HasLen, 1)
@@ -91,7 +90,7 @@ func TestAssessSQL_SQLServerRatesTextItCannotReadDestructive(t *testing.T) {
 func TestAssessSQL_ReadsTwoStatementsAsTwoOnlyInTSQL(t *testing.T) {
 	c := qt.New(t)
 
-	got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "postgres", []string{"CREATE TABLE a (id int) TRUNCATE TABLE x"})
+	got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), "postgres", []string{"CREATE TABLE a (id int) TRUNCATE TABLE x"})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.HasLen, 1)
@@ -144,7 +143,7 @@ func TestAssessSQL_DeleteWithoutWhereIsDestructive(t *testing.T) {
 		t.Run(test.target+" "+test.statement, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), test.target, []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), test.target, []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -206,7 +205,7 @@ func TestAssessSQL_MergeThatDeletesIsDestructive(t *testing.T) {
 		t.Run(test.target+" "+test.statement, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), test.target, []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), test.target, []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -17,7 +16,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // viewSecurityRequest changes the security of one view of kind beside the given
@@ -72,7 +71,7 @@ func TestViewSecurityPlanChangesAViewInPlace(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), test.request)
+			result, err := builtintest.Runtime().PlanFeatures(t.Context(), test.request)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Err(test.request), qt.IsNil)

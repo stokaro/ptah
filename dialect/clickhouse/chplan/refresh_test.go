@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -18,7 +17,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func refreshView() objectidentity.ID {
@@ -54,7 +53,7 @@ func TestRefreshPlanChangesTheScheduleInPlace(t *testing.T) {
 	after := chschema.Schedule{Mode: chschema.RefreshAfter, Interval: "30 MINUTE", DependsOn: []string{"analytics.source"}}
 	request := refreshRequest(&chdiff.Refresh{Before: &chschema.ObservedRefresh{Schedule: hourly()}, After: &chschema.DesiredRefresh{Schedule: after}})
 
-	result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+	result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)

@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/migration/schemadiff"
 )
@@ -43,7 +43,7 @@ func TestRenderedValuedEnumColumnConvergesThroughSQLite(t *testing.T) {
 	actual, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), valuedEnumSchema(), actual, platform.SQLite, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), valuedEnumSchema(), actual, platform.SQLite, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("statements: %q, diff: %+v", statements, diff))
@@ -77,7 +77,7 @@ func TestGeneratedEnumCheckAcceptsUnquotedColumn(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	actual, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	diff, err := schemadiff.CompareWithDialect(t.Context(), valuedEnumSchema(), actual, platform.SQLite, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), valuedEnumSchema(), actual, platform.SQLite, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 }
@@ -99,7 +99,7 @@ func TestGeneratedAutoIncrementKeyConverges(t *testing.T) {
 			}
 			actual, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 			c.Assert(err, qt.IsNil)
-			diff, err := schemadiff.CompareWithDialect(t.Context(), schema, actual, platform.SQLite, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), schema, actual, platform.SQLite, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.IsFalse)
 		})

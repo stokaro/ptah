@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/oracle"
 	"ptah.run/migration/schemadiff"
@@ -168,7 +167,7 @@ func TestReader_GlobalTemporaryTable_FailurePath(t *testing.T) {
 	semantics.DefaultSchema = "APP"
 	info := catalog.ServerInfo{Dialect: platform.Oracle, Schema: "APP", IdentifierSemantics: semantics}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(context.Background(), desired, read, info, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(context.Background(), desired, read, info, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*table APP\.GTT: a global temporary table, whose definition Oracle keeps in the schema.*`)

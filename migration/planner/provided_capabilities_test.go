@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
@@ -15,7 +14,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -70,7 +69,7 @@ func TestRenderedPlan_WidensTheCapabilitiesAChangeProvides(t *testing.T) {
 			diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{{Subject: subject, Value: &providingChange{Creates: test.creates}}}}
 			var rendered renderer.Request
 
-			_, err := planner.GenerateSchemaDiffRenderedPlan(t.Context(), renderingRuntime{Runtime: must.Must(builtin.New()), rendered: &rendered},
+			_, err := planner.GenerateSchemaDiffRenderedPlan(t.Context(), renderingRuntime{Runtime: builtintest.Runtime(), rendered: &rendered},
 				diff, "postgres", planext.Options{Capabilities: capability.Postgres17().With(capability.Hypertables, false)})
 
 			c.Assert(err, qt.IsNil)

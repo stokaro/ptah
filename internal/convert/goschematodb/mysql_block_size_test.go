@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mysql/mysqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -42,7 +42,7 @@ func TestToDBSchema_ObservesIndexBlockSizes(t *testing.T) {
 				Indexes: []schemamodel.Index{{StructName: "T", Name: "k", Fields: []string{"a"}, Facets: test.facets}},
 			}
 
-			converted, err := goschematodb.ToDBSchema(c.Context(), db, test.dialect, must.Must(builtin.New()))
+			converted, err := goschematodb.ToDBSchema(c.Context(), db, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(converted.Indexes, qt.HasLen, 1)
@@ -80,7 +80,7 @@ func TestToDBSchema_ObservesPrimaryKeyBlockSizes(t *testing.T) {
 				Fields: []schemamodel.Field{{StructName: "T", Name: "a", Type: "INT"}},
 			}
 
-			converted, err := goschematodb.ToDBSchema(c.Context(), db, test.dialect, must.Must(builtin.New()))
+			converted, err := goschematodb.ToDBSchema(c.Context(), db, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(converted.Constraints, qt.HasLen, 1)

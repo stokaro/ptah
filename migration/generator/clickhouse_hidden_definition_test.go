@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/rundiag"
 	"ptah.run/migration/generator"
@@ -40,7 +41,7 @@ func hiddenViews() *catalog.Database {
 // and says so for the two that change, in the file and on the run's stream.
 func TestClickHouseRollbackOfAHiddenQuery(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := hiddenViews()
 	desired := &schemamodel.Database{Views: []schemamodel.View{
 		{Name: "changed", Body: "SELECT id AS k FROM s3('http://h/x.csv', 'AKIA', 'S3cret', 'CSV', 'id UInt64')"},
@@ -72,7 +73,7 @@ func TestClickHouseRollbackOfAHiddenQuery(t *testing.T) {
 // change it can take back. The rollback holds the last alone, and names the others.
 func TestClickHouseRollbackOfAHiddenColumnAndTable(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := hiddenColumnTables(runtime)
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "kept", StructName: "Kept", Engine: "MergeTree"}},
@@ -113,7 +114,7 @@ func TestClickHousePlanRefusesAMaskedDefinition(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), test.desired, &catalog.Database{}, "clickhouse", runtime))
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, "clickhouse")
@@ -129,7 +130,7 @@ func TestClickHousePlanRefusesAMaskedDefinition(t *testing.T) {
 // block generation. Only a step replaced by a manual restoration note is safe.
 func TestClickHouseIncompleteViewRollback_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Views:            []catalog.View{{Name: "v", Body: "SELECT 1 AS c"}},
 		UnmodeledObjects: []catalog.UnmodeledObject{{Kind: "view", Name: "v", DefinitionIncomplete: true, Reason: "incomplete query"}},
@@ -168,7 +169,7 @@ func hiddenColumnTables(runtime *engine.Runtime) *catalog.Database {
 // A manual restoration note cannot stand in for that creation.
 func TestClickHouseRollbackRefusesAMaskedRebuild_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := hiddenColumnTables(runtime)
 	current.Tables = current.Tables[:1]
 	storage := (&chschema.ObservedTable{Engine: "ReplacingMergeTree", OrderBy: "id", PrimaryKey: "id"}).Desired()

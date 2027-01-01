@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -104,9 +104,9 @@ func constraintCommentLines(sql string) []string {
 // plan.
 func planOrders(c *qt.C, desired *schemamodel.Database, database *catalog.Database) string {
 	c.Helper()
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)

@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -44,7 +45,7 @@ func TestPlanBidirectionalSchemaDiff_TypeDropRollback(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Desired))}
 			current := &catalog.Database{
 				FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgtype.ObservedObject(

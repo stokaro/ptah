@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -51,7 +51,7 @@ func TestCompare_OracleColumnKey_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(
-				t.Context(), oracleKeyDeclared(false), oracleKeyColumn(test.fromKey), platform.Oracle, must.Must(builtin.New())))
+				t.Context(), oracleKeyDeclared(false), oracleKeyColumn(test.fromKey), platform.Oracle, builtintest.Runtime()))
 
 			c.Assert(diff.TablesModified, qt.HasLen, 1)
 			columns := diff.TablesModified[0].ColumnsModified
@@ -70,11 +70,11 @@ func TestCompare_OracleColumnKey_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	kept := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), oracleKeyDeclared(true), oracleKeyColumn(true), platform.Oracle, must.Must(builtin.New())))
+		t.Context(), oracleKeyDeclared(true), oracleKeyColumn(true), platform.Oracle, builtintest.Runtime()))
 	live := oracleKeyColumn(false)
 	live.Tables[0].Columns[0].IsPrimaryKey = false
 	gained := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), oracleKeyDeclared(true), live, platform.Oracle, must.Must(builtin.New())))
+		t.Context(), oracleKeyDeclared(true), live, platform.Oracle, builtintest.Runtime()))
 
 	c.Assert(kept.TablesModified, qt.HasLen, 0)
 	c.Assert(kept.ConstraintsAdded, qt.HasLen, 0)

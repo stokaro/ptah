@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/selectext"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -62,7 +61,7 @@ func TestGenerateMigration_IncludeKeepsOnlyWhatItSelects_HappyPath(t *testing.T)
 			fixture := writeExcludeFixture(c, excludeTargetDDL, "")
 
 			_, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-				Runtime:       must.Must(builtin.New()),
+				Runtime:       builtintest.Runtime(),
 				GoEntitiesDir: fixture.modelsDir,
 				DatabaseURL:   fixture.targetURL,
 				MigrationName: "second",
@@ -99,7 +98,7 @@ func TestGenerateMigration_IncludeReachesTheShadowVerification(t *testing.T) {
 	)
 
 	_, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-		Runtime:           must.Must(builtin.New()),
+		Runtime:           builtintest.Runtime(),
 		GoEntitiesDir:     fixture.modelsDir,
 		DatabaseURL:       fixture.targetURL,
 		MigrationName:     "second",
@@ -128,7 +127,7 @@ func TestGenerateMigration_IncludeDropsAllItSelectsUnderTheShadow(t *testing.T) 
 	)
 
 	_, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-		Runtime:           must.Must(builtin.New()),
+		Runtime:           builtintest.Runtime(),
 		GoEntitiesDir:     fixture.modelsDir,
 		DatabaseURL:       fixture.targetURL,
 		MigrationName:     "second",
@@ -152,7 +151,7 @@ func TestGenerateMigration_IncludeSelectingNothing_FailurePath(t *testing.T) {
 	fixture := writeExcludeFixture(c, excludeTargetDDL, "")
 
 	files, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-		Runtime:       must.Must(builtin.New()),
+		Runtime:       builtintest.Runtime(),
 		GoEntitiesDir: fixture.modelsDir,
 		DatabaseURL:   fixture.targetURL,
 		MigrationName: "second",
@@ -176,7 +175,7 @@ func TestPlanMigration_Include_FailurePath(t *testing.T) {
 		target := filepath.Join(t.TempDir(), "target.db")
 
 		plan, err := generator.PlanMigration(t.Context(), generator.GenerateMigrationOptions{
-			Runtime:     runtimeWithoutSelections{must.Must(builtin.New())},
+			Runtime:     runtimeWithoutSelections{builtintest.Runtime()},
 			DatabaseURL: "sqlite://" + filepath.ToSlash(target),
 			OutputDir:   t.TempDir(),
 			Include:     []string{"widgets"},
@@ -192,7 +191,7 @@ func TestPlanMigration_Include_FailurePath(t *testing.T) {
 		target := filepath.Join(t.TempDir(), "target.db")
 
 		plan, err := generator.PlanMigration(t.Context(), generator.GenerateMigrationOptions{
-			Runtime:     must.Must(builtin.New()),
+			Runtime:     builtintest.Runtime(),
 			DatabaseURL: "sqlite://" + filepath.ToSlash(target),
 			OutputDir:   t.TempDir(),
 			Include:     []string{"us[ers"},

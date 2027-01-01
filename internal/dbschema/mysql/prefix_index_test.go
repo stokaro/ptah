@@ -7,7 +7,6 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
@@ -41,7 +40,7 @@ func TestPrefixIndexReachesTheDocument(t *testing.T) {
 			Columns:   []string{"notes"},
 			Parts:     []catalog.IndexPart{{Name: "notes", Prefix: "20"}},
 		}},
-	}, "mysql", must.Must(builtin.New())))
+	}, "mysql", builtintest.Runtime()))
 
 	rendered, err := atlashclrender.Render(database, atlashclrender.Options{HCL: builtintest.Runtime().HCL()})
 
@@ -71,7 +70,7 @@ func TestWholeColumnIndexKeepsTheCompactSpelling(t *testing.T) {
 			TableName: "orders",
 			Columns:   []string{"customer_id"},
 		}},
-	}, "mysql", must.Must(builtin.New())))
+	}, "mysql", builtintest.Runtime()))
 
 	rendered, err := atlashclrender.Render(database, atlashclrender.Options{HCL: builtintest.Runtime().HCL()})
 

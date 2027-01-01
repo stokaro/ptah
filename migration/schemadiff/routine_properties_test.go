@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -104,7 +104,7 @@ func comparePostgresProperties(c *qt.C, declared, observed pgroutine.Properties)
 	c.Helper()
 	desired := &schemamodel.Database{Functions: []schemamodel.Function{{Name: "f", Returns: "integer", Language: "sql", Volatility: "VOLATILE", Body: "SELECT 1", Facets: must.Must(pgroutine.WithProperties(schemaext.Facets{}, declared))}}, FeatureCoverage: must.Must(pgroutine.PropertiesCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))}
 	current := &catalog.Database{Functions: []catalog.Function{{Name: "f", Returns: "integer", Language: "sql", Volatility: "VOLATILE", Body: "SELECT 1", Facets: must.Must(pgroutine.WithObservedProperties(schemaext.Facets{}, observed))}}, FeatureCoverage: must.Must(pgroutine.PropertiesCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))}
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return len(diff.FunctionsModified)
 }

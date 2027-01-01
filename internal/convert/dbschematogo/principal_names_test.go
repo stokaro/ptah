@@ -5,10 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -27,7 +27,7 @@ func TestConvertDBSchemaToGoSchema_KeepsPrincipalNames(t *testing.T) {
 				Grants: []catalog.Grant{{Role: test.role, Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "t"}},
 			}
 
-			desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), current, test.dialect, must.Must(builtin.New()))
+			desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), current, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(desired.Grants, qt.HasLen, 1)

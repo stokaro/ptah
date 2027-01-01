@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -87,7 +87,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLForeignKeyBackingIndexes(t *testing.T)
 			current := &catalog.Database{Indexes: tt.prior}
 
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-				generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+				generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 					DesiredSchema: &schemamodel.Database{},
 					CurrentSchema: current,
 					Dialect:       platform.MySQL,
@@ -124,7 +124,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLSameRunCoveringIndexPreventsBackingInd
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,
 			CurrentSchema: &catalog.Database{},
 			Dialect:       platform.MySQL,
@@ -146,7 +146,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLRefusesSameNamedNonCoveringIndex(t *te
 	diff := singleMySQLForeignKeyDiff("children")
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 				Name: "FK_PARENT", TableName: "children", Columns: []string{"other_id"},
@@ -177,7 +177,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLRefusesRemovalOfOnlyCoveringIndex(t *t
 	diff.SetIndexRemovals([]difftypes.IndexRef{{Name: "idx_parent", TableName: "children"}})
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 				Name: "idx_parent", TableName: "children", Columns: []string{"parent_id"},
@@ -493,7 +493,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLReplacementCoverSurvivesCaseEquivalent
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,
 			CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 				Name: "idx_parent", TableName: "children", Columns: []string{"other_id"},
@@ -527,7 +527,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLReplacementDropsOldCoverBeforeForeignK
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,
 			CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 				Name: "idx_parent", TableName: "children", Columns: []string{"parent_id"},
@@ -554,7 +554,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLDefaultSchemaMatchesUnqualifiedCatalog
 	diff.IdentifierSemantics = &semantics
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 				Name: "idx_parent", TableName: "children", Columns: []string{"parent_id"},
@@ -576,7 +576,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLIncompleteKeyPositionRefusesAmbiguousC
 	diff := singleMySQLForeignKeyDiff("children")
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 				Name: "idx_parent_expr", TableName: "children", Columns: []string{"parent_id"},
@@ -622,7 +622,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLStructuredFunctionalKeyPositions(t *te
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-				generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: singleMySQLForeignKeyDiff("children"),
+				generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: singleMySQLForeignKeyDiff("children"),
 					DesiredSchema: &schemamodel.Database{},
 					CurrentSchema: &catalog.Database{Indexes: []catalog.Index{{
 						Name: "idx_parent_expr", TableName: "children", Parts: test.parts,
@@ -657,7 +657,7 @@ func TestPlanBidirectionalSchemaDiff_SwapsExactConcurrentIndexRefs(t *testing.T)
 	}}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,
 			CurrentSchema: current,
 			Dialect:       platform.Postgres,
@@ -697,7 +697,7 @@ func TestPlanBidirectionalSchemaDiff_SwapsExactConcurrentIndexDropRefs(t *testin
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: current,
 			Dialect:       platform.Postgres,
@@ -726,7 +726,7 @@ func TestPlanBidirectionalSchemaDiff_ConcurrentCreateUsesBlockingRollbackWithout
 	caps := capability.Postgres17().With(capability.DropIndexConcurrently, false)
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: singleConcurrentIndexSchema(),
 			CurrentSchema: &catalog.Database{Tables: []catalog.Table{{
 				Name: "users", Type: "BASE TABLE",
@@ -787,7 +787,7 @@ func TestPlanBidirectionalSchemaDiff_ExplicitConcurrentModeRequiresCapability(t 
 			diff.SetIndexAdditions(difftypes.IndexChanges{{Index: schemamodel.Index{StructName: "Order", Name: "idx_shared", Fields: []string{"reference"}}, TableName: "users"}})
 			diff.SetIndexRemovals([]difftypes.IndexRef{{Name: "idx_old", TableName: "users"}})
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-				generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+				generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 					DesiredSchema: &schemamodel.Database{},
 					CurrentSchema: &catalog.Database{},
 					Dialect:       test.dialect,
@@ -812,7 +812,7 @@ func TestPlanBidirectionalSchemaDiff_YugabyteExplicitConcurrentCreateKeepsBlocki
 	}, TableName: "users"}})
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: singleConcurrentIndexSchema(),
 			CurrentSchema: &catalog.Database{},
 			Dialect:       platform.YugabyteDB,
@@ -861,7 +861,7 @@ func TestPlanBidirectionalSchemaDiff_AutomaticModeIsBidirectionallyCapabilitySaf
 				StructName: "User", Name: "idx_users_reference", Fields: []string{"reference"},
 			}, TableName: "users"}})
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-				generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+				generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 					DesiredSchema: singleConcurrentIndexSchema(),
 					CurrentSchema: &catalog.Database{Tables: []catalog.Table{{
 						Name: "users", Type: "BASE TABLE", EstimatedRows: 10,
@@ -891,7 +891,7 @@ func TestPlanBidirectionalSchemaDiff_AutomaticYugabyteCreateKeepsBlockingRollbac
 	}, TableName: "users"}})
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: singleConcurrentIndexSchema(),
 			CurrentSchema: &catalog.Database{Tables: []catalog.Table{{
 				Name: "users", Type: "BASE TABLE", EstimatedRows: 10,
@@ -929,7 +929,7 @@ func TestPlanBidirectionalSchemaDiff_ConcurrentDropUsesBlockingReverseCreateWith
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: current,
 			Dialect:       platform.Postgres,
@@ -967,7 +967,7 @@ func TestPlanBidirectionalSchemaDiff_PartitionedParentRefusesExplicitPolicy(t *t
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,
 			CurrentSchema: &catalog.Database{Tables: []catalog.Table{{
 				Name: "events", Type: "BASE TABLE", Partitioned: true,
@@ -1012,7 +1012,7 @@ func planMySQLBidirectional(
 	current *catalog.Database,
 ) (*generator.BidirectionalSchemaPlan, error) {
 	return generator.PlanBidirectionalSchemaDiff(context.Background(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,
 			CurrentSchema: current,
 			Dialect:       platform.MySQL,

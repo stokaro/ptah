@@ -86,7 +86,7 @@ table "users" {
 `), "schema.hcl")
 	c.Assert(err, qt.IsNil)
 
-	list, err := atlascompat.SchemaToAST(t.Context(), must.Must(builtin.New()), *db, "postgres", capability.ForDialect("postgres"))
+	list, err := atlascompat.SchemaToAST(t.Context(), builtintest.Runtime(), *db, "postgres", capability.ForDialect("postgres"))
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("postgres", list.Statements...)
 
@@ -108,9 +108,9 @@ func TestDiffAndPlan(t *testing.T) {
 	}
 	live := &catalog.Database{}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, "sqlite", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, "sqlite", builtintest.Runtime()))
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "sqlite",
 	)
 
@@ -134,7 +134,7 @@ func TestMigrationIntegrityAndLint(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sum.Entries, qt.HasLen, 2)
 
-	findings, err := lint.LintFS(c.Context(), must.Must(builtin.New()), fsys, lint.Options{Dialect: "sqlite"})
+	findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{Dialect: "sqlite"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(findings, qt.HasLen, 0)
 }
@@ -150,7 +150,7 @@ func TestCustomLintRule(t *testing.T) {
 		},
 	}
 
-	findings, err := lint.LintFS(c.Context(), must.Must(builtin.New()), fsys, lint.Options{
+	findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{
 		Dialect: "postgres",
 		ExtraRules: []lint.Rule{{
 			Name:     "design/org101",

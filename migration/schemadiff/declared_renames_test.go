@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -60,7 +60,7 @@ func TestCompareDeclaredRenamesKeepHeldIdentity(t *testing.T) {
 	c := qt.New(t)
 	desired, current := declaredRenameFixture()
 	_, original := declaredRenameFixture()
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.Renames, qt.DeepEquals, []difftypes.DeclaredRename{
 		{From: `public."Old.Contacts"`, To: "public.customers"},
@@ -76,7 +76,7 @@ func TestCompareDeclaredRenameKeepsOrderedPrimaryKey(t *testing.T) {
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			before := indexRoundTripSchema(c, runtime, dialect, `CREATE TABLE customers (
   region varchar(100) NOT NULL, address_id integer NOT NULL, PRIMARY KEY (region(20), address_id DESC)
 );`)
@@ -109,7 +109,7 @@ func TestCompareAlreadyAppliedDeclaredRenames_HappyPath(t *testing.T) {
 	current.Constraints[0].ForeignTable = new("customers")
 	current.Constraints[0].ForeignColumns[0] = "id"
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("unexpected diff: %+v", diff))
 }
@@ -171,7 +171,7 @@ func TestCompareDeclaredRenameRefusals(t *testing.T) {
 			current.Constraints = append(current.Constraints, test.checks...)
 			current.Views, current.OutOfScope = test.views, test.outside
 			current.Functions = test.routines
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, test.dialect, builtintest.Runtime())
 			c.Assert(diff, qt.IsNil)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
@@ -228,7 +228,7 @@ func TestCompareDeclaredRenameRefusalsWhenSourceIsAbsent(t *testing.T) {
 			desired, _ := declaredRenameFixture()
 			desired.Tables = append(desired.Tables, test.tables...)
 			desired.Fields = append(desired.Fields, test.fields...)
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, test.current, platform.Postgres, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, test.current, platform.Postgres, builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(diff, qt.IsNil)

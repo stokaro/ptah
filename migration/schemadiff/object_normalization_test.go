@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -71,7 +71,7 @@ func TestLiveComparisonNormalizesObjectsInTheSessionsSchema(t *testing.T) {
 			}
 			var captured schemaext.NormalizationRequest
 			stop := errors.New("stop at validation")
-			runtime := &objectProbeRuntime{SchemaRuntime: must.Must(builtin.New()), stop: stop,
+			runtime := &objectProbeRuntime{SchemaRuntime: builtintest.Runtime(), stop: stop,
 				normalize: func(_ context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
 					captured = request
 					objects := must.Must(request.Desired.Objects.All())

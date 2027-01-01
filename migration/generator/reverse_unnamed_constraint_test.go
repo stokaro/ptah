@@ -9,6 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
@@ -19,7 +20,7 @@ import (
 // the file before.
 func unnamedConstraintPlan(c *qt.C, dialect, before, after string) (up, down string, err error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	prior, _, err := sqlschema.Read([]byte(before), dialect)
 	c.Assert(err, qt.IsNil)
 	current, err := goschematodb.ToDBSchema(c.Context(), &prior, dialect, runtime)

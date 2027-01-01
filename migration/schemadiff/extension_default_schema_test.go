@@ -10,8 +10,8 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -27,7 +27,7 @@ func TestCompareWithOptions_ImplicitExtensionSchemaMatchesPostgreSQLDefault(t *t
 		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Observed)),
 	}
 
-	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, &config.CompareOptions{Dialect: "postgres"}, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, &config.CompareOptions{Dialect: "postgres"}, builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %#v", diff))
 }

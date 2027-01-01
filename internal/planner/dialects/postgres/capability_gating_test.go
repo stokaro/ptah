@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -50,7 +50,7 @@ func TestPlanner_CapabilityGatesRoleManagement(t *testing.T) {
 	noRoles := capability.Postgres17().With(capability.RoleManagement, false).With(capability.RoleComments, false).
 		With(capability.RoleMembership, false).With(capability.RoleMembershipAdmin, false).With(capability.RoleMembershipInheritSet, false)
 	nodes, err := postgres.NewForDialect(platform.Postgres, noRoles).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)

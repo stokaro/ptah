@@ -10,8 +10,8 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -25,7 +25,7 @@ import (
 // planExcluding plans declared against live, read through exclude.
 func planExcluding(c *qt.C, live, declared rebuildState, exclude []string) ([]string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := must.Must(atlasfilter.ScopeDatabase(liveRebuild(live), atlasfilter.Scope{
 		Selections: runtime.Selections(), Dialect: "postgres", DefaultSchema: "public", Exclude: exclude,
 	}))

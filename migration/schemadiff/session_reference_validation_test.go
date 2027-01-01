@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -59,7 +58,7 @@ func TestValidateDesiredSchema_ReadsAReferenceAlongTheSession_HappyPath(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.schema, sessionOfApp())
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.schema, sessionOfApp())
 
 			c.Assert(err, qt.IsNil)
 		})
@@ -72,7 +71,7 @@ func TestValidateDesiredSchema_ReadsAReferenceAlongTheSession_HappyPath(t *testi
 func TestValidateDesiredSchema_ReadsAReferenceAlongTheSession_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
-	err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), referencingU("s1", "u(id)"), sessionOfApp())
+	err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), referencingU("s1", "u(id)"), sessionOfApp())
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*field "u_id" references unknown table "u"; the target reads a reference without a schema `+
 		`in the schemas of the session's search path, app, dbo, in that order, and the schema declares u in s1: write s1.u to name it.*`)

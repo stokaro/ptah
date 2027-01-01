@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -19,7 +18,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -81,7 +80,7 @@ func TestPlanner_PlacesTypeFeatureOperations(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: test.phase}
+			runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: test.phase}
 
 			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, test.diff)
 
@@ -110,7 +109,7 @@ func rebuilt() *difftypes.SchemaDiff {
 // owner's order, so the type is back before the tables that may name it.
 func TestPlanner_RebuildsATypeInItsCreationWindow(t *testing.T) {
 	c := qt.New(t)
-	runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseType, ordered: [][2]int{{0, 1}}}
+	runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseType, ordered: [][2]int{{0, 1}}}
 
 	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, rebuilt())
 
@@ -123,7 +122,7 @@ func TestPlanner_RebuildsATypeInItsCreationWindow(t *testing.T) {
 // are refused rather than run in the wrong order.
 func TestPlanner_RefusesASplitDefaultRebuild(t *testing.T) {
 	c := qt.New(t)
-	runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseDefault, ordered: [][2]int{{0, 1}}}
+	runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseDefault, ordered: [][2]int{{0, 1}}}
 
 	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, rebuilt())
 

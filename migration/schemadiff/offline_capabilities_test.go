@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -44,7 +44,7 @@ func TestCompareReportingUndecidedAdditionsFor_RefusesAWorkloadTheCapabilitiesCa
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 
 			diff, _, err := schemadiff.CompareReportingUndecidedAdditionsFor(t.Context(), declaredWorkload(), &catalog.Database{},
 				&config.CompareOptions{Dialect: platform.ClickHouse}, test.caps, runtime)
@@ -65,7 +65,7 @@ func TestCompareReportingUndecidedAdditionsFor_RefusesAWorkloadTheCapabilitiesCa
 // change is planned for it.
 func TestCompareReportingUndecidedAdditionsFor_LeavesAWorkloadUndecidedWhereTheCapabilitiesHoldIt(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditionsFor(t.Context(), declaredWorkload(), &catalog.Database{},
 		&config.CompareOptions{Dialect: platform.ClickHouse}, capability.ClickHouse2411(), runtime)
@@ -98,7 +98,7 @@ func TestCompareReportingUndecidedAdditionsFor_ComparesATriggerConditionTheCurre
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{
 				Tables: []schemamodel.Table{{Name: "orders", StructName: "Order"}},
 				Fields: []schemamodel.Field{{Name: "id", StructName: "Order", Type: "INT8", Primary: true}},
@@ -146,7 +146,7 @@ func TestCompareReportingUndecidedAdditionsFor_PlansForTheNamedPostgreSQLRelease
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{Roles: []schemamodel.Role{
 				{Name: "readers", Inherit: true},
 				{Name: "app", Inherit: true, MemberOf: []string{"readers"},

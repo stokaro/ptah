@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -32,7 +32,7 @@ func TestGetPlanner_CapabilityWiring(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := planner.GenerateSchemaDiffAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, "mariadb",
 		)
 		c.Assert(err, qt.IsNil)
@@ -47,7 +47,7 @@ func TestGetPlanner_CapabilityWiring(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := planner.GenerateSchemaDiffAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, "mysql",
 		)
 		c.Assert(err, qt.IsNil)
@@ -73,7 +73,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_UsesServerVersionPreset(t *t
 		caps := capability.ForServerVersion("mysql", "5.7.44")
 
 		statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, "mysql", planext.Options{Capabilities: caps},
 		)
 		c.Assert(err, qt.IsNil)
@@ -88,7 +88,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_UsesServerVersionPreset(t *t
 		caps := capability.ForServerVersion("mysql", "8.0.17")
 
 		statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, "mysql", planext.Options{Capabilities: caps},
 		)
 		c.Assert(err, qt.IsNil)
@@ -102,7 +102,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_UsesServerVersionPreset(t *t
 		caps := capability.ForServerVersion("mysql", "8.0.19")
 
 		statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, "mysql", planext.Options{Capabilities: caps},
 		)
 		c.Assert(err, qt.IsNil)
@@ -117,7 +117,7 @@ func TestGetPlanner_DistributedSQLCapabilityWiring(t *testing.T) {
 
 	diff := &difftypes.SchemaDiff{IndexesAdded: difftypes.IndexChanges{{Index: schemamodel.Index{Name: "idx_users_email", Fields: []string{"email"}}, TableName: "users"}}}
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.CockroachDB,
 	)
 	c.Assert(err, qt.IsNil)
@@ -140,7 +140,7 @@ func TestGetPlanner_CockroachDBTableQualifiedIndexReplacement(t *testing.T) {
 		{Name: "idx_shared", TableName: "public.users"},
 	})
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.CockroachDB,
 	)
 

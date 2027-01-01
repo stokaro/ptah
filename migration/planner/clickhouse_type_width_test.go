@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/chtype"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
@@ -102,10 +102,10 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseTypeWidth_HappyPath(t *testin
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), widDeclared(test.declared), widLive(test.live), platform.ClickHouse, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), widDeclared(test.declared), widLive(test.live), platform.ClickHouse, builtintest.Runtime()))
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 
@@ -157,10 +157,10 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseTypeWidth_SameTypePlansNothin
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), widDeclared(test.declared), widLive(test.live), platform.ClickHouse, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), widDeclared(test.declared), widLive(test.live), platform.ClickHouse, builtintest.Runtime()))
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 
@@ -197,10 +197,10 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseTypeWidthBetweenDeclarations(
 			// the column type, and both documents must describe a valid CREATE.
 			desired.Tables[0].Engine = "Memory"
 			current.Tables[0].Engine = "Memory"
-			diff := must.Must(schemadiff.CompareSchemas(t.Context(), desired, current, platform.ClickHouse, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareSchemas(t.Context(), desired, current, platform.ClickHouse, builtintest.Runtime()))
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 
@@ -234,10 +234,10 @@ func TestGenerateSchemaDiffAST_ClickHouseTypeNarrowingIsDestructive(t *testing.T
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), widDeclared(test.declared), widLive(test.live), platform.ClickHouse, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), widDeclared(test.declared), widLive(test.live), platform.ClickHouse, builtintest.Runtime()))
 
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 

@@ -11,8 +11,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/unreadviews"
 )
@@ -32,7 +32,7 @@ func TestConvert_CarriesSynonyms(t *testing.T) {
 	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{
 		FeatureObjects:  must.Must(schemaext.NewObjects(synonym.ObservedObject(observed))),
 		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
-	}, "sqlserver", must.Must(builtin.New())))
+	}, "sqlserver", builtintest.Runtime()))
 
 	c.Assert(must.Must(converted.FeatureObjects.All()), qt.DeepEquals, []schemaext.Object{
 		synonym.DesiredObject(synonym.DesiredSynonym{Synonym: observed.Synonym}),
@@ -152,7 +152,7 @@ func TestConvert_RefusesAReadHoldingAnUnreadView_FailurePath(t *testing.T) {
 			{Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION"},
 			{Schema: "dbo", Name: "vh", Reason: "the connection lacks VIEW DEFINITION on it"},
 		},
-	}, "sqlserver", must.Must(builtin.New()))
+	}, "sqlserver", builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*the read holds no definition of 2 views: dbo\.ve: it is created WITH ENCRYPTION; `+
@@ -170,7 +170,7 @@ func TestConvert_ConvertsAReportedRead_HappyPath(t *testing.T) {
 		UnreadViews: []catalog.UnreadView{{Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION"}},
 	}
 
-	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), unreadviews.Reported(nil, read), "sqlserver", must.Must(builtin.New()))
+	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), unreadviews.Reported(nil, read), "sqlserver", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(converted.Views, qt.HasLen, 1)

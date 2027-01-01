@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/schemadiff"
 )
@@ -38,7 +37,7 @@ func TestCompareWithDatabaseInfo_TwoTablesOfOneCheckNameOnMySQL_FailurePath(t *t
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), twoTablesOfOneCheckName(), &catalog.Database{},
-		serverOf("mysql"), nil, must.Must(builtin.New()))
+		serverOf("mysql"), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, schemaprep.ErrDuplicateCheckName)
 	c.Assert(diff, qt.IsNil)
@@ -50,7 +49,7 @@ func TestCompareWithDatabaseInfo_TwoTablesOfOneCheckNameOnMariaDB_HappyPath(t *t
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), twoTablesOfOneCheckName(), &catalog.Database{},
-		serverOf("mariadb"), nil, must.Must(builtin.New()))
+		serverOf("mariadb"), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff, qt.IsNotNil)

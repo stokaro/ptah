@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -72,7 +71,7 @@ func TestColumnChangeUnderADisabledForeignKey_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), must.Must(builtin.New()),
+			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(),
 				foreignKeyColumnChange(test.heldDisabled), platform.SQLServer)
 
 			c.Assert(err, qt.IsNil)

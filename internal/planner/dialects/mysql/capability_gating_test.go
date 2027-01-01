@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -43,7 +43,7 @@ func TestPlanner_CapabilityGating_MariaDBGuardedConstraintDrops(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := mysql.NewWithCapabilities(capability.MariaDB1011()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		mixedSharedFKDiff(),
 	)
 	c.Assert(err, qt.IsNil)
@@ -78,7 +78,7 @@ func TestPlanner_CapabilityGating_RendererStripsGuardsForMySQL(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := mysql.NewWithCapabilities(capability.MariaDB1011()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		mixedSharedFKDiff(),
 	)
 	c.Assert(err, qt.IsNil)
@@ -99,7 +99,7 @@ func TestPlanner_CapabilityGating_MySQLPlannerEmitsNoGuardIntent(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := mysql.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		mixedSharedFKDiff(),
 	)
 	c.Assert(err, qt.IsNil)
@@ -126,7 +126,7 @@ func TestPlanner_CapabilityGating_DropCheckSpellingWithoutGenericClause(t *testi
 	}
 
 	nodes, err := mysql.NewWithCapabilities(capability.MySQL8016()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -141,7 +141,7 @@ func TestPlanner_CapabilityGating_DropCheckSpellingWithoutGenericClause(t *testi
 
 	// The current MySQL line keeps the generic clause.
 	nodes, err = mysql.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -172,7 +172,7 @@ func TestPlanner_CapabilityGating_NoGenericClauseFallbacks(t *testing.T) {
 		// where DROP CONSTRAINT would be invalid SQL.
 		for _, caps := range []capability.Capabilities{capability.MySQL8016(), capability.MySQL84()} {
 			nodes, err := mysql.NewWithCapabilities(caps).GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff,
 			)
 			c.Assert(err, qt.IsNil)
@@ -195,7 +195,7 @@ func TestPlanner_CapabilityGating_NoGenericClauseFallbacks(t *testing.T) {
 			},
 		}
 		nodes, err := mysql.NewWithCapabilities(capability.MySQLLegacy()).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -229,7 +229,7 @@ func TestPlanner_CapabilityGating_CheckAddSkippedWhenUnenforced(t *testing.T) {
 		diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditionsFor(desired, "positive_price")}
 
 		nodes, err := mysql.NewWithCapabilities(capability.MySQLLegacy()).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -244,7 +244,7 @@ func TestPlanner_CapabilityGating_CheckAddSkippedWhenUnenforced(t *testing.T) {
 
 		// The enforcing window (8.0.16+) emits the constraint as usual.
 		nodes, err = mysql.NewWithCapabilities(capability.MySQL8016()).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -270,7 +270,7 @@ func TestPlanner_CapabilityGating_CheckAddSkippedWhenUnenforced(t *testing.T) {
 		}
 
 		nodes, err := mysql.NewWithCapabilities(capability.MySQLLegacy()).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -286,7 +286,7 @@ func TestPlanner_CapabilityGating_CheckAddSkippedWhenUnenforced(t *testing.T) {
 		// Positive control at the unit level: an enforcing target emits the
 		// field-level ADD as before.
 		nodes, err = mysql.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -322,14 +322,14 @@ func TestPlanner_CapabilityGating_ZeroValuePlannerBehavesLikeNew(t *testing.T) {
 
 	zero := &mysql.Planner{}
 	zeroNodes, err := zero.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
 	zeroSQL, err := builtin.RenderSQL("mysql", zeroNodes...)
 	c.Assert(err, qt.IsNil)
 	newNodes, err := mysql.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -360,7 +360,7 @@ func TestPlanner_CapabilityGating_DropCheckDegradesOnMariaDBRenderer(t *testing.
 		},
 	}
 	nodes, err := mysql.NewWithCapabilities(capability.MySQL8016()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -392,7 +392,7 @@ func TestPlanner_CapabilityGating_DropIndexGuard(t *testing.T) {
 
 	// MariaDB-preset planner: intent recorded.
 	nodes, err := mysql.NewWithCapabilities(capability.MariaDB1011()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -413,7 +413,7 @@ func TestPlanner_CapabilityGating_DropIndexGuard(t *testing.T) {
 	// MySQL-preset planner: no intent, so even the guard-capable mariadb
 	// renderer emits the plain form — the capability is a real knob.
 	nodes, err = mysql.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -447,7 +447,7 @@ func TestPlanner_UniqueConstraintRemoval_UsesDropIndex(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := mysql.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -469,7 +469,7 @@ func TestPlanner_UniqueConstraintRemoval_UsesDropIndex(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := mysql.NewWithCapabilities(capability.MariaDB1011()).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -512,7 +512,7 @@ func TestPlanner_UniqueDropGuard_FollowsIndexCapability(t *testing.T) {
 	caps := capability.MariaDB1011().With(capability.DropIndexIfExists, false)
 	c.Assert(caps.Validate(), qt.IsNil)
 	nodes, err := mysql.NewWithCapabilities(caps).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -530,7 +530,7 @@ func TestPlanner_UniqueDropGuard_FollowsIndexCapability(t *testing.T) {
 	caps = capability.MariaDB1011().With(capability.DropConstraintIfExists, false)
 	c.Assert(caps.Validate(), qt.IsNil)
 	nodes, err = mysql.NewWithCapabilities(caps).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -571,7 +571,7 @@ func TestPlanner_CapabilityGating_CheckSkipNamesTheEngine(t *testing.T) {
 			diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditionsFor(desired, "positive_price")}
 
 			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)

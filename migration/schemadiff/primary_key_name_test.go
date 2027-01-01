@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/schemadiff"
 )
@@ -29,7 +28,7 @@ func TestCompareWithDatabaseInfo_PrimaryKeyNameOnClickHouse_FailurePath(t *testi
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), namedPrimaryKey(), &catalog.Database{},
-		serverOf("clickhouse"), nil, must.Must(builtin.New()))
+		serverOf("clickhouse"), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, schemaprep.ErrPrimaryKeyNameLost)
 	c.Assert(diff, qt.IsNil)
@@ -41,7 +40,7 @@ func TestCompareWithDatabaseInfo_PrimaryKeyNameOnPostgreSQL_HappyPath(t *testing
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), namedPrimaryKey(), &catalog.Database{},
-		serverOf("postgres"), nil, must.Must(builtin.New()))
+		serverOf("postgres"), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff, qt.IsNotNil)
@@ -65,7 +64,7 @@ func TestCompareWithDatabaseInfo_UndeclaredConstraintTable_FailurePath(t *testin
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), undeclaredConstraintTable("nosuch"), &catalog.Database{},
-		serverOf("postgres"), nil, must.Must(builtin.New()))
+		serverOf("postgres"), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, schemaprep.ErrUndeclaredConstraintTable)
 	c.Assert(err, qt.ErrorMatches, `constraint "items_u" names table "nosuch", which the schema does not declare; .*`)
@@ -77,7 +76,7 @@ func TestCompareWithDatabaseInfo_DeclaredConstraintTable_HappyPath(t *testing.T)
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), undeclaredConstraintTable("items"), &catalog.Database{},
-		serverOf("postgres"), nil, must.Must(builtin.New()))
+		serverOf("postgres"), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff, qt.IsNotNil)

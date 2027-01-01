@@ -10,13 +10,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // sqlServerStatementBodyDiff adds a trigger whose body is a plain statement
@@ -42,7 +41,7 @@ func sqlServerStatementBodyDiff() *difftypes.SchemaDiff {
 func TestGenerateUpMigrationSQL_EndsEverySQLServerBatch(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := upMigrationSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := upMigrationSQL(context.Background(), builtintest.Runtime(),
 		sqlServerStatementBodyDiff(), &schemamodel.Database{}, platform.SQLServer)
 
 	c.Assert(err, qt.IsNil)

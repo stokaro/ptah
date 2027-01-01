@@ -16,7 +16,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -299,7 +299,7 @@ func TestReverseColumnKeys_DownRestoresTheKeysTheDatabaseHeld(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := keyDeclaration(test.desired)
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, test.database, test.dialect, runtime))
 

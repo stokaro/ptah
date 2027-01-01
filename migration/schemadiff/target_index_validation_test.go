@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -54,7 +53,7 @@ func TestCompareWithDatabaseInfo_TargetIndexConflictRejected(t *testing.T) {
 				t.Context(), duplicateIndexTarget(test.addedTable, test.existingTable),
 				&catalog.Database{},
 				catalog.ServerInfo{Dialect: test.dialect},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -82,7 +81,7 @@ func TestCompareWithDatabaseInfo_TargetIndexConflictRejectedAgainstAPopulatedSer
 			},
 		},
 		catalog.ServerInfo{Dialect: platform.Postgres},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -106,7 +105,7 @@ func TestCompareWithDatabaseInfo_AmbiguousStructOwnerRejected(t *testing.T) {
 		},
 		&catalog.Database{},
 		catalog.ServerInfo{Dialect: platform.Postgres},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -130,7 +129,7 @@ func TestCompareWithDatabaseInfo_UnknownQualifiedTargetOwnerRejected(t *testing.
 		},
 		&catalog.Database{},
 		catalog.ServerInfo{Dialect: platform.Postgres},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)

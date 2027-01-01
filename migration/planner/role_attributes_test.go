@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -49,7 +48,7 @@ func TestRoleAttributeChange_PlansItsAlterRole(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			test.desired.Name, test.held.Name = "app", "app"
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(c.Context(),
 				&schemamodel.Database{Roles: []schemamodel.Role{test.desired}},
 				&catalog.Database{Roles: []catalog.Role{test.held}}, platform.Postgres, runtime)
@@ -87,7 +86,7 @@ func TestRoleAttributeChange_RefusesAChangeItCannotPlan(t *testing.T) {
 				RoleName: "app", Changes: test.changes, Desired: schemamodel.Role{Name: "app", Login: true},
 			}}}
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), must.Must(builtin.New()), diff, platform.Postgres)
+			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(), diff, platform.Postgres)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)

@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -179,7 +179,7 @@ func TestCompare_NotValid_ARecreatedConstraintIsNotValidated(t *testing.T) {
 func TestCompareSchemas_ValidatesWhatTheOtherDeclarationLeavesNotValid(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), validatedCheckTable(false), validatedCheckTable(true), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), validatedCheckTable(false), validatedCheckTable(true), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsValidated, qt.DeepEquals,
 		[]difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}})

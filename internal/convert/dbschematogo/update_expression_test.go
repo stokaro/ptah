@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -32,7 +32,7 @@ func TestConvert_TheUpdateExpressionSurvivesTheConversion(t *testing.T) {
 					mysqlschema.ColumnSettings{OnUpdate: "CURRENT_TIMESTAMP"})),
 			}},
 		}},
-	}, "mysql", must.Must(builtin.New())))
+	}, "mysql", builtintest.Runtime()))
 
 	c.Assert(converted.Fields, qt.HasLen, 1)
 	c.Assert(converted.Fields[0].Name, qt.Equals, "updated_at")
@@ -55,7 +55,7 @@ func TestConvert_AColumnWithoutTheClauseCarriesNothing(t *testing.T) {
 				Name: "created_at", DataType: "timestamp", IsNullable: "NO",
 			}},
 		}},
-	}, "mysql", must.Must(builtin.New())))
+	}, "mysql", builtintest.Runtime()))
 
 	c.Assert(converted.Fields, qt.HasLen, 1)
 	c.Assert(converted.Fields[0].Facets.IsZero(), qt.IsTrue)

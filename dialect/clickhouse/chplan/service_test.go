@@ -21,7 +21,7 @@ import (
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func requestFixture() featureplan.Request {
@@ -31,7 +31,7 @@ func requestFixture() featureplan.Request {
 	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "tuple()", TTL: "old_time + INTERVAL 1 DAY"}
 	after := before.Desired()
 	after.TTL.Value = "new_time + INTERVAL 7 DAY"
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	models := runtime.Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
@@ -55,7 +55,7 @@ func requestFixture() featureplan.Request {
 func TestTTLPlanOrdersColumnDependenciesAndPreservesOperands(t *testing.T) {
 	c := qt.New(t)
 	request := requestFixture()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	result, err := runtime.PlanFeatures(t.Context(), request)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)

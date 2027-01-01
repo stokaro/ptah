@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -27,7 +26,7 @@ func removedExtensionNames(c *qt.C, desired *schemamodel.Database, database *cat
 ) []string {
 	c.Helper()
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, database,
-		catalog.ServerInfo{Dialect: dialect, Capabilities: caps}, opts, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: dialect, Capabilities: caps}, opts, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	_, dropped := installedAndDropped(diff)
 	return append(make([]string, 0, len(dropped)), dropped...)
@@ -80,7 +79,7 @@ func TestCompareWithDatabaseInfo_AServerExtensionALineLacksIsCreated(t *testing.
 	desired := declaringOwnerExtensions("postgres_fdw")
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database,
-		catalog.ServerInfo{Dialect: platform.YugabyteDB, Capabilities: capability.YugabyteDB25()}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: platform.YugabyteDB, Capabilities: capability.YugabyteDB25()}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	installed, dropped := installedAndDropped(diff)

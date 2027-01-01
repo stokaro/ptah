@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -20,7 +19,7 @@ import (
 // constraints the desired state declares on items.
 func addedColumnOptions(c *qt.C, fields []schemamodel.Field, constraints []schemamodel.Constraint) generator.BidirectionalSchemaPlanOptions {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	tables := []schemamodel.Table{{Name: "items", Schema: "public", StructName: "Item"}, {Name: "owners", Schema: "public", StructName: "Owner"}}
 	held := []schemamodel.Field{{Name: "id", StructName: "Item", Type: "INTEGER", Primary: true}, {Name: "id", StructName: "Owner", Type: "INTEGER", Primary: true}}
 	current, err := goschematodb.ToDBSchema(c.Context(), &schemamodel.Database{Tables: tables, Fields: held}, "postgres", runtime)

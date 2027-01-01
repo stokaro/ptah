@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -36,7 +36,7 @@ func TestPlannerRefusesABareNameConstraintAddition(t *testing.T) {
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -69,7 +69,7 @@ func TestPlannerOrdersAForeignKeyAfterTheOtherKinds(t *testing.T) {
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)

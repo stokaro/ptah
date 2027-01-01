@@ -15,7 +15,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
@@ -50,7 +49,7 @@ func TestCompare_ARoundTripThroughPtahsOwnOutputKeepsThem(t *testing.T) {
 	document := renderInspectedDocument(c, describedSQLServerSchema())
 	parsed := loadDocument(c, document)
 
-	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), parsed, live, catalog.ServerInfo{Dialect: "sqlserver"}, nil, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), parsed, live, catalog.ServerInfo{Dialect: "sqlserver"}, nil, builtintest.Runtime()))
 
 	c.Assert(droppedProperties(diff), qt.Equals, 0)
 	c.Assert(droppedSynonyms(diff), qt.HasLen, 0)
@@ -78,7 +77,7 @@ func TestCompare_AnHCLDocumentThatOmitsThemDropsThem(t *testing.T) {
 	declared.FeatureObjects = schemaext.Objects{}
 	parsed := loadDocument(c, renderInspectedDocument(c, declared))
 
-	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), parsed, live, catalog.ServerInfo{Dialect: "sqlserver"}, nil, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), parsed, live, catalog.ServerInfo{Dialect: "sqlserver"}, nil, builtintest.Runtime()))
 
 	c.Assert(droppedProperties(diff), qt.Equals, 1)
 	c.Assert(droppedSynonyms(diff), qt.DeepEquals, []string{"dbo.s_users"})
@@ -99,7 +98,7 @@ func TestCompare_AGoSchemaThatCouldNameThemStillDropsThem(t *testing.T) {
 	declared := describedSQLServerSchema()
 	declared.FeatureObjects = schemaext.Objects{}
 
-	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), declared, live, catalog.ServerInfo{Dialect: "sqlserver"}, nil, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), declared, live, catalog.ServerInfo{Dialect: "sqlserver"}, nil, builtintest.Runtime()))
 
 	c.Assert(droppedProperties(diff), qt.Equals, 1)
 	c.Assert(droppedSynonyms(diff), qt.DeepEquals, []string{"dbo.s_users"})

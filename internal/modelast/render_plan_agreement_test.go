@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/modelast"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -106,8 +107,8 @@ func assertRenderAndPlanAgree(c *qt.C, dialect string) {
 	renderCensus := surfaceCensus(c, dialect, must.Must(modelast.CollectDatabase(desired, dialect, modelast.Lowering{Context: context.Background()})).Statements)
 
 	planNodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
-		must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, &catalog.Database{}, dialect, must.Must(builtin.New()))),
+		context.Background(), builtintest.Runtime(),
+		must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, &catalog.Database{}, dialect, builtintest.Runtime())),
 
 		dialect,
 	)
@@ -139,7 +140,7 @@ func assertRenderAndPlanAgree(c *qt.C, dialect string) {
 // because item 4 is about the family and not about three names somebody
 // remembered. A fifth member registered tomorrow is measured the same day.
 func postgresFamilyPlannerDialects(c *qt.C) []string {
-	registered := must.Must(builtin.New()).Targets()
+	registered := builtintest.Runtime().Targets()
 	return slices.DeleteFunc(registered, func(dialect string) bool {
 		return !platform.IsPostgresFamily(dialect)
 	})
@@ -182,7 +183,7 @@ func TestRenderAndPlanCreateAnImplicitSchema(t *testing.T) {
 				Tables: []schemamodel.Table{{StructName: "A", Schema: "app", Name: "items"}, {StructName: "B", Schema: "app", Name: "groups"}},
 				Fields: []schemamodel.Field{{StructName: "A", Name: "id", Type: "INTEGER", Primary: true}, {StructName: "B", Name: "id", Type: "INTEGER", Primary: true}},
 			}
-			rt := must.Must(builtin.New())
+			rt := builtintest.Runtime()
 			rendered := must.Must(modelast.CollectDatabase(desired, dialect, modelast.Lowering{Context: t.Context()})).Statements
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, dialect, rt))
 			planned := must.Must(planner.GenerateSchemaDiffAST(t.Context(), rt, diff, dialect))
@@ -210,7 +211,7 @@ func TestSQLServerImplicitSchemas(t *testing.T) {
 				Tables: []schemamodel.Table{{StructName: "A", Schema: test.name, Name: "items"}},
 				Fields: []schemamodel.Field{{StructName: "A", Name: "id", Type: "INTEGER", Primary: true}},
 			}
-			rt := must.Must(builtin.New())
+			rt := builtintest.Runtime()
 			rendered := must.Must(modelast.CollectDatabase(desired, dialect, modelast.Lowering{Context: t.Context()})).Statements
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, dialect, rt))
 			planned := must.Must(planner.GenerateSchemaDiffAST(t.Context(), rt, diff, dialect))

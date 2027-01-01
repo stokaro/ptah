@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	migrationplanner "ptah.run/migration/planner"
 )
 
@@ -23,7 +22,7 @@ var sqlCommentLineRE = regexp.MustCompile(`(?m)^\s*--.*\n?`)
 // test can pin the order of the statements a server receives.
 func planStatementsSQL(c *qt.C, diff *difftypes.SchemaDiff, dialect string) string {
 	sql, err := migrationplanner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	c.Assert(err, qt.IsNil)
@@ -246,7 +245,7 @@ func TestPlanner_TriggerSwap_StatementOrder(t *testing.T) {
 func TestPlanner_TriggerSwap_HeldBackDropKeepsItsTableHeader(t *testing.T) {
 	c := qt.New(t)
 	sql, err := migrationplanner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{
 			TablesModified: []difftypes.TableDiff{{
 				TableName:      "mytable",

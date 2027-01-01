@@ -10,9 +10,9 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
 )
@@ -90,7 +90,7 @@ func TestCompareSchemas_ADocumentAgainstItselfCountsEveryKindAlike(t *testing.T)
 		{dialect: platform.ClickHouse, want: inventoryWithoutEnums},
 		{dialect: platform.Oracle, want: inventoryWithoutEnums},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {
@@ -130,7 +130,7 @@ func TestCompareSchemas_CountsTheKindsBesideTables(t *testing.T) {
 		schemamodel.Finalize(db)
 		return db
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	diff, err := schemadiff.CompareSchemas(t.Context(), document(), document(), platform.Postgres, runtime)
 
@@ -171,7 +171,7 @@ func TestCompareSchemas_CountsTheObjectsAFeatureOwnerCompares(t *testing.T) {
 		schemamodel.Finalize(db)
 		return db
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	diff, err := schemadiff.CompareSchemas(t.Context(), document(), document(), platform.Postgres, runtime)
 
@@ -187,7 +187,7 @@ func TestCompareSchemas_CountsTheObjectsAFeatureOwnerCompares(t *testing.T) {
 }
 
 func TestCompareMatchedDialectObjects(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	t.Run("SQL Server", func(t *testing.T) {
 		c := qt.New(t)
 		before := schemaext.SQLServerType{Schema: "dbo", Name: "code", Base: "int"}

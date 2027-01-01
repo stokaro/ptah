@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
@@ -46,7 +45,7 @@ func TestReadSchemaCapturesSettingsAndOnlyInspectedTableCoverage(t *testing.T) {
 	for _, name := range []string{"not_read", "schema_migrations"} {
 		c.Assert(observed.FeatureCoverage.Lookup(chschema.TableKind, identities.TableParts("", name)).State, qt.Equals, schemaext.Uninspected)
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observed, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(desired.FeatureCoverage.Lookup(chschema.TableKind, subject).State, qt.Equals, schemaext.Complete)

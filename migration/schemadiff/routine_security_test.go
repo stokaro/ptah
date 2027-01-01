@@ -7,8 +7,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -47,7 +47,7 @@ func TestCompareWithDialect_AnUnstatedSecurityModeIsTheEnginesOwn(t *testing.T) 
 			desired := must.Must(atlashcl.Parse(t.Context(), []byte(languageProcedure), "schema.hcl"))
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, reportedProcedure(test.language, test.security),
-				test.dialect, must.Must(builtin.New()))
+				test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsModified, qt.HasLen, 0)
@@ -81,7 +81,7 @@ func TestCompareWithDialect_AnUnstatedSecurityModeReplacesAnInvokerRoutine(t *te
 			desired := must.Must(atlashcl.Parse(t.Context(), []byte(languageProcedure), "schema.hcl"))
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, reportedProcedure(test.language, "INVOKER"),
-				test.dialect, must.Must(builtin.New()))
+				test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsModified, qt.HasLen, 1)
@@ -106,7 +106,7 @@ func TestCompareWithDialect_AnUnstatedSecurityModeKeepsAnInvokerRoutine(t *testi
 			desired := must.Must(atlashcl.Parse(t.Context(), []byte(languageProcedure), "schema.hcl"))
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, reportedProcedure(test.language, "INVOKER"),
-				test.dialect, must.Must(builtin.New()))
+				test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsModified, qt.HasLen, 0)

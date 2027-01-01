@@ -8,8 +8,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -36,7 +36,7 @@ func reservedRead(c *qt.C) *catalog.Database {
 func TestConvertDBSchemaToGoSchema_LeavesOutTheCoverageOfReservedNames(t *testing.T) {
 	c := qt.New(t)
 
-	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), reservedRead(c), "postgres", must.Must(builtin.New()))
+	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), reservedRead(c), "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	var names []string

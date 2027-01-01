@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -23,7 +22,7 @@ func TestCompareWithDatabaseInfoRefusesADeclaredSystemSchema(t *testing.T) {
 		t.Context(), &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "pg_catalog"}}},
 		&catalog.Database{},
 		catalog.ServerInfo{Dialect: "postgres", Schema: "public"},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -39,7 +38,7 @@ func TestCompareWithDatabaseInfoKeepsAQuotedSystemSchemaLookalike(t *testing.T) 
 		t.Context(), &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "PG_CATALOG"}}},
 		&catalog.Database{},
 		catalog.ServerInfo{Dialect: "postgres", Schema: "public"},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

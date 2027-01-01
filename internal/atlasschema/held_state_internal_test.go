@@ -14,7 +14,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // salariesHeld is a read of the view salaries after change.
@@ -61,7 +61,7 @@ func TestPlanSourceFingerprint_CountsWhatARebuildPutsBack_HappyPath(t *testing.T
 	for _, tc := range heldChanges {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 
 			planned := must.Must(planSourceFingerprint(c.Context(), salariesHeld(func(*catalog.Database) {}), info, statements, runtime))
 			same := must.Must(planSourceFingerprint(c.Context(), salariesHeld(func(*catalog.Database) {}), info, statements, runtime))
@@ -113,7 +113,7 @@ func TestPlanSourceFingerprint_CountsEveryViewBehindAList_HappyPath(t *testing.T
 // the one over the read after change.
 func fingerprints(c *qt.C, info catalog.ServerInfo, statement string, change func(*catalog.Database)) (planned, changed string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	statements := []PlanStatement{{SQL: statement}}
 	planned = must.Must(planSourceFingerprint(c.Context(), salariesHeld(func(*catalog.Database) {}), info, statements, runtime))
 	changed = must.Must(planSourceFingerprint(c.Context(), salariesHeld(change), info, statements, runtime))

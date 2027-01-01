@@ -4,9 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -137,7 +136,7 @@ func TestMySQLViewJoin_MatchesTheStoredJoin(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -308,7 +307,7 @@ func TestMySQLViewJoin_KeepsDifferentQueries(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -559,7 +558,7 @@ func TestMySQLViewJoin_MatchesARewrittenJoin(t *testing.T) {
 				c := qt.New(t)
 				desired, held := mysqlLocalViewBodies(test.declared, engine.held)
 
-				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(engine.dialect), must.Must(builtin.New()))
+				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(engine.dialect), builtintest.Runtime())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -578,7 +577,7 @@ func TestMySQLViewJoin_IsMySQLsAlone(t *testing.T) {
 		"SELECT t.id FROM (t JOIN u ON ((u.id = t.id)))",
 	)
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("postgres"), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("postgres"), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)

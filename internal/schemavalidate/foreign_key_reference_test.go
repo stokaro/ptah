@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemavalidate"
 )
 
@@ -60,7 +59,7 @@ func TestCollectTargetForeignKeyReferenceProblems_ReportsEveryRefusedKey(t *test
 		ForeignTable: "parent", ForeignColumns: []string{"code", "rank"},
 	}}
 
-	problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(must.Must(builtin.New()), database, "postgres", uniqueReference)
+	problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(builtintest.Runtime(), database, "postgres", uniqueReference)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(problems, qt.HasLen, 3)
@@ -110,7 +109,7 @@ func TestCollectTargetForeignKeyReferenceProblems_ReadsThePolicyOfTheCapabilitie
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(must.Must(builtin.New()), database, test.dialect, test.caps)
+			problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(builtintest.Runtime(), database, test.dialect, test.caps)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(errorLines(problems), qt.DeepEquals, test.want)
@@ -130,7 +129,7 @@ func TestCollectTargetForeignKeyReferenceProblems_ReadsNoOtherRule(t *testing.T)
 		schemamodel.Field{StructName: "Orphan", Name: "code", Type: "TEXT", Foreign: "parent(code)"},
 	)
 
-	problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(must.Must(builtin.New()), database, "postgres", uniqueReference)
+	problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(builtintest.Runtime(), database, "postgres", uniqueReference)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(problems, qt.HasLen, 0)
@@ -141,7 +140,7 @@ func TestCollectTargetForeignKeyReferenceProblems_ReadsNoOtherRule(t *testing.T)
 func TestCollectTargetForeignKeyReferenceProblems_ANilSchemaHasNoProblems(t *testing.T) {
 	c := qt.New(t)
 
-	problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(must.Must(builtin.New()), nil, "postgres", uniqueReference)
+	problems, err := schemavalidate.CollectTargetForeignKeyReferenceProblems(builtintest.Runtime(), nil, "postgres", uniqueReference)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(problems, qt.HasLen, 0)

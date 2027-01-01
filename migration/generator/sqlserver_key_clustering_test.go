@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
@@ -17,7 +18,7 @@ import (
 
 func TestPlanBidirectionalSchemaDiff_SQLServerKeyClustering(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	options := sqlschema.Options{Owners: runtime.SQL(), Vocabulary: runtime.CoverageVocabulary()}
 	const table = "CREATE TABLE u (id int NOT NULL, m int NOT NULL, "
 	before, _, err := sqlschema.ReadWith(c.Context(), []byte(table+

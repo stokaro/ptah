@@ -4,12 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/internal/planrefusal"
 )
@@ -50,7 +50,7 @@ func TestPlanner_SQLSecurity_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()),
+			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{test.view}})
 
 			c.Assert(err, qt.IsNil)
@@ -104,7 +104,7 @@ func TestPlanner_SQLSecurity_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()),
+			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{ViewsModified: test.views})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

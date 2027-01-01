@@ -14,7 +14,6 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/core/yamlschema"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 	"ptah.run/migration/shadow"
@@ -91,7 +90,7 @@ func TestVerifyMigration_Exclude_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := shadow.VerifyMigration(t.Context(), excludeVerifyOptions(c, must.Must(builtin.New()), test.exclude))
+			err := shadow.VerifyMigration(t.Context(), excludeVerifyOptions(c, builtintest.Runtime(), test.exclude))
 
 			c.Assert(err, qt.IsNil)
 		})
@@ -137,7 +136,7 @@ func TestVerifyMigration_Exclude_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := shadow.VerifyMigration(t.Context(), excludeVerifyOptions(c, must.Must(builtin.New()), test.exclude))
+			err := shadow.VerifyMigration(t.Context(), excludeVerifyOptions(c, builtintest.Runtime(), test.exclude))
 
 			var verificationErr *shadow.VerificationError
 			c.Assert(err, qt.ErrorAs, &verificationErr)
@@ -164,7 +163,7 @@ type runtimeWithoutSelections struct {
 // configuration stage, before the shadow database is connected.
 func TestVerifyMigration_ExcludeNeedsScopeSelections_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	opts := excludeVerifyOptions(c, runtimeWithoutSelections{must.Must(builtin.New())}, []string{"legacy_log"})
+	opts := excludeVerifyOptions(c, runtimeWithoutSelections{builtintest.Runtime()}, []string{"legacy_log"})
 
 	err := shadow.VerifyMigration(t.Context(), opts)
 

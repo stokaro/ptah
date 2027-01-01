@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/cockroachdb/crdbschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -43,9 +42,9 @@ func TestGenerateMigrationAST_OwnersReceiveTheDatabasePath(t *testing.T) {
 		diff    *difftypes.SchemaDiff
 	}{
 		{name: "standalone features on PostgreSQL", planner: postgres.New(),
-			runtime: phaseRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseDefault}, diff: standalone},
+			runtime: phaseRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseDefault}, diff: standalone},
 		{name: "a table's settings on CockroachDB", planner: postgres.NewForDialect(platform.CockroachDB, capability.CockroachDB26()),
-			runtime: must.Must(builtin.New()), diff: withDeclaredObjects(ttlDiff(&crdbschema.Policy{ExpirationExpression: "expires_at"}, nil), nil)},
+			runtime: builtintest.Runtime(), diff: withDeclaredObjects(ttlDiff(&crdbschema.Policy{ExpirationExpression: "expires_at"}, nil), nil)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

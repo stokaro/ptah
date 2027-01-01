@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -80,12 +80,12 @@ func TestGenerateDownMigrationSQL_RestoresAColumnTheComparisonMatchedByIdentity(
 				}},
 			}
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				desired, database, test.dialect, must.Must(builtin.New()),
+				desired, database, test.dialect, builtintest.Runtime(),
 			))
 			c.Assert(upDiff.TablesModified, qt.HasLen, 1)
 			c.Assert(upDiff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, desired, database, test.dialect, test.caps)
 
 			c.Assert(err, qt.IsNil)

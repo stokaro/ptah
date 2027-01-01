@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -93,7 +93,7 @@ func TestCompareWithDialect_ConstraintCommentDifferenceIsAChange(t *testing.T) {
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(
-				t.Context(), commentedConstraints("total > 0", test.declared), reportedConstraints(test.inDatabase), platform.Postgres, must.Must(builtin.New()),
+				t.Context(), commentedConstraints("total > 0", test.declared), reportedConstraints(test.inDatabase), platform.Postgres, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintCommentsChanged, qt.DeepEquals, test.want)
@@ -110,7 +110,7 @@ func TestCompareWithDialect_RecreatedConstraintCarriesItsCommentInTheAddition(t 
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), commentedConstraints("total > 1", "new"), reportedConstraints("old"), platform.Postgres, must.Must(builtin.New()),
+		t.Context(), commentedConstraints("total > 1", "new"), reportedConstraints("old"), platform.Postgres, builtintest.Runtime(),
 	))
 
 	c.Assert(diff.ConstraintCommentsChanged, qt.HasLen, 0)
@@ -142,7 +142,7 @@ func TestCompareWithDatabaseInfo_ConstraintCommentsFollowTheTargetsCapabilities(
 				t.Context(), commentedConstraints("total > 0", "new"),
 				reportedConstraints("old"),
 				catalog.ServerInfo{Dialect: test.dialect, Capabilities: test.caps},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -169,7 +169,7 @@ func TestCompareSchemas_ConstraintCommentsSurviveTheConversion(t *testing.T) {
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareSchemas(
-				t.Context(), commentedConstraints("total > 0", "new"), commentedConstraints("total > 0", test.previous), platform.Postgres, must.Must(builtin.New()),
+				t.Context(), commentedConstraints("total > 0", "new"), commentedConstraints("total > 0", test.previous), platform.Postgres, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintCommentsChanged, qt.DeepEquals, test.want)

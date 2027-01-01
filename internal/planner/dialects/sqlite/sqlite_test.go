@@ -19,6 +19,7 @@ import (
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -56,7 +57,7 @@ func TestPlannerCreatesTableWithInlineConstraints(t *testing.T) {
 	diff := &difftypes.SchemaDiff{TablesAdded: difftypes.TableCreationsFor(desired, identifier.ForDialect("sqlite"), "users")}
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -67,7 +68,7 @@ func TestPlannerCreatesTableWithInlineConstraints(t *testing.T) {
 	c.Assert(table.Constraints, qt.HasLen, 2)
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -114,7 +115,7 @@ func TestPlannerCreatesAddedTablesWithQualifiedConstraintDiffs(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -136,7 +137,7 @@ func TestPlannerDropsTablesWithQualifiedConstraintDiffs(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLite,
 	)
 
@@ -170,7 +171,7 @@ func TestPlannerAddsColumnsAndIndexes(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -207,7 +208,7 @@ func TestPlannerRebuildsTableWhenDroppingColumn(t *testing.T) {
 	}}}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -249,7 +250,7 @@ func TestPlannerRebuildStepsAsideFromADeclaredTableName(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -290,7 +291,7 @@ func TestPlannerRejectsUnsafeTableRebuildPreconditions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := planner.GenerateSchemaDiffAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(diff, tt.desired), platform.SQLite,
 			)
 			c.Assert(nodes, qt.IsNil)
@@ -357,7 +358,7 @@ func TestPlannerRebuildsATableOtherTablesReferTo(t *testing.T) {
 			c := qt.New(t)
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(diff, tt.desired), platform.SQLite,
 			)
 			c.Assert(err, qt.IsNil)
@@ -403,7 +404,7 @@ func TestPlannerRebuildStepsAsideFromARemovedTableName(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -469,7 +470,7 @@ func TestPlannerRebuildsForAddColumnShapesAlterCannotExpress(t *testing.T) {
 			}}}
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(diff, desired), platform.SQLite,
 			)
 
@@ -506,7 +507,7 @@ func TestPlannerRefusesRebuiltNotNullAddWithoutDefault(t *testing.T) {
 	}}}
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -550,7 +551,7 @@ func TestPlannerDropsIndexesAndTables(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -728,7 +729,7 @@ func TestPlannerRebuildsTableForChangesAlterTableCannotExpress(t *testing.T) {
 			c := qt.New(t)
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(test.diff, test.desired), platform.SQLite,
 			)
 
@@ -767,7 +768,7 @@ func TestPlannerRebuildRefusesAddedNotNullColumnWithoutDefault(t *testing.T) {
 	}}}
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -823,7 +824,7 @@ func TestPlannerRebuildEmitsIndexesAndTriggersOnce(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -874,7 +875,7 @@ func TestPlannerEmitsTriggerChangesWithoutRebuild(t *testing.T) {
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -888,7 +889,7 @@ func TestPlannerRejectsUnqualifiedExistingTableConstraintChanges(t *testing.T) {
 	diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{{Name: "users_name_key"}}}
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLite,
 	)
 
@@ -914,7 +915,7 @@ func TestPlannerRejectsSQLiteExcludeConstraint(t *testing.T) {
 	diff := &difftypes.SchemaDiff{TablesAdded: difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "bookings")}
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -966,7 +967,7 @@ func TestPlannerRebuildExcludesColumnsAddedBesideAConstraintChange(t *testing.T)
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -1002,7 +1003,7 @@ func TestPlanner_RefusesAColumnOnARelationTheSchemaDoesNotDeclare(t *testing.T) 
 	}}}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -1119,7 +1120,7 @@ func TestPlannerInlineConstraintsComeFromTheCreation(t *testing.T) {
 		}}
 
 		nodes, err := planner.GenerateSchemaDiffAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, platform.SQLite,
 		)
 
@@ -1146,7 +1147,7 @@ func TestPlannerInlineConstraintsComeFromTheCreation(t *testing.T) {
 		}}}
 
 		nodes, err := planner.GenerateSchemaDiffAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, platform.SQLite,
 		)
 
@@ -1200,7 +1201,7 @@ func TestPlannerBackfillsANullWithTheDefaultOfTheNewTable(t *testing.T) {
 			}}}
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(diff, usersRebuildSchema(usersNameField(test.field), nil)), platform.SQLite,
 			)
 

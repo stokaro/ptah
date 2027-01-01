@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
@@ -23,7 +23,7 @@ const dictionarySource = "CREATE DICTIONARY dd (id UInt64, n String) PRIMARY KEY
 
 func TestDictionaryPlan(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.Read([]byte("CREATE TABLE t (id UInt64, n String) ENGINE=MergeTree ORDER BY id;"+dictionarySource+"CREATE VIEW lookups AS SELECT dictGet('dd', 'n', id) AS n FROM t;"), platform.ClickHouse)
 	c.Assert(err, qt.IsNil)
 	c.Assert(desired.Dictionaries, qt.HasLen, 1)
@@ -39,7 +39,7 @@ func TestDictionaryPlan(t *testing.T) {
 
 func TestDictionaryIndependentSourceRollback(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const sql = `CREATE TABLE t1 (id UInt64, n String) ENGINE=MergeTree ORDER BY id;
  CREATE TABLE t2 (id UInt64, n String) ENGINE=MergeTree ORDER BY id;
  CREATE DICTIONARY d1 (id UInt64, n String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 't1')) LAYOUT(HASHED()) LIFETIME(300);
@@ -63,7 +63,7 @@ func TestDictionaryIndependentSourceRollback(t *testing.T) {
 
 func TestDictionaryPlanCatalog(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, err := atlashcl.ParseWithOptions(t.Context(), []byte(`dictionary "dd" {
  attributes="id UInt64, n String"
  primary_key="id"

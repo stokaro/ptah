@@ -12,13 +12,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/schemadiff"
@@ -48,7 +46,7 @@ func roundingDiff(c *qt.C) *difftypes.SchemaDiff {
 }
 
 func planRoundingSpecs(c *qt.C, policy DiffPolicy, qualifier migrationwrite.Qualifier) generatedMigrationSpec {
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		roundingDiff(c), roundingDeclaration(), roundingRead(),
 		postgresInfo(capability.Postgres16()), 100, "lower_scale", policy, qualifier,
 	)
@@ -116,7 +114,7 @@ func TestPlanGeneratedMigrationSpecs_NoRoundingWritesNoCheck(t *testing.T) {
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, roundingRead(), "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, roundingRead(), postgresInfo(capability.Postgres16()), 100, "widen", DiffPolicy{}, migrationwrite.Qualifier{},
 	)
 
@@ -135,7 +133,7 @@ func planSplitRoundingSpecs(c *qt.C, policy DiffPolicy) []generatedMigrationSpec
 	diff.EnumsModified = []difftypes.EnumDiff{{EnumName: "status", ValuesAdded: []string{"archived"}}}
 	desired := roundingDeclaration()
 	desired.Enums = []schemamodel.Enum{{Name: "status", Values: []string{"active", "archived"}}}
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, roundingRead(), postgresInfo(capability.Postgres16()), 100, "lower_scale", policy,
 		migrationwrite.Qualifier{},
 	)
@@ -224,7 +222,7 @@ func TestPlanGeneratedMigrationSpecs_UnreadRollbackChecksForNoValue(t *testing.T
 	c := qt.New(t)
 	desired, current, diff := unreadWideningDiff(c)
 
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale",
 		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, migrationwrite.Qualifier{},
 	)
@@ -245,7 +243,7 @@ func TestPlanGeneratedMigrationSpecs_AllowedUnreadRollbackWritesANote(t *testing
 	c := qt.New(t)
 	desired, current, diff := unreadWideningDiff(c)
 
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale",
 		DiffPolicy{AllowValueRounding: true}, migrationwrite.Qualifier{},
 	)
@@ -284,7 +282,7 @@ func planWideningSpecs(c *qt.C, policy DiffPolicy, qualifier migrationwrite.Qual
 	current.Tables[0].Columns[0].ColumnType = "numeric(8,1)"
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale", policy, qualifier,
 	)
 	c.Assert(err, qt.IsNil)
@@ -306,7 +304,7 @@ func TestPlanGeneratedMigrationSpecs_SplitWideningChecksOnlyTheTransactionalDown
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "widen_scale", DiffPolicy{}, migrationwrite.Qualifier{},
 	)
 
@@ -341,7 +339,7 @@ func TestPlanGeneratedMigrationSpecs_TextBackToANumberChecksForNoValue(t *testin
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
-	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), builtintest.Runtime(),
 		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "to_text",
 		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, migrationwrite.Qualifier{},
 	)

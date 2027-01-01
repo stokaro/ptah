@@ -8,9 +8,8 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/generator"
 )
@@ -30,7 +29,7 @@ func TestGenerateCheckpointFromShadow_ReplaysHistoryIntoCumulativeSnapshot(t *te
 
 	shadowURL := "sqlite://" + filepath.Join(t.TempDir(), "shadow.db")
 
-	up, down, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: must.Must(builtin.New()), ShadowDatabaseURL: shadowURL,
+	up, down, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: builtintest.Runtime(), ShadowDatabaseURL: shadowURL,
 		MigrationsDir: dir,
 		Dialect:       "sqlite",
 	})
@@ -67,7 +66,7 @@ func TestGenerateCheckpointFromShadow_UsesProvidedSnapshotInsteadOfPath(t *testi
 		)},
 	}
 
-	up, _, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{Runtime: must.Must(builtin.New()), ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
+	up, _, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{Runtime: builtintest.Runtime(), ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
 		MigrationsDir: reopenedDir,
 		MigrationsFS:  authorized,
 		Dialect:       "sqlite",
@@ -82,7 +81,7 @@ func TestGenerateCheckpointFromShadow_EmptyDirectoryErrors(t *testing.T) {
 	c := qt.New(t)
 
 	shadowURL := "sqlite://" + filepath.Join(t.TempDir(), "shadow.db")
-	_, _, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: must.Must(builtin.New()), ShadowDatabaseURL: shadowURL,
+	_, _, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: builtintest.Runtime(), ShadowDatabaseURL: shadowURL,
 		MigrationsDir: t.TempDir(),
 		Dialect:       "sqlite",
 	})
@@ -111,7 +110,7 @@ func TestGenerateCheckpointFromShadow_RefusesASettingItCannotKeep(t *testing.T) 
 			c := qt.New(t)
 
 			up, down, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{
-				Runtime:                         must.Must(builtin.New()),
+				Runtime:                         builtintest.Runtime(),
 				ShadowDatabaseURL:               test.shadow,
 				MigrationsDir:                   t.TempDir(),
 				RetainClickHouseProfileSettings: []string{test.keep},

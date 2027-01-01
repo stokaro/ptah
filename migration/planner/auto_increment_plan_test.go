@@ -6,12 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -60,7 +59,7 @@ func TestGenerateSchemaDiffSQLStatements_MySQLFamilyModifyStatesPrimaryKeyOnlyWh
 				c := qt.New(t)
 
 				got, err := planner.GenerateSchemaDiffSQLStatements(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					oneModifiedColumn(test.desired, test.changes), dialect,
 				)
 
@@ -90,7 +89,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerIdentityChange_FailurePath(t *
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				oneModifiedColumn(test.desired, map[string]string{"auto_increment": test.change}), platform.SQLServer,
 			)
 

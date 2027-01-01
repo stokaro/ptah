@@ -8,12 +8,11 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/generator"
@@ -346,7 +345,7 @@ func newSQLiteMigrationOptions(
 	c.Cleanup(func() {
 		c.Check(conn.Close(), qt.IsNil)
 	})
-	return generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), Generated: &schemamodel.Database{
+	return generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), Generated: &schemamodel.Database{
 		Tables: []schemamodel.Table{
 			{StructName: "User", Name: "users"},
 		},

@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -46,7 +46,7 @@ func TestConvert_DescribesTemporalKeys(t *testing.T) {
 		},
 	}
 
-	got := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", must.Must(builtin.New())))
+	got := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", builtintest.Runtime()))
 
 	tables := make(map[string]bool)
 	for _, table := range got.Tables {

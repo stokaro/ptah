@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -17,7 +16,7 @@ import (
 
 func TestClickHouseSQLFunctionPlan(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.Read([]byte(`
 CREATE FUNCTION plus_one AS (x) -> x + 1;
 CREATE TABLE t (id UInt32, n UInt32 DEFAULT plus_one(id)) ENGINE = MergeTree ORDER BY id;
@@ -34,7 +33,7 @@ CREATE VIEW v AS SELECT plus_one(id) AS n FROM t;`), platform.ClickHouse)
 }
 func TestClickHouseHCLFunctionPlan(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, err := atlashcl.ParseWithOptions(t.Context(), []byte(`function "plus_one" { as = "(x) -> x + 1" }`), "schema.hcl", atlashcl.Options{Dialect: platform.ClickHouse, HCL: runtime.HCL()})
 	c.Assert(err, qt.IsNil)
 	current := &catalog.Database{Functions: []catalog.Function{{Name: "plus_one", Body: "x -> (x + 1)"}, {Name: "unmanaged", Body: "x -> x"}}}

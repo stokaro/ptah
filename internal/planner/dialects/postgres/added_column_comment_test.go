@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -41,7 +41,7 @@ func addedColumnsDiff(columns ...schemamodel.Field) *difftypes.SchemaDiff {
 // renderStyledPlan plans diff in style and renders it for PostgreSQL 18.
 func renderStyledPlan(c *qt.C, style planext.StatementStyle, diff *difftypes.SchemaDiff) string {
 	c.Helper()
-	nodes, err := postgres.New().WithStatementStyle(style).GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := postgres.New().WithStatementStyle(style).GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, capability.Postgres18(), nodes...)
 	c.Assert(err, qt.IsNil)
@@ -184,7 +184,7 @@ COMMENT ON COLUMN "tasks"."search_vector" IS 'search:v2';
 			c := qt.New(t)
 			planner := postgres.NewWithCapabilities(test.caps).WithStatementStyle(planext.StatementStyleExact)
 
-			nodes, err := planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), generatedColumnChange())
+			nodes, err := planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), generatedColumnChange())
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, test.caps, nodes...)
 

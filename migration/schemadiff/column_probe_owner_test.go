@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemacomparison"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -30,7 +29,7 @@ func TestDatabaseComparisonSkipsSpellingProbesForColumnOwner(t *testing.T) {
 	desired.Functions, current.Functions = nil, nil
 	desired.Fields[1].DefaultExpr = "owned_default()"
 	stop := errors.New("validation reached")
-	embedded := must.Must(builtin.New())
+	embedded := builtintest.Runtime()
 	rendered := 0
 	service := probeRenderFunc(func(context.Context, renderer.Request) (renderer.Result, error) {
 		rendered++

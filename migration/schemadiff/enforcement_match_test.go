@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -218,7 +218,7 @@ func TestDeduplicate_KeepsConstraintsThatDifferInHowTheyCheck(t *testing.T) {
 func TestCompareSchemas_UnnamedChecksThatDifferInEnforcementPairWithThemselves(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), oneConditionTwice(), oneConditionTwice(), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), oneConditionTwice(), oneConditionTwice(), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
@@ -232,7 +232,7 @@ func TestCompareSchemas_UnnamedChecksThatDifferInEnforcementPairWithThemselves(t
 func TestCompareSchemas_AnUnnamedCheckAddedBesideItsEnforcedTwin(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), oneConditionTwice(), unnamedChecksDesired("hi > 0"), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), oneConditionTwice(), unnamedChecksDesired("hi > 0"), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)

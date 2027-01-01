@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -28,7 +27,7 @@ func TestGenerate_ASelfReferencingForeignKeyIsPlannedWithoutFinalize(t *testing.
 	desired := selfReferencingDeclaration()
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{
 			TablesAdded: difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "nodes"),
 		}, platform.Postgres,
@@ -50,7 +49,7 @@ func TestGenerate_AFinalizedDeclarationPlansItOnce(t *testing.T) {
 	schemamodel.Finalize(desired)
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{
 			TablesAdded: difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "nodes"),
 		}, platform.Postgres,

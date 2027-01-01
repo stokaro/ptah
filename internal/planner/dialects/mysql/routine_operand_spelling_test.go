@@ -10,7 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -45,14 +45,14 @@ func TestCompare_AModifiedFunctionRendersTheDeclarationAsWritten(t *testing.T) {
 		Language: "sql", Body: "RETURN n * 3;",
 	}}}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, builtintest.Runtime()))
 
 	c.Assert(diff.FunctionsModified, qt.HasLen, 1)
 	c.Assert(diff.FunctionsModified[0].Desired.Returns, qt.Equals, "INTEGER")
 	c.Assert(diff.FunctionsModified[0].Desired.Security, qt.Equals, "")
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.MySQL,
 	)
 

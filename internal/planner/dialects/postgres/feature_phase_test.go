@@ -21,7 +21,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -202,7 +202,7 @@ func TestPlanner_PlacesDependentFeatureOperations(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: test.phase}
+			runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: test.phase}
 
 			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, test.diff)
 
@@ -248,7 +248,7 @@ func TestPlanner_PlacesPrerequisiteFeatureOperations(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: test.phase}
+			runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: test.phase}
 
 			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, test.diff)
 
@@ -307,7 +307,7 @@ func TestPlanner_CreatesTheSchemaAnOwnersChangePlacesItsObjectIn(t *testing.T) {
 				test.subjectSchema, "placed")
 			diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{{Subject: subject, Value: &placedChange{Schema: test.schema}}}}
 
-			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), acceptingRuntime{Runtime: must.Must(builtin.New())}, diff)
+			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), acceptingRuntime{Runtime: builtintest.Runtime()}, diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(phaseOrder(nodes), qt.DeepEquals, test.want)
@@ -350,7 +350,7 @@ func TestPlanner_LetsTheOwnerOrderDependentOperations(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseDependent, ordered: test.ordered}
+			runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseDependent, ordered: test.ordered}
 
 			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, test.diff)
 
@@ -376,7 +376,7 @@ func TestPlanner_RefusesSplitReplacements(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := phaseRuntime{Runtime: must.Must(builtin.New()), phase: test.phase}
+			runtime := phaseRuntime{Runtime: builtintest.Runtime(), phase: test.phase}
 
 			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), runtime, exchange("guarded", "guarded"))
 
@@ -416,7 +416,7 @@ func TestPlanner_PlacesADependentOperationOfARemovedTable(t *testing.T) {
 	removal := difftypes.TableRemoval{Name: "orders"}
 	removal.Current.Table = catalog.Table{Name: "orders", Facets: must.Must(schemaext.NewFacets(&tsschema.ObservedHypertable{Column: "ts"}))}
 
-	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), removalRuntime{Runtime: must.Must(builtin.New())},
+	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), removalRuntime{Runtime: builtintest.Runtime()},
 		&difftypes.SchemaDiff{TablesRemoved: difftypes.TableRemovals{removal}})
 
 	c.Assert(err, qt.IsNil)
@@ -473,7 +473,7 @@ func TestPlanner_HandsACreatedTablesChildrenToTheirOwner(t *testing.T) {
 	}
 	var received featureplan.Request
 
-	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), creationRuntime{Runtime: must.Must(builtin.New()), received: &received}, diff)
+	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), creationRuntime{Runtime: builtintest.Runtime(), received: &received}, diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(phaseOrder(nodes), qt.DeepEquals, []string{"create table", "create view", "owner creates"})

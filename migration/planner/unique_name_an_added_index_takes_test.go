@@ -4,13 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
@@ -43,15 +41,15 @@ func bothWaysOfPlan(c *qt.C, dialect, held, desired string) (up, down []string) 
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &desiredSchema, current, dialect, runtime)
 	c.Assert(err, qt.IsNil)
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-		Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: &desiredSchema, CurrentSchema: current,
+		Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: &desiredSchema, CurrentSchema: current,
 		Dialect: dialect, Capabilities: capability.ForDialect(dialect),
 		Policy: generator.BidirectionalPlanPolicy{Create: generator.ConcurrentIndexDisabled, Drop: generator.ConcurrentIndexDisabled},
 	})
 	c.Assert(err, qt.IsNil)
 	options := planext.Options{Capabilities: capability.ForDialect(dialect), Statements: planext.StatementStyleExact}
-	up, err = planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), plan.Forward.Diff, dialect, options)
+	up, err = planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), plan.Forward.Diff, dialect, options)
 	c.Assert(err, qt.IsNil)
-	down, err = planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), plan.Reverse.Diff, dialect, options)
+	down, err = planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), plan.Reverse.Diff, dialect, options)
 	c.Assert(err, qt.IsNil)
 	return up, down
 }

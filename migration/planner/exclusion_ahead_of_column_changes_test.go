@@ -4,13 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
@@ -33,7 +31,7 @@ func exclusionPlanOf(c *qt.C, held, desired string) []string {
 	c.Assert(err, qt.IsNil)
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &desiredSchema, current, platform.Postgres, runtime)
 	c.Assert(err, qt.IsNil)
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.Postgres,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.Postgres,
 		planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: planext.StatementStyleExact})
 	c.Assert(err, qt.IsNil)
 	return statements

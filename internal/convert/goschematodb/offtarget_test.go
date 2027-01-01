@@ -9,8 +9,8 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -21,7 +21,7 @@ import (
 // serves it, it is converted.
 func TestToDBSchema_LeavesOutAnObjectTheTargetSkips(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.DesiredObject(
 		pgextension.Ref("pg_trgm"), pgextension.DesiredExtension{}))))}
 

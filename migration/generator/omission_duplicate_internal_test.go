@@ -16,7 +16,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -27,7 +27,7 @@ func engineOnPostgres() (*difftypes.SchemaDiff, *schemamodel.Database) {
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t", Engine: "InnoDB"}},
 		Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "INTEGER", Primary: true}},
 	}
-	diff := must.Must(schemadiff.CompareWithDialect(context.Background(), desired, &catalog.Database{}, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(context.Background(), desired, &catalog.Database{}, platform.Postgres, builtintest.Runtime()))
 	return diff, desired
 }
 
@@ -37,7 +37,7 @@ func TestGenerateUpMigrationSQL_SaysAnOmissionTheRendererCommentedOnce(t *testin
 	c := qt.New(t)
 	diff, desired := engineOnPostgres()
 
-	sql, err := upMigrationSQL(t.Context(), must.Must(builtin.New()), diff, desired, platform.Postgres)
+	sql, err := upMigrationSQL(t.Context(), builtintest.Runtime(), diff, desired, platform.Postgres)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(strings.Count(sql, "ENGINE=InnoDB"), qt.Equals, 1, qt.Commentf("migration body:\n%s", sql))

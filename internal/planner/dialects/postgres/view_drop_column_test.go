@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -20,7 +19,7 @@ import (
 func TestDropColumnUnderSelectStarViewRebuildsTheView(t *testing.T) {
 	c := qt.New(t)
 	diff := starViewLosesAColumn(c)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, "postgres")
 	c.Assert(err, qt.IsNil)
 	plan := strings.Join(statements, "\n")
@@ -46,7 +45,7 @@ func TestDropColumnUnderSelectStarViewKeepsARevokedPrivilegeRevoked(t *testing.T
 	diff := starViewLosesAColumn(c)
 	diff.CurrentCreationPrivileges = []catalog.CreationPrivilege{{ObjectType: "TABLE", Role: "reader", Privilege: "DELETE"}}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, "postgres")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), diff, "postgres")
 
 	c.Assert(err, qt.IsNil)
 	plan := strings.Join(statements, "\n")
@@ -72,7 +71,7 @@ func starViewLosesAColumn(c *qt.C) *difftypes.SchemaDiff {
 		Views:    []catalog.View{{Name: "v", Schema: "public", Body: "SELECT t.id, t.note FROM t", Comment: "old"}},
 		MatViews: []catalog.MaterializedView{{Name: "mv", Schema: "public", Body: "SELECT id FROM v"}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)

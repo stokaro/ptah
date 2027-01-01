@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -149,7 +148,7 @@ func TestCompare_GeneratedNameForeignKey_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared, kidsHolding(test.held),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -169,7 +168,7 @@ func TestCompare_GeneratedNameForeignKey_Disabled(t *testing.T) {
 	held.Disabled, held.NotValid = true, true
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), kidsDeclaring("", ""), kidsHolding(held),
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -249,7 +248,7 @@ func TestCompare_GeneratedNameForeignKey_Replaced(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared, kidsHolding(test.held),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.added)
@@ -273,7 +272,7 @@ func TestCompare_GeneratedNameForeignKey_EachKeyFindsItsOwn(t *testing.T) {
 	other.Name, other.ColumnNames, other.ColumnName = "SYS_C009302", []string{"X"}, "X"
 	held.Constraints = append(held.Constraints, other)
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, held, oracleRead(), nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, held, oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)

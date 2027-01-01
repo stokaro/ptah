@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -55,7 +55,7 @@ func TestPlanner_ADeclarationDoesNotDecideTheConcurrentBuild(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := postgres.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -75,7 +75,7 @@ func TestPlanner_ADeclarationDoesNotDecideTheConcurrentBuild(t *testing.T) {
 		nodes, err := postgres.NewWithCapabilities(caps).
 			WithConcurrentIndexes().
 			GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 		c.Assert(err, qt.IsNil)
@@ -95,7 +95,7 @@ func TestPlanner_ADeclarationDoesNotDecideTheConcurrentBuild(t *testing.T) {
 		nodes, err := postgres.New().
 			WithConcurrentIndexRefs(ref).
 			GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 		c.Assert(err, qt.IsNil)

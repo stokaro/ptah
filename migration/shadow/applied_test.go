@@ -12,7 +12,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -92,7 +92,7 @@ func appliedOptions(target *dbschema.DatabaseConnection, history migrator.Applie
 	edit func(*shadow.AppliedVerifyOptions),
 ) shadow.AppliedVerifyOptions {
 	opts := shadow.AppliedVerifyOptions{
-		Runtime:           must.Must(builtin.New()),
+		Runtime:           builtintest.Runtime(),
 		ShadowDatabaseURL: shadowDatabase,
 		TargetConn:        target,
 		Migrations:        history.Migrations,

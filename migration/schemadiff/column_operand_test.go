@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -46,7 +46,7 @@ func TestCompare_AColumnModificationCarriesTheDeclaredColumn(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
@@ -92,7 +92,7 @@ func TestCompare_AnEmbeddedColumnsModificationCarriesTheFoldedColumn(t *testing.
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
@@ -138,7 +138,7 @@ func TestCompare_ACollidingTableNameCarriesTheStructurallyIdentifiedColumn(t *te
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	modified := columnModificationsOf(c, diff.TablesModified, "tenant.data")
 	c.Assert(modified.Desired.StructName, qt.Equals, "Qualified")

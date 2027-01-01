@@ -8,15 +8,14 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/risk"
 	"ptah.run/migration/safety"
@@ -43,7 +42,7 @@ func prepareApply(c *qt.C, conn *dbschema.DatabaseConnection, desired *schemamod
 	c.Helper()
 	plan, err := atlasschema.PrepareApply(context.Background(), conn, atlasschema.ApplyRuntimeOptions{
 		Desired: desired,
-		Runtime: must.Must(builtin.New()),
+		Runtime: builtintest.Runtime(),
 		TxMode:  migrator.MigrationTxModeFile,
 	})
 	c.Assert(err, qt.IsNil)
@@ -96,7 +95,7 @@ func TestApplyRuntimePlanRating_ReadsWhatAPlanRecords(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			recorded, err := atlasschema.PreparePlanFile(ctx, conn, atlasschema.PlanFileOptions{
 				Desired: test.declared,
-				Runtime: must.Must(builtin.New()),
+				Runtime: builtintest.Runtime(),
 			})
 			c.Assert(err, qt.IsNil)
 
@@ -269,7 +268,7 @@ func TestPlanFileRating(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := atlasschema.PlanFile{Statements: test.statements}.Rating(context.Background(), must.Must(builtin.New()), "postgres")
+			got, err := atlasschema.PlanFile{Statements: test.statements}.Rating(context.Background(), builtintest.Runtime(), "postgres")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
@@ -329,7 +328,7 @@ func TestPlanFileRating_RatesAClauseAfterAStringWithoutBackslashEscapes(t *testi
 	cut := atlasschema.SplitApplyStatements(statement+";\n", session)
 	c.Assert(cut, qt.DeepEquals, []string{statement})
 
-	got, err := atlasschema.PlanFile{Statements: []atlasschema.PlanStatement{{SQL: cut[0]}}}.Rating(context.Background(), must.Must(builtin.New()), "mysql")
+	got, err := atlasschema.PlanFile{Statements: []atlasschema.PlanStatement{{SQL: cut[0]}}}.Rating(context.Background(), builtintest.Runtime(), "mysql")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, atlasschema.PlanRating{Severity: safety.Destructive, Total: 1, Statements: []atlasschema.RatedStatement{

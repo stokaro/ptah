@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -37,7 +36,7 @@ func skipPolicyFixture() (*difftypes.SchemaDiff, *schemamodel.Database) {
 func renderPostgresSkip(c *qt.C, diff *difftypes.SchemaDiff, desired *schemamodel.Database, kinds ...planext.ChangeKind) string {
 	c.Helper()
 	sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired), platform.Postgres,
 		planext.Options{SkipChangeKinds: kinds},
 	)

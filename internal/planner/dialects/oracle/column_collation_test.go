@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
 )
 
@@ -58,7 +57,7 @@ func TestPlanner_OraclePlansAChangedCollation_HappyPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := oracleplanner.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()), collationDiff(tc.field, tc.change, tc.current))
+				context.Background(), builtintest.Runtime(), collationDiff(tc.field, tc.change, tc.current))
 			c.Assert(err, qt.IsNil)
 			modifies := modifyColumnOperations(nodes)
 			c.Assert(modifies, qt.HasLen, 1)
@@ -78,7 +77,7 @@ func TestPlanner_OracleRefusesACollationOnAKeyedColumn_FailurePath(t *testing.T)
 		Indexes: []catalog.Index{{Name: "t_c_idx", Columns: []string{"C"}}},
 	})
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*collation of column "C" of table "T".*index "t_c_idx" uses the column.*`)

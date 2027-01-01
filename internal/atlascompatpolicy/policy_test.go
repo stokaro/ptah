@@ -26,6 +26,7 @@ import (
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/mssqlstorage"
 	migrationlint "ptah.run/migration/lint"
@@ -410,7 +411,7 @@ func TestStrictCEIgnoresOnlyInspectedSystemPlpgsqlExtension(t *testing.T) {
 // extension owner's object, and refuses one that holds another extension.
 func TestPrepareInspectedSchemaRemovesTheOwnedPlpgsqlBaseline(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := func(names ...string) *catalog.Database {
 		var objects []schemaext.Object
 		for _, name := range names {
@@ -1214,7 +1215,7 @@ func inspectedPublications(c *qt.C, names ...string) *catalog.Database {
 // planning loses it, so a live database on the desired side plans none.
 func TestStrictCEInspectedPublication_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := inspectedPublications(c, "supabase_realtime", "dbz_publication")
 	model := &schemamodel.Database{FeatureObjects: read.FeatureObjects}
 
@@ -1307,7 +1308,7 @@ func TestFullCompatibilityRetainsSQLServerStorage_HappyPath(t *testing.T) {
 func TestStrictCEAcceptsPostgresPublicDefaultsAfterUpgrade(t *testing.T) {
 	c := qt.New(t)
 	policy := atlascompatpolicy.StrictCE()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	snapshot := &catalog.Database{Grants: []catalog.Grant{
 		{Role: "PUBLIC", Privilege: "USAGE", ObjectName: "public", ObjectType: "SCHEMA"},
 		{Role: "PUBLIC", Privilege: "CREATE", ObjectName: "public", ObjectType: "SCHEMA"},

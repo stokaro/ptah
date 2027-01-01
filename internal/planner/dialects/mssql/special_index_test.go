@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -62,7 +61,7 @@ table "d" {
 }`
 
 func TestSQLServerSpecialIndexes(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	t.Run("sql", func(t *testing.T) {
 		c := qt.New(t)
 		desired, _, err := sqlschema.ReadWith(t.Context(), []byte(specialDDL), platform.SQLServer, nil, sqlschema.Options{Owners: runtime.SQL(), Relations: runtime})
@@ -97,7 +96,7 @@ func checkSpecialPlan(c *qt.C, runtime *engine.Runtime, desired *schemamodel.Dat
 }
 func TestSQLServerSpecialIndexRefusal(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	for _, src := range []string{strings.Replace(specialHCL, "type=XML", "type=UNKNOWN", 1), strings.Replace(specialHCL, "primary_key=true", "primary_key=false", 1), strings.Replace(specialHCL, "type=COLUMNSTORE }", "type=SPATIAL }", 1)} {
 		_, err := atlashcl.ParseWithOptions(t.Context(), []byte(src), "schema.hcl", atlashcl.Options{Dialect: platform.SQLServer, HCL: runtime.HCL()})
 		c.Check(err, qt.IsNotNil)

@@ -22,6 +22,7 @@ import (
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -145,7 +146,7 @@ func TestPlanner_RowTTLIsRefusedWithoutAnOwner(t *testing.T) {
 
 			planner := postgres.NewForDialect(test.dialect, test.caps)
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				ttlDiff(&crdbschema.Policy{ExpirationExpression: "expires_at"}, nil),
 			)
 
@@ -166,7 +167,7 @@ func TestPlanner_UnchangedTTLPlansNothing(t *testing.T) {
 
 	planner := postgres.NewForDialect(platform.CockroachDB, capability.CockroachDB26())
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, nil),
 	)
 
@@ -183,7 +184,7 @@ func planRowTTL(c *qt.C, diff *difftypes.SchemaDiff) []string {
 
 	planner := postgres.NewForDialect(platform.CockroachDB, capability.CockroachDB26())
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, nil),
 	)
 	c.Assert(err, qt.IsNil)

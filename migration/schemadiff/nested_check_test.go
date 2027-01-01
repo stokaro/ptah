@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -35,7 +34,7 @@ func nestedCheckPlan(c *qt.C, dialect, declared, held string) int {
 		}}},
 		Constraints: []catalog.Constraint{{Name: "ck", TableName: "q", Type: "CHECK", CheckClause: new(held)}},
 	}
-	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, serverOf(dialect), nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, serverOf(dialect), nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return len(diff.ConstraintsAdded) + len(diff.ConstraintsRemoved)
 }

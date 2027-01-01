@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -56,7 +55,7 @@ func TestCompareWithDatabaseInfoRefusesUnknownRolePasswordStateFailurePath(t *te
 				}}},
 				test.current,
 				postgresInfo(),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -77,7 +76,7 @@ func TestCompareWithDatabaseInfoKnownAbsentRolePasswordPlansUpdateHappyPath(t *t
 			PasswordState: catalog.RolePasswordAbsent,
 		}}},
 		postgresInfo(),
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -96,7 +95,7 @@ func TestCompareWithDatabaseInfoKnownPresentRolePasswordPlansNothingHappyPath(t 
 			PasswordState: catalog.RolePasswordPresent,
 		}}},
 		postgresInfo(),
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -109,7 +108,7 @@ func TestCompareWithDatabaseInfoNewRoleMayDeclarePasswordHappyPath(t *testing.T)
 		t.Context(), &schemamodel.Database{Roles: []schemamodel.Role{{Name: "new_user", Password: "new-password"}}},
 		&catalog.Database{},
 		postgresInfo(),
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

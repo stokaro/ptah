@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -21,7 +22,7 @@ import (
 // Oracle's reader tells the two apart. It answers the rollback's statements.
 func oracleKeyRemovalPlan(c *qt.C, ownNotNull bool) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		StoredNames: true,
 		Tables: []catalog.Table{{Name: "T", Columns: []catalog.Column{

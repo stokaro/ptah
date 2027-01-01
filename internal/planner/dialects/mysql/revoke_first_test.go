@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -56,7 +55,7 @@ func TestPlan_MySQLFamilyRevokesBeforeANameComesBack(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), nameComesBack(), dialect,
+				context.Background(), builtintest.Runtime(), nameComesBack(), dialect,
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -107,7 +106,7 @@ func TestPlan_MySQLFamilyGrantsBackAColumnPrivilegeOnceItsColumnExists(t *testin
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), columnPrivilegeOnANameThatComesBack(), dialect,
+				context.Background(), builtintest.Runtime(), columnPrivilegeOnANameThatComesBack(), dialect,
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -182,7 +181,7 @@ func TestPlan_MySQLFamilyGrantsBackAColumnPrivilegeOnceItsViewIsReplaced(t *test
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), columnPrivilegeOnAReplacedView(), dialect,
+				context.Background(), builtintest.Runtime(), columnPrivilegeOnAReplacedView(), dialect,
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -252,7 +251,7 @@ func TestPlan_MySQLGrantsARespelledColumnPrivilegeOnceItsColumnExists(t *testing
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), test.diff(), "mysql",
+				context.Background(), builtintest.Runtime(), test.diff(), "mysql",
 			)
 
 			c.Assert(err, qt.IsNil)

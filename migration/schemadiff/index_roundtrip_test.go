@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/dbschema/sqlite"
@@ -44,7 +44,7 @@ func TestCompare_IndexPredicatesFollowTargetStorage(t *testing.T) {
 	} {
 		t.Run(row.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := indexRoundTripSchema(c, runtime, row.dialect, row.ddl)
 			held := must.Must(goschematodb.ToDBSchema(t.Context(), &desired, row.dialect, runtime))
 			held.Tables[0].Columns[0].IsUnique = row.columnUnique
@@ -65,7 +65,7 @@ func TestCompareSchemas_OracleIndexDefinitionChanges(t *testing.T) {
 	} {
 		t.Run(changed, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			before := indexRoundTripSchema(c, runtime, platform.Oracle, table+"CREATE INDEX ix ON t (a)")
 			after := indexRoundTripSchema(c, runtime, platform.Oracle, table+changed)
 			diff, err := schemadiff.CompareSchemas(t.Context(), &after, &before, platform.Oracle, runtime)
@@ -83,7 +83,7 @@ func TestCompareSchemas_OracleIndexDefinitionChanges(t *testing.T) {
 
 func TestCompare_OracleIndexCatalogSpelling(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := indexRoundTripSchema(c, runtime, platform.Oracle,
 		`CREATE TABLE t (id NUMBER(19) PRIMARY KEY, b VARCHAR2(20) COLLATE BINARY_CI);
 		 CREATE INDEX ix ON t (upper(b) DESC, b);`)
@@ -96,7 +96,7 @@ func TestCompare_OracleIndexCatalogSpelling(t *testing.T) {
 
 func TestCompare_OracleIndexKeepsAQuotedExpressionIdentifierDistinct(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const table = `CREATE TABLE t (id NUMBER(19) PRIMARY KEY, "1" NUMBER(10)); `
 	before := indexRoundTripSchema(c, runtime, platform.Oracle, table+`CREATE INDEX ix ON t ((id + "1"))`)
 	after := indexRoundTripSchema(c, runtime, platform.Oracle, table+`CREATE INDEX ix ON t ((id + 1))`)
@@ -110,7 +110,7 @@ func TestCompare_SqliteMixedIndexPartsConverge(t *testing.T) {
 	const ddl = `CREATE TABLE t (a TEXT, b INTEGER, c INTEGER);
 CREATE INDEX i ON t (lower(a), b DESC, (b + c) DESC, lower(a) DESC);`
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	db, err := sql.Open("sqlite", ":memory:")
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
@@ -130,7 +130,7 @@ func TestCompare_MySQLFamilyPrimaryKeyPartsRoundTrip(t *testing.T) {
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := indexRoundTripSchema(c, runtime, dialect, table+"(a(20), b DESC))")
 			held := must.Must(goschematodb.ToDBSchema(t.Context(), &desired, dialect, runtime))
 			exported := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), held, dialect, runtime))

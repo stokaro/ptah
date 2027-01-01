@@ -9,13 +9,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -92,12 +91,12 @@ func TestGenerateDownMigrationSQL_RestoresModifiedViewInANamedSchema(t *testing.
 				schema, db, catalog.ServerInfo{
 					Dialect:             test.dialect,
 					IdentifierSemantics: semantics,
-				}, nil, must.Must(builtin.New()),
+				}, nil, builtintest.Runtime(),
 			)
 			c.Assert(err, qt.IsNil)
 			c.Assert(upDiff.ViewsModified, qt.HasLen, 1)
 
-			downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, schema, db, test.dialect)
 			c.Assert(err, qt.IsNil)
 

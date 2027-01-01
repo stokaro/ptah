@@ -4,10 +4,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemavalidate"
 )
 
@@ -33,7 +32,7 @@ func TestCollect_IndexOnView_HappyPath(t *testing.T) {
 		t.Run(attributes[0], func(t *testing.T) {
 			c := qt.New(t)
 
-			problems, err := schemavalidate.Collect(c.Context(), must.Must(builtin.New()), viewIndexSchema(attributes...), "sqlserver")
+			problems, err := schemavalidate.Collect(c.Context(), builtintest.Runtime(), viewIndexSchema(attributes...), "sqlserver")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(messages(problems), qt.HasLen, 0)
@@ -59,7 +58,7 @@ func TestCollect_IndexOnView_FailurePath(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			problems, err := schemavalidate.Collect(c.Context(), must.Must(builtin.New()), viewIndexSchema(row.attributes...), row.dialect)
+			problems, err := schemavalidate.Collect(c.Context(), builtintest.Runtime(), viewIndexSchema(row.attributes...), row.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(problems, qt.HasLen, 1)

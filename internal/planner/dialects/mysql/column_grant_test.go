@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -252,7 +251,7 @@ func TestPlan_MySQLFamilyColumnGrants_HappyPath(t *testing.T) {
 				c := qt.New(t)
 
 				statements, err := planner.GenerateSchemaDiffSQLStatements(
-					context.Background(), must.Must(builtin.New()), test.diff(), dialect,
+					context.Background(), builtintest.Runtime(), test.diff(), dialect,
 				)
 
 				c.Assert(err, qt.IsNil)
@@ -297,7 +296,7 @@ func TestPlan_MySQLFamilyColumnSpelledOtherwise_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), test.diff(), test.dialect,
+				context.Background(), builtintest.Runtime(), test.diff(), test.dialect,
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -317,7 +316,7 @@ func TestPlan_OracleTakesOnlyRemovedColumnGrants(t *testing.T) {
 	diff := &difftypes.SchemaDiff{CurrentGrants: held, GrantsRemoved: held[:2], GrantsAdded: []difftypes.GrantRef{
 		{Role: "payroll", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "employees", Column: "office"},
 	}}
-	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, "oracle")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), diff, "oracle")
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.DeepEquals, []string{
 		"REVOKE UPDATE ON employees FROM payroll",
@@ -343,7 +342,7 @@ func TestPlan_MySQLFamilyColumnGrants_FailurePath(t *testing.T) {
 			}}
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), diff, test.dialect,
+				context.Background(), builtintest.Runtime(), diff, test.dialect,
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -363,7 +362,7 @@ func TestPlan_MySQLFamilyColumnSpellings_FailurePath(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), twoSpellingsHeld("t1"), dialect,
+				context.Background(), builtintest.Runtime(), twoSpellingsHeld("t1"), dialect,
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -418,7 +417,7 @@ func TestPlan_MySQLFamilyRevokeAllBetweenTwoStates_HappyPath(t *testing.T) {
 		for _, test := range tests {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				diff, err := schemadiff.CompareSchemas(c.Context(), test.desired, grantsAllOnT1(all, id), dialect, runtime)
 				c.Assert(err, qt.IsNil)
 

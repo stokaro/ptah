@@ -15,7 +15,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/migration/schemadiff"
@@ -242,7 +241,7 @@ func TestOwnershipRoundTrip_ADroppedObjectIsStillReported(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), ownershipCatalog(shape), "postgres", must.Must(builtin.New())))
+			desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), ownershipCatalog(shape), "postgres", builtintest.Runtime()))
 			desired.Indexes = nil
 			desired.Constraints = nil
 			desired.FeatureObjects = schemaext.Objects{}
@@ -254,7 +253,7 @@ func TestOwnershipRoundTrip_ADroppedObjectIsStillReported(t *testing.T) {
 				desired.Fields[index].Primary = false
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, ownershipCatalog(shape), "postgres", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, ownershipCatalog(shape), "postgres", builtintest.Runtime()))
 
 			c.Assert(len(objectChanges(diff)) > 0, qt.IsTrue,
 				qt.Commentf("a desired schema declaring none of the objects planned nothing"))

@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -38,7 +38,7 @@ func TestDocumentProjectionResolvesEmptyAndDefaultKeys(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			source := propertyDocument(test.properties)
-			projected, err := goschematodb.ToDBSchema(t.Context(), source, "clickhouse", must.Must(builtin.New()))
+			projected, err := goschematodb.ToDBSchema(t.Context(), source, "clickhouse", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			value, found, err := schemaext.FacetAs[*chschema.ObservedTable](projected.Tables[0].Facets, chschema.TableKind)
 			c.Assert(err, qt.IsNil)
@@ -56,7 +56,7 @@ func TestDocumentProjectionResolvesEmptyAndDefaultKeys(t *testing.T) {
 
 func TestDocumentProjectionPreservesExplicitKnowledgeLimits(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := propertyDocument(map[string]string{"order_by": "id"})
 	models := runtime.Codecs().Definitions()
 	index := slices.IndexFunc(models, func(model schemaext.CodecIdentity) bool {
@@ -77,7 +77,7 @@ func TestCompareDocumentsRetainsDefaultsFromCommonCurrentTable(t *testing.T) {
 	c := qt.New(t)
 	current := propertyDocument(nil)
 	desired := propertyDocument(map[string]string{"settings": "index_granularity = 4096"})
-	diff, err := schemadiff.CompareSchemas(t.Context(), desired, current, "clickhouse", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareSchemas(t.Context(), desired, current, "clickhouse", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].FeatureChanges, qt.HasLen, 1)

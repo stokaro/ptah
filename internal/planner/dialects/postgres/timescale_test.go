@@ -22,7 +22,7 @@ import (
 	"ptah.run/dialect/timescaledb/tsast"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -167,7 +167,7 @@ func TestPlanner_PlacesTimescaleOperationsInTheCommonOrder(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), test.diff)
+			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), test.diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(timescaleOrder(nodes), qt.DeepEquals, test.want)
@@ -201,7 +201,7 @@ func TestPlanner_RefusesToReplaceAnAggregateAnotherReads(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), &difftypes.SchemaDiff{
+			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), &difftypes.SchemaDiff{
 				FeatureChanges: test.changes})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -267,7 +267,7 @@ func TestPlanner_RefusesWhatTimescaleDBCannotUndo(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), test.diff)
+			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), test.diff)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err.Error(), qt.Equals, test.want)
@@ -282,7 +282,7 @@ func TestPlanner_RefusesWhatTimescaleDBCannotUndo(t *testing.T) {
 func TestPlanner_PlansAnAddedHypertable(t *testing.T) {
 	c := qt.New(t)
 
-	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()),
+	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{hypertableChange("readings", nil, &tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day"})}})
 
 	c.Assert(err, qt.IsNil)
@@ -391,7 +391,7 @@ func TestPlanner_DropsAHypertableWithItsTable(t *testing.T) {
 			removal := difftypes.TableRemoval{Name: "readings"}
 			removal.Current.Table = catalog.Table{Name: "readings", Facets: facets}
 
-			nodes, err := postgres.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(context.Background(), must.Must(builtin.New()),
+			nodes, err := postgres.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(context.Background(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{TablesRemoved: difftypes.TableRemovals{removal}})
 
 			c.Assert(err, qt.IsNil)

@@ -9,12 +9,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mssql"
@@ -226,7 +225,7 @@ func answeringThreeTables(query string, args []driver.NamedValue) (dbtest.QueryR
 func TestReader_LeavesASystemVersionedTableOutBesideAKeptOne(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringThreeTables)
-	ctx := atlasfilter.ReadScope(t.Context(), must.Must(builtin.New()).Selections(), nil, []string{"other"})
+	ctx := atlasfilter.ReadScope(t.Context(), builtintest.Runtime().Selections(), nil, []string{"other"})
 
 	_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)
 

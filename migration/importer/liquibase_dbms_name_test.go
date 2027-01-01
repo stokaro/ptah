@@ -5,10 +5,9 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/importer"
 )
 
@@ -175,7 +174,7 @@ func TestWithLiquibaseDBMS_WithDialect_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	parser, err := importer.ParserByName("liquibase")
 	c.Assert(err, qt.IsNil)
-	rendering, err := importer.WithRendering(parser, "postgres", capability.ForDialect("postgres"), must.Must(builtin.New()))
+	rendering, err := importer.WithRendering(parser, "postgres", capability.ForDialect("postgres"), builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	selecting, err := importer.WithLiquibaseDBMS(rendering, "postgresql")
 	c.Assert(err, qt.IsNil)

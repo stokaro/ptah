@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -138,7 +138,7 @@ func TestPlanBidirectionalSchemaDiff_ChangedRoutineGrantSnapshot(t *testing.T) {
 
 func changedRoutineGrantPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (up, down string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	semantics := identifier.ForDialect(platform.Postgres)
 	semantics.DefaultSchema = "public"
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,

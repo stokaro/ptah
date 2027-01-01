@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/migration/schemadiff"
 )
@@ -123,7 +124,7 @@ func removedKinds(removals difftypes.ConstraintRemovals) []string {
 func comparePostgres(desired *schemamodel.Database, current *catalog.Database) *difftypes.SchemaDiff {
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = platform.Postgres
-	return must.Must(schemadiff.CompareWithOptions(context.Background(), desired, current, opts, must.Must(builtin.New())))
+	return must.Must(schemadiff.CompareWithOptions(context.Background(), desired, current, opts, builtintest.Runtime()))
 }
 
 // TestCompare_AColumnForeignKeyIsPairedByItsName covers stokaro/ptah#3718.
@@ -210,7 +211,7 @@ func TestCompare_AColumnForeignKeyUnderAnotherNameIsPairedByNameOnMySQL(t *testi
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = platform.MySQL
 
-	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), childDeclaringColumnKey(""), childHolding(live), opts, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), childDeclaringColumnKey(""), childHolding(live), opts, builtintest.Runtime()))
 
 	c.Assert(constraintNames(diff.ConstraintsAdded.Names()), qt.DeepEquals, []string{"fk_c_p_id"})
 	c.Assert(removedKinds(diff.ConstraintsRemoved), qt.DeepEquals, []string{"c_ibfk_1 FOREIGN KEY"})
@@ -224,7 +225,7 @@ func TestCompare_AColumnForeignKeyUnderAnotherNameMigrationSQL(t *testing.T) {
 	diff := comparePostgres(childDeclaringColumnKey("c_p_id_fkey"), childHolding(renamedKey))
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)

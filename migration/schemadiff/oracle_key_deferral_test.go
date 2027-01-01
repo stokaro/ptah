@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -49,7 +49,7 @@ func TestCompare_OracleKeyDeferral_Synced(t *testing.T) {
 	desired.FeatureObjects = schemaext.Objects{}
 	desired.FeatureCoverage = schemaext.Coverage{}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, oracleSlotsCatalog(true, "deferred"), platform.Oracle, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, oracleSlotsCatalog(true, "deferred"), platform.Oracle, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
@@ -66,10 +66,10 @@ func TestCompare_OracleKeyDeferral_Changed(t *testing.T) {
 	desired.Constraints = desired.Constraints[:1]
 	desired.FeatureObjects = schemaext.Objects{}
 	desired.FeatureCoverage = schemaext.Coverage{}
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, oracleSlotsCatalog(false, ""), platform.Oracle, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, oracleSlotsCatalog(false, ""), platform.Oracle, builtintest.Runtime()))
 
 	plan, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Oracle, planext.Options{Capabilities: capability.ForDialect(platform.Oracle)},
 	)
 

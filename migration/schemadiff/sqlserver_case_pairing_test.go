@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -16,7 +15,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -223,7 +222,7 @@ func TestCompareWithDatabase_SQLServerCaseInsensitiveCollationPairsCaseOnlyNames
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, test.held, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, test.held, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(namedObjectChanges(diff), qt.DeepEquals, test.insensitive)
@@ -240,7 +239,7 @@ func TestCompareWithDatabase_SQLServerCaseSensitiveCollationKeepsCaseOnlyNamesAp
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, test.desired, test.held, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, test.desired, test.held, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(namedObjectChanges(diff), qt.DeepEquals, test.sensitive)
@@ -262,7 +261,7 @@ func TestCompareWithDatabase_SQLServerCaseSensitiveCollationKeepsTwoProcedures_H
 		{Name: "MixedCase", Kind: schemamodel.FunctionKindProcedure, Body: "BEGIN SELECT 1 END", Volatility: "VOLATILE"},
 	}}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, held, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, held, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(namedObjectChanges(diff), qt.DeepEquals, []string{"routine added MIXEDCASE"})
@@ -317,7 +316,7 @@ func TestCompareWithDatabase_SQLServerCaseInsensitiveCollationNamesakeDeclaratio
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, &catalog.Database{}, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, &catalog.Database{}, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.want+`.*`)
@@ -338,7 +337,7 @@ func TestCompareWithDatabaseInfo_SQLServerSnapshotMissingAnObjectName_FailurePat
 		&schemamodel.Database{Views: []schemamodel.View{{Name: "MIXEDVIEW", Body: "SELECT 2 AS a"}}},
 		&catalog.Database{Views: []catalog.View{{Name: "MixedView", Body: "SELECT 1 AS a"}}},
 		catalog.ServerInfo{Dialect: platform.SQLServer, IdentifierSemantics: semantics},
-		nil, must.Must(builtin.New()))
+		nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*identifier semantics snapshot does not resolve "MIXEDVIEW".*`)
@@ -357,7 +356,7 @@ func TestCompareWithDatabaseInfo_SQLServerResolvedObjectNames_HappyPath(t *testi
 		&schemamodel.Database{Views: []schemamodel.View{{Name: "MIXEDVIEW", Body: "SELECT 2 AS a"}}},
 		&catalog.Database{Views: []catalog.View{{Name: "MixedView", Body: "SELECT 1 AS a"}}},
 		catalog.ServerInfo{Dialect: platform.SQLServer, IdentifierSemantics: semantics},
-		nil, must.Must(builtin.New()))
+		nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(namedObjectChanges(diff), qt.DeepEquals, []string{"view modified MIXEDVIEW"})
@@ -388,7 +387,7 @@ func TestValidateDesiredSchema_SQLServerSnapshotMissingADeclaredObjectName_Failu
 			c := qt.New(t)
 			semantics := resolvedSQLServerSemantics("SQL_Latin1_General_CP1_CI_AS", []string{"dbo"}, []string{"orders"})
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer, IdentifierSemantics: semantics})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)

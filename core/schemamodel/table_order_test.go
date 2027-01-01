@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -77,7 +77,7 @@ func TestPostgresPlan_CreatesAChainInOrder(t *testing.T) {
 		TablesAdded: difftypes.TableCreationsFor(database, identifier.ForDialect("postgres"), tableNames(database)...),
 	}
 
-	nodes, err := (&postgres.Planner{}).GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := (&postgres.Planner{}).GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	renderer, err := builtin.NewRenderer("postgresql")
 	c.Assert(err, qt.IsNil)

@@ -4,9 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -134,7 +133,7 @@ func TestMySQLViewSelectAlias_HappyPath(t *testing.T) {
 				c := qt.New(t)
 				desired, held := mysqlViewColumnBodies(test.declared, engine.held)
 
-				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(engine.dialect), must.Must(builtin.New()))
+				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(engine.dialect), builtintest.Runtime())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -152,7 +151,7 @@ func TestMariaDBViewColumnAtTheEndOfAnOrderByExpression_HappyPath(t *testing.T) 
 	desired, held := mysqlViewColumnBodies("SELECT a AS id FROM t ORDER BY 1 + id",
 		"select `app2`.`t`.`a` AS `id` from `app2`.`t` order by 1 + `app2`.`t`.`id`")
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("mariadb"), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("mariadb"), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -250,7 +249,7 @@ func TestMySQLViewSelectAlias_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlViewColumnBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(test.dialect), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)

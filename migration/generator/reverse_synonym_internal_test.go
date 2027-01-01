@@ -12,8 +12,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -43,11 +43,11 @@ func TestGenerateDownMigrationSQL_RecreatesASynonymTheUpMigrationDropped(t *test
 	}
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, db, "sqlserver", must.Must(builtin.New()),
+		schema, db, "sqlserver", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.FeatureChanges, qt.HasLen, 1)
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, db, "sqlserver")
 
 	c.Assert(err, qt.IsNil)

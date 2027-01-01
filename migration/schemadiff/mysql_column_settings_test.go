@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/schemadiff"
 )
@@ -45,11 +46,11 @@ func TestCompare_MySQLAutomaticUpdate(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), mysqlSettingsDesired("VARCHAR(40)"), mysqlSettingsCurrent(), dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), mysqlSettingsDesired("VARCHAR(40)"), mysqlSettingsCurrent(), dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.IsTrue)
-			nodes, err := mysql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := mysql.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL(dialect, nodes...)
 			c.Assert(err, qt.IsNil)
@@ -62,7 +63,7 @@ func TestCompare_MySQLAutomaticUpdate(t *testing.T) {
 // settings, as the MODIFY COLUMN that carries its new type.
 func TestCompare_MySQLColumnSettingsRideAModifiedColumn(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	diff, err := schemadiff.CompareWithDialect(t.Context(), mysqlSettingsDesired("VARCHAR(80)"), mysqlSettingsCurrent(), "mysql", runtime)
 
@@ -81,7 +82,7 @@ func TestCompare_MySQLColumnSettingsStayOutOfAnotherTarget(t *testing.T) {
 	current := mysqlSettingsCurrent()
 	current.Tables[0].Columns[1].Facets = schemaext.Facets{}
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), mysqlSettingsDesired("VARCHAR(40)"), current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), mysqlSettingsDesired("VARCHAR(40)"), current, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -104,7 +105,7 @@ func TestCompare_MySQLUpdatePrecision(t *testing.T) {
 			col := &have.Tables[0].Columns[1]
 			col.DataType, col.ColumnType = "datetime", "datetime(6)"
 			col.Facets = must.Must(mysqlschema.WithObservedColumnSettings(schemaext.Facets{}, mysqlschema.ColumnSettings{OnUpdate: tc.held}))
-			diff, err := schemadiff.CompareWithDialect(t.Context(), want, have, "mysql", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), want, have, "mysql", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.Equals, tc.changed)
 		})
@@ -115,7 +116,7 @@ func TestMySQLDeclaredStorageEngine(t *testing.T) {
 	c := qt.New(t)
 	desired := readDeclaration(c, "CREATE TABLE t (id int) ENGINE=InnoDB;", "mysql")
 	current := readDeclaration(c, "CREATE TABLE t (id int) ENGINE=MyISAM;", "mysql")
-	_, err := schemadiff.CompareSchemas(t.Context(), &desired, &current, "mysql", must.Must(builtin.New()))
+	_, err := schemadiff.CompareSchemas(t.Context(), &desired, &current, "mysql", builtintest.Runtime())
 	c.Assert(err, qt.ErrorMatches, "(?s).*ENGINE=InnoDB.*")
 }
 
@@ -133,7 +134,7 @@ func TestMySQLChangedFulltextParser(t *testing.T) {
 			const create = "CREATE TABLE t (id int, s TEXT, FULLTEXT KEY ft(s)"
 			desired := readDeclaration(c, create+test.declared+");", "mysql")
 			current := readDeclaration(c, create+test.held+");", "mysql")
-			diff, err := schemadiff.CompareSchemas(t.Context(), &desired, &current, "mysql", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareSchemas(t.Context(), &desired, &current, "mysql", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.IndexesAdded, qt.HasLen, test.count)
 			c.Assert(diff.IndexesRemoved, qt.HasLen, test.count)
@@ -151,7 +152,7 @@ func TestMySQLRenderDatabasePrivileges(t *testing.T) {
 			scope := difftypes.GrantRef{Role: "app", ObjectType: "SCHEMA", ObjectName: "my_app%", DatabasePattern: test.pattern, Privilege: "SELECT"}
 			revoke := scope
 			revoke.Privilege = "INSERT"
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			nodes, err := mysql.New().GenerateMigrationAST(t.Context(), runtime, &difftypes.SchemaDiff{GrantsAdded: []difftypes.GrantRef{scope}, GrantsRemoved: []difftypes.GrantRef{revoke}})
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL("mysql", nodes...)
@@ -199,7 +200,7 @@ func TestCompare_MySQLStoredColumnTypes(t *testing.T) {
 			col := &current.Tables[0].Columns[1]
 			col.Facets = schemaext.Facets{}
 			col.ColumnType, col.DataType, col.Collate = test.stored, test.stored, test.collate
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "mysql", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "mysql", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.Equals, test.changed)
 		})

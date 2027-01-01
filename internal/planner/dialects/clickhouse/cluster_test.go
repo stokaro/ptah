@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/chpolicy"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -17,7 +16,7 @@ import (
 
 func TestDistributedSkippingIndexPlan(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	config, err := projectconfig.ParseAtlasWithOptions([]byte(`
 diff "clickhouse" {
  cluster { name="prod" }

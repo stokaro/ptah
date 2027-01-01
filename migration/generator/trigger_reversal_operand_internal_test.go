@@ -18,7 +18,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -136,19 +136,19 @@ func TestGenerateDownMigrationSQL_RecreatesATriggerTheUpDirectionDropped(t *test
 	}
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, database, platform.Postgres, must.Must(builtin.New()),
+		desired, database, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TriggersRemoved, qt.HasLen, 1)
 	c.Assert(upDiff.TriggersAdded, qt.HasLen, 0)
 
 	up, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		upDiff, desired, platform.Postgres, capability.Postgres17(),
 	)
 	c.Assert(err, qt.IsNil)
 	c.Assert(up, qt.Contains, "DROP TRIGGER")
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, database, platform.Postgres, capability.Postgres17())
 	c.Assert(err, qt.IsNil)
 	c.Assert(down, qt.Contains, "CREATE TRIGGER",
@@ -196,11 +196,11 @@ func TestGenerateDownMigrationSQL_LeavesASharedTriggerFunctionInPlace(t *testing
 	database := &catalog.Database{}
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, database, platform.Postgres, must.Must(builtin.New()),
+		desired, database, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TriggersAdded, qt.HasLen, 2)
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, database, platform.Postgres, capability.Postgres17())
 
 	c.Assert(err, qt.IsNil)
@@ -243,12 +243,12 @@ func TestGenerateUpMigrationSQL_DropsATriggerButNotTheFunctionItShares(t *testin
 	}
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, database, platform.Postgres, must.Must(builtin.New()),
+		desired, database, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TriggersRemoved, qt.HasLen, 2)
 
 	up, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		upDiff, desired, platform.Postgres, capability.Postgres17(),
 	)
 

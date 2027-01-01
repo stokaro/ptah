@@ -9,8 +9,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -28,7 +28,7 @@ func rangeIsModified(c *qt.C, declared pgtype.DesiredRange, current pgtype.Obser
 	c.Helper()
 
 	target, currentSchema := clearedRangeSchemas(declared, current)
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), target, currentSchema, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), target, currentSchema, "postgres", builtintest.Runtime()))
 	return len(diff.FeatureChanges) > 0
 }
 

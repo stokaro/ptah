@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematodb"
 )
@@ -45,14 +45,14 @@ func deleteListCatalog() *catalog.Database {
 func TestConvertDBSchemaToGoSchema_CarriesTheDeleteColumnList(t *testing.T) {
 	c := qt.New(t)
 
-	declared := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), deleteListCatalog(), "postgres", must.Must(builtin.New())))
+	declared := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), deleteListCatalog(), "postgres", builtintest.Runtime()))
 	var lists [][]string
 	for _, constraint := range declared.Constraints {
 		columns, _, err := pgtable.DeleteColumnsOf(constraint.Facets)
 		c.Assert(err, qt.IsNil)
 		lists = append(lists, columns)
 	}
-	roundTrip := must.Must(goschematodb.ToDBSchema(t.Context(), declared, "postgres", must.Must(builtin.New())))
+	roundTrip := must.Must(goschematodb.ToDBSchema(t.Context(), declared, "postgres", builtintest.Runtime()))
 	var roundTripLists [][]string
 	for _, constraint := range roundTrip.Constraints {
 		columns, _, err := pgtable.DeleteColumnsOf(constraint.Facets)

@@ -4,13 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
@@ -115,7 +113,7 @@ func TestCompareWithDatabaseInfo_OracleRoleNames(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), &desired, test.read,
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(roleNames(diff.RolesAdded), qt.DeepEquals, test.rolesAdded)

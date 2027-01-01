@@ -10,6 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -80,7 +81,7 @@ func TestTableChecks_RenderAndCompareAgree(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, checksCurrent(
 		checkConstraint("products_check", "((price > 0))"),
 		checkConstraint("products_check1", "((stock >= 0))"),
-	), "postgres", must.Must(builtin.New())))
+	), "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
@@ -96,7 +97,7 @@ func TestTableChecks_AMissingCheckIsStillReported(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(
 		t.Context(), checksDesired("price > 0"),
 		checksCurrent(),
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
@@ -116,7 +117,7 @@ func TestTableChecks_ANewTableSynthesizesNothing(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(
 		t.Context(), checksDesired("price > 0"),
 		&catalog.Database{},
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	))
 
 	c.Assert(diff.TablesAdded, qt.HasLen, 1)
@@ -140,7 +141,7 @@ func TestTableChecks_AnExplicitConstraintIsCompared(t *testing.T) {
 
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, checksCurrent(
 		checkConstraint("products_price_positive", "((price > 0))"),
-	), "postgres", must.Must(builtin.New())))
+	), "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)

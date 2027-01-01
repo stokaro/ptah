@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -84,7 +85,7 @@ func TestClickHouseOutlivedRowPolicyRollbackRunsAfterTheTableDrop(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired, current := outlivedDeclaration(test.declared...), outlivedDatabase()
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", runtime))
 

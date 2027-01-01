@@ -4,9 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -34,7 +33,7 @@ func TestAssessSQL_RatesEveryStatementADOBlockRuns(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "postgres", []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), "postgres", []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)

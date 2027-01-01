@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -77,7 +77,7 @@ func TestConvertDBSchemaToGoSchema_RoutineGrants(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			db := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Grants: test.rows}, platform.Postgres, must.Must(builtin.New())))
+			db := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Grants: test.rows}, platform.Postgres, builtintest.Runtime()))
 
 			c.Assert(db.Grants, qt.DeepEquals, test.wantGrants)
 			c.Assert(db.RevokedGrants, qt.DeepEquals, test.wantRevoked)
@@ -93,7 +93,7 @@ func TestConvertDBSchemaToGoSchema_MySQLRoutineGrants(t *testing.T) {
 	c := qt.New(t)
 	rows := []catalog.Grant{{Role: "app", Privilege: "EXECUTE", ObjectType: "FUNCTION", Schema: "shop", ObjectName: "f1"}}
 
-	db := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Grants: rows}, platform.MySQL, must.Must(builtin.New())))
+	db := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Grants: rows}, platform.MySQL, builtintest.Runtime()))
 
 	c.Assert(db.Grants, qt.DeepEquals, []schemamodel.Grant{
 		{Role: "app", Privileges: []string{"EXECUTE"}, OnRoutine: "shop.f1", RoutineKind: "FUNCTION"},

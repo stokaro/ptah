@@ -15,9 +15,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/capabilityprobe"
 )
 
@@ -37,7 +36,7 @@ func TestSurfaces_RenderTheSameBytesTwice(t *testing.T) {
 	// A selected runtime serves a whole schema session. Rebuilding its codec
 	// registry for every cell measures registration thousands of times and
 	// exhausts the package timeout before the failure-boundary tests run.
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	surfaces := []struct {
 		name    string
 		surface surface
@@ -70,7 +69,7 @@ func TestEveryCell_GroupedLinesAnswerAsEachLineDoes(t *testing.T) {
 	groups := groupCells(capabilityprobe.Cells)
 	c.Assert(len(groups) < len(capabilityprobe.Cells), qt.IsTrue)
 
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	tests := []struct {
 		name    string
 		surface surface

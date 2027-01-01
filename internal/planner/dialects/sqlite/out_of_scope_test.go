@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -226,7 +225,7 @@ func TestPlannerRebuildCarriesWhatAnExclusionKeeps_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			diff := withDeclaredTable(usersRebuildCarrying(test.parts), carriedUsers(test.keyless))
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), diff, platform.SQLite)
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), diff, platform.SQLite)
 
 			c.Assert(err, qt.IsNil)
 			for _, want := range test.want {
@@ -348,7 +347,7 @@ func TestPlannerRebuildCarriesWhatAnExclusionKeeps_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			diff := withDeclaredTable(usersRebuildCarrying(test.parts), carriedUsers(false))
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), diff, platform.SQLite)
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), diff, platform.SQLite)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)

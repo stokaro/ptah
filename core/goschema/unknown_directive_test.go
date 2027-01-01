@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/annotation"
 	"ptah.run/core/goschema"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // TestParseSourceUnknownDirective_FailurePath holds an exhaustive parse to
@@ -59,7 +58,7 @@ func TestParseSourceUnknownDirective_FailurePath(t *testing.T) {
 		},
 		{
 			name:      "a misspelling the runtime's own parse meets",
-			owners:    must.Must(builtin.New()).Annotations(),
+			owners:    builtintest.Runtime().Annotations(),
 			source:    "package test\n\n//ptah:schema:hypertabel table=\"users\" column=\"id\"\ntype User struct{}\n",
 			directive: "ptah:schema:hypertabel",
 			line:      3,
@@ -167,7 +166,7 @@ func TestParseSourceUnknownDirective_HappyPath(t *testing.T) {
 		},
 		{
 			name:   "an owner's directive in the runtime's own parse",
-			owners: must.Must(builtin.New()).Annotations(),
+			owners: builtintest.Runtime().Annotations(),
 			source: "package test\n\n//ptah:schema:hypertable table=\"users\" column=\"id\"\n" + table,
 		},
 	}

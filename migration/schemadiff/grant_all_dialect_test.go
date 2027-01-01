@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -50,7 +49,7 @@ func TestCompareWithDatabaseInfoHoldsTheTargetsGrantAll(t *testing.T) {
 			}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, database, catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				t.Context(), desired, database, catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -91,7 +90,7 @@ func TestCompareWithDatabaseInfoHoldsAGrantAllOnARoutine(t *testing.T) {
 			}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, database, catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				t.Context(), desired, database, catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

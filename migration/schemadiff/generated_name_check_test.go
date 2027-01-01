@@ -6,12 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -56,7 +55,7 @@ func TestCompare_GeneratedNameCheck_HappyPath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), thingsWithCheck("", test.declared),
 				thingsHolding(catalog.Constraint{Name: "SYS_C008933", GeneratedName: true, CheckClause: new(test.held)}),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -118,7 +117,7 @@ func TestCompare_GeneratedNameCheck_NotPaired(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared, thingsHolding(test.held),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.added)
@@ -149,7 +148,7 @@ func TestCompare_GeneratedNameCheck_Disabled(t *testing.T) {
 			held.Name, held.GeneratedName, held.CheckClause = "SYS_C008933", true, new("id > 0")
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), thingsWithCheck("", "id > 0"), thingsHolding(held),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -248,7 +247,7 @@ func TestCompare_CheckDeferralAndEnablement(t *testing.T) {
 			held.Name, held.CheckClause = "ID_POS", new("id > 0")
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, thingsHolding(held),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(strings.Join(diff.ConstraintsAdded.Names(), ","), qt.Equals, test.added)
@@ -290,7 +289,7 @@ func TestCompare_GeneratedNameColumnCheck_HappyPath(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), thingsWithColumnCheck("", "v > 0"),
 		thingsHoldingColumnCheck(catalog.Constraint{Name: "SYS_C008872", GeneratedName: true, CheckClause: new("v > 0")}),
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -315,7 +314,7 @@ func TestCompare_GeneratedNameColumnCheck_Replaced(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared,
 				thingsHoldingColumnCheck(catalog.Constraint{Name: "SYS_C008872", GeneratedName: true, CheckClause: new("v > 0")}),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.added)
@@ -339,7 +338,7 @@ func TestCompare_GeneratedNameCheck_PrefersTheTwinInItsState(t *testing.T) {
 	held.Constraints = append(held.Constraints, twin)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), thingsWithCheck("", "id > 0"), held,
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -358,7 +357,7 @@ func TestCompare_GeneratedNameCheck_RemovesALoneCheckInAnyState(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredTable("things"),
 		thingsHolding(catalog.Constraint{Name: "SYS_C1", GeneratedName: true, Disabled: true, NotValid: true, CheckClause: new("id > 0")}),
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
@@ -405,7 +404,7 @@ func TestCompare_GeneratedNameCheck_CountsTwins(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared, test.held,
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			got := make([][2]int, 0, len(diff.ConstraintsRemoved))

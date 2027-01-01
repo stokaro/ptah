@@ -6,12 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
 	"ptah.run/internal/rundiag"
 )
@@ -40,7 +39,7 @@ func TestPlanner_OracleCarriesTheIdentityAColumnHolds(t *testing.T) {
 				}},
 			}}}
 
-			nodes, err := oracleplanner.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+			nodes, err := oracleplanner.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			modifies := modifyColumnOperations(nodes)
@@ -85,7 +84,7 @@ func planWarnings(c *qt.C, diff *difftypes.SchemaDiff) (nodes []ast.Node, writte
 	c.Helper()
 	var stream bytes.Buffer
 	report := rundiag.New(rundiag.Options{Stream: &stream, Listing: rundiag.ListedAtDebugLevel})
-	nodes, err := oracleplanner.New().GenerateMigrationAST(rundiag.With(context.Background(), report), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(rundiag.With(context.Background(), report), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	written = stream.String()
 	report.Flush()

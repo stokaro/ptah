@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mssql"
 )
 
@@ -33,7 +32,7 @@ func (r pathRecorder) PlanFeatures(ctx context.Context, request featureplan.Requ
 func TestPlanner_OwnersReceiveTheDatabasePath(t *testing.T) {
 	c := qt.New(t)
 	var paths []string
-	runtime := pathRecorder{fixtureRuntime: fixtureRuntime{Runtime: must.Must(builtin.New()), phase: featureplan.PhaseDefault}, paths: &paths}
+	runtime := pathRecorder{fixtureRuntime: fixtureRuntime{Runtime: builtintest.Runtime(), phase: featureplan.PhaseDefault}, paths: &paths}
 	diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{fixtureRecord("guarded", fixtureOwner, plangraph.Create)},
 		CurrentDatabasePath: "/probe"}
 

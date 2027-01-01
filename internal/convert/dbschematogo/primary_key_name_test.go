@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -44,7 +44,7 @@ func TestConvert_KeepsTheHeldPrimaryKeyName(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), keyedTable(test.held, false), test.dialect, must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), keyedTable(test.held, false), test.dialect, builtintest.Runtime()))
 
 			c.Assert(database.Tables[0].PrimaryKeyName, qt.Equals, test.held)
 			c.Assert(database.Tables[0].PrimaryKey, qt.DeepEquals, []string{"id"})
@@ -71,7 +71,7 @@ func TestConvert_LeavesAPrimaryKeyUnnamed(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), keyedTable(test.held, test.generated), test.dialect, must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), keyedTable(test.held, test.generated), test.dialect, builtintest.Runtime()))
 
 			c.Assert(database.Tables[0].PrimaryKeyName, qt.Equals, "")
 		})

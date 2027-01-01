@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -47,7 +46,7 @@ func TestClickHouseGroupedTupleExpression_HappyPath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(t.Context(), groupedTupleSource(test.column), &catalog.Database{}, "clickhouse", runtime)
 			c.Assert(err, qt.IsNil)
 			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), runtime, diff, "clickhouse", planext.Options{})
@@ -102,7 +101,7 @@ func TestClickHouseGroupedTupleExpression_FailurePath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff, err := schemadiff.CompareWithDialect(t.Context(), groupedTupleSource(test.column), &catalog.Database{}, "clickhouse", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), groupedTupleSource(test.column), &catalog.Database{}, "clickhouse", builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(diff, qt.IsNil)

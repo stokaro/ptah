@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -37,7 +36,7 @@ func TestCompareWithDatabaseInfo_UnqualifiedNames_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(),
-		unqualifiedNamesDeclaration("t1", "", "v1", "f1", "s1"), &catalog.Database{}, urlSchemaApp, nil, must.Must(builtin.New()))
+		unqualifiedNamesDeclaration("t1", "", "v1", "f1", "s1"), &catalog.Database{}, urlSchemaApp, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `.*the desired schema writes "f1", "s1", "t1", "v1" without a schema: `+
 		`this connection reads schema "app", and the server creates such a name in "dbo", the default schema of the `+
@@ -64,7 +63,7 @@ func TestCompareWithDatabaseInfo_UnqualifiedNames_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.desired, &catalog.Database{}, test.info, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.desired, &catalog.Database{}, test.info, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesAdded, qt.HasLen, test.wantAdds)

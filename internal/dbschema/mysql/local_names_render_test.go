@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mysql"
@@ -30,7 +29,7 @@ import (
 func plannedRemoval(c *qt.C, read *catalog.Database, dialect string) (up, down []string) {
 	c.Helper()
 	ctx := context.Background()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, read, dialect, runtime)
 	c.Assert(err, qt.IsNil)
 	desired.Views, desired.Functions, desired.Triggers = nil, nil, nil

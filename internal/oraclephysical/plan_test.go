@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/planstyle"
@@ -54,7 +54,7 @@ func physicalSchema(c *qt.C, table, index *oraclephysical.Attributes, coverage s
 func physicalRead(c *qt.C, current schemamodel.Database) *catalog.Database {
 	c.Helper()
 	schemamodel.Finalize(&current)
-	read, err := goschematodb.ToDBSchema(c.Context(), &current, platform.Oracle, must.Must(builtin.New()))
+	read, err := goschematodb.ToDBSchema(c.Context(), &current, platform.Oracle, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return read
 }
@@ -65,7 +65,7 @@ func physicalRead(c *qt.C, current schemamodel.Database) *catalog.Database {
 func physicalMigration(c *qt.C, desired schemamodel.Database, read *catalog.Database) (up, down []string) {
 	c.Helper()
 	schemamodel.Finalize(&desired)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &desired, read, platform.Oracle, runtime)
 	c.Assert(err, qt.IsNil)
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{

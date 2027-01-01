@@ -8,7 +8,6 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/atlascompat"
 	"ptah.run/catalog"
@@ -16,6 +15,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -81,7 +81,7 @@ func TestParseSQL(t *testing.T) {
 
 func TestSchemaToAST(t *testing.T) {
 	c := qt.New(t)
-	list, err := atlascompat.SchemaToAST(t.Context(), must.Must(builtin.New()), schemamodel.Database{
+	list, err := atlascompat.SchemaToAST(t.Context(), builtintest.Runtime(), schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "User", Name: "users"}},
 		Fields: []schemamodel.Field{{
 			StructName: "User",
@@ -100,7 +100,7 @@ func TestSchemaToAST(t *testing.T) {
 
 func TestSchemaToAST_PropagatesIdentityRefusal(t *testing.T) {
 	c := qt.New(t)
-	list, err := atlascompat.SchemaToAST(t.Context(), must.Must(builtin.New()), schemamodel.Database{Tables: []schemamodel.Table{
+	list, err := atlascompat.SchemaToAST(t.Context(), builtintest.Runtime(), schemamodel.Database{Tables: []schemamodel.Table{
 		{StructName: "Bare", Name: "items"}, {StructName: "Qualified", Schema: "public", Name: "items"},
 	}}, "postgres", capability.ForDialect("postgres"))
 	c.Assert(err, qt.ErrorMatches, `table "items" is declared twice.*`)
@@ -119,7 +119,7 @@ func TestDBSchemaToGoSchema(t *testing.T) {
 				IsPrimaryKey: true,
 			}},
 		}},
-	}, "sqlite", must.Must(builtin.New()))
+	}, "sqlite", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(db.Tables, qt.HasLen, 1)
@@ -211,7 +211,7 @@ func TestWriteSumBytes_ReplacesTheFile(t *testing.T) {
 // arriving as a common type the ClickHouse renderer refuses.
 func TestSchemaToAST_DecodesClickHouseIndexSettings(t *testing.T) {
 	c := qt.New(t)
-	list, err := atlascompat.SchemaToAST(t.Context(), must.Must(builtin.New()), schemamodel.Database{
+	list, err := atlascompat.SchemaToAST(t.Context(), builtintest.Runtime(), schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "Event", Name: "events"}},
 		Fields: []schemamodel.Field{{StructName: "Event", FieldName: "Payload", Name: "payload", Type: "String", Primary: true}},
 		Indexes: []schemamodel.Index{{

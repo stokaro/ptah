@@ -7,10 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/agentapi"
 	"ptah.run/internal/agentgate"
 	"ptah.run/internal/agentpolicy"
@@ -149,7 +147,7 @@ func injectedSession(c *qt.C) (session *mcp.ClientSession, dir, digest string) {
 
 	policy, err := agentpolicy.Assemble()
 	c.Assert(err, qt.IsNil)
-	gates, err := agentgate.New(agentgate.Options{Owners: builtintest.Runtime(), RoutineBodies: builtintest.Runtime(), Validation: must.Must(builtin.New()), Rendering: must.Must(builtin.New()), Dialect: "postgres"})
+	gates, err := agentgate.New(agentgate.Options{Owners: builtintest.Runtime(), RoutineBodies: builtintest.Runtime(), Validation: builtintest.Runtime(), Rendering: builtintest.Runtime(), Dialect: "postgres"})
 	c.Assert(err, qt.IsNil)
 	apiSession, err := agentapi.NewSession(agentapi.SessionConfig{
 		Workspace: workspace,

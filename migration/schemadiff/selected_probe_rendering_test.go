@@ -20,7 +20,7 @@ import (
 	"ptah.run/core/schemaprojection"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -95,8 +95,8 @@ func TestDatabaseComparisonDoesNotRenderUnsupportedCatalogProbes(t *testing.T) {
 		calls++
 		return renderer.Result{}, errors.New("unsupported probe reached the renderer")
 	})
-	runtime := &selectedProbeRuntime{TargetRuntime: must.Must(builtin.New()), NormalizationService: must.Must(builtin.New()),
-		FacetNormalizationService: must.Must(builtin.New()), service: service, stop: stop}
+	runtime := &selectedProbeRuntime{TargetRuntime: builtintest.Runtime(), NormalizationService: builtintest.Runtime(),
+		FacetNormalizationService: builtintest.Runtime(), service: service, stop: stop}
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), probeComparisonSession{dialect: "sqlite"}, desired, current, nil, runtime)
 	c.Assert(err, qt.ErrorIs, stop)
 	c.Assert(diff, qt.IsNil)
@@ -121,7 +121,7 @@ func TestDatabaseComparisonSelectsContextualProbeBatches(t *testing.T) {
 		return result, nil
 	})
 	stop := errors.New("stop after probes")
-	runtime := &selectedProbeRuntime{TargetRuntime: must.Must(builtin.New()), NormalizationService: must.Must(builtin.New()), FacetNormalizationService: must.Must(builtin.New()), service: service, stop: stop}
+	runtime := &selectedProbeRuntime{TargetRuntime: builtintest.Runtime(), NormalizationService: builtintest.Runtime(), FacetNormalizationService: builtintest.Runtime(), service: service, stop: stop}
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), conn, desired, current, nil, runtime)
 	c.Assert(err, qt.ErrorIs, stop)
 	c.Assert(diff, qt.IsNil)
@@ -189,7 +189,7 @@ func TestDatabaseComparisonDoesNotHideProbeServiceFailure(t *testing.T) {
 			desired, current := test.schemas()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			runtime := &selectedProbeRuntime{TargetRuntime: must.Must(builtin.New()), NormalizationService: must.Must(builtin.New()), FacetNormalizationService: must.Must(builtin.New()), service: test.service(cancel)}
+			runtime := &selectedProbeRuntime{TargetRuntime: builtintest.Runtime(), NormalizationService: builtintest.Runtime(), FacetNormalizationService: builtintest.Runtime(), service: test.service(cancel)}
 			diff, err := schemadiff.CompareWithDatabase(ctx, conn, desired, current, nil, runtime)
 			c.Assert(err, qt.ErrorIs, test.want)
 			c.Assert(diff, qt.IsNil)
@@ -231,7 +231,7 @@ func TestDatabaseComparisonLeavesCompletedUnusableProbesUnresolved(t *testing.T)
 				calls++
 				return test.render(ctx, request)
 			})
-			runtime := &selectedProbeRuntime{TargetRuntime: must.Must(builtin.New()), NormalizationService: must.Must(builtin.New()), FacetNormalizationService: must.Must(builtin.New()), service: service, stop: stop}
+			runtime := &selectedProbeRuntime{TargetRuntime: builtintest.Runtime(), NormalizationService: builtintest.Runtime(), FacetNormalizationService: builtintest.Runtime(), service: service, stop: stop}
 			diff, err := schemadiff.CompareWithDatabase(t.Context(), conn, desired, current, nil, runtime)
 			c.Assert(err, qt.ErrorIs, stop)
 			c.Assert(diff, qt.IsNil)
@@ -246,7 +246,7 @@ func TestDatabaseComparisonDoesNotHideMissingSelectedRenderer(t *testing.T) {
 	conn := probeComparisonConnection(t)
 	desired, current := probeComparisonSchemas()
 	missing := must.Must(engine.New(engine.Provider{ID: "example.org/missing", Targets: []engine.Target{{Name: "postgres"}}}))
-	runtime := &selectedProbeRuntime{TargetRuntime: must.Must(builtin.New()), service: missing}
+	runtime := &selectedProbeRuntime{TargetRuntime: builtintest.Runtime(), service: missing}
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), conn, desired, current, nil, runtime)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(diff, qt.IsNil)

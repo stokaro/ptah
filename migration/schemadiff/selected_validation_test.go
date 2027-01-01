@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
@@ -14,7 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemavalidation"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -31,7 +30,7 @@ func TestCompareWithDatabaseInfoUsesSelectedValidation(t *testing.T) {
 	c := qt.New(t)
 	calls := 0
 	caps := capability.Of(map[capability.Capability]bool{capability.CreateIndexConcurrently: true})
-	selected := selectedValidator{Runtime: must.Must(builtin.New()), validate: func(ctx context.Context, request schemavalidation.Request) (schemavalidation.Result, error) {
+	selected := selectedValidator{Runtime: builtintest.Runtime(), validate: func(ctx context.Context, request schemavalidation.Request) (schemavalidation.Result, error) {
 		calls++
 		c.Assert(ctx, qt.Equals, t.Context())
 		c.Assert(request.Target, qt.Equals, "postgres")
@@ -64,7 +63,7 @@ func TestCompareWithDatabaseInfoRefusesFailedValidationBeforeDiff(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			selected := selectedValidator{Runtime: must.Must(builtin.New()), validate: func(context.Context, schemavalidation.Request) (schemavalidation.Result, error) {
+			selected := selectedValidator{Runtime: builtintest.Runtime(), validate: func(context.Context, schemavalidation.Request) (schemavalidation.Result, error) {
 				return test.result, test.failure
 			}}
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), &schemamodel.Database{}, &catalog.Database{}, catalog.ServerInfo{Dialect: "postgres"}, nil, selected)

@@ -6,7 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqlschema"
 )
@@ -42,7 +42,7 @@ func TestCollect_BareIndexReferenceToAQuotedNamesake(t *testing.T) {
 			database, _, err := sqlschema.Read([]byte(test.sql), "oracle")
 			c.Assert(err, qt.IsNil)
 
-			problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), &database, "oracle"))
+			problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), &database, "oracle"))
 
 			c.Assert(problems, qt.HasLen, 1)
 			c.Assert(problems[0].Message, qt.Equals, test.want)

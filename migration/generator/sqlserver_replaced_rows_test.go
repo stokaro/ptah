@@ -4,12 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -33,7 +33,7 @@ func sqlServerRow(state, privilege, objectType, object, column string) catalog.G
 // nothing and runs the plan with CONTROL, and renders them.
 func planSQLServerRows(c *qt.C, desired *schemamodel.Database, held []catalog.Grant) (up, down []string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired.Tables = []schemamodel.Table{{Name: "t", Schema: "dbo", StructName: "T"}}
 	desired.Fields = []schemamodel.Field{
 		{Name: "id", StructName: "T", Type: "INT", Primary: true},

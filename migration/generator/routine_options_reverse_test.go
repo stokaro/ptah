@@ -14,6 +14,7 @@ import (
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -23,7 +24,7 @@ import (
 // declaration, and the principal is part of it (stokaro/ptah#4490).
 func TestPlanBidirectionalSchemaDiff_ARoutinesPrincipalRollsBack(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		Functions: []schemamodel.Function{{
 			Name: "dbo.audit_it", Returns: "int", Language: "sql", Security: "DEFINER", Volatility: "VOLATILE",

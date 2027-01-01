@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/migration/schemadiff"
 )
@@ -63,8 +64,8 @@ func clearedRangeMigrationSQL(c *qt.C, declared pgtype.DesiredRange) string {
 	current := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: pgtype.Ref(pgtype.RangeKind, "", "measurement"), Value: &pgtype.ObservedRange{Subtype: "int8", SubtypeDiff: "int8_subdiff"}}))}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
-		must.Must(schemadiff.CompareWithDialect(c.Context(), target, current, "postgres", must.Must(builtin.New()))),
+		context.Background(), builtintest.Runtime(),
+		must.Must(schemadiff.CompareWithDialect(c.Context(), target, current, "postgres", builtintest.Runtime())),
 	)
 	c.Assert(err, qt.IsNil)
 

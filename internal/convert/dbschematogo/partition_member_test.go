@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -50,7 +50,7 @@ func TestConvert_LeavesOutWhatAPartitionHoldsFromItsParent(t *testing.T) {
 	c := qt.New(t)
 	live := inheritedCopies()
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, platform.Postgres, must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, platform.Postgres, builtintest.Runtime()))
 
 	constraints := make([]string, 0, len(database.Constraints))
 	for _, constraint := range database.Constraints {
@@ -87,7 +87,7 @@ func TestConvert_KeepsAPartitionsOwnKeysOffItsColumns(t *testing.T) {
 		{TableName: "plain", Name: "plain_tag_key", Type: "UNIQUE", ColumnName: "tag", ColumnNames: []string{"tag"}},
 	}
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Tables: tables, Constraints: constraints}, platform.Postgres, must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Tables: tables, Constraints: constraints}, platform.Postgres, builtintest.Runtime()))
 
 	keys := make(map[string][]string)
 	for _, table := range database.Tables {
@@ -107,7 +107,7 @@ func TestConvert_KeepsAPartitionsOwnKeysOffItsColumns(t *testing.T) {
 func TestConvert_DeclaresThePartitionTheReadFound(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), inheritedCopies(), platform.Postgres, must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), inheritedCopies(), platform.Postgres, builtintest.Runtime()))
 
 	value, found, err := schemaext.FacetAs[*pgtable.DesiredPartitionMember](database.Tables[1].Facets, pgtable.PartitionMemberKind)
 	c.Assert(err, qt.IsNil)

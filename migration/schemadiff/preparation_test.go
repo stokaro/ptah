@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -44,7 +44,7 @@ func TestClickHousePreparationKeepsTableKeysIndependent(t *testing.T) {
 		}},
 	}}
 	observePreparationTables(c, current, map[string]string{"first": "id", "second": "ts"})
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 	c.Assert(diff.TablePreparation, qt.IsNotNil)
@@ -72,7 +72,7 @@ func (s comparisonPreparation) PrepareTables(ctx context.Context, request schema
 func TestComparisonPreparationPreservesUnknownTableExistence(t *testing.T) {
 	c := qt.New(t)
 	var received schemapreparation.Request
-	runtime := comparisonPreparation{Runtime: must.Must(builtin.New()), prepare: func(ctx context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {
+	runtime := comparisonPreparation{Runtime: builtintest.Runtime(), prepare: func(ctx context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {
 		received = request.Clone()
 		return (schemapreparation.Identity{}).PrepareTables(ctx, request)
 	}}
@@ -89,7 +89,7 @@ func TestComparisonPreparationPreservesUnknownTableExistence(t *testing.T) {
 
 func TestComparisonRejectsIncompletePreparationTransport(t *testing.T) {
 	c := qt.New(t)
-	runtime := comparisonPreparation{Runtime: must.Must(builtin.New()), prepare: func(context.Context, schemapreparation.Request) (schemapreparation.Result, error) {
+	runtime := comparisonPreparation{Runtime: builtintest.Runtime(), prepare: func(context.Context, schemapreparation.Request) (schemapreparation.Result, error) {
 		return schemapreparation.Result{}, nil
 	}}
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, &catalog.Database{}, "postgres", runtime)
@@ -115,7 +115,7 @@ func TestClickHousePreparationRetainsPlanningDeclarations(t *testing.T) {
 		{Name: "id", DataType: "UInt64", ColumnType: "UInt64", IsNullable: "NO", IsPrimaryKey: true},
 	}}}}
 	observePreparationTables(c, current, map[string]string{"existing": "id, ts"})
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesAdded, qt.HasLen, 1)
 	c.Assert(diff.TablesAdded[0].Fields, qt.DeepEquals, desired.Fields)
@@ -133,7 +133,7 @@ func TestClickHousePreparationRetainsPlanningDeclarations(t *testing.T) {
 func observePreparationTables(c *qt.C, db *catalog.Database, keys map[string]string) {
 	c.Helper()
 	c.Assert(keys, qt.HasLen, len(db.Tables))
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	identities := objectidentity.NewBuilder(identifier.ForDialect("clickhouse"))
 	var subjects []schemaext.SubjectCoverage
 	for i, table := range db.Tables {

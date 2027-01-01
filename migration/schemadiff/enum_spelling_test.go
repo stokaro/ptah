@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -66,7 +66,7 @@ func TestEnumDeclaredByName_ComparesAsWhatTheTargetStores(t *testing.T) {
 				Constraints: tt.constraints,
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, tt.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, tt.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.TablesModified, qt.HasLen, 0,
 				qt.Commentf("a column declared by enum name must compare as what %s stores", tt.dialect))
@@ -90,7 +90,7 @@ func TestCompareWithDatabaseInfo_AValuedEnumColumnWithNoInlineFormIsRefused_Fail
 	}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(
-		t.Context(), desired, &catalog.Database{}, catalog.ServerInfo{Dialect: platform.Postgres}, nil, must.Must(builtin.New()),
+		t.Context(), desired, &catalog.Database{}, catalog.ServerInfo{Dialect: platform.Postgres}, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

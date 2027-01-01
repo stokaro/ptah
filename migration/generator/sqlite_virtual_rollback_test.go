@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/sqlite/sqlitetable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/generator"
@@ -116,7 +116,7 @@ func TestPlanBidirectionalSchemaDiffGatesTheRollbackItGenerates(t *testing.T) {
 			tt.env(t)
 
 			_, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-				generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: tt.diff,
+				generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: tt.diff,
 					DesiredSchema: tt.desired,
 					CurrentSchema: rollbackFTS4Database(),
 					Dialect:       "sqlite",

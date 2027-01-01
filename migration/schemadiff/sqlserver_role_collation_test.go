@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -14,7 +13,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -75,7 +74,7 @@ func TestCompareWithDatabase_SQLServerRolePairsByCollation_HappyPath(t *testing.
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabase(c.Context(), test.database, roleNamedApp(), heldRoleApp(), nil,
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(roleChanges(diff), qt.DeepEquals, test.want)
@@ -121,7 +120,7 @@ func TestResolveIdentifierSemantics_AsksAboutRoleNamesWhereTheCatalogComparesThe
 
 			_, err := schemadiff.ResolveIdentifierSemantics(c.Context(), recordingResolver{dialect: test.dialect, asked: &asked},
 				&schemamodel.Database{Roles: []schemamodel.Role{{Name: "Größe"}}},
-				&catalog.Database{Roles: []catalog.Role{{Name: "Zähler"}}}, must.Must(builtin.New()))
+				&catalog.Database{Roles: []catalog.Role{{Name: "Zähler"}}}, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert([]bool{slices.Contains(asked, "Größe"), slices.Contains(asked, "Zähler")}, qt.DeepEquals,
@@ -162,7 +161,7 @@ func TestValidateDesiredSchema_SQLServerRoleNamesakes_FailurePath(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -196,7 +195,7 @@ func TestValidateDesiredSchema_OracleRoleNamesakes_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.Oracle})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -211,7 +210,7 @@ func TestCompareWithDatabase_SQLServerRoleNamesakes_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, twoRoles("App", "APP"),
-		&catalog.Database{}, nil, must.Must(builtin.New()))
+		&catalog.Database{}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*target roles App and APP may have the same catalog identity.*`)
@@ -237,7 +236,7 @@ func TestValidateDesiredSchema_RoleNames_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: test.dialect})
 
 			c.Assert(err, qt.IsNil)
@@ -251,7 +250,7 @@ func TestCompareWithDatabase_SQLServerRoleNames_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, twoRoles("App", "APP"),
-		&catalog.Database{}, nil, must.Must(builtin.New()))
+		&catalog.Database{}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(roleChanges(diff), qt.DeepEquals, []string{"role added APP", "role added App"})

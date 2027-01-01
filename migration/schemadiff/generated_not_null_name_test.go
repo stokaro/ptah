@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -81,7 +80,7 @@ func TestCompareReportingUndecidedAdditionsTakesNoNameForTheGeneratedOne(t *test
 			opts := config.DefaultCompareOptions()
 			opts.Dialect = test.dialect
 
-			diff, _, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, opts, must.Must(builtin.New()))
+			diff, _, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, opts, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(notNullNameChanges(diff), qt.DeepEquals, test.want)
@@ -131,7 +130,7 @@ func TestCompareReportsTheNameOfAColumnMadeNullable(t *testing.T) {
 				}},
 			}}}
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)

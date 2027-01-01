@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -18,7 +18,7 @@ import (
 // catalog reports the names.
 func storedNamesPlan(c *qt.C, declared string, stored []string) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{StoredNames: true, Tables: make([]catalog.Table, 0, len(stored))}
 	for _, name := range stored {
 		current.Tables = append(current.Tables, catalog.Table{Name: name, Columns: []catalog.Column{

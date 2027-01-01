@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -82,7 +82,7 @@ func TestGenerateSchemaDiffSQLQualifiesDeclaredUserTypes(t *testing.T) {
 			}
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Postgres,
 			)
 
@@ -153,7 +153,7 @@ func TestGenerateSchemaDiffSQLLeavesABuiltInTypeAlone(t *testing.T) {
 			}
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Postgres,
 			)
 
@@ -200,13 +200,13 @@ func TestCompare_ACreatedColumnIsTypedByTheComparisonsVocabulary(t *testing.T) {
 	// The read describes the type owner's kinds, and holds none of them.
 	current := &catalog.Database{FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Observed))}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.DeclaredUserTypes.Defined, qt.HasLen, 1,
 		qt.Commentf("the comparison carries the declaration's type vocabulary"))
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 
@@ -252,13 +252,13 @@ func TestCompare_AForeignKeyResolvesAgainstTheComparisonsTables(t *testing.T) {
 				},
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.DeclaredTables, qt.HasLen, 2,
 				qt.Commentf("the comparison carries the declared tables a reference resolves against"))
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, test.dialect,
 			)
 

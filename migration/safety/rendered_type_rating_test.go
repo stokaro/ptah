@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -26,7 +27,7 @@ func ratedColumnCatalog(held string) *catalog.Database {
 }
 
 func ratedClickHouseCatalog() *catalog.Database {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	models := runtime.Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed

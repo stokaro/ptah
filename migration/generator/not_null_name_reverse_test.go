@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -49,7 +50,7 @@ func TestPlanBidirectionalSchemaDiff_NotNullNameRollsBack(t *testing.T) {
 
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
 				generator.BidirectionalSchemaPlanOptions{
-					Runtime:       must.Must(builtin.New()),
+					Runtime:       builtintest.Runtime(),
 					Diff:          diff,
 					DesiredSchema: &schemamodel.Database{},
 					CurrentSchema: &catalog.Database{},
@@ -72,7 +73,7 @@ func notNullRollback(c *qt.C, diff *difftypes.SchemaDiff, current []catalog.Colu
 	caps := capability.Postgres18()
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(),
 		generator.BidirectionalSchemaPlanOptions{
-			Runtime:       must.Must(builtin.New()),
+			Runtime:       builtintest.Runtime(),
 			Diff:          diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: &catalog.Database{Tables: []catalog.Table{{Name: "t", Schema: "public", Columns: current}}},

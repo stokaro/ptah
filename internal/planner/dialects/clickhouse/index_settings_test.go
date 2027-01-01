@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
@@ -23,7 +24,7 @@ import (
 // skipping-index settings for the tables and indexes it returns.
 func observedIndexCoverage() schemaext.Coverage {
 	var kinds []schemaext.KindCoverage
-	for _, model := range must.Must(builtin.New()).Codecs().Definitions() {
+	for _, model := range builtintest.Runtime().Codecs().Definitions() {
 		if (model.Kind == chschema.TableKind || model.Kind == chschema.IndexKind) && model.Representation == schemaext.Observed {
 			kinds = append(kinds, schemaext.KindCoverage{Model: model, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})})
 		}
@@ -57,7 +58,7 @@ func indexedSource(index schemamodel.Index) *schemamodel.Database {
 // rollback replaces it again with the captured settings.
 func TestSkippingIndexSettingsChangePlansBothDirections(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	before := &chschema.ObservedIndex{IndexType: "minmax", Granularity: 1}
 	source := indexedSource(schemamodel.Index{Overrides: map[string]map[string]string{"clickhouse": {"type": "set(100)", "granularity": "4"}}})
 	current := indexedCatalog(before)
@@ -95,7 +96,7 @@ func TestSkippingIndexSettingsThatHoldPlanNothing(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			source := indexedSource(schemamodel.Index{Overrides: test.properties})
 			diff, err := schemadiff.CompareWithDialect(t.Context(), source, indexedCatalog(&chschema.ObservedIndex{IndexType: "set(100)", Granularity: 4}), "clickhouse", runtime)
 			c.Assert(err, qt.IsNil)
@@ -107,7 +108,7 @@ func TestSkippingIndexSettingsThatHoldPlanNothing(t *testing.T) {
 // A requested default is a change when the index holds something else.
 func TestSkippingIndexSettingsDefaultRequestReplacesTheIndex(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := indexedSource(schemamodel.Index{Overrides: map[string]map[string]string{"clickhouse": {"granularity.state": "default"}}})
 	diff, err := schemadiff.CompareWithDialect(t.Context(), source, indexedCatalog(&chschema.ObservedIndex{IndexType: "set(100)", Granularity: 4}), "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
@@ -125,7 +126,7 @@ func TestSkippingIndexSettingsDefaultRequestReplacesTheIndex(t *testing.T) {
 // common comparison rebuilds the index.
 func TestSkippingIndexSettingsJoinACommonReplacement(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := indexedSource(schemamodel.Index{Condition: "payload != ''", Overrides: map[string]map[string]string{"clickhouse": {"type": "set(100)", "granularity": "4"}}})
 	diff, err := schemadiff.CompareWithDialect(t.Context(), source, indexedCatalog(&chschema.ObservedIndex{IndexType: "minmax", Granularity: 1}), "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
@@ -145,7 +146,7 @@ func TestSkippingIndexSettingsJoinACommonReplacement(t *testing.T) {
 // leaves the index on a key nobody declared.
 func TestSkippingIndexSettingsChangeAppliesTheDeclaredKey(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := indexedSource(schemamodel.Index{Overrides: map[string]map[string]string{"clickhouse": {"granularity": "4"}}})
 	source.Indexes[0].Fields, source.Indexes[0].Parts = []string{"id", "payload"}, nil
 	current := indexedCatalog(&chschema.ObservedIndex{IndexType: "minmax", Granularity: 1})
@@ -185,7 +186,7 @@ func TestSQLSkippingIndexWithoutGranularityMeansOneGranule(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			source, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE events (id UInt64, payload String, "+
 				"INDEX idx_payload lower(payload) TYPE minmax) ENGINE = MergeTree ORDER BY tuple();"), "clickhouse", nil,
 				sqlschema.Options{Owners: runtime.SQL()})
@@ -214,7 +215,7 @@ func TestSQLSkippingIndexWithoutGranularityIsOneGranuleAsTheCurrentDocument(t *t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE events (id UInt64, payload String, "+
 				"INDEX idx_payload lower(payload) TYPE minmax) ENGINE = MergeTree ORDER BY tuple();"), "clickhouse", nil,
 				sqlschema.Options{Owners: runtime.SQL()})
@@ -244,7 +245,7 @@ func TestSkippingIndexSettingsRefuseAForeignAccessMethod_FailurePath(t *testing.
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := indexedCatalog(&chschema.ObservedIndex{IndexType: "minmax", Granularity: 1})
 			diff, err := schemadiff.CompareWithDialect(t.Context(), indexedSource(test.index), current, "clickhouse", runtime)
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
@@ -259,7 +260,7 @@ func TestSkippingIndexSettingsRefuseAForeignAccessMethod_FailurePath(t *testing.
 // then fail to add it, leaving the table without it.
 func TestSkippingIndexSettingsRefuseAKeyOnAnUndeclaredColumn_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := indexedSource(schemamodel.Index{Overrides: map[string]map[string]string{"clickhouse": {"granularity": "4"}}})
 	source.Indexes[0].Fields, source.Indexes[0].Parts = []string{"paylod"}, nil
 	current := indexedCatalog(&chschema.ObservedIndex{IndexType: "minmax", Granularity: 1})

@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planartifact"
 )
 
@@ -28,7 +27,7 @@ func TestNewReportRolePasswordStatesProduceDistinctFingerprints(t *testing.T) {
 func rolePasswordStateDigest(c *qt.C, state catalog.RolePasswordState) string {
 	c.Helper()
 	report, err := planartifact.NewReport(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		ocispec.Descriptor{
 			Digest:    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			MediaType: ocispec.MediaTypeImageManifest,

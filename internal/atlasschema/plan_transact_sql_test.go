@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/sqlutil"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -75,7 +74,7 @@ func TestPlanFileWithStatementsFromSQL_SQLServerRoutineBodyEnd_FailurePath(t *te
 	c := qt.New(t)
 	plan := openRoutinePlan()
 
-	_, err := plan.WithStatementsFromSQL(c.Context(), must.Must(builtin.New()), strings.ReplaceAll(plan.SQL(), "GO\n", ""))
+	_, err := plan.WithStatementsFromSQL(c.Context(), builtintest.Runtime(), strings.ReplaceAll(plan.SQL(), "GO\n", ""))
 
 	c.Assert(err, qt.ErrorIs, sqlutil.ErrAmbiguousRoutineBody)
 	c.Assert(err, qt.ErrorMatches, `edited SQL: line 2, column 1: cannot tell where the routine body ends: GRANT can be part of the body .*; write GO where the body ends`)

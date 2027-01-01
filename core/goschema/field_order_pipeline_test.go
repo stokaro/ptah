@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/goschema"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -67,7 +67,7 @@ type User struct {
 		// Generate migration AST
 		planner := postgres.New()
 		astNodes, err := planner.GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -179,7 +179,7 @@ type Post struct {
 		// Generate migration AST
 		planner := postgres.New()
 		astNodes, err := planner.GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -277,7 +277,7 @@ type Post struct {
 		// Generate migration AST
 		planner := postgres.New()
 		astNodes, err := planner.GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)

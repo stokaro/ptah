@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -31,7 +31,7 @@ func keyTextDiff(c *qt.C, key schemamodel.IndexPart, held catalog.IndexPart) *di
 			Tables:  []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "a", DataType: "text", IsNullable: "YES"}}}},
 			Indexes: []catalog.Index{{Name: "i", TableName: "t", Method: "btree", Parts: []catalog.IndexPart{held}}},
 		},
-		platform.Postgres, must.Must(builtin.New()),
+		platform.Postgres, builtintest.Runtime(),
 	))
 }
 
@@ -92,7 +92,7 @@ func TestCompareSchemas_AnIndexKeyHeldAsText(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareSchemas(t.Context(), test.desired, test.current, platform.Postgres, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareSchemas(t.Context(), test.desired, test.current, platform.Postgres, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.IsFalse)

@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -57,7 +56,7 @@ func TestViewColumnWithNoAliasDecidesTheReplacement(t *testing.T) {
 					Tables: []catalog.Table{{Name: "t", Type: "BASE TABLE", Columns: []catalog.Column{column("id"), column("a"), column("b")}}},
 					Views:  []catalog.View{{Name: "v", Schema: "public", Body: test.current}},
 				}
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, dialect, runtime)
 				c.Assert(err, qt.IsNil)
 				c.Assert(diff.ViewsModified, qt.HasLen, 1)

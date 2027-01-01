@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -122,7 +121,7 @@ func TestCompare_AnAdditionTakesOverAForeignKeysBuiltIndex(t *testing.T) {
 				opts := config.DefaultCompareOptions()
 				opts.Dialect = engine.dialect
 
-				diff, err := schemadiff.CompareWithOptions(c.Context(), test.declared, takeoverChildren(), opts, must.Must(builtin.New()))
+				diff, err := schemadiff.CompareWithOptions(c.Context(), test.declared, takeoverChildren(), opts, builtintest.Runtime())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(takeovers(diff), qt.DeepEquals, test.want)
@@ -167,7 +166,7 @@ func TestCompare_AnAdditionTakesOverAForeignKeysBuiltIndex_FailurePath(t *testin
 			opts := config.DefaultCompareOptions()
 			opts.Dialect = test.dialect
 
-			diff, err := schemadiff.CompareWithOptions(c.Context(), test.declared, takeoverChildren(), opts, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(c.Context(), test.declared, takeoverChildren(), opts, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(takeovers(diff), qt.HasLen, 0)

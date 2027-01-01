@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -53,7 +52,7 @@ table "price" {
 
 func TestSQLServerTableModes(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.ReadWith(t.Context(), []byte(temporalDDL+
 		"CREATE TABLE dbo.hot(id int NOT NULL PRIMARY KEY NONCLUSTERED) WITH (MEMORY_OPTIMIZED=ON); "+
 		"CREATE TABLE dbo.people(id int NOT NULL) AS NODE; CREATE TABLE dbo.knows(id int NOT NULL) AS EDGE;"), platform.SQLServer, nil, sqlschema.Options{Owners: runtime.SQL(), Relations: runtime})
@@ -77,7 +76,7 @@ func TestSQLServerTableModes(t *testing.T) {
 }
 func TestSQLServerBracketedPeriodAndTableType(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const sql = `CREATE TYPE [dbo].[ids] AS TABLE ([id] INT NOT NULL, PRIMARY KEY ([id]));
  CREATE TABLE [dbo].[prices] (
  [id] INT NOT NULL PRIMARY KEY,
@@ -96,7 +95,7 @@ func TestSQLServerBracketedPeriodAndTableType(t *testing.T) {
 
 func TestSQLServerModeChange(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, err := atlashcl.ParseWithOptions(t.Context(), []byte(`table "hot" {
  memory_optimized=true
  column "id" { type=int }

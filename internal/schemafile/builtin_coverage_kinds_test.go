@@ -6,12 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemafile"
 )
 
@@ -24,7 +23,7 @@ import (
 // nothing and refuses nothing. The table beside it is read as usual.
 func TestBuiltinCoverageKinds_ReadInADocumentOfAnotherDialect(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	directive := coverage.Set{}.With(coverage.Refused(chschema.WorkloadEntityNotDescribed)).Directives()[0]
 	path := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(path, []byte("-- "+directive+"\nCREATE TABLE t (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)

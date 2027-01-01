@@ -8,7 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/dbtest"
 )
 
@@ -81,7 +81,7 @@ func TestRunMigrationTest_Profile_FailurePath(t *testing.T) {
 			c := qt.New(t)
 
 			report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
-				Runtime: must.Must(builtin.New()),
+				Runtime: builtintest.Runtime(),
 				DBURL:   test.dbURL,
 				Cases:   test.cases,
 				Profile: &test.profile,
@@ -101,7 +101,7 @@ func TestRunSchemaTest_Profile_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	report, err := dbtest.RunSchemaTest(context.Background(), dbtest.SchemaOptions{
-		Runtime: must.Must(builtin.New()),
+		Runtime: builtintest.Runtime(),
 		Cases:   []dbtest.Case{markedCase()},
 		Profile: &dbtest.ProfileOptions{},
 	})
@@ -173,7 +173,7 @@ func TestRunMigrationTest_AnUnprofiledRunIgnoresTheMarker(t *testing.T) {
 
 func renderAll(c *qt.C, testCase dbtest.Case) map[string]string {
 	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
-		Runtime: must.Must(builtin.New()),
+		Runtime: builtintest.Runtime(),
 		Cases:   []dbtest.Case{testCase},
 	})
 	c.Assert(err, qt.IsNil)

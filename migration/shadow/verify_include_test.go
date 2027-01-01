@@ -7,10 +7,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/selectext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/shadow"
 )
 
@@ -32,7 +31,7 @@ func TestVerifyMigration_Include_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			opts := excludeVerifyOptions(c, must.Must(builtin.New()), test.exclude)
+			opts := excludeVerifyOptions(c, builtintest.Runtime(), test.exclude)
 			opts.Include = test.include
 
 			err := shadow.VerifyMigration(t.Context(), opts)
@@ -72,7 +71,7 @@ func TestVerifyMigration_Include_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			opts := excludeVerifyOptions(c, must.Must(builtin.New()), nil)
+			opts := excludeVerifyOptions(c, builtintest.Runtime(), nil)
 			opts.Include = test.include
 
 			err := shadow.VerifyMigration(t.Context(), opts)
@@ -92,7 +91,7 @@ func TestVerifyMigration_Include_FailurePath(t *testing.T) {
 // a candidate.
 func TestVerifyMigration_IncludeSelectingNothingAfterTheReplay_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	opts := excludeVerifyOptions(c, must.Must(builtin.New()), nil)
+	opts := excludeVerifyOptions(c, builtintest.Runtime(), nil)
 	opts.Include = []string{"nothing_here"}
 
 	err := shadow.VerifyMigration(t.Context(), opts)
@@ -104,7 +103,7 @@ func TestVerifyMigration_IncludeSelectingNothingAfterTheReplay_HappyPath(t *test
 // configuration stage, before the shadow database is connected.
 func TestVerifyMigration_IncludeNeedsScopeSelections_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	opts := excludeVerifyOptions(c, runtimeWithoutSelections{must.Must(builtin.New())}, nil)
+	opts := excludeVerifyOptions(c, runtimeWithoutSelections{builtintest.Runtime()}, nil)
 	opts.Include = []string{"widgets"}
 
 	err := shadow.VerifyMigration(t.Context(), opts)

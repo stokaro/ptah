@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlast"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func operation(change mssqldiff.SecurityPolicy) *mssqlast.SecurityPolicy {
@@ -30,7 +29,7 @@ var (
 // through a registered runtime.
 func TestCodecs_RoundTripAnOperation(t *testing.T) {
 	c := qt.New(t)
-	codecs := must.Must(builtin.New()).Codecs()
+	codecs := builtintest.Runtime().Codecs()
 
 	data, err := codecs.Marshal(t.Context(), schemaext.Operation, []schemaext.Payload{operation(created)})
 	c.Assert(err, qt.IsNil)

@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
 )
 
@@ -24,7 +24,7 @@ func TestPlanner_OracleValidatesAGeneratedConstraintByDefinition(t *testing.T) {
 		{TableName: "T1", Name: "CK_T1"},
 	}}
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 

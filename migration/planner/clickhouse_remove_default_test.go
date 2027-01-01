@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -56,7 +55,7 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseRemovedDefault(t *testing.T) 
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				asnDiff(test.desired, test.current), platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 

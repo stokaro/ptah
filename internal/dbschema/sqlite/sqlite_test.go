@@ -19,7 +19,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/sqlite/sqlitetable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -334,9 +334,9 @@ func TestRoundTripGeneratedSchemaThroughSQLite(t *testing.T) {
 	initial, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, initial, platform.SQLite, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, initial, platform.SQLite, builtintest.Runtime()))
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -352,7 +352,7 @@ func TestRoundTripGeneratedSchemaThroughSQLite(t *testing.T) {
 
 	actual, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	secondDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, actual, platform.SQLite, must.Must(builtin.New())))
+	secondDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, actual, platform.SQLite, builtintest.Runtime()))
 	c.Assert(secondDiff.HasChanges(), qt.IsFalse, qt.Commentf("unexpected SQLite drift: %+v", secondDiff))
 }
 

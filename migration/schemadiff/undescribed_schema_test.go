@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -116,7 +115,7 @@ func compareUndescribedSchemaAs(c *qt.C, dialect string, notDescribed coverage.S
 	c.Helper()
 	diff, _, err := schemadiff.CompareReportingUndecidedAdditions(c.Context(),
 		undescribedSchemaDesired(notDescribed), undescribedSchemaDatabase(),
-		&config.CompareOptions{Dialect: dialect}, must.Must(builtin.New()))
+		&config.CompareOptions{Dialect: dialect}, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return diff
 }
@@ -216,7 +215,7 @@ func TestUndescribedConnectionSchemaIsLeftWhole_HappyPath(t *testing.T) {
 			}
 
 			diff, _, err := schemadiff.CompareReportingUndecidedAdditions(c.Context(), desired, database,
-				&config.CompareOptions{Dialect: "postgres"}, must.Must(builtin.New()))
+				&config.CompareOptions{Dialect: "postgres"}, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(undescribedIndexOnlyNames(diff.IndexRemovals()), qt.DeepEquals, test.want)

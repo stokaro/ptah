@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -32,7 +31,7 @@ func TestPlannerReplacesViewAndRestoresTriggers_HappyPath(t *testing.T) {
 		CurrentOutOfScope: catalog.TableParts{Triggers: []catalog.Trigger{{Table: "v", Name: "kept", Definition: stored}}},
 	}
 
-	sql, err := planner.GenerateSchemaDiffSQL(t.Context(), must.Must(builtin.New()), diff, platform.SQLite)
+	sql, err := planner.GenerateSchemaDiffSQL(t.Context(), builtintest.Runtime(), diff, platform.SQLite)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Contains, `DROP VIEW IF EXISTS "v";`)
@@ -48,7 +47,7 @@ func TestPlannerRefusesViewReplacementWhenAnExcludedTriggerCannotBeRestored_Fail
 		CurrentOutOfScope: catalog.TableParts{Triggers: []catalog.Trigger{{Table: "v", Name: "kept"}}},
 	}
 
-	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.SQLite)
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), diff, platform.SQLite)
 
 	c.Assert(nodes, qt.IsNil)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

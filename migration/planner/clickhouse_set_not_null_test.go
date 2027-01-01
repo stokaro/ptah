@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -34,7 +34,7 @@ func asnSchema(n schemamodel.Field) *schemamodel.Database {
 // asnDiff compares two states of column n, the way stokaro/ptah#4020 measured
 // the plan.
 func asnDiff(desired, current schemamodel.Field) *difftypes.SchemaDiff {
-	return must.Must(schemadiff.CompareSchemas(context.Background(), asnSchema(desired), asnSchema(current), platform.ClickHouse, must.Must(builtin.New())))
+	return must.Must(schemadiff.CompareSchemas(context.Background(), asnSchema(desired), asnSchema(current), platform.ClickHouse, builtintest.Runtime()))
 }
 
 // A ClickHouse column change states the column's default with its type. The
@@ -98,7 +98,7 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseColumnDefault_HappyPath(t *te
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				asnDiff(test.desired, test.current), platform.ClickHouse, planext.Options{Capabilities: test.caps},
 			)
 
@@ -125,7 +125,7 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseColumnDefault_FailurePath(t *
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				asnDiff(schemamodel.Field{Type: "INTEGER"}, schemamodel.Field{Type: "INTEGER", Nullable: true}),
 				platform.ClickHouse,
 				planext.Options{Capabilities: test.caps},

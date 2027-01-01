@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/deporder"
 )
@@ -38,7 +38,7 @@ var claimsFunctions = []catalog.Function{
 func TestConvert_OrdersReadFunctionsByWhatTheirBodiesCall(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Functions: claimsFunctions}, "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{Functions: claimsFunctions}, "postgres", builtintest.Runtime()))
 
 	c.Assert(database.FunctionDependencies["auth.uid"], qt.DeepEquals, []string{"auth.verified_claims"})
 	c.Assert(database.FunctionDependencies["auth.verified_claims"], qt.HasLen, 0)

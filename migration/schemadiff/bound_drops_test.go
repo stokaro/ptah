@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -84,7 +84,7 @@ func TestCompare_RefusesToDropWhatAPolicyBinds(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.desired, boundLive(), catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.desired, boundLive(), catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, builtintest.Runtime())
 
 			var refusal *schemadiff.RefusalError
 			c.Assert(err, qt.ErrorAs, &refusal)
@@ -103,7 +103,7 @@ func TestCompare_DropsATableOnceThePolicyLetsItGo(t *testing.T) {
 	desired := boundDesired([]string{"orders"}, []string{"tenant_id", "note"},
 		&mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{boundFilter("orders")}})
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, boundLive(), catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, boundLive(), catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesRemoved.Names(), qt.DeepEquals, []string{"dbo.invoices"})
@@ -140,7 +140,7 @@ func TestCompare_RefusesToDropAFunctionAPolicyCalls(t *testing.T) {
 			live.Functions = []catalog.Function{{Schema: "rls", Name: test.function}}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), boundDesired([]string{"orders", "invoices"}, []string{"tenant_id", "note"}, test.policy),
-				live, catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, must.Must(builtin.New()))
+				live, catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
@@ -159,7 +159,7 @@ func TestCompare_LeavesUnmanagedRoutinesAlone(t *testing.T) {
 	withoutRoutines := capability.SQLServer2022().With(capability.Functions, false)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), boundDesired([]string{"orders", "invoices"}, []string{"tenant_id", "note"}, nil),
-		live, catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo", Capabilities: withoutRoutines}, nil, must.Must(builtin.New()))
+		live, catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo", Capabilities: withoutRoutines}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsRemoved.Names(), qt.DeepEquals, []string{"rls.fn"})
@@ -175,7 +175,7 @@ func TestCompare_RefusesToReplaceAFunctionAPolicyCalls(t *testing.T) {
 	desired := boundDesired([]string{"orders", "invoices"}, []string{"tenant_id", "note"}, nil)
 	desired.Functions = []schemamodel.Function{{Name: "rls.fn", Parameters: "@t int", Returns: "TABLE", Body: "RETURN SELECT 2 AS ok"}}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, live, catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, live, catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `(?s).*security-policy rls.tenancy binds function rls.fn, which the plan replaces; change it so it no longer binds the function, or keep the function.*`)

@@ -12,7 +12,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematogo"
 )
@@ -38,7 +37,7 @@ func securityPolicySchema(policy mssqlschema.DesiredSecurityPolicy) *schemamodel
 // renderSQLServerFile writes db as one Go file for SQL Server.
 func renderSQLServerFile(c *qt.C, db *schemamodel.Database) (string, error) {
 	c.Helper()
-	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "sqlserver", Runtime: must.Must(builtin.New())})
+	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "sqlserver", Runtime: builtintest.Runtime()})
 	var source strings.Builder
 	for _, file := range files {
 		source.Write(file.Data)

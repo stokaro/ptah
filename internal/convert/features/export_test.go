@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
@@ -34,7 +33,7 @@ func TestFeatureRendering_RefusesFacetsAtEveryCommonScope(t *testing.T) {
 
 		_, err := builtin.GetOrderedCreateStatementsWithCapabilities(isolated, "postgres", capability.Postgres18())
 		c.Assert(err, qt.ErrorIs, schemaext.ErrUnknownCodec)
-		files, err := goschematogo.Render(c.Context(), isolated, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: must.Must(builtin.New())})
+		files, err := goschematogo.Render(c.Context(), isolated, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: builtintest.Runtime()})
 		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 		c.Assert(files, qt.IsNil)
 	}

@@ -10,8 +10,8 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -38,7 +38,7 @@ func TestCompareRangeRemovalRequiresDesiredCoverage(t *testing.T) {
 			ref := pgtype.Ref(pgtype.RangeKind, "", "span")
 			current := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgtype.ObservedObject(ref, &pgtype.ObservedRange{Subtype: "int4"})))), FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Observed))}
 			desired := &schemamodel.Database{FeatureCoverage: must.Must(pgtype.Coverage(pgtype.RangeKind, schemaext.Desired, schemaext.Knowledge{State: test.state, Reason: "source coverage"}, nil))}
-			diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime()))
 			c.Assert(rangeChangesOf(diff), qt.HasLen, test.count)
 		})
 	}

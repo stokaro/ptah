@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -44,7 +43,7 @@ func usersRebuildFrom(serial bool) *difftypes.SchemaDiff {
 func TestPlannerRebuildKeepsTheAutoincrementMark(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		withDeclaredTable(usersRebuildFrom(true), usersWithSerial(true)), platform.SQLite)
 
 	c.Assert(err, qt.IsNil)
@@ -62,7 +61,7 @@ func TestPlannerRebuildKeepsTheMarkOfAKeyOutOfScope(t *testing.T) {
 		}},
 	})
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, carriedUsers(true)), platform.SQLite)
 
 	c.Assert(err, qt.IsNil)
@@ -86,7 +85,7 @@ func TestPlannerRebuildWritesNoMarkWithoutAutoincrementOnBothSides(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 				withDeclaredTable(usersRebuildFrom(test.live), usersWithSerial(test.declared)), platform.SQLite)
 
 			c.Assert(err, qt.IsNil)

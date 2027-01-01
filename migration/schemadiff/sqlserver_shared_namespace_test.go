@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -82,7 +82,7 @@ func TestValidateDesiredSchema_SQLServerNamesakesOfTwoKinds_FailurePath(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -106,7 +106,7 @@ func TestValidateDesiredSchema_SQLServerRoutineInTheDefaultSchema_FailurePath(t 
 		{Name: "dbo.f", Parameters: "@a nvarchar(10)", Returns: "int", Language: "sql", Body: "BEGIN RETURN 2 END"},
 	}}
 
-	err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), desired,
+	err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), desired,
 		catalog.ServerInfo{Dialect: platform.SQLServer})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -121,7 +121,7 @@ func TestCompareWithDatabase_SQLServerNamesakesOfTwoKinds_FailurePath(t *testing
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, reportView(reportProcedure("REPORT")),
-		&catalog.Database{Views: []catalog.View{{Name: "Report", Body: "SELECT 1 AS a"}}}, nil, must.Must(builtin.New()))
+		&catalog.Database{Views: []catalog.View{{Name: "Report", Body: "SELECT 1 AS a"}}}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*target view dbo\.Report and procedure dbo\.REPORT may have the same catalog identity.*`)
@@ -135,7 +135,7 @@ func TestCompareWithDatabase_SQLServerNamesakesOfTwoKinds_HappyPath(t *testing.T
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, reportView(reportProcedure("REPORT")),
-		&catalog.Database{Views: []catalog.View{{Name: "Report", Body: "SELECT 1 AS a"}}}, nil, must.Must(builtin.New()))
+		&catalog.Database{Views: []catalog.View{{Name: "Report", Body: "SELECT 1 AS a"}}}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(namedObjectChanges(diff), qt.DeepEquals, []string{"routine added REPORT"})
@@ -165,7 +165,7 @@ func TestValidateDesiredSchema_NamesakesOfTwoKinds_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: test.dialect})
 
 			c.Assert(err, qt.IsNil)
@@ -329,7 +329,7 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_F
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -447,7 +447,7 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_H
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: test.dialect})
 
 			c.Assert(err, qt.IsNil)
@@ -612,7 +612,7 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Fail
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, test.held, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, test.held, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `.*`+test.want+`.*`)
@@ -766,7 +766,7 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Happ
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), test.connection, test.desired, test.held, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), test.connection, test.desired, test.held, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(namedObjectChanges(diff), qt.DeepEquals, test.want)
@@ -790,7 +790,7 @@ func TestCompareWithDatabaseInfo_SQLServerSynonymTheDatabaseHoldsBesideAKeptKey_
 	})))
 	held.FeatureCoverage = must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &desired, held, catalog.ServerInfo{Dialect: platform.SQLServer}, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &desired, held, catalog.ServerInfo{Dialect: platform.SQLServer}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(namedObjectChanges(diff), qt.IsNil)

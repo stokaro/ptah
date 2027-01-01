@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -32,7 +33,7 @@ func TestClickHouseSQLCreationPlansBothDirections(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			sql := fmt.Sprintf("CREATE TABLE %s (id Int32, n Int32) ENGINE = MergeTree ORDER BY id;", test.table)
 			source, _, err := sqlschema.Read([]byte(sql), "clickhouse")
 			c.Assert(err, qt.IsNil)
@@ -75,7 +76,7 @@ func TestClickHouseTypedCreationPlansBothDirections(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			source := &schemamodel.Database{
 				Tables: []schemamodel.Table{{Name: "events", StructName: "Event", Facets: must.Must(schemaext.NewFacets(&chschema.DesiredTable{
 					OrderBy: chschema.Setting{State: chschema.Explicit, Value: "tenant, id"}, PrimaryKey: test.primary,

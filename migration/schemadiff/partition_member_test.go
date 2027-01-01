@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
 )
@@ -24,7 +24,7 @@ const partitionBound = "FOR VALUES FROM (1) TO (10)"
 // the coverage that says a table it leaves out is one it wants removed.
 func partitionDocument(c *qt.C, source string) *schemamodel.Database {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	database, _, err := sqlschema.ReadWith(c.Context(), []byte(source), "postgres", nil,
 		sqlschema.Options{Owners: runtime.SQL(), Vocabulary: runtime.CoverageVocabulary(), Relations: runtime})
 	c.Assert(err, qt.IsNil)
@@ -75,7 +75,7 @@ CREATE TABLE events (id bigint NOT NULL PRIMARY KEY, note text, CONSTRAINT id_po
 
 func comparePartitioned(c *qt.C, source string) *difftypes.SchemaDiff {
 	c.Helper()
-	diff, err := schemadiff.CompareWithDialect(c.Context(), partitionDocument(c, source), partitionedCatalog(), "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), partitionDocument(c, source), partitionedCatalog(), "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return diff
 }
@@ -156,7 +156,7 @@ CREATE TABLE e2 PARTITION OF events FOR VALUES FROM (10) TO (20);`)
 // columns compares as one, with no claim about its membership, and one it leaves out
 // is still dropped.
 func TestCompare_SourceWithNoPartitionSyntaxKeepsComparingColumns(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	table := func(structName, name string) schemamodel.Table {
 		return schemamodel.Table{StructName: structName, Name: name}
 	}
@@ -213,7 +213,7 @@ CREATE TABLE e1 PARTITION OF other FOR VALUES IN (1);`,
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), partitionDocument(c, test.source), partitionedCatalog(), "postgres", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), partitionDocument(c, test.source), partitionedCatalog(), "postgres", builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)
@@ -234,7 +234,7 @@ func TestCompare_PartitionMembership_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), partitionDocument(c, test.source), partitionedCatalog(), "postgres", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), partitionDocument(c, test.source), partitionedCatalog(), "postgres", builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
@@ -250,7 +250,7 @@ func TestCompare_BoundSpelledAnotherWayStaysUndecidedWithoutAServer(t *testing.T
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDialect(t.Context(), partitionDocument(c, partitionedParent+`CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('1') TO ('10');
-ALTER TABLE e1 ADD CONSTRAINT id_small CHECK (id < 5);`), partitionedCatalog(), "postgres", must.Must(builtin.New()))
+ALTER TABLE e1 ADD CONSTRAINT id_small CHECK (id < 5);`), partitionedCatalog(), "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `schema comparison is incomplete: .*the partition bound needs normalization by the connected server`)
 	c.Assert(diff, qt.IsNil)
@@ -266,7 +266,7 @@ func TestCompare_SelectStarOverAPartitionExpandsItsParentsColumns(t *testing.T) 
 
 	diff, err := schemadiff.CompareWithDialect(t.Context(), partitionDocument(c, partitionedParent+`CREATE TABLE e1 PARTITION OF events FOR VALUES FROM (1) TO (10);
 ALTER TABLE e1 ADD CONSTRAINT id_small CHECK (id < 5);
-CREATE VIEW recent AS SELECT * FROM e1;`), live, "postgres", must.Must(builtin.New()))
+CREATE VIEW recent AS SELECT * FROM e1;`), live, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -277,7 +277,7 @@ func TestCompare_DetachmentReleasesOnlyTheChildCopies(t *testing.T) {
 	c := qt.New(t)
 	db := partitionedCatalog()
 	desired := partitionDocument(c, partitionedParent+`CREATE TABLE e1 (id bigint NOT NULL, note text);`)
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(removedConstraints(diff), qt.DeepEquals, []string{"e1.e1_pkey", "e1.id_positive", "e1.id_small"})
 	c.Assert(db.Constraints[2].Inherited, qt.IsTrue)
@@ -303,7 +303,7 @@ func TestCompare_AttachmentChecksLiveColumns(t *testing.T) {
 			child.Parents = nil
 			test.alter(child)
 			desired := partitionDocument(c, partitionedParent+`CREATE TABLE e1 PARTITION OF events FOR VALUES FROM (1) TO (10);`)
-			_, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", must.Must(builtin.New()))
+			_, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err.Error(), qt.Contains, `column "`+test.column+`"`)
 		})
@@ -315,7 +315,7 @@ func TestCompare_MoveNamesReferencesToTheParent(t *testing.T) {
 	db := partitionedCatalog()
 	db.Constraints = append(db.Constraints, catalog.Constraint{TableName: "attendees", Type: "FOREIGN KEY", Name: "attends", ForeignTable: new("events"), ColumnName: "event_id", ForeignColumn: new("id")})
 	desired := partitionDocument(c, partitionedParent+`CREATE TABLE e1 (id bigint NOT NULL, note text);`)
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].FeatureChanges, qt.HasLen, 1)
@@ -344,7 +344,7 @@ func TestCompare_AttachUsesThePlannedParentColumns(t *testing.T) {
 			c := qt.New(t)
 			db := &catalog.Database{Tables: test.tables, FeatureCoverage: observedTableCoverage()}
 			doc := partitionDocument(c, "CREATE TABLE events ("+test.schema+") PARTITION BY RANGE (id);"+membership)
-			_, err := schemadiff.CompareWithDialect(t.Context(), doc, db, "postgres", must.Must(builtin.New()))
+			_, err := schemadiff.CompareWithDialect(t.Context(), doc, db, "postgres", builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err.Error(), qt.Contains, `column "`+test.mismatch+`"`)
 		})

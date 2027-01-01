@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -27,7 +26,7 @@ func TestCompareWithDatabase_ResolvesTheNamesAGrantDeclares(t *testing.T) {
 		Grants: []schemamodel.Grant{{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "dbo.T", Columns: []string{"NAME"}}},
 	}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, desired, &catalog.Database{}, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, desired, &catalog.Database{}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, errNamesCaptured)
 	c.Assert(diff, qt.IsNil)

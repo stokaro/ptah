@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemasource"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -245,7 +246,7 @@ func TestRun_SQLiteRoundTripConverges(t *testing.T) {
 
 	live, err := conn.Reader().ReadSchemaContext(ctx)
 	c.Assert(err, qt.IsNil)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, "sqlite", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, "sqlite", builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %#v", diff))
 }

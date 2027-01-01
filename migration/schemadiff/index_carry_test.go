@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -33,7 +33,7 @@ func TestCompare_AnIndexAdditionCarriesItsDeclaration(t *testing.T) {
 	}
 	schemamodel.Finalize(desired)
 
-	diff := must.Must(schemadiff.Compare(t.Context(), desired, &catalog.Database{}, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.Compare(t.Context(), desired, &catalog.Database{}, builtintest.Runtime()))
 
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 1)
 	c.Assert(diff.IndexesAdded[0].Index.Name, qt.Equals, "idx_widgets_code")
@@ -55,7 +55,7 @@ func TestCompare_AdditionsCarryDefinitions(t *testing.T) {
 		Roles:     []schemamodel.Role{{Name: "app_user", Login: true, CreateDB: true, Inherit: true}},
 		Views:     []schemamodel.View{{Name: "active", Body: "SELECT a FROM tasks", WithCheck: true}},
 	}
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, heldTasks(), platform.Postgres, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, heldTasks(), platform.Postgres, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.SequencesAdded.Names(), qt.DeepEquals, []string{"s"})
 	c.Assert(diff.SequencesAdded[0].OwnedBy, qt.Equals, "tasks.a")
@@ -83,7 +83,7 @@ func TestCompare_MaterializedViewAdditionCarriesSchedule(t *testing.T) {
 	desired := &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{
 		Name: "counts", Body: "SELECT count() FROM users", Facets: facets,
 	}}}
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.ClickHouse, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.ClickHouse, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.MaterializedViewsAdded.Names(), qt.DeepEquals, []string{"counts"})
 	got, found, err := schemaext.FacetAs[*chschema.DesiredRefresh](diff.MaterializedViewsAdded[0].Facets, chschema.RefreshKind)

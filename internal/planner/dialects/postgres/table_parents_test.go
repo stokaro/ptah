@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -15,7 +14,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -79,7 +78,7 @@ func TestPlanner_ExactStyleDropsAChildTableBeforeItsParent(t *testing.T) {
 			c := qt.New(t)
 			planner := postgres.New().WithStatementStyle(planext.StatementStyleExact)
 
-			nodes, err := planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), &difftypes.SchemaDiff{TablesRemoved: test.removed})
+			nodes, err := planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), &difftypes.SchemaDiff{TablesRemoved: test.removed})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(droppedInOrder(nodes), qt.DeepEquals, test.want)
@@ -119,7 +118,7 @@ func TestPlanner_ExactStyleDropsARoutineAheadOfATableItsQuotedBodyReads(t *testi
 			c := qt.New(t)
 			planner := postgres.NewForDialect(test.dialect, test.caps).WithStatementStyle(planext.StatementStyleExact)
 
-			nodes, err := planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+			nodes, err := planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(droppedInOrder(nodes), qt.DeepEquals, test.want)

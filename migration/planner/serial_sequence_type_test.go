@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -42,7 +41,7 @@ func serialDiff(c *qt.C, dialect, schema string, field schemamodel.Field, held c
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(),
 		&schemamodel.Database{Tables: []schemamodel.Table{{StructName: "T", Name: "t", Schema: schema}}, Fields: []schemamodel.Field{field}},
 		&catalog.Database{Tables: []catalog.Table{{Name: "t", Schema: schema, Type: "BASE TABLE", Columns: []catalog.Column{held}}}},
-		catalog.ServerInfo{Dialect: dialect, Schema: "public"}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: dialect, Schema: "public"}, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return diff
 }
@@ -50,7 +49,7 @@ func serialDiff(c *qt.C, dialect, schema string, field schemamodel.Field, held c
 // serialPlan is the statements that apply diff on dialect.
 func serialPlan(c *qt.C, dialect string, diff *difftypes.SchemaDiff) []string {
 	c.Helper()
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, dialect,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, dialect,
 		planext.Options{Capabilities: capability.ForDialect(dialect), Statements: planext.StatementStyleExact})
 	c.Assert(err, qt.IsNil)
 	return statements
@@ -326,7 +325,7 @@ func TestSerialSequenceType_AnAnnotatedPlanDescribesEachStatement(t *testing.T) 
 	c := qt.New(t)
 	diff := serialDiff(c, platform.Postgres, "public", schemamodel.Field{Type: "BIGSERIAL"}, serialColumn("bigint", "int8", "integer"))
 
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.Postgres,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.Postgres,
 		planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: planext.StatementStyleAnnotated})
 
 	c.Assert(err, qt.IsNil)

@@ -14,8 +14,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 )
 
 // beforeLock is a read of a database that has never held the provider's lock.
@@ -29,7 +29,7 @@ func beforeLock(c *qt.C) *catalog.Database {
 
 func TestPlanSourceFingerprint_SQLServerDatabaseCollation(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	info := catalog.ServerInfo{Dialect: "sqlserver"}
 	before := &catalog.Database{CurrentCollate: "Latin1_General_CI_AS"}
 	after := &catalog.Database{CurrentCollate: "Latin1_General_BIN"}
@@ -58,7 +58,7 @@ func withSubjectAt(c *qt.C, read *catalog.Database, name string) *catalog.Databa
 // read reserves. The plan computed before it still matches.
 func TestPlanSourceFingerprintLeavesOutReservedStorage_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	info := catalog.ServerInfo{Dialect: "postgres"}
 	locked := withSubjectAt(c, beforeLock(c), "ptah_locks")
 	locked.ReservedNames = []catalog.ReservedName{{ProviderID: "example.org/fixture", Engine: "postgres", Purpose: "lock",
@@ -77,7 +77,7 @@ func TestPlanSourceFingerprintLeavesOutReservedStorage_HappyPath(t *testing.T) {
 func TestPlanSourceFingerprintLeavesOutReservedStorage_FailurePath(t *testing.T) {
 	t.Run("knowledge at a name nothing reserves", func(t *testing.T) {
 		c := qt.New(t)
-		runtime := must.Must(builtin.New())
+		runtime := builtintest.Runtime()
 		info := catalog.ServerInfo{Dialect: "postgres"}
 
 		planned := must.Must(planSourceFingerprint(t.Context(), beforeLock(c), info, nil, runtime))
@@ -88,7 +88,7 @@ func TestPlanSourceFingerprintLeavesOutReservedStorage_FailurePath(t *testing.T)
 	})
 	t.Run("a table under the lock's name", func(t *testing.T) {
 		c := qt.New(t)
-		runtime := must.Must(builtin.New())
+		runtime := builtintest.Runtime()
 		info := catalog.ServerInfo{Dialect: "postgres"}
 		created := beforeLock(c)
 		created.Tables = append(created.Tables, catalog.Table{Name: "ptah_locks"})

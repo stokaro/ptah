@@ -14,8 +14,8 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/sqlite/sqlitetable"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -87,7 +87,7 @@ func TestConvertDBSchemaToGoSchema_Extensions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), extensionRead(&catalog.Database{}, tt.read), "postgres", must.Must(builtin.New())))
+			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), extensionRead(&catalog.Database{}, tt.read), "postgres", builtintest.Runtime()))
 
 			c.Assert(convertedExtensions(result), qt.DeepEquals, tt.expected)
 		})
@@ -118,7 +118,7 @@ func TestConvertDBSchemaToGoSchema_ExtensionsWithOtherElements(t *testing.T) {
 		},
 	}, map[string]pgextension.ObservedExtension{"pg_trgm": {Schema: "public", Version: "1.6"}})
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	// Verify extensions are converted
 	c.Assert(convertedExtensions(result), qt.DeepEquals, map[string]pgextension.DesiredExtension{
@@ -141,7 +141,7 @@ func TestConvertDBSchemaToGoSchema_Schemas(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Schemas, qt.DeepEquals, []schemamodel.Schema{
 		{Name: "auth", Comment: "Authentication objects"},
@@ -168,7 +168,7 @@ func TestConvertDBSchemaToGoSchema_GeneratedColumns(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 1)
 	c.Assert(result.Fields[0].GeneratedExpression, qt.Equals, "lower(name)")
@@ -192,7 +192,7 @@ func TestConvertDBSchemaToGoSchema_PostgresUserDefinedColumnUsesUDTName(t *testi
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 1)
 	c.Assert(result.Fields[0].Type, qt.Equals, "enum_product_status")
@@ -261,7 +261,7 @@ func TestConvertDBSchemaToGoSchema_PostgresArrayColumnUsesTheServerSpelling(t *t
 				Tables: []catalog.Table{{Name: "logs", Columns: []catalog.Column{test.column}}},
 			}
 
-			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 			c.Assert(result.Fields, qt.HasLen, 1)
 			c.Assert(result.Fields[0].Type, qt.Equals, test.wantType)
@@ -340,7 +340,7 @@ func TestConvertDBSchemaToGoSchema_PostgresDomainColumnKeepsTheDomain(t *testing
 				Tables: []catalog.Table{{Name: "scalars", Columns: []catalog.Column{test.column}}},
 			}
 
-			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 			c.Assert(result.Fields, qt.HasLen, 1)
 			c.Assert(result.Fields[0].Type, qt.Equals, test.wantType)
@@ -472,7 +472,7 @@ func TestConvertDBSchemaToGoSchema_PostgresDomainColumnKeepsItsDomain(t *testing
 				Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{test.column}}},
 			}
 
-			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+			result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 			c.Assert(result.Fields, qt.HasLen, 1)
 			c.Assert(result.Fields[0].Type, qt.Equals, test.wantType)
@@ -499,7 +499,7 @@ func TestConvertDBSchemaToGoSchema_SerialDetectionSurvivesTheDomainRule(t *testi
 		}}}},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 1)
 	c.Assert(result.Fields[0].Type, qt.Equals, "SERIAL")
@@ -569,7 +569,7 @@ func TestConvertDBSchemaToGoSchema_SchemaQualifiedObjectOwnersUseTableStructName
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Tables, qt.HasLen, 1)
 	c.Assert(result.Tables[0].StructName, qt.Equals, "Orders")
@@ -617,7 +617,7 @@ func TestConvertDBSchemaToGoSchema_DuplicateTableNamesUseSchemaQualifiedStructNa
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Tables, qt.DeepEquals, []schemamodel.Table{
 		{StructName: "AuthUsers", Schema: "auth", Name: "users"},
@@ -655,7 +655,7 @@ func TestConvertDBSchemaToGoSchema_PreservesIndexPartDirection(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Indexes, qt.HasLen, 1)
 	c.Assert(result.Indexes[0].Fields, qt.DeepEquals, []string{"email", "status"})
@@ -689,7 +689,7 @@ func TestConvertDBSchemaToGoSchema_PreservesIndexPartExpression(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Indexes, qt.HasLen, 1)
 	c.Assert(result.Indexes[0].Parts, qt.DeepEquals, []schemamodel.IndexPart{
@@ -742,7 +742,7 @@ func TestConvertDBSchemaToGoSchema_PreservesImplicitExtensionRequirements(t *tes
 		})),
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Indexes, qt.HasLen, 1)
 	c.Assert(result.Indexes[0].Name, qt.Equals, "booking_room_gin")
@@ -780,7 +780,7 @@ func TestConvertDBSchemaToGoSchema_DBDefaultExpression(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 2)
 	c.Assert(result.Fields[0].Default, qt.Equals, "")
@@ -819,7 +819,7 @@ func TestConvertDBSchemaToGoSchema_PostgresSequenceSemantics(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 3)
 	c.Assert(result.Fields[0].Type, qt.Equals, "BIGSERIAL")
@@ -858,7 +858,7 @@ func TestConvertDBSchemaToGoSchema_CompositeForeignKeyBecomesTableConstraint(t *
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 2)
 	for _, field := range result.Fields {
@@ -918,7 +918,7 @@ func TestConvertDBSchemaToGoSchema_TableLevelConstraintsAndSizedTypes(t *testing
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Tables, qt.HasLen, 1)
 	c.Assert(result.Tables[0].PrimaryKey, qt.DeepEquals, []string{"tenant_id", "order_id"})
@@ -966,7 +966,7 @@ func TestConvertDBSchemaToGoSchema_ColumnCharsetCollate(t *testing.T) {
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "mysql", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "mysql", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 1)
 	declared, found, err := schemaext.FacetAs[*mysqlschema.DesiredColumnSettings](result.Fields[0].Facets, mysqlschema.ColumnSettingsKind)
@@ -991,7 +991,7 @@ func TestConvertDBSchemaToGoSchema_TableCharsetCollate(t *testing.T) {
 		}},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "mysql", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "mysql", builtintest.Runtime()))
 
 	c.Assert(result.Tables, qt.HasLen, 1)
 	c.Assert(result.Tables[0].Collate, qt.Equals, "latin1_swedish_ci")
@@ -1019,7 +1019,7 @@ func TestConvertDBSchemaToGoSchema_InheritedColumnCollation(t *testing.T) {
 		}},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "mysql", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "mysql", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 1)
 	c.Assert(result.Fields[0].Collate, qt.Equals, "utf8mb4_bin")
@@ -1039,7 +1039,7 @@ func TestConvertDBSchemaToGoSchema_SQLiteTableOptions(t *testing.T) {
 		}},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "sqlite", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "sqlite", builtintest.Runtime()))
 
 	c.Assert(result.Tables, qt.HasLen, 1)
 	declared, found, err := schemaext.FacetAs[*sqlitetable.DesiredTable](result.Tables[0].Facets, sqlitetable.TableKind)
@@ -1106,7 +1106,7 @@ func TestConvertDBSchemaToGoSchema_PreservesStructuralMemberIdentity(t *testing.
 		},
 	}
 
-	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", must.Must(builtin.New())))
+	result := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), dbSchema, "postgres", builtintest.Runtime()))
 
 	c.Assert(result.Fields, qt.HasLen, 2)
 	c.Assert(result.Fields[0].ForeignKeyName, qt.Equals, "fk_literal")
@@ -1148,7 +1148,7 @@ func TestConvertDBSchemaToGoSchema_GrantsDescribeTheTargetTheSharedContractNames
 
 			converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(
 				t.Context(), &catalog.Database{Grants: []catalog.Grant{test.grant}},
-				"postgres", must.Must(builtin.New()),
+				"postgres", builtintest.Runtime(),
 			))
 
 			c.Assert(converted.Grants, qt.HasLen, 1)
@@ -1176,7 +1176,7 @@ func TestConvertDBSchemaToGoSchema_SequenceGrantIsNotDescribedAsATableGrant(t *t
 			{Role: "writer", Privilege: "USAGE", ObjectType: "SEQUENCE", Schema: "shop", ObjectName: "order_seq"},
 			{Role: "writer", Privilege: "SELECT", ObjectType: "TABLE", Schema: "shop", ObjectName: "orders"},
 		},
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Grants, qt.DeepEquals, []schemamodel.Grant{
 		{Role: "writer", Privileges: []string{"USAGE"}, OnSequence: "shop.order_seq"},
@@ -1204,7 +1204,7 @@ func TestConvertDBSchemaToGoSchema_PartialRevokeIsNotDescribedAsAGrant(t *testin
 				Schema: "shop", ObjectName: "orders", IsPartialRevoke: true,
 			},
 		},
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Grants, qt.HasLen, 1)
 	c.Assert(converted.Grants[0].OnSchema, qt.Equals, "shop")
@@ -1218,7 +1218,7 @@ func TestModelNamesPreserveMultibyteInitials(t *testing.T) {
 		{Name: "ром", Columns: []catalog.Column{{Name: "ключ", DataType: "integer"}}},
 		{Name: "états", Columns: []catalog.Column{{Name: "Über_maß", DataType: "integer"}}},
 	}}
-	result, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", must.Must(builtin.New()))
+	result, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	tables, fields := make(map[string]string), make(map[string]string)
 	for _, table := range result.Tables {

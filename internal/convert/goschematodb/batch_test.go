@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaprojection"
 	"ptah.run/dialect/mysql/mysqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -73,7 +73,7 @@ func TestToDBSchemas_ConvertsEachDatabaseAsAlone(t *testing.T) {
 	} {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			alone := make([]any, 0, 3)
 			for _, document := range batchDocuments(test.dialect, test.index) {
 				converted, err := goschematodb.ToDBSchema(c.Context(), document, test.dialect, runtime)

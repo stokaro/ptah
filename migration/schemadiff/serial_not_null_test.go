@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -40,7 +39,7 @@ func TestCompareWithDatabaseInfo_SerialColumnIsNotNull(t *testing.T) {
 			}}}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, built,
-				catalog.ServerInfo{Dialect: "postgres"}, nil, must.Must(builtin.New()))
+				catalog.ServerInfo{Dialect: "postgres"}, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			changes := make(map[string]string)

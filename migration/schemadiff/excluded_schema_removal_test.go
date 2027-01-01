@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -70,7 +70,7 @@ func TestCompareWithDatabaseInfo_BlocksTheDropOfADatabaseWithExcludedObjects(t *
 		} {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				current := test.current
 				current.Schemas = []catalog.Schema{{Name: "app"}}
 				filtered, err := atlasfilter.ScopeDatabase(&current, atlasfilter.Scope{
@@ -92,7 +92,7 @@ func TestCompareWithDatabaseInfo_BlocksTheDropOfADatabaseWithExcludedObjects(t *
 
 func TestCompareWithDatabaseInfo_KeepsExcludedDatabaseProtectionAcrossFilters(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Schemas: []catalog.Schema{{Name: "app"}},
 		Tables:  []catalog.Table{{Schema: "app", Name: "t"}, {Schema: "app", Name: "u"}},
@@ -118,7 +118,7 @@ func TestCompareWithDatabaseInfo_KeepsExcludedDatabaseProtectionAcrossFilters(t 
 
 func TestCompareWithDatabaseInfo_ExcludedTableAllowsOtherTableRemoval(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{Schemas: []catalog.Schema{{Name: "app"}}, Tables: []catalog.Table{
 		{Schema: "app", Name: "t"}, {Schema: "app", Name: "u"},
 	}}
@@ -158,7 +158,7 @@ func TestCompareWithDatabaseInfo_BlocksTheDropOfATableWithAnExcludedChild(t *tes
 	} {
 		t.Run(test.dialect+"/"+test.exclude, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := &catalog.Database{
 				Tables: []catalog.Table{
 					{Schema: test.schema, Name: "t", Columns: []catalog.Column{{Name: "id", DataType: "int"}}},
@@ -217,7 +217,7 @@ func TestCompareWithDatabaseInfo_LeavesEveryPartOfABlockedTable(t *testing.T) {
 	} {
 		t.Run(test.dialect+"/"+test.exclude, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			check := "d > 0"
 			current := &catalog.Database{
 				Tables: []catalog.Table{
@@ -283,7 +283,7 @@ func TestCompareWithDatabaseInfo_LeavesEveryPartOfABlockedTable(t *testing.T) {
 // planned.
 func TestCompareWithDatabaseInfo_ComparesADeclaredTableThatHoldsAnExcludedChild(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{Tables: []catalog.Table{
 		{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int"}, {Name: "c", DataType: "int"}}},
 	}}
@@ -311,7 +311,7 @@ func TestCompareWithDatabaseInfo_ComparesADeclaredTableThatHoldsAnExcludedChild(
 // nothing is reported.
 func TestCompareWithDatabaseInfo_ReportsNoBlockedDropForATableAFacetDefines(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{Tables: []catalog.Table{{
 		Name: "docs", Type: "TABLE", Facets: observedVirtualTable("fts5", "title, body"),
 		Columns: []catalog.Column{{Name: "title", DataType: "TEXT"}, {Name: "body", DataType: "TEXT"}},
@@ -336,7 +336,7 @@ func TestCompareWithDatabaseInfo_ReportsNoBlockedDropForATableAFacetDefines(t *t
 // DROP ROW POLICY.
 func TestCompareWithDatabaseInfo_LeavesTheRowPolicyOfABlockedTable(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	policy := must.Must(chschema.ObservedRowPolicyObject(chschema.RowPolicyRef("", "u", "p"), chschema.ObservedRowPolicy{
 		Filter: new("1"), Composition: chschema.Permissive, Roles: chschema.RoleSelection{All: true, Names: make([]string, 0), Except: make([]string, 0)},
 	}))
@@ -370,7 +370,7 @@ func TestCompareWithDatabaseInfo_LeavesTheRowPolicyOfABlockedTable(t *testing.T)
 // in.
 func TestCompareWithDatabaseInfo_ListsBlockedTablesByName(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{Tables: []catalog.Table{
 		{Schema: "public", Name: "z", Columns: []catalog.Column{{Name: "id", DataType: "int"}, {Name: "c", DataType: "int"}}},
 		{Schema: "public", Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int"}, {Name: "c", DataType: "int"}}},
@@ -393,7 +393,7 @@ func TestCompareWithDatabaseInfo_ListsBlockedTablesByName(t *testing.T) {
 // nothing there and nothing is reported.
 func TestCompareWithDatabaseInfo_ReportsNoBlockedDropWhereCoveragePlansNone(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Schemas: []catalog.Schema{{Name: "app"}, {Name: "db"}},
 		Tables: []catalog.Table{{Schema: "db", Name: "u", Columns: []catalog.Column{
@@ -434,7 +434,7 @@ func TestCompareWithDatabaseInfo_LeavesANotDescribedDatabaseAlone(t *testing.T) 
 		for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				current := &catalog.Database{
 					Schemas: []catalog.Schema{{Name: "app"}, {Name: "db"}, {Name: "old"}},
 					Tables:  []catalog.Table{{Schema: "db", Name: "t", Columns: []catalog.Column{{Name: "id", DataType: "int"}}}},

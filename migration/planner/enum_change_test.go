@@ -16,8 +16,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -42,7 +42,7 @@ func enumPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database)
 // finds.
 func comparedPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database, options *config.CompareOptions) ([]string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	options.Dialect = platform.Postgres
 	diff, err := schemadiff.CompareWithOptions(c.Context(), desired, current, options, runtime)
 	c.Assert(err, qt.IsNil)
@@ -452,7 +452,7 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumADroppedDomainUses_HappyPath(t *tes
 	}
 
 	desired := declaredLevel([]string{"a", "b"})
-	definitions := must.Must(builtin.New()).Codecs().Definitions()
+	definitions := builtintest.Runtime().Codecs().Definitions()
 	domains := definitions[slices.IndexFunc(definitions, func(model schemaext.CodecIdentity) bool {
 		return model.Kind == pgtype.DomainKind && model.Representation == schemaext.Desired
 	})]
@@ -483,7 +483,7 @@ func TestGenerateSchemaDiffAST_AColumnOfATypeCreatedAgain(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			test.column.Name, test.column.IsNullable, test.column.OrdinalPosition = "l", "YES", 1
 			current := &catalog.Database{Tables: []catalog.Table{{Name: "t", Type: "TABLE", Columns: []catalog.Column{test.column}}},
 				Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}}}

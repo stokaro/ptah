@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // An index the comparison adds with a note, for a foreign key the declaration
@@ -40,7 +39,7 @@ func TestPlanner_WritesTheNoteOfAnIndexAddition(t *testing.T) {
 					IndexesRemoved: []difftypes.IndexRef{{Name: "kids_parent_idx", TableName: "kids"}},
 				}
 
-				nodes, err := planner.planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()),
+				nodes, err := planner.planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(),
 					withDeclaredObjects(diff, &schemamodel.Database{}))
 
 				c.Assert(err, qt.IsNil)

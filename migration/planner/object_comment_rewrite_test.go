@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -119,10 +119,10 @@ func TestGenerateSchemaDiffSQL_ARewrittenObjectEndsWithTheDeclaredComment(t *tes
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), rewrittenObjects(test.declared), rewrittenInDatabase(test.current), platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), rewrittenObjects(test.declared), rewrittenInDatabase(test.current), platform.Postgres, builtintest.Runtime()))
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Postgres,
 			)
 
@@ -148,10 +148,10 @@ func TestGenerateSchemaDiffSQL_ARecreatedObjectsCommentFollowsItsCreate(t *testi
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), rewrittenObjects("new"), rewrittenInDatabase("old"), platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), rewrittenObjects("new"), rewrittenInDatabase("old"), platform.Postgres, builtintest.Runtime()))
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Postgres,
 			)
 
@@ -169,10 +169,10 @@ func TestGenerateSchemaDiffSQL_ARecreatedObjectsCommentFollowsItsCreate(t *testi
 func TestGenerateSchemaDiffSQL_ACreatedObjectIsWrittenWithItsComment(t *testing.T) {
 	c := qt.New(t)
 	database := &catalog.Database{Tables: rewrittenInDatabase("").Tables}
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), rewrittenObjects("note"), database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), rewrittenObjects("note"), database, platform.Postgres, builtintest.Runtime()))
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 

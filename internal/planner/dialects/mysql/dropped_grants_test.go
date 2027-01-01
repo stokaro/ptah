@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/planner"
 )
@@ -64,7 +64,7 @@ func TestPlan_OracleRevokesNothingOnWhatItDrops(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()), droppedWithGrants(), "oracle",
+		context.Background(), builtintest.Runtime(), droppedWithGrants(), "oracle",
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -106,7 +106,7 @@ func TestPlan_OracleRevokesADeclaredPrivilegeOnARoutineItReplaces(t *testing.T) 
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), replacedWithGrant(test.language), "oracle",
+				context.Background(), builtintest.Runtime(), replacedWithGrant(test.language), "oracle",
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -154,7 +154,7 @@ func TestPlan_RevokesFirstStillRevokeOnWhatTheyDrop(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), test.diff, test.dialect,
+				context.Background(), builtintest.Runtime(), test.diff, test.dialect,
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -237,7 +237,7 @@ func TestPlan_GivesBackWhatARoleHeldOnAReplacedRoutine(t *testing.T) {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 				heldOnAReplacedRoutine(test.language, test.removed, test.auditorOption), test.dialect)
 
 			c.Assert(err, qt.IsNil)
@@ -253,7 +253,7 @@ func TestPlan_GivesBackAPrivilegeWithoutTheGrantOptionItRevokes(t *testing.T) {
 	diff := heldOnAReplacedRoutine("sql", "CONTROL", true)
 	diff.GrantOptionsRevoked = []difftypes.GrantRef{{Role: "auditor", Privilege: "EXECUTE", ObjectType: "TABLE", ObjectName: "rt", WithOption: true}}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlserver")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "sqlserver")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements[len(statements)-2:], qt.DeepEquals, []string{
@@ -267,7 +267,7 @@ func TestPlan_GivesBackAPrivilegeWithoutTheGrantOptionItRevokes(t *testing.T) {
 func TestPlan_OracleReplacesARoutineWhileKeepingGrantOptions(t *testing.T) {
 	c := qt.New(t)
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 		heldOnAReplacedRoutine("plsql", "DEBUG", true), "oracle")
 
 	c.Assert(err, qt.IsNil)
@@ -284,7 +284,7 @@ func TestPlan_OracleRefusesToRevokeOnlyAGrantOptionWhileReplacing(t *testing.T) 
 	diff := heldOnAReplacedRoutine("plsql", "DEBUG", true)
 	diff.GrantOptionsRevoked = []difftypes.GrantRef{{Role: "auditor", Privilege: "EXECUTE", ObjectType: "TABLE", ObjectName: "rt", WithOption: true}}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "oracle")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "oracle")
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*oracle: cannot take the grant option on EXECUTE ON rt from "auditor" and leave the privilege: .*`)
@@ -300,7 +300,7 @@ func TestPlan_GivesBackNothingWhereTheTargetHostsNoRoutines(t *testing.T) {
 		With(capability.RoutineReplacementResetsDefiner, false)
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, caps).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()), heldOnAReplacedRoutine("sql", "CONTROL", true),
+		context.Background(), builtintest.Runtime(), heldOnAReplacedRoutine("sql", "CONTROL", true),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -334,7 +334,7 @@ func deniedOnAReplacedRoutine(language string) *difftypes.SchemaDiff {
 func TestPlan_SQLServerDeniesAgainWhatWasDeniedOnAReplacedRoutine(t *testing.T) {
 	c := qt.New(t)
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 		deniedOnAReplacedRoutine("sql"), "sqlserver")
 
 	c.Assert(err, qt.IsNil)
@@ -355,7 +355,7 @@ func TestPlan_SQLServerDeniesAgainOnAQualifiedRoutine(t *testing.T) {
 	diff.CurrentGrants = []difftypes.GrantRef{{Role: "reader", Privilege: "EXECUTE", ObjectType: "TABLE", ObjectName: "app.rt"}}
 	diff.CurrentPartialRevokes = []difftypes.GrantRef{{Role: "r]d", Privilege: "EXECUTE", ObjectType: "TABLE", ObjectName: "app.rt"}}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlserver")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "sqlserver")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements[len(statements)-2:], qt.DeepEquals, []string{
@@ -371,7 +371,7 @@ func TestPlan_OracleDeniesNothingOnAReplacedRoutine(t *testing.T) {
 	diff := deniedOnAReplacedRoutine("plsql")
 	diff.GrantsRemoved = nil
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 		diff, "oracle")
 
 	c.Assert(err, qt.IsNil)
@@ -387,7 +387,7 @@ func TestPlan_SQLServerDeniesAgainOnAReplacedRoutine_FailurePath(t *testing.T) {
 	diff := deniedOnAReplacedRoutine("sql")
 	diff.CurrentPartialRevokes = []difftypes.GrantRef{{Role: "r_d", Privilege: "EXECUTE ON x TO y; DROP", ObjectType: "TABLE", ObjectName: "rt"}}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlserver")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "sqlserver")
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*sqlserver: cannot deny "EXECUTE ON x TO y; DROP" on rt to "r_d" again after the routine is replaced: `+
@@ -405,7 +405,7 @@ func TestPlan_SQLServerDenyLeavesALaterDropUnguarded(t *testing.T) {
 	caps := capability.ForDialect(platform.SQLServer)
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, caps).WithStatementStyle(planext.StatementStyleExact).
-		GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities(platform.SQLServer, caps, nodes...)

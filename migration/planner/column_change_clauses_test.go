@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -94,7 +93,7 @@ func TestGenerateSchemaDiffSQLStatements_ColumnChangeClauses_HappyPath(t *testin
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				oneModifiedColumn(test.desired, test.changes), platform.Postgres,
 			)
 
@@ -113,7 +112,7 @@ func TestGenerateSchemaDiffSQLStatements_MySQLColumnCommentPrecedesTheStatement(
 	desired := schemamodel.Field{Name: "fresh", Type: "BOOLEAN", StructName: "Flag", Default: "true"}
 
 	got, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		oneModifiedColumn(desired, map[string]string{"default_expr": " -> true"}), platform.MySQL,
 	)
 

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/exprkey"
 	"ptah.run/migration/schemadiff"
 )
@@ -68,7 +67,7 @@ func TestCompareWithDatabase_SQLServerUnnamedCheck_HappyPath(t *testing.T) {
 	held := itemsHolding(catalog.Constraint{})
 	held.Constraints = nil
 
-	diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsWithCheck("", "n > 0"), held, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsWithCheck("", "n > 0"), held, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"items_n_check"})
@@ -88,7 +87,7 @@ func TestCompareWithDatabase_SQLServerServerNamedCheck_HappyPath(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsWithCheck("", "n > 0"),
 		itemsHolding(catalog.Constraint{Name: "CK__items__n__4CA06362", GeneratedName: true, CheckClause: new("([n]>(0))")}),
-		&config.CompareOptions{CheckExpressions: spelledAs("([n]>(0))")}, must.Must(builtin.New()))
+		&config.CompareOptions{CheckExpressions: spelledAs("([n]>(0))")}, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -116,7 +115,7 @@ func TestCompareWithDatabase_SQLServerServerNamedCheckRenamed_HappyPath(t *testi
 
 			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsWithCheck(test.declared, "n > 0"),
 				itemsHolding(catalog.Constraint{Name: "CK__items__n__4CA06362", GeneratedName: true, CheckClause: new("([n]>(0))")}),
-				&config.CompareOptions{CheckExpressions: checkSpelledAs(test.declared, "([n]>(0))")}, must.Must(builtin.New()))
+				&config.CompareOptions{CheckExpressions: checkSpelledAs(test.declared, "([n]>(0))")}, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{test.declared})
@@ -184,7 +183,7 @@ func TestCompareWithDatabase_SQLServerServerNamedCheck_NotPaired(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, test.declared, itemsHolding(test.held),
-				&config.CompareOptions{CheckExpressions: test.spelled}, must.Must(builtin.New()))
+				&config.CompareOptions{CheckExpressions: test.spelled}, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.added)
@@ -224,7 +223,7 @@ func TestCompareWithDatabase_SQLServerServerNamedKey_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsKeyed(""), itemsHoldingServerNamedKey(),
-		nil, must.Must(builtin.New()))
+		nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -250,7 +249,7 @@ func TestCompareWithDatabase_SQLServerServerNamedKeyRenamed_HappyPath(t *testing
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, itemsKeyed(test.declared),
-				itemsHoldingServerNamedKey(), nil, must.Must(builtin.New()))
+				itemsHoldingServerNamedKey(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{test.declared})

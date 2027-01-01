@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -46,9 +46,9 @@ func TestCompareWithDatabase_SQLServerPairsAPolicyNamedInAnotherCase(t *testing.
 				FeatureCoverage: must.Must(mssqlschema.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
 			}
 
-			insensitive, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, desired, database, nil, must.Must(builtin.New()))
+			insensitive, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, desired, database, nil, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
-			sensitive, err := schemadiff.CompareWithDatabase(t.Context(), caseSensitiveDatabase, desired, database, nil, must.Must(builtin.New()))
+			sensitive, err := schemadiff.CompareWithDatabase(t.Context(), caseSensitiveDatabase, desired, database, nil, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 
 			c.Assert(insensitive.FeatureChanges, qt.HasLen, 0)

@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 // `ptah-compat schema diff` reaches the comparator through the variant that
@@ -161,5 +160,5 @@ func clickHouseRBACDiffOptions(c *qt.C, from, to string) atlasschema.DiffOptions
 		FromURLs: []string{"file://" + fromPath},
 		ToURLs:   []string{"file://" + toPath},
 		DevURL:   "clickhouse://127.0.0.1:1/dev",
-		Runtime:  must.Must(builtin.New())}
+		Runtime:  builtintest.Runtime()}
 }

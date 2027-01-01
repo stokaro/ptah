@@ -5,10 +5,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -33,7 +32,7 @@ func TestPlan_MySQLFamilyClearsAnOrphanedGrantOption(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				grantOptionGhostRemoved(), dialect,
 			)
 
@@ -95,7 +94,7 @@ func TestPlan_MySQLFamilyRevokesARealPrivilegeNormally(t *testing.T) {
 				}
 
 				statements, err := planner.GenerateSchemaDiffSQLStatements(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					diff, dialect,
 				)
 
@@ -117,7 +116,7 @@ func TestPlan_MySQLFamilyLeavesAPlainUsageRevokeAlone(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, dialect,
 			)
 
@@ -147,7 +146,7 @@ func TestPlan_MySQLFamilyMergesAGhostWithAKeptPrivilegesOptionOnTheSameObject(t 
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, dialect,
 			)
 
@@ -172,7 +171,7 @@ func TestPlan_SQLServerDoesNotTreatUsageAsAGrantOptionGhost(t *testing.T) {
 	}}
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "sqlserver",
 	)
 

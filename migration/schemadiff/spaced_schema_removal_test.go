@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -30,7 +29,7 @@ func TestCompareWithDatabaseInfo_RemovesATableInASpacedSchema(t *testing.T) {
 	}
 	info := catalog.ServerInfo{Dialect: "postgres", Schema: "public", IdentifierSemantics: identifier.ForDialect("postgres")}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, held, info, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, held, info, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert([]string(diff.TablesRemoved.Names()), qt.DeepEquals, []string{`" a".t`})

@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -24,7 +24,7 @@ func TestConvertMaterializedViews_WritesWithNoData(t *testing.T) {
 			{Name: "order_totals", Body: " SELECT sum(amount) AS total\n   FROM orders;", Unpopulated: true},
 			{Name: "order_counts", Body: " SELECT count(*) AS n\n   FROM orders;"},
 		},
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.MaterializedViews, qt.HasLen, 2)
 	c.Assert(converted.MaterializedViews[0].Body, qt.Equals, "SELECT sum(amount) AS total\n   FROM orders\nWITH NO DATA")

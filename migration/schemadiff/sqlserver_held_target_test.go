@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -76,7 +75,7 @@ func TestCompare_SQLServerServerNamedKeyNamesItsTargetAsTheReadDoes(t *testing.T
 	t.Run("removed", func(t *testing.T) {
 		c := qt.New(t)
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), sqlServerTables(), sqlServerHolding(false),
-			info, nil, must.Must(builtin.New()))
+			info, nil, builtintest.Runtime())
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
 		c.Assert(diff.ConstraintsRemoved[0].ForeignTable, qt.Equals, "u")
@@ -86,7 +85,7 @@ func TestCompare_SQLServerServerNamedKeyNamesItsTargetAsTheReadDoes(t *testing.T
 	t.Run("enabled", func(t *testing.T) {
 		c := qt.New(t)
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), sqlServerTables(sqlServerKey), sqlServerHolding(true),
-			info, nil, must.Must(builtin.New()))
+			info, nil, builtintest.Runtime())
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
 			TableName: "t", Name: "FK__t__u_id__2", Type: "FOREIGN KEY", GeneratedName: true, Columns: []string{"u_id"},

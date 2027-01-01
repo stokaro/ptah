@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -34,7 +33,7 @@ func TestPlanner_RefusesForeignGrantorRevoke(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			_, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), &test.diff)
+			_, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), &test.diff)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `(?s).*grantor "owner" differs from connected role "runner".*`)
 		})
@@ -47,7 +46,7 @@ func TestPlanner_RevokesGrantMadeByConnectedRole(t *testing.T) {
 		Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "public.events", GrantedBy: "runner",
 	}}}
 
-	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodes, qt.HasLen, 1)
 }
@@ -58,7 +57,7 @@ func TestPlanner_RevokesOwnerGrantAsSuperuser(t *testing.T) {
 		Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "public.events",
 		GrantedBy: "owner", ObjectOwner: "owner",
 	}}}
-	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodes, qt.HasLen, 1)
 }
@@ -69,6 +68,6 @@ func TestPlanner_RefusesOtherGrantorEvenAsSuperuser(t *testing.T) {
 		Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "public.events",
 		GrantedBy: "delegate", ObjectOwner: "owner",
 	}}}
-	_, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	_, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 }

@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -115,7 +115,7 @@ func TestCompare_Deterministic(t *testing.T) {
 	c := qt.New(t)
 
 	gen, db := driftedSchemas()
-	first := must.Must(schemadiff.Compare(t.Context(), gen, db, must.Must(builtin.New())))
+	first := must.Must(schemadiff.Compare(t.Context(), gen, db, builtintest.Runtime()))
 
 	// Sanity-check that the fixtures actually exercise every category this
 	// test is guarding, so a fixture regression can't silently hollow it out.
@@ -135,7 +135,7 @@ func TestCompare_Deterministic(t *testing.T) {
 	c.Assert(len(first.ConstraintsRemoved) > 1, qt.IsTrue)
 
 	for i := range 100 {
-		c.Assert(must.Must(schemadiff.Compare(t.Context(), gen, db, must.Must(builtin.New()))), qt.DeepEquals, first,
+		c.Assert(must.Must(schemadiff.Compare(t.Context(), gen, db, builtintest.Runtime())), qt.DeepEquals, first,
 			qt.Commentf("iteration %d produced a different diff", i))
 	}
 }
@@ -146,7 +146,7 @@ func TestCompare_ModifiedListsSorted(t *testing.T) {
 	c := qt.New(t)
 
 	gen, db := driftedSchemas()
-	diff := must.Must(schemadiff.Compare(t.Context(), gen, db, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.Compare(t.Context(), gen, db, builtintest.Runtime()))
 
 	c.Assert(sort.SliceIsSorted(diff.TablesModified, func(i, j int) bool {
 		return diff.TablesModified[i].TableName < diff.TablesModified[j].TableName

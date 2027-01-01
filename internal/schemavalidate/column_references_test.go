@@ -4,10 +4,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemavalidate"
 )
 
@@ -39,7 +38,7 @@ func TestRefuseColumnReferences_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemavalidate.RefuseColumnReferences(must.Must(builtin.New()), test.schema, "sqlite")
+			err := schemavalidate.RefuseColumnReferences(builtintest.Runtime(), test.schema, "sqlite")
 
 			c.Assert(err, qt.IsNil)
 		})
@@ -69,7 +68,7 @@ func TestRefuseColumnReferences_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemavalidate.RefuseColumnReferences(must.Must(builtin.New()), test.schema, "sqlite")
+			err := schemavalidate.RefuseColumnReferences(builtintest.Runtime(), test.schema, "sqlite")
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Equals, test.wantErr)

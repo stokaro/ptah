@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/mysqlpartition"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/schemadiff"
@@ -35,7 +36,7 @@ type partitionedSide struct {
 // it, and renders the plan.
 func planPartitionedTable(c *qt.C, dialect string, desired, current partitionedSide) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declaredTable := schemamodel.Table{StructName: "S", Name: "sales"}
 	if desired.partitioning != "" {
 		declared := mysqlschema.DesiredPartition(must.Must(mysqlpartition.Parse(desired.partitioning)))

@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -123,7 +123,7 @@ func TestWithDefaultSchemaBaseline_DescribesTheSchemaTheServerCreated(t *testing
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			converted := must.Must(goschematodb.ToDBSchema(t.Context(), test.db, test.dialect, must.Must(builtin.New())))
+			converted := must.Must(goschematodb.ToDBSchema(t.Context(), test.db, test.dialect, builtintest.Runtime()))
 
 			got := goschematodb.WithDefaultSchemaBaseline(converted, test.db, test.dialect)
 
@@ -138,7 +138,7 @@ func TestWithDefaultSchemaBaseline_DescribesTheSchemaTheServerCreated(t *testing
 func TestWithDefaultSchemaBaseline_LeavesTheConvertedCatalogAlone(t *testing.T) {
 	c := qt.New(t)
 	db := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "public"}}}
-	converted := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+	converted := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 	goschematodb.WithDefaultSchemaBaseline(converted, db, platform.Postgres)
 

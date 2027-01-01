@@ -8,7 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemacensus"
 )
 
@@ -16,7 +16,7 @@ import (
 // the way measured and measuredPlan serve the census tests: every one of them
 // asks a different question of the same render.
 var measuredEmissions = sync.OnceValue(func() schemacensus.CorpusEmissions {
-	return must.Must(schemacensus.MeasureEmissions(context.Background(), must.Must(builtin.New())))
+	return must.Must(schemacensus.MeasureEmissions(context.Background(), builtintest.Runtime()))
 })
 
 // TestMeasureEmissions_EveryPhysicalObjectIsEmittedOnce is #2606's second

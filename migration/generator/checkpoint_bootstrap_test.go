@@ -8,11 +8,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrator"
 )
@@ -100,7 +99,7 @@ func TestCheckpointBootstrapRefusesAnUnusableTable(t *testing.T) {
 			c := qt.New(t)
 			history := writeHistoryWithReferenceData(c)
 
-			_, _, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: must.Must(builtin.New()), ShadowDatabaseURL: "sqlite://" + filepath.Join(c.TempDir(), "shadow.db"),
+			_, _, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: builtintest.Runtime(), ShadowDatabaseURL: "sqlite://" + filepath.Join(c.TempDir(), "shadow.db"),
 				MigrationsDir: history,
 				Dialect:       "sqlite",
 				DataTables:    []string{test.table},
@@ -158,7 +157,7 @@ func writeHistoryWithReferenceData(c *qt.C) string {
 
 func generateSQLiteCheckpoint(c *qt.C, historyDir string, dataTables ...string) (upSQL, downSQL string) {
 	c.Helper()
-	up, down, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: must.Must(builtin.New()), ShadowDatabaseURL: "sqlite://" + filepath.Join(c.TempDir(), "shadow.db"),
+	up, down, err := generator.GenerateCheckpointFromShadow(context.Background(), generator.CheckpointFromShadowOptions{Runtime: builtintest.Runtime(), ShadowDatabaseURL: "sqlite://" + filepath.Join(c.TempDir(), "shadow.db"),
 		MigrationsDir: historyDir,
 		Dialect:       "sqlite",
 		DataTables:    dataTables,
@@ -402,7 +401,7 @@ func TestCheckpointBootstrapRefusesRowCycle(t *testing.T) {
  UPDATE cat SET parent=10 WHERE id=3;
  `)
 	_, _, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{
-		Runtime: must.Must(builtin.New()), ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")),
+		Runtime: builtintest.Runtime(), ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")),
 		MigrationsDir: history, Dialect: "sqlite", DataTables: []string{"cat"},
 	})
 	c.Assert(err, qt.ErrorMatches, ".*cat.*cycle.*")
@@ -416,7 +415,7 @@ func TestCheckpointBootstrapRefusesOmittedParent(t *testing.T) {
  INSERT INTO cty VALUES (1,NULL),(2,1);
  `)
 	_, _, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{
-		Runtime: must.Must(builtin.New()), ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")),
+		Runtime: builtintest.Runtime(), ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")),
 		MigrationsDir: history, Dialect: "sqlite", DataTables: []string{"cty"},
 	})
 	c.Assert(err, qt.ErrorMatches, ".*cty.*--data-table reg.*")

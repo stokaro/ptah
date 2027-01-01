@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -52,7 +52,7 @@ func TestPlanner_GenerateMigrationAST_EnumsAdded(t *testing.T) {
 
 			planner := mysql.New()
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -105,7 +105,7 @@ func TestPlanner_GenerateMigrationAST_EnumsModified(t *testing.T) {
 
 			planner := mysql.New()
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -187,7 +187,7 @@ func TestPlanner_GenerateMigrationAST_TablesAdded(t *testing.T) {
 
 			planner := mysql.New()
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -332,7 +332,7 @@ func TestPlanner_GenerateMigrationAST_TablesModified(t *testing.T) {
 
 			planner := mysql.New()
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -383,7 +383,7 @@ func TestPlanner_GenerateMigrationAST_IndexesAdded(t *testing.T) {
 
 			planner := mysql.New()
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -425,7 +425,7 @@ func TestPlanner_GenerateMigrationAST_EnumsRemoved(t *testing.T) {
 
 			planner := mysql.New()
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -466,7 +466,7 @@ func TestPlanner_AddNewTables_WithEmbeddedFields(t *testing.T) {
 
 	planner := mysql.New()
 	result, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)

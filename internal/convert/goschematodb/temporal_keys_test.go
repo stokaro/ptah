@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -41,7 +41,7 @@ func TestToDBSchema_CarriesTemporalKeys(t *testing.T) {
 		},
 	}
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), desired, "postgres", must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), desired, "postgres", builtintest.Runtime()))
 
 	described := make(map[string]catalog.Constraint)
 	for _, constraint := range got.Constraints {

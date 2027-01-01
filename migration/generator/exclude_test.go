@@ -11,7 +11,7 @@ import (
 
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -128,7 +128,7 @@ func TestGenerateMigration_ExcludeLeavesBothSidesOut_HappyPath(t *testing.T) {
 			fixture := writeExcludeFixture(c, excludeTargetDDL, "")
 
 			files, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-				Runtime:       must.Must(builtin.New()),
+				Runtime:       builtintest.Runtime(),
 				GoEntitiesDir: fixture.modelsDir,
 				DatabaseURL:   fixture.targetURL,
 				MigrationName: "second",
@@ -169,7 +169,7 @@ func TestGenerateMigration_ExcludeReachesTheShadowVerification(t *testing.T) {
 	)
 
 	files, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-		Runtime:           must.Must(builtin.New()),
+		Runtime:           builtintest.Runtime(),
 		GoEntitiesDir:     fixture.modelsDir,
 		DatabaseURL:       fixture.targetURL,
 		MigrationName:     "second",
@@ -196,7 +196,7 @@ func TestGenerateMigration_ExcludeWarnsAboutASelectorThatMatchedNothing(t *testi
 	var diagnostics bytes.Buffer
 
 	_, err := generator.GenerateMigration(t.Context(), generator.GenerateMigrationOptions{
-		Runtime:       must.Must(builtin.New()),
+		Runtime:       builtintest.Runtime(),
 		GoEntitiesDir: fixture.modelsDir,
 		DatabaseURL:   fixture.targetURL,
 		MigrationName: "second",
@@ -223,7 +223,7 @@ func TestPlanMigration_Exclude_FailurePath(t *testing.T) {
 		target := filepath.Join(t.TempDir(), "target.db")
 
 		plan, err := generator.PlanMigration(t.Context(), generator.GenerateMigrationOptions{
-			Runtime:     runtimeWithoutSelections{must.Must(builtin.New())},
+			Runtime:     runtimeWithoutSelections{builtintest.Runtime()},
 			DatabaseURL: "sqlite://" + filepath.ToSlash(target),
 			OutputDir:   t.TempDir(),
 			Exclude:     []string{"reporting_cache"},
@@ -239,7 +239,7 @@ func TestPlanMigration_Exclude_FailurePath(t *testing.T) {
 		target := filepath.Join(t.TempDir(), "target.db")
 
 		plan, err := generator.PlanMigration(t.Context(), generator.GenerateMigrationOptions{
-			Runtime:     must.Must(builtin.New()),
+			Runtime:     builtintest.Runtime(),
 			DatabaseURL: "sqlite://" + filepath.ToSlash(target),
 			OutputDir:   t.TempDir(),
 			Exclude:     []string{"us[ers"},

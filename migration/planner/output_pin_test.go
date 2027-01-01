@@ -128,9 +128,9 @@ func pinnedOutput(c *qt.C, dialect string) string {
 	statements, err := builtin.GetOrderedCreateStatements(parsePinSchema(c, "desired"), dialect)
 	section("render: the desired schema", strings.Join(statements, "\n"), err)
 
-	diff := must.Must(schemadiff.CompareSchemas(c.Context(), parsePinSchema(c, "desired"), parsePinSchema(c, "current"), dialect, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(c.Context(), parsePinSchema(c, "desired"), parsePinSchema(c, "current"), dialect, builtintest.Runtime()))
 	planned, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	section("plan: the current schema to the desired one", planned, err)
@@ -138,9 +138,9 @@ func pinnedOutput(c *qt.C, dialect string) string {
 	statements, err = builtin.GetOrderedCreateStatements(parsePinSchema(c, "covering"), dialect)
 	section("render: a covering index", strings.Join(statements, "\n"), err)
 
-	diff = must.Must(schemadiff.CompareSchemas(c.Context(), parsePinSchema(c, "covering"), parsePinSchema(c, "current"), dialect, must.Must(builtin.New())))
+	diff = must.Must(schemadiff.CompareSchemas(c.Context(), parsePinSchema(c, "covering"), parsePinSchema(c, "current"), dialect, builtintest.Runtime()))
 	planned, err = planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	section("plan: the current schema to a covering index", planned, err)

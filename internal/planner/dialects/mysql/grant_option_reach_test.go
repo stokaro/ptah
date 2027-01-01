@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -52,7 +51,7 @@ func TestPlan_SQLServerRefusesAGrantOptionRevokeThatCascades(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), test.diff, "sqlserver")
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), test.diff, "sqlserver")
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `(?s).*sqlserver: cannot revoke the grant option for SELECT on dbo\.t48 from "q2": `+
@@ -101,7 +100,7 @@ func TestPlan_SQLServerRefusesACascadeNoOwnersGrantCovers(t *testing.T) {
 				CurrentGrants:       test.held,
 			}
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlserver")
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "sqlserver")
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `(?s).*sqlserver: cannot revoke the grant option for SELECT on dbo\.t48 from "q2": .*"q2v".*`)
@@ -155,7 +154,7 @@ func TestPlan_SQLServerRevokesAGrantOptionThatCascadesToNothingKept(t *testing.T
 				CurrentGrants:       test.held,
 			}
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlserver")
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "sqlserver")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(statements, qt.DeepEquals, test.want)
@@ -189,7 +188,7 @@ func TestPlan_MySQLFamilyRefusesAGrantOptionRevokeThatTakesMore(t *testing.T) {
 					CurrentGrants:       []difftypes.GrantRef{t1Privilege("SELECT", ""), test.kept},
 				}
 
-				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, dialect)
+				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, dialect)
 
 				c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 				c.Assert(err, qt.ErrorMatches, `(?s).*`+dialect+`: cannot revoke the grant option for SELECT on t1 from "reader": `+
@@ -231,7 +230,7 @@ func TestPlan_MySQLFamilyRevokesAGrantOptionItTakesWhole(t *testing.T) {
 					CurrentGrants:       []difftypes.GrantRef{t1Privilege("SELECT", ""), t1Privilege("INSERT", "")},
 				}
 
-				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, dialect)
+				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, dialect)
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(statements, qt.DeepEquals, test.want)
@@ -249,7 +248,7 @@ func TestMySQLTableGrantOptionWithNamesakeRoutine_FailurePath(t *testing.T) {
 				CurrentGrants:       []difftypes.GrantRef{t1Privilege("SELECT", ""), t1Privilege("INSERT", "")},
 				FunctionsRemoved:    difftypes.FunctionChanges{{Function: schemamodel.Function{Name: "t1"}}},
 			}
-			_, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, dialect)
+			_, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), diff, dialect)
 			c.Assert(err, qt.ErrorMatches, "(?s).*revoke also takes it from INSERT.*")
 		})
 	}

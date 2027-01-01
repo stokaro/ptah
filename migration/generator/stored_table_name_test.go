@@ -10,7 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -40,7 +40,7 @@ func TestPlanBidirectionalSchemaDiff_RestoresTheStoredTableName(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			table := func(name string) catalog.Table {
 				return catalog.Table{Name: name, Type: "TABLE", Columns: []catalog.Column{{Name: "id", DataType: "integer", ColumnType: "integer", IsNullable: "YES", OrdinalPosition: 1}}}
 			}

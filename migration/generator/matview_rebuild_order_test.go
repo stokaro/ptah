@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -88,7 +89,7 @@ func TestPlanBidirectionalSchemaDiff_DropsAMaterializedViewBeforeTheOneItsHeldBo
 				{Name: "m1", Schema: "public", Body: m1Held},
 				{Name: "m2", Schema: "public", Body: test.m2Held},
 			}}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, runtime))
 
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{

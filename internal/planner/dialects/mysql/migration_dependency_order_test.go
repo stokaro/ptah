@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/goschema"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -18,7 +17,7 @@ import (
 
 func planColumnDependencies(c *qt.C, dialect, beforeSQL, afterSQL string) (string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	options := sqlschema.Options{Owners: runtime.SQL()}
 	before, _, err := sqlschema.ReadWith(c.Context(), []byte(beforeSQL), dialect, nil, options)
 	c.Assert(err, qt.IsNil)
@@ -87,7 +86,7 @@ func TestMySQLColumnDependencies(t *testing.T) {
 
 func TestMySQLChangesOnlyThePhysicalHostsOfEmbeddedForeignKeys(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const definition = `package schema
 type Base struct {
   //ptah:schema:field name="user_id" type="INT" not_null="true" foreign="users(id)" foreign_key_name="fk_user"
@@ -124,7 +123,7 @@ CREATE TABLE app.orders (id int PRIMARY KEY, user_id int NOT NULL, CONSTRAINT fk
 
 func TestMySQLDoesNotDropANewFieldForeignKeyAroundAReferencedTypeChange(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const parent = `package schema
 //ptah:schema:table name="users"
 type User struct {

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/schemadiff"
@@ -106,7 +105,7 @@ func TestCompareForwardsEveryDiffSkipTheVirtualTableGuardReads(t *testing.T) {
 				t.Context(), tt.desired,
 				tt.database,
 				catalog.ServerInfo{Dialect: "sqlite"},
-				tt.options, must.Must(builtin.New()),
+				tt.options, builtintest.Runtime(),
 			)
 
 			c.Assert(err != nil, qt.Equals, tt.wantErr)

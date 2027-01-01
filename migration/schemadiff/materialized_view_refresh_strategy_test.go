@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -34,7 +33,7 @@ func TestCompareWithDatabaseInfoNeverDiffsARefreshStrategy(t *testing.T) {
 				t.Context(), materializedViewDesired(),
 				materializedViewCurrent(),
 				catalog.ServerInfo{Dialect: dialect},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -61,7 +60,7 @@ func TestCompareWithDatabaseInfoReportsABodyChangeWithoutARefreshKey(t *testing.
 		t.Context(), desired,
 		materializedViewCurrent(),
 		catalog.ServerInfo{Dialect: platform.Postgres},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

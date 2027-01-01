@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -95,7 +94,7 @@ func TestCompare_ServerNamedCheck_HappyPath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), twoUnnamedChecks(),
 				serverNamedChecksRead(test.schema, test.names, test.conditions),
-				serverInfo(test.dialect, test.schema), nil, must.Must(builtin.New()))
+				serverInfo(test.dialect, test.schema), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -155,7 +154,7 @@ func TestCompare_ServerNamedCheck_NotPaired(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), twoUnnamedChecks(),
 				serverNamedChecksRead(test.schema, test.names, test.conditions),
-				serverInfo(test.dialect, test.schema), nil, must.Must(builtin.New()))
+				serverInfo(test.dialect, test.schema), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{""})

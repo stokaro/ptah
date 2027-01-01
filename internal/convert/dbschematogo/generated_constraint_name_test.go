@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -61,7 +61,7 @@ func TestConvert_GeneratedConstraintName(t *testing.T) {
 				},
 			}
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, "oracle", must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, "oracle", builtintest.Runtime()))
 
 			names := make([]string, 0, len(database.Constraints))
 			for _, constraint := range database.Constraints {

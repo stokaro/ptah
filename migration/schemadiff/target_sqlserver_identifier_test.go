@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -41,7 +40,7 @@ func TestCompareWithDatabaseInfo_SQLServerUnknownSemantics_HappyPath(t *testing.
 		},
 		&catalog.Database{},
 		catalog.ServerInfo{Dialect: platform.SQLServer},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -84,7 +83,7 @@ func TestCompareWithDatabaseInfo_SQLServerUnknownTableSemantics_FailurePath(t *t
 				}},
 				&catalog.Database{},
 				catalog.ServerInfo{Dialect: platform.SQLServer},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -121,7 +120,7 @@ func TestCompareWithDatabaseInfo_SQLServerUnknownColumnSemantics_FailurePath(t *
 				},
 				&catalog.Database{},
 				catalog.ServerInfo{Dialect: platform.SQLServer},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)

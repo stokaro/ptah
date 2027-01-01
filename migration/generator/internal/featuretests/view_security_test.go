@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -64,7 +65,7 @@ func probes(clauses ...string) string {
 // plannedViews returns the statements that take current to desired and back.
 func plannedViews(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (up, down string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect("clickhouse")
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{Dialect: "clickhouse", Capabilities: caps}, nil, runtime)
 	c.Assert(err, qt.IsNil)
@@ -86,7 +87,7 @@ func TestPlanBidirectionalSchemaDiff_RemovesAViewBesideATable(t *testing.T) {
 	c := qt.New(t)
 	database := identifier.ForDialect("clickhouse")
 	database.DefaultSchema = "app"
-	runtime, caps := must.Must(builtin.New()), capability.ForDialect("clickhouse")
+	runtime, caps := builtintest.Runtime(), capability.ForDialect("clickhouse")
 	current, err := goschematodb.ToDBSchema(t.Context(), declaration(c, "tenant"), "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
 	claimed := must.Must(chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{
@@ -319,7 +320,7 @@ func TestCompareRefusesToReplaceAViewWithAnUnreadClause(t *testing.T) {
 	})
 	desired := declaredViews("SELECT 2 AS c", "SELECT 1 AS c", schemaext.Facets{}, schemaext.Facets{})
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, catalog.ServerInfo{Dialect: "clickhouse"}, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, catalog.ServerInfo{Dialect: "clickhouse"}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*view v is replaced, and its "ptah.run/clickhouse/view-security" could not be read \(an unknown mode\).*`)
@@ -330,7 +331,7 @@ func TestCompareRefusesToReplaceAViewWithAnUnreadClause(t *testing.T) {
 // not describe refuses the plan.
 func TestPlanBidirectionalSchemaDiff_RefusesUnknownRemovedViewSecurity(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindView, "", "v")
 	current := heldViews(schemaext.Facets{}, schemaext.Facets{}, schemaext.SubjectCoverage{
 		Kind: chschema.ViewSecurityKind, Subject: subject, Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "an unknown mode"},

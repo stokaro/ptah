@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -65,12 +65,12 @@ func TestGenerateDownMigrationSQL_RestoresAColumnsForeignKeyOnce(t *testing.T) {
 	}
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, database, platform.Postgres, must.Must(builtin.New()),
+		desired, database, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TablesModified, qt.HasLen, 1)
 	c.Assert(upDiff.TablesModified[0].ColumnsRemoved.Names(), qt.DeepEquals, []string{"owner_id"})
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, database, platform.Postgres, capability.Postgres17())
 
 	c.Assert(err, qt.IsNil)

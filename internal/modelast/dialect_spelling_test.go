@@ -39,7 +39,7 @@ func acceptedSpellings(c *qt.C) []string {
 // refuses part of the fixture still contributes a value both spellings of that
 // engine must agree on.
 func convertedStatements(database schemamodel.Database, dialect string) []string {
-	nodes := must.Must(modelast.CollectDatabase(scopedTo(database, dialect), dialect, builtinlowering.ForTarget(context.Background(), must.Must(builtin.New()), dialect, capability.ForDialect(dialect))))
+	nodes := must.Must(modelast.CollectDatabase(scopedTo(database, dialect), dialect, builtinlowering.ForTarget(context.Background(), builtintest.Runtime(), dialect, capability.ForDialect(dialect))))
 	rendered := make([]string, 0, len(nodes.Statements))
 	for _, node := range nodes.Statements {
 		sql, err := builtin.RenderSQL(dialect, node)
@@ -118,7 +118,7 @@ func scopedTo(database schemamodel.Database, dialect string) schemamodel.Databas
 // the test below for why.
 func nodeKinds(database schemamodel.Database, dialect string) []string {
 	nodes := must.Must(modelast.CollectDatabase(scopedTo(database, dialect), dialect,
-		builtinlowering.ForTarget(context.Background(), must.Must(builtin.New()), dialect, capability.ForDialect(dialect))))
+		builtinlowering.ForTarget(context.Background(), builtintest.Runtime(), dialect, capability.ForDialect(dialect))))
 	kinds := make([]string, 0, len(nodes.Statements))
 	for _, node := range nodes.Statements {
 		kind := fmt.Sprintf("%T", node)

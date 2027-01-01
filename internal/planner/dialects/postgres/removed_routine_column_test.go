@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -46,7 +45,7 @@ func TestPlanner_ExactStyleDropsRemovedRoutineBeforeItsColumn(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := test.planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+			nodes, err := test.planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(phaseOrder(nodes), qt.DeepEquals, test.order)
@@ -75,7 +74,7 @@ func TestPlanner_ExactStyleDropsRoutineBeforeColumnAndRowTypeTable(t *testing.T)
 	}
 	planner := postgres.New().WithStatementStyle(planext.StatementStyleExact)
 
-	nodes, err := planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(phaseOrder(nodes), qt.DeepEquals, []string{"drop function", "drop column", "drop table"})

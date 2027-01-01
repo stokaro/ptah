@@ -19,7 +19,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/rundiag"
 	"ptah.run/migration/planner"
@@ -70,7 +70,7 @@ func checkStatements(c *qt.C, desired *schemamodel.Database, current *catalog.Da
 }
 
 func checkStatementsWith(c *qt.C, opts planext.Options, desired *schemamodel.Database, current *catalog.Database) []string {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
 	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), runtime, diff, "clickhouse", opts)
@@ -347,7 +347,7 @@ func TestGenerateMigrationAST_WarnsOfTheChecksItDoesNotScan(t *testing.T) {
 			c := qt.New(t)
 			var stream bytes.Buffer
 			ctx := rundiag.With(c.Context(), rundiag.New(rundiag.Options{Stream: &stream}))
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff := must.Must(schemadiff.CompareWithDialect(ctx, test.desired, observedCheckTable([]string{"id", "v"}), "clickhouse", runtime))
 			opts := planext.Options{SkipCheckScan: true}
 
@@ -367,7 +367,7 @@ func TestGenerateMigrationAST_WarnsOfNoCheckItScans(t *testing.T) {
 	var stream bytes.Buffer
 	report := rundiag.New(rundiag.Options{Stream: &stream})
 	ctx := rundiag.With(c.Context(), report)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := checkTable([]schemamodel.Field{int32Field("id", ""), int32Field("v", "")}, tableCheck("", "v > 1"))
 	diff := must.Must(schemadiff.CompareWithDialect(ctx, desired, observedCheckTable([]string{"id", "v"}), "clickhouse", runtime))
 
@@ -472,7 +472,7 @@ func (s serverConnection) WithRolledBackTransaction(ctx context.Context, _ strin
 // serverCheckStatements plans desired against current as a plan against the
 // connected server, or against one that runs no probe where declined.
 func serverCheckStatements(c *qt.C, server formattingServer, declined bool, desired *schemamodel.Database, current *catalog.Database) []string {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	db := dbtest.Open(c, server.query)
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), serverConnection{db: db.SQL, declined: declined}, desired, current, nil, runtime)
 	c.Assert(err, qt.IsNil)
@@ -560,7 +560,7 @@ func TestCompareWithDatabase_WarnsBeforeThePlanOnAServerWithoutTheFormatter(t *t
 	desired := checkTable([]schemamodel.Field{int32Field("id", ""), int32Field("v", "")}, tableCheck("", "greater(v, 0)"))
 	current := observedCheckTable([]string{"id", "v"}, reportedCheck("t_check", "v > 0"))
 
-	_, err := schemadiff.CompareWithDatabase(ctx, serverConnection{db: db.SQL}, desired, current, nil, must.Must(builtin.New()))
+	_, err := schemadiff.CompareWithDatabase(ctx, serverConnection{db: db.SQL}, desired, current, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(stream.String(), qt.Equals, "warning: CHECK t_check on t is compared as written, not in the form the server stores: "+

@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
@@ -58,7 +59,7 @@ func indexProjectionOptions(c *qt.C) generator.BidirectionalSchemaPlanOptions {
 // catalog.
 func TestGeneratorProjectsAcceptedIndexLifecycleWithFeatureChanges(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	policy := pgpolicy.PolicyRef("", "items", "p_items")
 	table := func(using string, indexes ...schemamodel.Index) *schemamodel.Database {
 		return &schemamodel.Database{
