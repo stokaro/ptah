@@ -32,13 +32,11 @@ func (r Registry) ProjectObjects(ctx context.Context, current ObjectState, proje
 	if err != nil {
 		return ObjectState{}, err
 	}
-	// Both snapshots are private to this operation. Each subject occurs
-	// once, so updating its value cannot change a later source check.
+	// Each subject occurs once, so a source check reads the state as it was
+	// captured, whatever the projections before it changed.
+	values := state.Objects.copied(len(projections))
 	seen := make(map[subjectKey]bool, len(projections))
 	claims := make([]SubjectCoverage, 0, len(projections))
-	if state.Objects.values == nil && len(projections) > 0 {
-		state.Objects.values = make(map[objectidentity.Key]Object, len(projections))
-	}
 	for _, projection := range projections {
 		if err := ctx.Err(); err != nil {
 			return ObjectState{}, err
@@ -46,20 +44,21 @@ func (r Registry) ProjectObjects(ctx context.Context, current ObjectState, proje
 		if err := knownProjectionSource(state, projection.Subject); err != nil {
 			return ObjectState{}, err
 		}
-		delete(state.Objects.values, projection.Subject.Key())
+		delete(values, projection.Subject.Key())
 		knowledge := Knowledge{State: Absent}
 		if projection.Value != nil {
 			object, err := cloneObject(Object{Ref: projection.Subject, Value: projection.Value})
 			if err != nil {
 				return ObjectState{}, err
 			}
-			state.Objects.values[projection.Subject.Key()] = object
+			values[projection.Subject.Key()] = object
 			knowledge.State = Complete
 		}
 		kind := Kind(projection.Subject.Kind)
 		seen[subjectKey{kind: kind, ref: projection.Subject.Key()}] = true
 		claims = append(claims, SubjectCoverage{Kind: kind, Subject: projection.Subject, Knowledge: knowledge})
 	}
+	state.Objects = collected(values)
 	if len(projections) > 0 {
 		kept := slices.DeleteFunc(state.Coverage.SubjectRecords(), func(claim SubjectCoverage) bool {
 			return seen[subjectKey{kind: claim.Kind, ref: claim.Subject.Key()}]

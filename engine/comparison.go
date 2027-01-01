@@ -504,6 +504,7 @@ func snapshotDeclaredRoles(refs []objectidentity.ID) ([]objectidentity.ID, error
 // comparison outlives its parent is the exception: the target kept it when
 // the table was dropped; see [ObjectComparison.OutlivesParent].
 func comparisonInputSubjects(request schemaext.ObjectComparisonRequest, outlives func(schemaext.Kind) bool) error {
+	parents := newComparedParents(request.Parents)
 	for _, source := range []struct {
 		state     schemaext.ObjectState
 		direction schemaext.Representation
@@ -517,7 +518,7 @@ func comparisonInputSubjects(request schemaext.ObjectComparisonRequest, outlives
 			if ref.Parent.Empty() {
 				continue
 			}
-			parent, found := comparisonParent(request.Parents, ref)
+			parent, found := parents.of(ref)
 			if source.direction == schemaext.Observed && (!found || !parent.Current) && outlives(schemaext.Kind(ref.Kind)) {
 				continue
 			}
