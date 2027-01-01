@@ -85,6 +85,23 @@ func Register(command *cobra.Command) *Selection {
 	return selection
 }
 
+// Serves reports whether a provider the flags can select serves the URL scheme,
+// and no built-in engine does. It reads the manifest and the catalog, and starts
+// nothing. A manifest that cannot be read answers true, because [Selection.Start]
+// refuses the run with the reason.
+func (s *Selection) Serves(scheme string) bool {
+	var config providerconfig.Configuration
+	if s.path != "" {
+		loaded, err := providerconfig.Load(s.path)
+		if err != nil {
+			return true
+		}
+		config = loaded
+	}
+	_, served := providerselect.NewLazy(config, s.path != "", nil).NativeSchemes()[scheme]
+	return served
+}
+
 // Start selects the provider the flags and targets name, starts it, and
 // returns the context the command runs under: it binds the provider's URL
 // schemes and its runtime, and carries the started provider. stop ends the

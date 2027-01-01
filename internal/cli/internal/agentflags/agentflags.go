@@ -99,6 +99,10 @@ type Options struct {
 	// SchemaSourceRoots are the directories a declared schema may be read from.
 	SchemaSourceRoots []string
 
+	// ServesScheme reports whether an engine other than the built-in ones serves
+	// a URL scheme, for a command that can select a provider. Nil serves none.
+	ServesScheme func(scheme string) bool
+
 	// resolveDatabaseURL reads the referenced address again, and is nil when
 	// the operator gave the address itself.
 	resolveDatabaseURL func() (string, error)
@@ -532,6 +536,10 @@ func resolveTargets(opts *Options) (*agenttarget.Set, error) {
 // stops the command before a client connects, and again for each connection, so
 // a credential that is rotated in the file is used without a restart. No
 // database URL starts with either word.
+//
+// The value is refused when it is not the URL of an engine the command serves. A
+// reference to a bare password is the likely mistake, so the refusal names the
+// reference and no part of the value.
 func resolveDatabaseReference(opts *Options) error {
 	scheme, _, found := strings.Cut(strings.TrimSpace(opts.DatabaseURL), ":")
 	if !found || !flagvalue.Is(scheme, "env") && !flagvalue.Is(scheme, "file") {
@@ -545,8 +553,31 @@ func resolveDatabaseReference(opts *Options) error {
 	if err != nil {
 		return fmt.Errorf("--%s: %w", DatabaseURLFlag, err)
 	}
+	if !opts.servesAddress(address) {
+		return fmt.Errorf("--%s: the value %s names does not start with the scheme of an engine this command serves, "+
+			"as in postgres://; it is not repeated here, because it can hold a password", DatabaseURLFlag, reference)
+	}
 	opts.DatabaseURL, opts.resolveDatabaseURL = address, reference.Resolve
 	return nil
+}
+
+// servesAddress reports whether address is written as the URL of an engine the
+// command serves. Only the URL of a database file can leave out the "//", so
+// postgres:secret is no URL.
+func (o *Options) servesAddress(address string) bool {
+	scheme, rest, found := strings.Cut(address, ":")
+	scheme = strings.ToLower(scheme)
+	described, builtIn := platform.Lookup(scheme)
+	switch {
+	case !found:
+		return false
+	case builtIn && slices.Contains(described.URLs.FileSchemes, scheme):
+		return true
+	case !strings.HasPrefix(rest, "//"):
+		return false
+	default:
+		return builtIn || o.ServesScheme != nil && o.ServesScheme(scheme)
+	}
 }
 
 // defaultTargetName is what a caller names the database by: the operator's

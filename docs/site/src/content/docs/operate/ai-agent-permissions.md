@@ -145,8 +145,9 @@ ptah mcp \
 
 Ptah reads the reference at startup and again for each connection. A job that
 writes a new password or a short-lived token into the file therefore needs no
-restart of the server. The file must be readable by its owner alone, and a
-reference that cannot be read stops the command.
+restart of the server. The file must be readable by its owner alone. A reference
+that cannot be read stops the command, and so does one that names a bare
+password instead of a URL.
 
 Only the login may change: the password, a parameter that holds a password or a
 token, and the user name where the URL names a database. The user name has to

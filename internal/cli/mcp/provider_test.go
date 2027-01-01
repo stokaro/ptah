@@ -91,6 +91,8 @@ func TestProviderFlags_FailurePath_TheDatabaseIsTheTarget(t *testing.T) {
 	c := qt.New(t)
 	manifest := missingProviderManifest(c)
 	database := "fixture:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(c.TempDir(), "database.db")), "/")
+	c.Setenv("FIXTURE_DATABASE", database)
+	c.Setenv("FIXTURE_SECRET", "hunter2://sesame")
 	cases := []struct {
 		name string
 		args []string
@@ -100,6 +102,21 @@ func TestProviderFlags_FailurePath_TheDatabaseIsTheTarget(t *testing.T) {
 			name: "a database the manifest's engine serves starts its provider",
 			args: []string{"--provider-config", manifest, "--database-url", database},
 			want: `(?s)The configured provider executable was not found.*`,
+		},
+		{
+			name: "a reference to that database starts it too",
+			args: []string{"--provider-config", manifest, "--database-url", "env:FIXTURE_DATABASE"},
+			want: `(?s)The configured provider executable was not found.*`,
+		},
+		{
+			name: "a reference to a scheme the manifest does not serve is refused first",
+			args: []string{"--provider-config", manifest, "--database-url", "env:FIXTURE_SECRET"},
+			want: `--database-url: the value env:FIXTURE_SECRET names does not start with the scheme of an engine .*`,
+		},
+		{
+			name: "a manifest that is not there is named before the scheme",
+			args: []string{"--provider-config", manifest + ".missing", "--database-url", "env:FIXTURE_DATABASE"},
+			want: `read provider manifest: .*`,
 		},
 		{
 			name: "a database of another engine is not the selected provider's",
