@@ -1236,22 +1236,6 @@ type User struct {
 	}
 }
 
-func TestParseFS_RealFilesystem(t *testing.T) {
-	c := qt.New(t)
-
-	// Test using the existing stubs directory which we know works
-	result, err := goschema.ParseFS(rowSecurityOwners, os.DirFS("../../internal/stubs"), ".")
-	c.Assert(err, qt.IsNil)
-	c.Assert(result, qt.IsNotNil)
-
-	// Should find the same number of tables as ParseDir
-	c.Assert(len(result.Tables) > 0, qt.IsTrue)
-	c.Assert(len(result.Fields) > 0, qt.IsTrue)
-
-	// Verify dependency resolution works
-	c.Assert(result.Dependencies, qt.IsNotNil)
-}
-
 func TestParseFS_PostgreSQLFeatures(t *testing.T) {
 	tests := []struct {
 		name                string
@@ -1456,6 +1440,11 @@ func TestParseFS_CompareWithParseDir(t *testing.T) {
 	// Parse using ParseFS with os.DirFS
 	resultFS, err := goschema.ParseFS(rowSecurityOwners, os.DirFS("../../internal/stubs"), ".")
 	c.Assert(err, qt.IsNil)
+
+	// Two empty results would compare as equal.
+	c.Assert(resultDir.Tables, qt.Not(qt.HasLen), 0)
+	c.Assert(resultDir.Fields, qt.Not(qt.HasLen), 0)
+	c.Assert(resultFS.Dependencies, qt.IsNotNil)
 
 	// Results should be identical
 	c.Assert(resultFS.Tables, qt.HasLen, len(resultDir.Tables))

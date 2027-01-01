@@ -1,36 +1,6 @@
 {
   "test_conditionals": [
     {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestEmbeddedEntityIDBugReproduction",
-      "kind": "if",
-      "count": 6
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestEmbeddedFieldProcessingDebug",
-      "kind": "if",
-      "count": 1
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestGitHubIssue49ExactScenario",
-      "kind": "if",
-      "count": 6
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestNestedEmbeddedFieldsComprehensive",
-      "kind": "if",
-      "count": 6
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestNestedEmbeddedFieldsWithPrefixes",
-      "kind": "if",
-      "count": 2
-    },
-    {
       "path": "core/goschema/field_order_pipeline_test.go",
       "function": "TestFieldOrderConsistencyInMigrationGeneration",
       "kind": "if",
