@@ -32,9 +32,9 @@ import (
 // names and the aliases that fold onto them, barring the underscore spellings,
 // which a scheme cannot hold -- and a scheme it does not know is refused with
 // an error rather than guessed at. Within SQLite's dialect the URL also
-// selects the transport: libsql:// and libsql+ws:// reach a remote libsql
-// (Turso) server, while any other sqlite URL opens a local file or an
-// in-memory database. An in-memory SQLite database has no existence apart from
+// selects the transport: libsql://, libsql+ws:// and libsql+wss:// reach a
+// remote libsql (Turso) server, while any other sqlite URL, libsql+file://
+// among them, opens a local file or an in-memory database. An in-memory SQLite database has no existence apart from
 // its connection: every caller of the returned *DatabaseConnection shares one
 // session, and closing it discards the database.
 //

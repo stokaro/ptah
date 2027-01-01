@@ -43,7 +43,11 @@ A libSQL server, such as a Turso database, uses the SQLite dialect over the netw
 | URL | Transport |
 | --- | --- |
 | `libsql://db.example` | HTTPS |
+| `libsql+wss://db.example` | WebSocket over TLS |
 | `libsql+ws://db.example` | WebSocket without TLS |
+
+One libSQL form reaches no server: `libsql+file:///path/to/app.db` opens the
+local file, as `sqlite:///path/to/app.db` does.
 
 Pass the token in the URL as `libsql://db.example?authToken=<token>`. Ptah hides it
 wherever it prints the address. The options of a local file, such as `mode` and
