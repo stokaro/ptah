@@ -24,7 +24,7 @@ target="$1"
 fuzztime="$2"
 package="$3"
 
-output="$("${FUZZ_RUNNER:-go}" test -run '^$' -fuzz="$target" -fuzztime="$fuzztime" -timeout=15m "$package" 2>&1)"
+output="$("${FUZZ_RUNNER:-go}" test -run '^$' -fuzz="^${target}\$" -fuzztime="$fuzztime" -timeout=15m "$package" 2>&1)"
 status=$?
 printf '%s\n' "$output"
 
