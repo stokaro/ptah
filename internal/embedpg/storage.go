@@ -118,8 +118,8 @@ type vectorTable struct {
 	// search is the statement that answers which text column of the table names a
 	// generation in some row. It is "" when this role can read no such column.
 	search string
-	// commented is the vector column whose comment names the generation, and ""
-	// when the table has none.
+	// commented is the column whose comment names the generation, and "" when the
+	// table has none. Ptah writes that comment on the vector column.
 	commented string
 	// whole is whether this role reads every row of every text column.
 	whole bool
@@ -130,15 +130,19 @@ type vectorTable struct {
 // names its generation, so this finds storage whose comments are gone, as after a
 // restore without them.
 //
-// The comment of a vector column alone refuses nothing, since CREATE TABLE ...
-// (LIKE ... INCLUDING ALL) copies it to a table that holds no vector. It does
-// decide where to look with onlyCommented, which a caller sets when the recorded
-// rows still name the generation: the vector column was dropped or renamed then,
-// and only a comment tells a renamed one from a copy of the rows.
+// The comment of a vector column says where the storage went, until the rows
+// there say otherwise: CREATE TABLE ... (LIKE ... INCLUDING ALL) copies it to a
+// table that holds no vector. So a commented table is no storage once every row
+// of it was read and none names the generation, and it is refused when its rows
+// cannot be read. The comment also decides where to look with onlyCommented,
+// which a caller sets when the recorded rows still name the generation: the
+// vector column was dropped or renamed then, and only a comment tells a renamed
+// one from a copy of the rows.
 //
-// A table this role cannot read is somebody else's as a rule, and the operator
-// may have no way to change that. So it does not stop the retirement, and the
-// note names it. The same holds for a table the server cannot finish reading.
+// Any other table this role cannot read is somebody else's as a rule, and the
+// operator may have no way to change that. So it does not stop the retirement,
+// and the note names it. The same holds for a table the server cannot finish
+// reading.
 func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.Generation, onlyCommented bool) (notes []string, err error) {
 	tables, err := vectorTables(ctx, tx, generation, onlyCommented)
 	if err != nil {
@@ -154,8 +158,14 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 			return nil, table.holds(generation, column)
 		}
 		switch {
-		case failure != "":
-			notes = append(notes, fmt.Sprintf("Ptah could not finish reading %s, so it does not know whether vectors of the generation are there: %s",
+		case table.commented != "" && failure != nil:
+			return nil, table.mayHold(generation, failure.Error())
+		case table.commented != "" && !table.whole:
+			return nil, table.mayHold(generation, "this role cannot read every row of the table")
+		case failure != nil && readableLater(failure.SQLState()):
+			return nil, table.unsearched(generation, failure)
+		case failure != nil:
+			notes = append(notes, fmt.Sprintf("Ptah could not finish reading %s, so it does not know whether vectors of the generation are there: %v",
 				table.name, failure))
 		case !table.whole:
 			unread = append(unread, table.name)
@@ -176,6 +186,10 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 // generation a table or a vector column is for, so what names another generation
 // is left out. A partition and a child table repeat their parent's columns, and
 // the parent answers for them.
+//
+// A table with the comment of this generation on a column is always in the list.
+// A generation can have its column in a table Ptah created for another one, and
+// a table with that comment can have become a partition since.
 func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generation, onlyCommented bool) ([]vectorTable, error) {
 	const query = `SELECT c.oid::regclass::text,
 			CASE WHEN has_schema_privilege(c.relnamespace, 'USAGE') AND texts.names IS NOT NULL THEN format(
@@ -189,14 +203,16 @@ func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generat
 			FROM (SELECT attname, has_column_privilege(attrelid, attnum, 'SELECT') AS readable FROM pg_catalog.pg_attribute
 				WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped AND atttypid = 'pg_catalog.text'::regtype) a) texts
 		CROSS JOIN LATERAL (
-			SELECT count(*) AS possible, min(quote_ident(v.attname)) FILTER (WHERE starts_with(col_description(c.oid, v.attnum), $3)) AS commented
-			FROM pg_catalog.pg_attribute v JOIN pg_catalog.pg_type t ON t.oid = v.atttypid
-			WHERE v.attrelid = c.oid AND NOT v.attisdropped AND v.attinhcount = 0 AND t.typname IN ('vector', 'halfvec', 'sparsevec')
-				AND (starts_with(col_description(c.oid, v.attnum), $3)
-					OR NOT starts_with(COALESCE(col_description(c.oid, v.attnum), ''), $4))) vectors
+			SELECT min(quote_ident(v.attname)) AS commented
+			FROM pg_catalog.pg_description d JOIN pg_catalog.pg_attribute v ON v.attrelid = d.objoid AND v.attnum = d.objsubid
+			WHERE d.objoid = c.oid AND d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid > 0
+				AND starts_with(d.description, $3)) vectors
 		WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't'
-			AND (obj_description(c.oid, 'pg_class') = $1 OR NOT starts_with(COALESCE(obj_description(c.oid, 'pg_class'), ''), $2))
-			AND CASE WHEN $5 THEN vectors.commented IS NOT NULL ELSE vectors.possible > 0 END
+			AND (vectors.commented IS NOT NULL OR NOT $5
+				AND (obj_description(c.oid, 'pg_class') = $1 OR NOT starts_with(COALESCE(obj_description(c.oid, 'pg_class'), ''), $2))
+				AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute v JOIN pg_catalog.pg_type t ON t.oid = v.atttypid
+					WHERE v.attrelid = c.oid AND NOT v.attisdropped AND v.attinhcount = 0 AND t.typname IN ('vector', 'halfvec', 'sparsevec')
+						AND NOT starts_with(COALESCE(col_description(c.oid, v.attnum), ''), $4)))
 		ORDER BY 1`
 	rows, err := tx.QueryContext(ctx, query, embedgen.TableComment(generation.Identity), embedgen.TableComment(""),
 		embedgen.ColumnCommentStart(generation.Identity), embedgen.ColumnCommentPrefix, onlyCommented)
@@ -235,50 +251,66 @@ func (t vectorTable) holds(generation embedstore.Generation, column string) erro
 		embedstore.ErrConflict, generation.Identity, recordedColumn(generation), t.name, column, vectors, t.name)
 }
 
+// mayHold is the refusal of a generation that a comment in the table names while
+// Ptah could not read whether its rows do.
+func (t vectorTable) mayHold(generation embedstore.Generation, reason string) error {
+	return fmt.Errorf("%w: generation %s is recorded in %s, which is not there, and the comment of %s.%s names the generation, "+
+		"but Ptah could not read whether the rows there do (%s); "+
+		"give the table and its columns their recorded names and schema back; if the table is a copy you keep, remove that comment, "+
+		"or retire over a connection that can read every row of %s",
+		embedstore.ErrConflict, generation.Identity, recordedColumn(generation), t.name, t.commented, reason, t.name)
+}
+
+// serverAnswer is an error the server sent, which leaves the connection usable.
+type serverAnswer interface {
+	error
+	SQLState() string
+}
+
 // namingColumn is the text column of table whose rows name the generation, and
 // "" when no row this role reads does.
 //
 // failure is what the server answered when it could not finish reading the
 // table, as with a partition on a foreign server that is down. The read runs
 // under a savepoint, because an error ends the work of the transaction
-// otherwise. A table that is locked, or that a deadlock took from this read, can
-// be read a moment later, so that error is the caller's.
+// otherwise.
 func namingColumn(
 	ctx context.Context, tx *sql.Tx, table vectorTable, generation embedstore.Generation,
-) (column, failure string, err error) {
+) (column string, failure serverAnswer, err error) {
 	if table.search == "" {
-		return "", "", nil
+		return "", nil, nil
 	}
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+searchSavepoint); err != nil {
-		return "", "", fmt.Errorf("look for generation %s in %s: %w", generation.Identity, table.name, err)
+		return "", nil, table.unsearched(generation, err)
 	}
 	err = tx.QueryRowContext(ctx, table.search, generation.Identity).Scan(&column)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
-	var answered interface {
-		error
-		SQLState() string
-	}
 	end := "RELEASE SAVEPOINT " + searchSavepoint
-	if errors.As(err, &answered) && ctx.Err() == nil && !readableLater(answered.SQLState()) {
-		failure, err = answered.Error(), nil
+	if errors.As(err, &failure) && ctx.Err() == nil {
+		err = nil
 		end = "ROLLBACK TO SAVEPOINT " + searchSavepoint + "; " + end
 	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, end)
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("look for generation %s in %s: %w", generation.Identity, table.name, err)
+		return "", nil, table.unsearched(generation, err)
 	}
 	return column, failure, nil
+}
+
+// unsearched is the error of a search that did not end.
+func (t vectorTable) unsearched(generation embedstore.Generation, err error) error {
+	return fmt.Errorf("look for generation %s in %s: %w", generation.Identity, t.name, err)
 }
 
 // searchSavepoint is the savepoint one table is searched under.
 const searchSavepoint = "ptah_generation_search"
 
 // readableLater reports whether the server gave up a read for a reason that
-// passes: class 40 is a transaction rolled back, such as a deadlock, and 55P03 a
+// passes, so that the same read can succeed a moment later: class 40 is a transaction rolled back, such as a deadlock, and 55P03 a
 // lock that was not available in time.
 func readableLater(state string) bool {
 	return strings.HasPrefix(state, "40") || state == "55P03"

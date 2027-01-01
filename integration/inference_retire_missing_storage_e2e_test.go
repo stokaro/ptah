@@ -299,26 +299,11 @@ func TestInferenceRetiresBesideTheVectorsOfOthersE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
-			role := "ptah_retire_" + strings.ToLower(rand.Text()[:12])
-			setup := strings.NewReplacer("{role}", role).Replace(`ALTER TABLE articles DROP COLUMN embedding, DROP COLUMN embedding_generation;
-				CREATE ROLE {role} LOGIN PASSWORD 'retire';
-				GRANT CREATE, USAGE ON SCHEMA public TO {role};
-				DO $$ DECLARE owned regclass; BEGIN
-					FOR owned IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP
-						EXECUTE format('ALTER TABLE %s OWNER TO {role}', owned);
-					END LOOP;
-				END $$;
-				` + test.others)
-			_, err := db.ExecContext(c.Context(), setup)
+			role, roleURL := owningRole(c, db, dbURL)
+			_, err := db.ExecContext(c.Context(), dropBoth+"; "+strings.ReplaceAll(test.others, "{role}", role))
 			c.Assert(err, qt.IsNil)
-			c.Cleanup(func() {
-				_, err := db.ExecContext(context.WithoutCancel(c.Context()), "DROP OWNED BY "+role+"; DROP ROLE "+role)
-				c.Check(err, qt.IsNil)
-			})
-			retiring := must.Must(url.Parse(dbURL))
-			retiring.User = url.UserPassword(role, "retire")
 
-			planned, retired := retireWithApproval(c, "--spec", spec, "--db-url", retiring.String(), "--generation", generation)
+			planned, retired := retireWithApproval(c, "--spec", spec, "--db-url", roleURL, "--generation", generation)
 
 			c.Assert(planned, qt.Contains, "(0 rows)")
 			c.Assert(unreadNote.FindString(planned), qt.Equals, test.note)
@@ -326,6 +311,155 @@ func TestInferenceRetiresBesideTheVectorsOfOthersE2E(t *testing.T) {
 			c.Assert(retired, qt.Contains, "vector columns were already gone, so this run destroyed no vector")
 		})
 	}
+}
+
+// owningRole creates a role that owns every table in public, as the role that
+// runs Ptah does, and returns its name and the URL that connects as it. The role
+// reads nothing that somebody else creates.
+func owningRole(c *qt.C, db *sql.DB, dbURL string) (role, roleURL string) {
+	c.Helper()
+	role = "ptah_retire_" + strings.ToLower(rand.Text()[:12])
+	_, err := db.ExecContext(c.Context(), strings.ReplaceAll(`CREATE ROLE {role} LOGIN PASSWORD 'retire';
+		GRANT CREATE, USAGE ON SCHEMA public TO {role};
+		DO $$ DECLARE owned regclass; BEGIN
+			FOR owned IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP
+				EXECUTE format('ALTER TABLE %s OWNER TO {role}', owned);
+			END LOOP;
+		END $$`, "{role}", role))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_, err := db.ExecContext(context.WithoutCancel(c.Context()), "DROP OWNED BY "+role+"; DROP ROLE "+role)
+		c.Check(err, qt.IsNil)
+	})
+	parsed := must.Must(url.Parse(dbURL))
+	parsed.User = url.UserPassword(role, "retire")
+	return role, parsed.String()
+}
+
+// TestInferenceDoesNotRetireStorageItCannotReadE2E moves the storage of a
+// generation to where the role that retires cannot read its rows. The comment
+// Ptah wrote on the vector column is readable for every role, so the retirement
+// refuses before it prints a plan, and names the column. It goes on after either
+// way out of the message: the recorded names again, or for a copy, no comment.
+func TestInferenceDoesNotRetireStorageItCannotReadE2E(t *testing.T) {
+	const unreadable = "this role cannot read every row of the table"
+	for _, test := range []struct{ name, moved, commented, restored, rows string }{
+		{
+			name: "a schema this role may not use", moved: "CREATE SCHEMA archive; ALTER TABLE articles SET SCHEMA archive",
+			commented: "archive.articles.embedding", restored: "ALTER TABLE archive.articles SET SCHEMA public", rows: "(3 rows)",
+		},
+		{
+			name: "a table of another role", moved: "ALTER TABLE articles RENAME TO docs; ALTER TABLE docs OWNER TO CURRENT_USER",
+			commented: "docs.embedding", restored: "ALTER TABLE docs RENAME TO articles; ALTER TABLE articles OWNER TO {role}", rows: "(3 rows)",
+		},
+		{
+			name: "a policy that hides the rows",
+			moved: "ALTER TABLE articles RENAME TO docs; ALTER TABLE docs OWNER TO CURRENT_USER; " +
+				"GRANT SELECT ON docs TO {role}; ALTER TABLE docs ENABLE ROW LEVEL SECURITY",
+			commented: "docs.embedding", restored: "ALTER TABLE docs RENAME TO articles; ALTER TABLE articles OWNER TO {role}", rows: "(3 rows)",
+		},
+		{
+			name: "a partition of a table of another role",
+			moved: "ALTER TABLE articles RENAME TO docs_2026; ALTER TABLE docs_2026 OWNER TO CURRENT_USER; " +
+				"CREATE TABLE docs (LIKE docs_2026) PARTITION BY RANGE (id); ALTER TABLE docs ATTACH PARTITION docs_2026 DEFAULT",
+			commented: "docs_2026.embedding",
+			restored:  "ALTER TABLE docs DETACH PARTITION docs_2026; ALTER TABLE docs_2026 RENAME TO articles; ALTER TABLE articles OWNER TO {role}",
+			rows:      "(3 rows)",
+		},
+		{
+			name: "a copy of the definition", moved: "CREATE TABLE bak (LIKE articles INCLUDING ALL); " + dropBoth,
+			commented: "bak.embedding", restored: "COMMENT ON COLUMN bak.embedding IS NULL", rows: "(0 rows)",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
+			role, roleURL := owningRole(c, db, dbURL)
+			retire := []string{"--spec", spec, "--db-url", roleURL, "--generation", generation, "--drop-column"}
+			_, err := db.ExecContext(c.Context(), strings.ReplaceAll(test.moved, "{role}", role))
+			c.Assert(err, qt.IsNil)
+
+			output, refusal := runInferenceExpectingFailure(c, c.Context(), append([]string{"retire"}, retire...)...)
+			_, err = db.ExecContext(c.Context(), strings.ReplaceAll(test.restored, "{role}", role))
+			c.Assert(err, qt.IsNil)
+			planned, retired := retireWithApproval(c, retire...)
+
+			c.Assert(refusal, qt.ErrorMatches, `(?s).*generation `+generation+` is recorded in "public"\."articles"\."embedding", which is not there, `+
+				`and the comment of `+regexp.QuoteMeta(test.commented)+` names the generation, but Ptah could not read whether the rows there do \(`+unreadable+`\); `+
+				`give the table and its columns their recorded names and schema back; if the table is a copy you keep, remove that comment, .*`)
+			c.Assert(output, qt.Not(qt.Contains), "rows)")
+			c.Assert(planned, qt.Contains, test.rows)
+			c.Assert(retired, qt.Contains, "generation "+generation+" is gone")
+		})
+	}
+}
+
+// TestInferenceDoesNotRetireStorageItCannotReadInTimeE2E renames the table of a
+// generation over a connection whose statements may not last as long as a read
+// of the table does. The server cancels the read, and the comment of the vector
+// column still says where the vectors are.
+func TestInferenceDoesNotRetireStorageItCannotReadInTimeE2E(t *testing.T) {
+	c := qt.New(t)
+	db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
+	_, err := db.ExecContext(c.Context(), "ALTER TABLE articles RENAME TO docs")
+	c.Assert(err, qt.IsNil)
+	release := lockTable(c, db, "docs")
+
+	_, refusal := runInferenceExpectingFailure(c, c.Context(), "retire", "--spec", spec,
+		"--db-url", withSetting(dbURL, "statement_timeout", "2000"), "--generation", generation)
+	release()
+
+	c.Assert(refusal, qt.ErrorMatches, `(?s).*the comment of docs\.embedding names the generation, `+
+		`but Ptah could not read whether the rows there do \(.*57014.*\); .*`)
+}
+
+// TestInferenceFindsAGenerationInTheTableOfAnotherE2E gives one generation its
+// column in the table Ptah created for another one, and renames that table. The
+// comment of the table names the other generation, and the column and the rows
+// name this one.
+func TestInferenceFindsAGenerationInTheTableOfAnotherE2E(t *testing.T) {
+	c := qt.New(t)
+	db, dbURL, _, _ := preparedGeneration(c, "outbox", "public", "own_table", ownedTargetTable)
+	_, err := db.ExecContext(c.Context(), "ALTER TABLE "+ownedTargetTable+" ADD title text, ADD body text, ADD updated_at text; "+
+		"UPDATE "+ownedTargetTable+" t SET title = a.title, body = a.body, updated_at = a.updated_at FROM articles a WHERE a.id = t.id")
+	c.Assert(err, qt.IsNil)
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	c.Cleanup(endpoint.Close)
+	document := defaultCLISpec(endpoint.URL)
+	document.name, document.mode, document.mutable, document.layout = "second", "immutable", false, "source_columns"
+	document.sourceTable, document.targetTable, document.column = ownedTargetTable, ownedTargetTable, "second"
+	spec := writeCLISpecFrom(c, document)
+	runInference(c, c.Context(), "prepare", "--spec", spec, "--db-url", dbURL, "--run-id", "second")
+	runInference(c, c.Context(), "backfill", "--spec", spec, "--db-url", dbURL, "--run-id", "second")
+	generation := generationOfRun(c, c.Context(), db, "second")
+	_, err = db.ExecContext(c.Context(), "ALTER TABLE "+ownedTargetTable+" RENAME TO moved_embeddings")
+	c.Assert(err, qt.IsNil)
+
+	_, refusal := runInferenceExpectingFailure(c, c.Context(), "retire", "--spec", spec, "--db-url", dbURL, "--generation", generation)
+
+	c.Assert(refusal, qt.ErrorMatches, `(?s).*generation `+generation+` .* rows of moved_embeddings name it in column second_generation beside its vector column second; .*`)
+}
+
+// lockTable holds table so that no other session can read it, until the function
+// it returns is called.
+func lockTable(c *qt.C, db *sql.DB, table string) (release func()) {
+	c.Helper()
+	holder, err := db.BeginTx(c.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	release = func() { _ = holder.Rollback() }
+	c.Cleanup(release)
+	_, err = holder.ExecContext(c.Context(), "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE")
+	c.Assert(err, qt.IsNil)
+	return release
+}
+
+// withSetting is dbURL with a setting of its sessions.
+func withSetting(dbURL, name, value string) string {
+	parsed := must.Must(url.Parse(dbURL))
+	query := parsed.Query()
+	query.Set(name, value)
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
 }
 
 // deadPartition is a partitioned table with a vector column and a partition on a
@@ -380,19 +514,11 @@ func TestInferenceWaitsForATableThatIsLockedE2E(t *testing.T) {
 	db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
 	_, err := db.ExecContext(c.Context(), "CREATE TABLE archive (note text, hidden vector(3)); "+dropBoth)
 	c.Assert(err, qt.IsNil)
-	holder, err := db.BeginTx(c.Context(), nil)
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = holder.Rollback() }()
-	_, err = holder.ExecContext(c.Context(), "LOCK TABLE archive IN ACCESS EXCLUSIVE MODE")
-	c.Assert(err, qt.IsNil)
-	impatient := must.Must(url.Parse(dbURL))
-	query := impatient.Query()
-	query.Set("lock_timeout", "300")
-	impatient.RawQuery = query.Encode()
-	retire := []string{"--spec", spec, "--db-url", impatient.String(), "--generation", generation}
+	release := lockTable(c, db, "archive")
+	retire := []string{"--spec", spec, "--db-url", withSetting(dbURL, "lock_timeout", "300"), "--generation", generation}
 
 	_, refusal := runInferenceExpectingFailure(c, c.Context(), append([]string{"retire"}, retire...)...)
-	c.Assert(holder.Rollback(), qt.IsNil)
+	release()
 	planned, _ := retireWithApproval(c, retire...)
 
 	c.Assert(refusal, qt.ErrorMatches, `(?s).*look for generation `+generation+` in archive: .*55P03.*`)

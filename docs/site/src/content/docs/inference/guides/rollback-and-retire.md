@@ -131,8 +131,9 @@ On PostgreSQL you can also retire a generation whose table or vector columns
 somebody already dropped. The plan then counts 0 rows. The retirement records
 the end of the generation and releases its claim on the source's outbox.
 
-Storage that was renamed or moved to another schema is not gone. The retirement
-refuses before it prints a plan, and names what it found:
+Storage that was renamed or moved to another schema is not gone. Ptah looks for it
+before it prints a plan. When it finds the storage, the retirement refuses and names
+it:
 
 - **With `layout: own_table`**, the table Ptah created is found by its comment.
 - **With both layouts**, renamed columns and a renamed source table are found by
@@ -155,10 +156,20 @@ A copy of the table can look like storage under another name:
   ALL)`, takes only the column comment along. It does not stop the retirement, and
   the plan names the column.
 
-A table that the role cannot read completely does not stop the retirement. The same
-holds for a table that the server cannot finish reading, such as one with a
-partition on a foreign server that is down. The plan names these tables, so you can
-look there before you approve.
+Read that note before you approve. Ptah gives the same one for a renamed vector
+column when somebody also dropped its `<column>_generation` column, because no row
+names the generation then.
+
+Ptah cannot always read the rows of a table. The role may not have the right, a row
+policy may apply to it, or the server may not finish the read, for example with a
+partition on a foreign server that is down. The comments then decide, because every
+role can read them:
+
+- **A column comment names the generation.** The retirement refuses and names the
+  column. Give the storage its recorded name and schema back. If the table is a copy
+  you keep, remove the comment, or retire over a connection that can read every row.
+- **No comment names the generation.** The retirement goes on. The plan names the
+  table, so you can look there before you approve.
 
 In outbox mode, the retirement of the last generation that reads a source removes
 the triggers on it. When somebody renamed or moved the source table, the triggers
