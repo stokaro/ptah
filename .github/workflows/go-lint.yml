@@ -253,6 +253,11 @@ jobs:
           scripts/check-action-run.sh
           scripts/check-action-run-selftest.sh
 
+      # What a reviewer sees of the action: the comment, the check run and the
+      # exit status of the last step.
+      - name: Check what the action reports
+        run: node scripts/check-action-report.mjs
+
   readme-example:
     name: README example
     needs: scope
