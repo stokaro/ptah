@@ -238,6 +238,27 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 	}
 }
 
+// A provider that panics where it must refuse ends its process. The report
+// names the call that ended it, and a later check says that it was gone.
+func TestConformanceTellsACrashFromARefusal_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "provider")
+	config := fixtureConformance(c, binary)
+	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"PTAH_FIXTURE_CRASH_ON_REFUSAL=1"}})
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	details := make(map[string]string)
+	for _, result := range report.Failures() {
+		details[result.ID] = result.Detail
+	}
+	c.Assert(details["calls.render-nullable-key"], qt.Equals, "Render failed where it must refuse: the provider's process ended during the call\n"+
+		"Render failed under a host that lists no two-way feature: the provider's process ended during the call")
+	c.Assert(details["live.inspect"], qt.Contains, "the provider's process had already ended before the call")
+	c.Assert(details["calls.render-create"], qt.Equals, "")
+}
+
 func TestConformanceRejectsStaleSession_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	config := fixtureConformance(c, buildFixture(c, "provider"))

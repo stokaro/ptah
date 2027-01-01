@@ -247,6 +247,9 @@ func (r *run) connect(ctx context.Context, p profile) (*conn, error) {
 	c := &conn{link: opened, profile: p}
 	r.track(c)
 	reply, err := r.describe(ctx, opened, p.request(r.config.RequiredFeatures))
+	if unanswered(err) {
+		return nil, fmt.Errorf("under %s: %w", p.name, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w under %s: %s", errDescribeRefused, p.name, errorText(err))
 	}
@@ -293,7 +296,7 @@ func (r *run) describe(ctx context.Context, opened *link, request *protocol.Desc
 	reply, err := opened.client.Describe(bounded, request)
 	if err != nil {
 		r.observeError(nil, "Describe", err)
-		return nil, err
+		return nil, opened.failure(err)
 	}
 	return reply, nil
 }
@@ -306,12 +309,15 @@ func invoke[Q, R proto.Message](ctx context.Context, r *run, c *conn, method str
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
+	if c.ended() {
+		return zero, errAlreadyEnded
+	}
 	bounded, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	reply, err := call(bounded, request)
 	if err != nil {
 		r.observeError(c, method, err)
-		return zero, err
+		return zero, c.failure(err)
 	}
 	if err := resolveReply(c.description, reply); err != nil {
 		return zero, fmt.Errorf("the reply of %s does not resolve: %w", method, err)
