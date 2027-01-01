@@ -98,7 +98,7 @@ func (s *Store) RetireGenerationObjects(
 		return OutboxRelease{}, fmt.Errorf("retire generation %s: %w", identity, err)
 	}
 	release.RetiredAt = retiredAt
-	release.StorageGone = storage.gone
+	release.StorageGone, release.StorageNotes = storage.gone, storage.notes
 	return release, nil
 }
 

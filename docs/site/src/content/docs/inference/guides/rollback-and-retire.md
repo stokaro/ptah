@@ -139,8 +139,12 @@ refuses before it prints a plan, and names what it found:
   writes on the column. With `layout: source_columns`, this also finds your source
   table under another name or in another schema.
 - **Without these comments**, for example after a restore that left them out,
-  Ptah reads the text columns of every table that has a vector column and that
-  the role can read. A row that names the generation shows where the storage is.
+  Ptah reads the text columns of every table that has a vector column. A row that
+  names the generation shows where the storage is. A table whose comments name
+  another generation is left out.
+
+A table that the role cannot read completely does not stop the retirement. The
+plan names it, so you can look there before you approve.
 
 Give the table and its columns their recorded names and schema back, and retire
 again.

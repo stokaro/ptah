@@ -960,7 +960,7 @@ func assertRetirementRecountsAfterAnInFlightTargetWrite(
 	c.Assert(stored, qt.DeepEquals, run)
 	rows, readErr := embedpg.CountGenerationRows(ctx, db, generation)
 	c.Assert(readErr, qt.IsNil)
-	c.Assert(rows, qt.Equals, 1)
+	c.Assert(rows.Count, qt.Equals, 1)
 }
 
 func assertRetirementKeepsAnOutboxForAnOrphanReader(

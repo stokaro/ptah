@@ -641,7 +641,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 		DropsIndex:  hasIndex,
 		DropsColumn: options.dropColumn && !ownsTable,
 		DropsTable:  options.dropColumn && ownsTable,
-		RowCount:    rows,
+		RowCount:    rows.Count,
 	}
 	facts, err := retirementFacts(
 		ctx, opened, registered, options.generation)
@@ -672,7 +672,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 		return err
 	}
 	retiredAt := retirement.RetiredAt
-	lines := []string{retirementSummary(options.generation, rows, plan)}
+	lines := []string{retirementSummary(options.generation, rows.Count, plan)}
 	for _, note := range retirement.Notes {
 		lines = append(lines, bullet(note))
 	}
@@ -801,9 +801,12 @@ func approvalSigned(approval *embedcutover.Approval) bool {
 // destroying it is fine today and would not have been last week, and the
 // difference is not in the refusal.
 func retirementContext(
-	plan embedcutover.RetirementPlan, state embedcutover.RetirementState, rows int,
+	plan embedcutover.RetirementPlan, state embedcutover.RetirementState, rows embedbackend.GenerationRows,
 ) []string {
-	lines := []string{fmt.Sprintf("plan %s (%d rows)", plan.Short(), rows)}
+	lines := []string{fmt.Sprintf("plan %s (%d rows)", plan.Short(), rows.Count)}
+	for _, note := range rows.Notes {
+		lines = append(lines, bullet(note))
+	}
 	if state.IsRollbackTargetFor == "" {
 		return lines
 	}

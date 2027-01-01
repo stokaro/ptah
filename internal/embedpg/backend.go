@@ -175,13 +175,13 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 // CountGenerationRows counts a registered generation's vectors for a retirement
 // plan. A generation whose change capture the retirement could not remove is
 // refused here, before anybody approves the plan.
-func (b *Backend) CountGenerationRows(ctx context.Context, generation embedstore.Generation) (int, error) {
+func (b *Backend) CountGenerationRows(ctx context.Context, generation embedstore.Generation) (embedbackend.GenerationRows, error) {
 	rows, err := CountGenerationRows(ctx, b.db, generation)
 	if err != nil {
-		return 0, err
+		return embedbackend.GenerationRows{}, err
 	}
 	if _, _, err := planOutboxRelease(ctx, b.db, b.db, generation); err != nil {
-		return 0, err
+		return embedbackend.GenerationRows{}, err
 	}
 	return rows, nil
 }
@@ -200,7 +200,7 @@ func (b *Backend) RetireGeneration(
 	if err != nil {
 		return embedbackend.Retirement{}, err
 	}
-	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt}
+	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt, Notes: release.StorageNotes}
 	if release.StorageGone {
 		retirement.Notes = append(retirement.Notes, "the generation's vector columns were already gone, so this run destroyed no vector")
 	}

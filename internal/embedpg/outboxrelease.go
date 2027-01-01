@@ -19,6 +19,8 @@ type OutboxRelease struct {
 	// StorageGone is whether the generation's vector columns were gone before
 	// the retirement, which then destroyed no vector.
 	StorageGone bool
+	// StorageNotes are what the search for that storage left open.
+	StorageNotes []string
 	// Watched is whether this generation was built with an outbox at all.
 	//
 	// Read off the generation's own recorded specification, never off the file

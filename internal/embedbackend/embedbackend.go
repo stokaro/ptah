@@ -95,7 +95,7 @@ type Backend interface {
 	// CountGenerationRows counts the vectors a registered generation holds, for
 	// a retirement plan. An engine refuses here a generation whose storage or
 	// change capture it finds under another name than the registry has.
-	CountGenerationRows(ctx context.Context, generation embedstore.Generation) (int, error)
+	CountGenerationRows(ctx context.Context, generation embedstore.Generation) (GenerationRows, error)
 	// GenerationIndexExists reports whether a registered generation's index
 	// is there.
 	GenerationIndexExists(ctx context.Context, generation embedstore.Generation) (bool, error)
@@ -248,6 +248,15 @@ type RetirementDestruction struct {
 	DropColumns bool
 	// DropTable removes the relation Ptah created for the generation.
 	DropTable bool
+}
+
+// GenerationRows is what a retirement plan says about a generation's vectors.
+type GenerationRows struct {
+	// Count is how many vectors the generation holds.
+	Count int
+	// Notes are sentences an operator is told beside the count, such as the
+	// tables that were not searched for vectors missing from their place.
+	Notes []string
 }
 
 // Retirement is what a retirement did.

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 		{
 			name: "the source table with the vectors in it, renamed without its comments", mode: "immutable", layout: "source_columns", table: "articles",
 			rename:  "COMMENT ON COLUMN articles.embedding IS NULL; ALTER TABLE articles RENAME TO docs",
-			wantErr: `is not there, and docs holds rows of it; ` + columnsBack,
+			wantErr: `is not there, and rows of docs name it in column embedding_generation; ` + columnsBack,
 			restore: "ALTER TABLE docs RENAME TO articles",
 		},
 		{
@@ -134,7 +135,7 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 			name: "the vector columns, renamed without the comment", mode: "outbox", layout: "source_columns", table: "articles",
 			rename: "COMMENT ON COLUMN articles.embedding IS NULL; " +
 				"ALTER TABLE articles RENAME embedding TO kept; ALTER TABLE articles RENAME embedding_generation TO kept_generation",
-			wantErr: `is not there, and articles holds rows of it; ` + columnsBack,
+			wantErr: `is not there, and rows of articles name it in column kept_generation; ` + columnsBack,
 			restore: "ALTER TABLE articles RENAME kept TO embedding; ALTER TABLE articles RENAME kept_generation TO embedding_generation",
 		},
 		{
@@ -175,39 +176,75 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 }
 
 // TestInferenceRetiresBesideTheVectorsOfOthersE2E drops the vector columns of a
-// generation in a database that holds other vectors: a table whose rows name
-// another generation, and one the role that retires cannot read. Neither holds
-// the generation, so it retires.
+// generation in a database where another role has vectors of its own, and retires
+// as a role that owns only its tables. The other role's table has the columns
+// Ptah would write. What nobody lets this role read cannot stop it: the plan and
+// the retirement name the table, unless a comment there names another generation.
 func TestInferenceRetiresBesideTheVectorsOfOthersE2E(t *testing.T) {
-	c := qt.New(t)
-	db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
-	role := "ptah_retire_" + strings.ToLower(rand.Text()[:12])
-	setup := strings.NewReplacer("{role}", role, "{generation}", generation).Replace(`ALTER TABLE articles DROP COLUMN embedding, DROP COLUMN embedding_generation;
-		CREATE TABLE others (note text, embedding vector(3), embedding_generation text);
-		INSERT INTO others VALUES ('a', NULL, 'another generation');
-		CREATE ROLE {role} LOGIN PASSWORD 'retire';
-		GRANT CREATE, USAGE ON SCHEMA public TO {role};
-		DO $$ DECLARE owned regclass; BEGIN
-			FOR owned IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP
-				EXECUTE format('ALTER TABLE %s OWNER TO {role}', owned);
-			END LOOP;
-		END $$;
-		CREATE TABLE secrets (note text, hidden vector(3));
-		INSERT INTO secrets VALUES ('{generation}', NULL)`)
-	_, err := db.ExecContext(c.Context(), setup)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, err := db.ExecContext(context.WithoutCancel(c.Context()), "DROP OWNED BY "+role+"; DROP ROLE "+role)
-		c.Check(err, qt.IsNil)
-	})
-	retiring := must.Must(url.Parse(dbURL))
-	retiring.User = url.UserPassword(role, "retire")
-	retire := []string{"retire", "--spec", spec, "--db-url", retiring.String(), "--generation", generation}
+	const columns = " (note text, embedding vector(3), embedding_generation text)"
+	for _, test := range []struct{ name, others, note string }{
+		{name: "a readable table", others: "CREATE TABLE docs" + columns + "; GRANT SELECT ON docs TO {role}"},
+		{
+			name:   "an unreadable table",
+			others: "CREATE TABLE docs" + columns, note: "this role cannot read every row of docs,",
+		},
+		{
+			name:   "a schema this role may not use",
+			others: "CREATE SCHEMA other; CREATE TABLE other.docs" + columns + "; GRANT SELECT ON other.docs TO {role}",
+			note:   "this role cannot read every row of other.docs,",
+		},
+		{
+			name:   "one unreadable column",
+			others: "CREATE TABLE docs" + columns + "; GRANT SELECT (note, embedding) ON docs TO {role}",
+			note:   "this role cannot read every row of docs,",
+		},
+		{
+			name: "a policy that hides rows",
+			others: "CREATE TABLE docs" + columns + "; GRANT SELECT ON docs TO {role}; ALTER TABLE docs ENABLE ROW LEVEL SECURITY; " +
+				"CREATE TABLE more" + columns,
+			note: "this role cannot read every row of docs, more,",
+		},
+		{
+			name: "unreadable tables whose comments name another generation",
+			others: "CREATE SCHEMA other; CREATE TABLE other.docs" + columns + "; " +
+				"COMMENT ON COLUMN other.docs.embedding IS 'embedding generation 0123456789ab (model, cosine)'; " +
+				"CREATE TABLE own" + columns + "; COMMENT ON TABLE own IS 'ptah embedding target for generation 0123456789ab'",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
+			role := "ptah_retire_" + strings.ToLower(rand.Text()[:12])
+			setup := strings.NewReplacer("{role}", role).Replace(`ALTER TABLE articles DROP COLUMN embedding, DROP COLUMN embedding_generation;
+				CREATE ROLE {role} LOGIN PASSWORD 'retire';
+				GRANT CREATE, USAGE ON SCHEMA public TO {role};
+				DO $$ DECLARE owned regclass; BEGIN
+					FOR owned IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP
+						EXECUTE format('ALTER TABLE %s OWNER TO {role}', owned);
+					END LOOP;
+				END $$;
+				` + test.others)
+			_, err := db.ExecContext(c.Context(), setup)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() {
+				_, err := db.ExecContext(context.WithoutCancel(c.Context()), "DROP OWNED BY "+role+"; DROP ROLE "+role)
+				c.Check(err, qt.IsNil)
+			})
+			retiring := must.Must(url.Parse(dbURL))
+			retiring.User = url.UserPassword(role, "retire")
+			retire := []string{"retire", "--spec", spec, "--db-url", retiring.String(), "--generation", generation}
 
-	planned, unapproved := runInferenceExpectingFailure(c, c.Context(), retire...)
-	retired := runInference(c, c.Context(), append(retire, "--approve", planDigestFrom(c, planned), "--approver", "an operator")...)
+			planned, unapproved := runInferenceExpectingFailure(c, c.Context(), retire...)
+			retired := runInference(c, c.Context(), append(retire, "--approve", planDigestFrom(c, planned), "--approver", "an operator")...)
 
-	c.Assert(unapproved, qt.ErrorMatches, "(?s).*retirement refused.*")
-	c.Assert(planned, qt.Contains, "(0 rows)")
-	c.Assert(retired, qt.Contains, "vector columns were already gone, so this run destroyed no vector")
+			c.Assert(unapproved, qt.ErrorMatches, "(?s).*retirement refused.*")
+			c.Assert(planned, qt.Contains, "(0 rows)")
+			c.Assert(unreadNote.FindString(planned), qt.Equals, test.note)
+			c.Assert(unreadNote.FindString(retired), qt.Equals, test.note)
+			c.Assert(retired, qt.Contains, "vector columns were already gone, so this run destroyed no vector")
+		})
+	}
 }
+
+// unreadNote is the note that names the tables Ptah did not search.
+var unreadNote = regexp.MustCompile(`this role cannot read every row of (?:[\w.]+, )*[\w.]+,`)
