@@ -150,3 +150,22 @@ func TestRebaseSeveral_PutsTheFilesBackWhenItCannotFinish(t *testing.T) {
 	_, statErr := os.Stat(filepath.Join(dir, "1_one.sql"))
 	c.Assert(statErr, qt.IsNil)
 }
+
+// The second rename is the one that fails here: its new name has more bytes than
+// a file system takes, because the new version is longer. The first migration
+// then has its old name again.
+func TestRebaseSeveral_PutsTheFilesBackWhenARenameFails(t *testing.T) {
+	c := qt.New(t)
+	long := "2_" + strings.Repeat("x", 247) + ".sql"
+	dir := atlasDir(t, map[string]string{
+		"1_one.sql":   "CREATE TABLE one (id int);\n",
+		long:          "CREATE TABLE two (id int);\n",
+		"3_three.sql": "CREATE TABLE three (id int);\n",
+	})
+	before := snapshot(c, dir)
+
+	_, _, err := migrateops.Rebase(dir, []string{"1", "2"}, migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
+
+	c.Assert(err, qt.ErrorMatches, `(?s)rename 2_x+\.sql: .*`)
+	c.Assert(snapshot(c, dir), qt.DeepEquals, before)
+}
