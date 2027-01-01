@@ -97,34 +97,10 @@
       "count": 3
     },
     {
-      "path": "core/schemamodel/dependency_fix_test.go",
-      "function": "TestDependencyOrderingWithEmbeddedFields",
-      "kind": "if",
-      "count": 4
-    },
-    {
-      "path": "core/schemamodel/dependency_fix_test.go",
-      "function": "TestEmbeddedFieldProcessingModes",
-      "kind": "if",
-      "count": 8
-    },
-    {
-      "path": "core/schemamodel/issue_51_reproduction_test.go",
-      "function": "TestIssue51ExactReproduction",
-      "kind": "if",
-      "count": 6
-    },
-    {
       "path": "core/schemamodel/mysql_type_compatibility_test.go",
       "function": "TestMySQLMigrationGeneratesCompatibleTypes",
       "kind": "if",
       "count": 3
-    },
-    {
-      "path": "core/schemamodel/mysql_type_compatibility_test.go",
-      "function": "TestMySQLTypeCompatibilityForEmbeddedRelations",
-      "kind": "if",
-      "count": 1
     },
     {
       "path": "core/schemamodel/utils_test.go",
@@ -225,6 +201,12 @@
     {
       "path": "internal/annotationmeta/meta_test.go",
       "function": "TestDetachedFileScopesMatchParserSupport",
+      "kind": "if",
+      "count": 1
+    },
+    {
+      "path": "internal/atlashcl/parse_fuzz_test.go",
+      "function": "FuzzParse",
       "kind": "if",
       "count": 1
     },
@@ -503,6 +485,12 @@
       "function": "TestPlanner_GenerateMigrationSQL_TablesRemoved",
       "kind": "if",
       "count": 2
+    },
+    {
+      "path": "internal/sqlschema/read_fuzz_test.go",
+      "function": "FuzzReadWith",
+      "kind": "if",
+      "count": 1
     },
     {
       "path": "migration/generator/reverse_diff_test.go",
