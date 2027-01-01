@@ -79,7 +79,7 @@ func TestParseMySQLURL_TLSMode_HappyPath(t *testing.T) {
 			name:        "REQUIRED and a client certificate in the driver form",
 			rawURL:      "mariadb://app@tcp(db:3306)/shop?ssl-cert=c.pem&ssl-key=k.pem&ssl-mode=REQUIRED",
 			want:        atlasurl.MySQLTLSEncrypted,
-			wantRenamed: "mariadb://app@tcp(db:3306)/other?ssl-cert=c.pem&ssl-key=k.pem&ssl-mode=REQUIRED",
+			wantRenamed: "mariadb://app@tcp(db:3306)/other?tls=skip-verify&ssl-cert=c.pem&ssl-key=k.pem&ssl-mode=REQUIRED",
 		},
 		{
 			name:        "VERIFY_CA and a port with no host",
@@ -108,6 +108,40 @@ func TestParseMySQLURL_TLSMode_HappyPath(t *testing.T) {
 				wantCert, wantKey := got.ClientCertificate()
 				cert, key := again.ClientCertificate()
 				c.Assert([]string{cert, key}, qt.DeepEquals, []string{wantCert, wantKey})
+			}
+		})
+	}
+}
+
+// TestParseMySQLURL_TLSMode_HappyPath_Driver hands the driver the level of
+// REQUIRED in its own parameter, once, and nothing of the other modes.
+func TestParseMySQLURL_TLSMode_HappyPath_Driver(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  string
+		// wantLevel is the driver's reading of the DSN.
+		wantLevel string
+	}{
+		{name: "REQUIRED", query: "ssl-mode=REQUIRED", want: "?tls=skip-verify", wantLevel: "skip-verify"},
+		{name: "REQUIRED beside another parameter", query: "parseTime=true&ssl-mode=required", want: "?tls=skip-verify&parseTime=true", wantLevel: "skip-verify"},
+		{name: "REQUIRED beside tls=skip-verify", query: "ssl-mode=REQUIRED&tls=skip-verify", want: "?tls=skip-verify", wantLevel: "skip-verify"},
+		{name: "REQUIRED beside a tls with no value, which the driver passes over", query: "ssl-mode=REQUIRED&tls", want: "?tls=skip-verify&tls", wantLevel: "skip-verify"},
+		{name: "REQUIRED and a client certificate", query: "ssl-cert=c&ssl-key=k&ssl-mode=REQUIRED", want: "?tls=skip-verify", wantLevel: "skip-verify"},
+		{name: "VERIFY_IDENTITY", query: "ssl-mode=VERIFY_IDENTITY", want: ""},
+		{name: "VERIFY_CA", query: "ssl-mode=VERIFY_CA&ssl-ca=ca.pem", want: ""},
+		{name: "a client certificate alone", query: "ssl-cert=c&ssl-key=k", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, address := range []string{"mysql://app:p@db:3306/shop?", "mysql://app:p@tcp(db:3306)/shop?"} {
+				c := qt.New(t)
+
+				got, err := atlasurl.ParseMySQLURL(address + test.query)
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(got.DSN(), qt.Equals, "app:p@tcp(db:3306)/shop"+test.want)
+				c.Assert(got.DriverConfig().TLSConfig, qt.Equals, test.wantLevel)
 			}
 		})
 	}
@@ -171,6 +205,9 @@ func TestParseMySQLURL_TLSMode_FailurePath(t *testing.T) {
 			wantErr: required + `allowFallbackToPlaintext=true continues unencrypted when the server has no TLS; .*`},
 		{name: "REQUIRED and allowFallbackToPlaintext beside tls=skip-verify", query: "ssl-mode=REQUIRED&tls=skip-verify&allowFallbackToPlaintext=true",
 			wantErr: required + `allowFallbackToPlaintext=true continues unencrypted when the server has no TLS; .*`},
+		{name: "REQUIRED and an empty tls, which the driver reads as no TLS", query: "ssl-mode=REQUIRED&tls=",
+			wantErr: required + `an empty tls parameter turns TLS off; .*`},
+		{name: "REQUIRED and a tls=false after tls=skip-verify", query: "tls=skip-verify&ssl-mode=REQUIRED&tls=false", wantErr: required + `tls=false turns TLS off; .*`},
 		{name: "REQUIRED and tls=true, which verifies the server", query: "ssl-mode=REQUIRED&tls=true", wantErr: required + `tls=true verifies the server's certificate; .*`},
 		{name: "a client certificate and tls=skip-verify without a mode", query: "ssl-cert=c&ssl-key=k&tls=skip-verify",
 			wantErr: `invalid mysql URL: ssl-cert` + verified + `tls=skip-verify does not verify the certificate; .*`},

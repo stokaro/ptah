@@ -105,8 +105,20 @@ func (p mysqlOwnedParams) skipsHostName() bool {
 	return p.mode() == mysqlVerifyCA || p.mode() == mysqlRequired
 }
 
+// mysqlDriverTLSParam is the driver's own TLS parameter, and mysqlSkipVerify its
+// pair for the level of ssl-mode=REQUIRED.
+const (
+	mysqlDriverTLSParam = "tls"
+	mysqlSkipVerify     = mysqlDriverTLSParam + "=skip-verify"
+)
+
 // cutMySQLOwnedParams takes Ptah's parameters out of a raw query and returns
 // the rest as written, byte for byte, for the driver.
+//
+// ssl-mode=REQUIRED is the one the driver knows, as tls=skip-verify, so the
+// query asks the driver for that level unless it sets tls itself. The pair goes
+// first: the driver obeys the last one, so a tls this function does not
+// recognize still decides, and the parser refuses one that contradicts the mode.
 //
 // It is the one recognizer of those parameters for all three URL forms, so a
 // form cannot hand the driver a parameter another form takes out.
@@ -143,7 +155,17 @@ func cutMySQLOwnedParams(rawQuery string) (string, mysqlOwnedParams) {
 		}
 		owned.values.Add(param, value)
 	}
+	if owned.mode() == mysqlRequired && !slices.ContainsFunc(kept, isMySQLDriverTLS) {
+		kept = slices.Insert(kept, 0, mysqlSkipVerify)
+	}
 	return strings.Join(kept, "&"), owned
+}
+
+// isMySQLDriverTLS reports whether pair sets the driver's tls parameter. The
+// driver passes over a name with no "=".
+func isMySQLDriverTLS(pair string) bool {
+	name, _, found := strings.Cut(pair, "=")
+	return found && name == mysqlDriverTLSParam
 }
 
 // rawMySQLOwnedParams reads Ptah's parameters out of a URL that no reader can
@@ -359,10 +381,14 @@ func (u MySQLURL) unverifiedTLS() string {
 }
 
 // notRequiredTLS says how the URL's driver TLS settings ask for another level
-// than ssl-mode=REQUIRED, or "" when they do not. tls=skip-verify is the same
-// level. A setting that verifies the server is refused rather than dropped.
+// than ssl-mode=REQUIRED, or "" when the driver is at that level, which it
+// calls skip-verify. The driver is what applies the level, so nothing else
+// passes here. A setting that verifies the server is refused rather than
+// dropped.
 func (u MySQLURL) notRequiredTLS() string {
 	switch u.config.TLSConfig {
+	case "":
+		return "an empty tls parameter turns TLS off"
 	case "false":
 		return "tls=false turns TLS off"
 	case "preferred":
@@ -373,7 +399,7 @@ func (u MySQLURL) notRequiredTLS() string {
 	switch {
 	case u.config.AllowFallbackToPlaintext:
 		return "allowFallbackToPlaintext=true continues unencrypted when the server has no TLS"
-	case u.config.TLSConfig != "" && u.config.TLSConfig != "skip-verify":
+	case u.config.TLSConfig != "skip-verify":
 		return "the tls parameter names a TLS configuration of its own"
 	}
 	return ""
@@ -394,8 +420,8 @@ func (u MySQLURL) ClientCertificate() (certFile, keyFile string) {
 }
 
 // OwnsTLS reports whether the URL sets a TLS parameter that Ptah applies
-// itself. [MySQLURL.DSN] says nothing of these, so a connection opened from the
-// DSN alone would not be held to them.
+// itself. Of these, [MySQLURL.DSN] says only what ssl-mode=REQUIRED asks for, so
+// a connection opened from the DSN alone would not be held to the others.
 func (u MySQLURL) OwnsTLS() bool {
 	return len(u.ownedParams()) > 0
 }
