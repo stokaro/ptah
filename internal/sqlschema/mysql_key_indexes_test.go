@@ -299,6 +299,47 @@ func TestRead_KeyIndexLosesADroppedColumn_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRead_KeyIndexThatLostAColumnMeetsAnother_HappyPath drops the first column
+// of the index `fab (a, b)` that a dropped key left, beside another index that
+// begins with b. Of two indexes the server built it keeps the longer one, or the
+// later of two equal ones, and an index the file declares stays. Every row was
+// read back from MySQL 26.10.0 and MariaDB 12.3.3.
+func TestRead_KeyIndexThatLostAColumnMeetsAnother_HappyPath(t *testing.T) {
+	const (
+		fab  = "CONSTRAINT fab FOREIGN KEY (a, b) REFERENCES p(x, y)"
+		drop = "ALTER TABLE c DROP FOREIGN KEY fab;\nALTER TABLE c DROP COLUMN a;"
+	)
+	tests := []struct {
+		name, dialect string
+		elements      string
+		want          []string
+	}{
+		{name: "an earlier key's index", dialect: platform.MySQL, elements: "FOREIGN KEY ixb (b) REFERENCES p(id), " + fab, want: []string{"fab(b)"}},
+		{name: "a later key's index", dialect: platform.MySQL, elements: fab + ", FOREIGN KEY ixb (b) REFERENCES p(id)", want: []string{"ixb(b)"}},
+		{name: "a longer index", dialect: platform.MySQL, elements: "FOREIGN KEY ixb (b, z) REFERENCES p(x, y), " + fab, want: []string{"ixb(b,z)"}},
+		{name: "an earlier key's index", dialect: platform.MariaDB, elements: "CONSTRAINT f1 FOREIGN KEY (b) REFERENCES p(id), " + fab, want: []string{"fab(b)"}},
+		// The comparison knows the index of a key the file holds by the key.
+		{name: "a later key's index", dialect: platform.MariaDB, elements: fab + ", CONSTRAINT f1 FOREIGN KEY (b) REFERENCES p(id)"},
+		{name: "a declared index", dialect: platform.MySQL, elements: "KEY kb (b), " + fab, want: []string{"kb(b)"}},
+		{name: "a declared index", dialect: platform.MariaDB, elements: "KEY kb (b), " + fab, want: []string{"kb(b)"}},
+		{name: "a UNIQUE", dialect: platform.MySQL, elements: "UNIQUE KEY ub (b), " + fab, want: []string{"ub(b)"}},
+		// MySQL does not let a descending part stand in for an ascending one.
+		{name: "a descending index", dialect: platform.MySQL, elements: "KEY kb (b DESC), " + fab, want: []string{"fab(b)", "kb(b)"}},
+		{name: "a descending index", dialect: platform.MariaDB, elements: "KEY kb (b DESC), " + fab, want: []string{"kb(b)"}},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(keyIndexParents+
+				"CREATE TABLE c (id int PRIMARY KEY, a int, b int, z int, "+test.elements+");\n"+drop), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(keysOf(database, "c"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // columnWithForeignKey is the name of the last column that carries a foreign
 // key of its own, or "".
 func columnWithForeignKey(database schemamodel.Database) string {
