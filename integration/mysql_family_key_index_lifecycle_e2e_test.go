@@ -240,6 +240,14 @@ ALTER TABLE c DROP FOREIGN KEY IF EXISTS FK;
 ALTER TABLE c DROP COLUMN a;`,
 	},
 	{
+		name:    "an index dropped with the key it stands under",
+		engines: bothMySQLEngines,
+		schema: `CREATE TABLE p (id int PRIMARY KEY);
+CREATE TABLE c (id int PRIMARY KEY, b int, CONSTRAINT fk FOREIGN KEY (b) REFERENCES p(id));
+CREATE INDEX i4 ON c (b);
+ALTER TABLE c DROP KEY i4, DROP CONSTRAINT fk;`,
+	},
+	{
 		name:    "the index a dropped key left loses a column",
 		engines: bothMySQLEngines,
 		schema: `CREATE TABLE p (id int PRIMARY KEY, x int, y int, UNIQUE KEY (x, y));

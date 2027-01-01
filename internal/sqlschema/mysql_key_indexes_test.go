@@ -364,6 +364,32 @@ func TestRead_DropColumnWithItsOwnForeignKey_HappyPath(t *testing.T) {
 	}
 }
 
+// TestRead_DropIndexWithItsForeignKey_HappyPath drops the last index under a
+// foreign key together with the key. MariaDB 12.3.3 and 10.11 and MySQL 26.10.0
+// accept it in either order: they ask about the table the whole statement leaves.
+func TestRead_DropIndexWithItsForeignKey_HappyPath(t *testing.T) {
+	const onColumn = "CREATE TABLE c (id int PRIMARY KEY, a int, b int REFERENCES p(id));\nCREATE INDEX i4 ON c (b);\n"
+	const onTable = "CREATE TABLE c (id int PRIMARY KEY, a int, b int, CONSTRAINT fk FOREIGN KEY (b) REFERENCES p(id));\nCREATE INDEX i4 ON c (b);\n"
+	tests := []struct{ name, dialect, sql string }{
+		{name: "a column's key", dialect: platform.MariaDB, sql: onColumn + "ALTER TABLE c DROP KEY i4, DROP CONSTRAINT c_ibfk_1;"},
+		{name: "a column's key, the key first", dialect: platform.MariaDB, sql: onColumn + "ALTER TABLE c DROP CONSTRAINT c_ibfk_1, DROP KEY i4;"},
+		{name: "a table's key", dialect: platform.MariaDB, sql: onTable + "ALTER TABLE c DROP KEY i4, DROP CONSTRAINT fk;"},
+		{name: "a table's key", dialect: platform.MySQL, sql: onTable + "ALTER TABLE c DROP KEY i4, DROP FOREIGN KEY fk;"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.Read([]byte(keyIndexParents+test.sql), test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(keysOf(database, "c"), qt.HasLen, 0)
+			c.Assert(columnWithForeignKey(database), qt.Equals, "")
+			c.Assert(foreignKeyNames(database), qt.HasLen, 0)
+		})
+	}
+}
+
 // TestRead_DropForeignKeyInAnotherCase_HappyPath drops a foreign key by its name
 // in other letter case, and then its column, which the servers keep for the key.
 // MySQL 26.10.0, MariaDB 12.3.3 and SQL Server 2022 accept every script.
