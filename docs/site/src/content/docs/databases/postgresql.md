@@ -3811,6 +3811,10 @@ in one direction only. For the same reason a generated migration's down file
 does not take the version back: it says, in a `Recovery limit` comment, which
 version the extension keeps.
 
+The down file of a migration that drops an extension installs it again. A
+`Recovery limit` comment says that the data in the extension's own objects, such
+as a configuration table, does not come back.
+
 ```go
 //ptah:schema:extension name="pgcrypto" schema="extensions" if_not_exists="true"
 type PostgreSQLExtensions struct{}
@@ -4033,6 +4037,9 @@ gate. Reconciliation is deliberately conservative:
   `NOT NULL` only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
+  Dropping an attribute removes its values from every column of the type. The
+  generated rollback adds the attribute back, and its `Recovery limit` comment
+  says that the values stay lost.
 - PostgreSQL 14 and later create a multirange type beside a range type.
   `multirange_type_name` names it. A read reports the name where it is not the
   one the server gives, which is `fr_multirange` for `fr` and `span_multirange`

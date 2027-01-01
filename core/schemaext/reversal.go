@@ -23,6 +23,12 @@ type ReversalRequest struct {
 	Identifiers  identifier.Semantics
 	Capabilities capability.Capabilities
 	Changes      []ChangeRecord
+	// CascadingDrops says that the forward plan may drop an object together
+	// with what depends on it, as a plan in the annotated statement style
+	// does. An owner whose drop cascades then states what went with the object
+	// as a limitation. When it is false, every removal has a statement of its
+	// own.
+	CascadingDrops bool
 }
 
 // Reversal is one self-contained reverse change and its recovery limits.

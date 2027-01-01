@@ -22,7 +22,12 @@ import (
 // reverseFeatureChanges sends the accepted changes as one contextual batch.
 // The host retains each assessment and applies complete owner projections only
 // to its captured state; a desired document is not a post-execution snapshot.
-func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.SchemaDiff, dialect string, caps capability.Capabilities, runtime Runtime) ([]schemaext.Reversal, error) {
+//
+// style is the statement style of the forward plan: an annotated plan drops some
+// objects with CASCADE, and the owner of such a drop says what went with it.
+func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.SchemaDiff, dialect string, caps capability.Capabilities,
+	style planext.StatementStyle, runtime Runtime,
+) ([]schemaext.Reversal, error) {
 	changes := slices.Clone(forward.FeatureChanges)
 	for _, table := range forward.TablesModified {
 		changes = append(changes, table.FeatureChanges...)
@@ -38,6 +43,7 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 	}
 	recovery, err := runtime.ReverseChanges(ctx, schemaext.ReversalRequest{
 		Target: dialect, Identifiers: forward.EffectiveIdentifierSemantics(dialect), Capabilities: caps, Changes: changes,
+		CascadingDrops: style != planext.StatementStyleExact,
 	})
 	if err != nil {
 		return nil, err
