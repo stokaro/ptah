@@ -3014,7 +3014,10 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--fail-on` | `string` | — | — | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--ignore` | `stringArray` | `[]` | `PTAH_IGNORE` | — |
+| `--min-severity` | `string` | — | — | — |
 | `--url`, `-u` | `stringArray` | `[]` | `PTAH_URL` | — |
 
 </div>

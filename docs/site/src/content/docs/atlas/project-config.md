@@ -50,6 +50,7 @@ Ptah accepts these local configuration blocks:
 - env-local `schema`, `migration`, `format`, `data`, and `diff`
 - env-local `check "migrate_apply"` holding a `drift` block; see
   [Pre-apply drift check](#pre-apply-drift-check)
+- top-level and env-local `security`; see [Vulnerability scan](#vulnerability-scan)
 
 An unknown data source type fails. A source that needs Atlas Cloud, such as
 `data "cloud_databases"`, fails when something refers to it.
@@ -176,6 +177,8 @@ that data block's `vars` scope.
 | `diff "<dialect>"` | A top-level block, or one in an env, for the dialect its label names. `allow_recreate = true` lets a ClickHouse plan create a table again, and keep its rows, where the server has no `ALTER TABLE` for the change; see [Creating a table again](../../databases/clickhouse/#creating-a-table-again). Its `skip` and `concurrent_index` apply to a plan for that dialect, as the section below says. |
 | `check "migrate_apply".drift.on_error` | Whether `migrate apply` stops on drift (`FAIL`, the default) or reports it and applies (`CONTINUE`). |
 | `check "migrate_apply".drift.exclude` | Resource exclusion filters for the drift check; they replace `env.exclude` for it. |
+| `security.min_severity`, `security.fail_on` | The lowest level `security scan` reports, and the lowest level that fails it. |
+| `security.cve.min_severity`, `security.cve.ignore` | The lowest level of the `cve` check, and the advisory IDs it accepts. |
 
 ### Labeled `diff` blocks
 
@@ -810,6 +813,52 @@ The native binary reads the same block. `ptah migrations up --config atlas.hcl
 database as the replay target. A `--check-drift` value, from the flag or from
 `PTAH_CHECK_DRIFT`, wins over the block: `--check-drift=false` turns the check
 off, and `--check-drift` refuses on drift whatever `on_error` says.
+
+## Vulnerability scan
+
+A `security` block gives `ptah-compat security scan` its thresholds:
+
+```hcl
+security {
+  fail_on = HIGH
+}
+
+env "prod" {
+  url = getenv("DATABASE_URL")
+  security {
+    min_severity = ELEVATED
+    cve {
+      ignore = ["CVE-2026-18022"]
+    }
+  }
+}
+```
+
+A level is an identifier or a string. Ptah's advisories carry a CVSS score and no
+Atlas level, so each level reads as one CVSS rating. Atlas grades a CVE on a scale
+of its own, so one CVE can have another level there.
+
+| Level | CVSS rating | Score |
+| --- | --- | --- |
+| `NORMAL` | `low` | from 0.1 |
+| `ELEVATED` | `medium` | from 4.0 |
+| `HIGH` | `high` | from 7.0 |
+| `CRITICAL` | `critical` | from 9.0 |
+
+The env's block takes each attribute it does not set from the top-level
+one, so this run reports findings from `ELEVATED` and fails from `HIGH`. A list in
+the env replaces the top-level list. Where both `security` and `cve` set
+`min_severity`, the higher level applies.
+
+`--fail-on` replaces `fail_on`, `--min-severity` replaces
+`security.min_severity`, and `--ignore` adds to the list.
+[Scan from `ptah-compat`](../../operate/vulnerability-scan/#from-ptah-compat)
+describes the command.
+
+Ptah sends no notification, so a `notify` block has no effect, and neither has
+the `timeout` of the `cve` check. The command reports both on standard error. Atlas
+CE ignores the whole block, and so does
+[strict mode](../strict-ce-mode/).
 
 ## Functions
 

@@ -137,6 +137,9 @@ type Config struct {
 	// `migrate apply` and `ptah migrations up` run it before any pending
 	// migration.
 	PreApplyDrift *PreApplyDrift
+	// SecurityScan holds the settings the `security` blocks of atlas.hcl give
+	// the vulnerability scan, or nil when the file has none.
+	SecurityScan *SecurityScan
 	// Transaction holds SQL to execute in each migration file transaction.
 	Transaction *TransactionSQL
 	applyRules  []applyRule
@@ -216,6 +219,7 @@ func (c Config) DeclaredSettings() []string {
 		"schema.repo":      c.Schema.Repo.Storage != nil,
 		"schema.variables": len(c.schemaVariables) != 0,
 		"schema_apply.log": c.SchemaApply.Log.Set,
+		"security":         c.SecurityScan != nil,
 	} {
 		if declared {
 			settings[name] = true
@@ -1570,6 +1574,7 @@ func Merge(base, override Config) Config {
 		drift.Exclude = slices.Clone(drift.Exclude)
 		result.PreApplyDrift = &drift
 	}
+	result.SecurityScan = mergeSecurityScan(base.SecurityScan, override.SecurityScan)
 	result.Schema = mergeSchema(result.Schema, override.Schema, override.presence, &result.presence)
 	result.Migration = mergeMigration(
 		result.Migration,

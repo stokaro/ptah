@@ -216,7 +216,10 @@ to native database tests.
 [server vulnerability scan](../../operate/vulnerability-scan/#from-ptah-compat)
 against each `-u`/`--url`, and reads an `atlas.hcl` environment's `url` under
 `--env`. The env's `url` outranks the native `PTAH_DB_URL`, which names the
-database only when no flag, `PTAH_URL` or env does. The group is hidden and off by default: until
+database only when no flag, `PTAH_URL` or env does. `--fail-on` and
+`--min-severity` take the levels `NORMAL`, `ELEVATED`, `HIGH` and `CRITICAL`, and
+`--ignore` takes an advisory ID. Without `--fail-on`, findings do not fail the run.
+The group is hidden and off by default: until
 [`PTAH_ATLAS_SECURITY_SCAN=1`](../extension-variables/#ptah_atlas_security_scan)
 is set, every spelling of `security` is the unknown command the community CLI
 reports, `help security` prints the root's help, and shell completion offers

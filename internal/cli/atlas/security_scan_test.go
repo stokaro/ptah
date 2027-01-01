@@ -140,9 +140,9 @@ func TestCompatSecurity_EnabledServesTheGroup(t *testing.T) {
 		{name: "the verb's help names the native command", args: []string{"security", "scan", "--help"},
 			wantStdout: "Forwards to `ptah db vulnerabilities`.\n"},
 		{name: "the verb's help names the native variables", args: []string{"security", "scan", "--help"},
-			wantStdout: "PTAH_FAIL_SEVERITY, PTAH_MIN_SEVERITY and PTAH_DEPLOYMENT.\n"},
+			wantStdout: "PTAH_FAIL_ON, PTAH_FAIL_SEVERITY and PTAH_MIN_SEVERITY keep the values of the\n"},
 		{name: "the verb takes -u, one database per occurrence", args: []string{"help", "security", "scan"},
-			wantStdout: "  -u, --url stringArray   URL of a database to scan; repeat it to scan several [env: PTAH_URL]\n"},
+			wantStdout: "  -u, --url stringArray       URL of a database to scan; repeat it to scan several [env: PTAH_URL]\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -205,8 +205,14 @@ func TestCompatSecurityScan_FailurePath(t *testing.T) {
 				"omit it for the table report\n"},
 		{name: "the native database flag", args: []string{"security", "scan", "--db-url", "sqlite://x.db"},
 			wantStderr: "Error: atlas security scan does not accept native Ptah flag --db-url\n"},
-		{name: "a native scan option", args: []string{"security", "scan", "-u", "sqlite://x.db", "--fail-on", "none"},
-			wantStderr: "Error: atlas security scan does not accept native Ptah flag --fail-on\n"},
+		{name: "a native failure policy", args: []string{"security", "scan", "-u", "sqlite://x.db", "--fail-on", "none"},
+			wantStderr: "Error: atlas security scan --fail-on: unknown severity level \"none\": expected NORMAL, ELEVATED, HIGH or CRITICAL\n"},
+		{name: "a CVSS rating", args: []string{"security", "scan", "-u", "sqlite://x.db", "--min-severity", "high"},
+			wantStderr: "Error: atlas security scan --min-severity: unknown severity level \"high\": expected NORMAL, ELEVATED, HIGH or CRITICAL\n"},
+		{name: "the native severity of the policy", args: []string{"security", "scan", "-u", "sqlite://x.db", "--fail-severity", "high"},
+			wantStderr: "Error: atlas security scan does not accept native Ptah flag --fail-severity\n"},
+		{name: "an ignored ID that names no advisory", args: []string{"security", "scan", "-u", "sqlite://x.db", "--ignore", "CVE-1"},
+			wantStderr: "Error: --ignore: invalid or repeated ignored advisory ID \"CVE-1\"\n"},
 		{name: "the native advisory source", args: []string{"security", "scan", "-u", "sqlite://x.db", "--advisory-source", "bundled"},
 			wantStderr: "Error: atlas security scan does not accept native Ptah flag --advisory-source\n"},
 		{name: "-u with no value", args: []string{"security", "scan", "-u"},

@@ -126,6 +126,7 @@ The supported attributes map to Ptah settings as follows:
 | `format.migrate.apply` | `ptah-compat migrate apply --format` default |
 | `format.migrate.diff` | `ptah-compat migrate diff --format` default |
 | `format.migrate.down` | `ptah-compat migrate down --format` default |
+| `security.min_severity`, `security.fail_on`, `security.cve` | Thresholds and accepted advisories of `ptah-compat security scan` when `PTAH_ATLAS_SECURITY_SCAN=1` |
 | `format.migrate.drift` | Template for each target of `ptah-compat migrate drift` when `PTAH_ATLAS_MIGRATE_DRIFT=1` |
 | `format.migrate.lint` | `ptah-compat migrate lint --format` default |
 | `format.migrate.status` | `ptah-compat migrate status --format` default |

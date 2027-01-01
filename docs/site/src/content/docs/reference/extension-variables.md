@@ -499,13 +499,15 @@ re-run-on-change semantics, so strict mode refuses the enabled value.
 By default, `ptah-compat security` and `ptah-compat security scan` are unknown
 commands, as on the community CLI: every spelling, help flags included, fails
 with `unknown command "security"` and exit code 1, and `help security` prints
-the root's help. Set it to `1` and `ptah-compat security scan` runs the
+the root's help.
+
+Set it to `1` and `ptah-compat security scan` runs the
 [server vulnerability scan](../../operate/vulnerability-scan/#from-ptah-compat),
 `ptah db vulnerabilities`, with Atlas-style flags: `-u`/`--url` names a database
 and repeats, `--env` reads the `url` of an `atlas.hcl` environment, and
-`--format '{{ json . }}'` prints the JSON report. The scan's other options are
-read from the native command's variables, such as `PTAH_FAIL_ON` and
-`PTAH_ADVISORIES`. A database that a provider serves needs that provider
+`--format '{{ json . }}'` prints the JSON report. `--fail-on`, `--min-severity`
+and `--ignore` take the Atlas values. The scan's other options are read from the
+native command's variables, such as `PTAH_ADVISORIES`. A database that a provider serves needs that provider
 installed, or named by the manifest in
 [`PTAH_PROVIDER_CONFIG`](../../extend/executable-providers/#use-a-provider-from-ptah-compat).
 The community CLI has no security command, so strict mode refuses the enabled

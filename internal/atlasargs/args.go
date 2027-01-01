@@ -110,6 +110,15 @@ func NativeString(name, shorthand, usage, nativeName string) Flag {
 	return flag
 }
 
+// ExplicitNativeString creates a native string mapping that intentionally does
+// not read a PTAH_<FLAG> environment value, for a name the native command
+// gives another set of values.
+func ExplicitNativeString(name, shorthand, usage, nativeName string) Flag {
+	flag := NativeString(name, shorthand, usage, nativeName)
+	flag.EnvDisabled = true
+	return flag
+}
+
 // NativeStringDefault creates an Atlas string flag with an Atlas-compatible
 // default value that forwards to a native Ptah flag.
 func NativeStringDefault(name, shorthand, usage, nativeName, defaultValue string) Flag {
@@ -558,19 +567,17 @@ func nativeEnvironmentPresent(flag Flag) bool {
 // It puts the added arguments before args, as [withDefaultArgs] does. A flag
 // marked [Flag.NativeEnv] falls back to its native flag's variable.
 //
-// Only a flag marked EnvDisabled opts out. No flag on this surface carries the
-// mark today: the one that did was `migrate down --skip-checks`, a waiver whose
-// name `migrate apply` had repurposed, and it stopped needing the mark when the
-// rollback capability became real rather than refused (stokaro/ptah#951). Both
-// verbs now mean "skip the pre-migration checks" by it, so one PTAH_SKIP_CHECKS
-// serving both is the right answer rather than a collision.
+// Only a flag marked EnvDisabled opts out. `security scan` marks --fail-on and
+// --min-severity: PTAH_FAIL_ON and PTAH_MIN_SEVERITY belong to the native flags
+// of those names, whose values are failure policies and CVSS ratings, and the
+// forwarded command reads them. `migrate down --skip-checks` needs no mark,
+// because `migrate apply` means the same by the name and one PTAH_SKIP_CHECKS
+// serves both.
 //
-// The mark stays, and so do [ExplicitNativeBool] and
-// [ExplicitUnsupportedBoolReason], because the shape recurs whenever a name is
-// repurposed. TestNoFlagCarriesTheEnvironmentMarkUnexplained is what keeps this
-// paragraph from becoming a count nobody rechecks: it fails when a flag takes
-// the mark, so whoever adds one has to say here why the name collides
-// (stokaro/ptah#2496).
+// [ExplicitNativeString], [ExplicitNativeBool] and
+// [ExplicitUnsupportedBoolReason] set the mark.
+// TestNoFlagCarriesTheEnvironmentMarkUnexplained fails when a flag takes it, so
+// whoever adds one has to say here why the name collides (stokaro/ptah#2496).
 func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 	var added []string
 	for _, flag := range flags {

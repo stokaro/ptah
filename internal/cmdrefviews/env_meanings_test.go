@@ -101,7 +101,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_FORMAT":                 "string:14",
 		"PTAH_FROM":                   "string:1, stringArray:1, stringSlice:2",
 		"PTAH_GIT_BASE":               "string:2",
-		"PTAH_IGNORE":                 "stringArray:2",
+		"PTAH_IGNORE":                 "stringArray:3",
 		"PTAH_IGNORE_EXTENSION":       "stringArray:2",
 		"PTAH_INCLUDE":                "stringArray:14",
 		"PTAH_JSON":                   "bool:7",

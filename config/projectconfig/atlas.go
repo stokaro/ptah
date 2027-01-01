@@ -40,7 +40,8 @@ import (
 
 // AtlasLoadOptions selects Atlas project config evaluation settings.
 type AtlasLoadOptions struct {
-	// IgnoreTests leaves test and script blocks inactive for community compatibility.
+	// IgnoreTests leaves the test, script and security blocks inactive for
+	// community compatibility.
 	IgnoreTests bool
 	// Context governs data-source connections, runtime-variable reads, and
 	// subprocesses. A nil context uses context.Background.
@@ -766,10 +767,14 @@ func (p atlasParser) noEnvInstance(envName string, selected []atlasEnvBlock) err
 }
 
 func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
-	var globalTests []*hclsyntax.Block
+	var globalTests, globalSecurity []*hclsyntax.Block
 	for _, block := range blocks.ignored {
 		if !p.ignoreTests && block.Type == "test" {
 			globalTests = append(globalTests, block)
+			continue
+		}
+		if !p.ignoreTests && block.Type == "security" {
+			globalSecurity = append(globalSecurity, block)
 			continue
 		}
 		if err := p.evaluateIgnoredBody(atlasTopLevelScope+"."+block.Type, block.Body); err != nil {
@@ -802,6 +807,9 @@ func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks,
 		}
 	}
 	if err := p.parseSingleAtlasBlock(globalTests, base, p.parseTests); err != nil {
+		return err
+	}
+	if err := p.parseSingleAtlasBlock(globalSecurity, base, p.parseSecurity); err != nil {
 		return err
 	}
 	if err := p.parseSingleAtlasBlock(blocks.globalDiff, base, p.parseDiff); err != nil {
@@ -1369,12 +1377,15 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 		return p.parseDataPolicy(block, cfg)
 	case "hook":
 		return p.transactionHook(block, cfg)
-	case "test", "script":
+	case "test", "script", "security":
 		if p.ignoreTests {
 			return p.tolerateUnknownBlock("env", block)
 		}
-		if block.Type == "test" {
+		switch block.Type {
+		case "test":
 			return p.parseTests(block, cfg)
+		case "security":
+			return p.parseSecurity(block, cfg)
 		}
 		return p.parseScriptSources(block, cfg)
 	case "check":

@@ -905,7 +905,7 @@ func (p atlasParser) usesDedicatedBlockParser(scope string, block *hclsyntax.Blo
 			return len(block.Labels) > 0 && block.Labels[0] == "sql"
 		case "data":
 			return true
-		case "test", "script":
+		case "test", "script", "security":
 			return !p.ignoreTests
 		}
 	case "env.check":
