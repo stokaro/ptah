@@ -121,6 +121,44 @@ func TestEdit(t *testing.T) {
 	}
 }
 
+// TestEdit_TablesOfOneNameInSomeCollation pairs table names and asks whether a
+// filter that moves from one to the other needs a statement for its drop. Every
+// pair was compared on SQL Server 2022 under the collation named beside it.
+func TestEdit_TablesOfOneNameInSomeCollation(t *testing.T) {
+	tests := []struct {
+		held, declared string
+		want           bool
+	}{
+		// Hungarian_100_CI_AI.
+		{held: "ccs", declared: "cscs", want: true},
+		{held: "addzx", declared: "adzdzx", want: true},
+		{held: "ddzs", declared: "dzsdzs", want: true},
+		{held: "ddzs", declared: "dzdzs"},
+		{held: "meggy", declared: "megygy", want: true},
+		{held: "lly", declared: "LYLY", want: true},
+		{held: "nny", declared: "nyny", want: true},
+		{held: "ssz", declared: "szsz", want: true},
+		{held: "tty", declared: "tyty", want: true},
+		{held: "zzs", declared: "zszs", want: true},
+		{held: "cccs", declared: "ccscs"},
+		// Frisian_100_CI_AI and Welsh_100_CI_AI.
+		{held: "yes", declared: "ies", want: true},
+		{held: "fag", declared: "gaf", want: true},
+		{held: "cs", declared: "ccs"},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" and "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			change := mssqldiff.SecurityPolicy{
+				Before: observed(true, filter(mssqlschema.ObjectName{Schema: "app", Name: test.held})),
+				After:  declared(filter(mssqlschema.ObjectName{Schema: "app", Name: test.declared})),
+			}
+
+			c.Assert(change.Edit().SeparateDrops, qt.Equals, test.want)
+		})
+	}
+}
+
 // TestAssess pins what a change does to access: a policy that starts
 // enforcing narrows it and one that stops widens it; between two enforcing
 // policies a lost slot widens, a new one narrows, another invocation is
