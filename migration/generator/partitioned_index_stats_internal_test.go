@@ -114,11 +114,12 @@ func TestConcurrentIndexPolicy_RefusesPartitionedParent(t *testing.T) {
 		{Index: schemamodel.Index{Name: "idx_events_tenant", Fields: []string{"tenant"}}, TableName: "events"},
 	})
 
-	refs, err := concurrentIndexRefsForPolicy(
+	refs, err := concurrentIndexCreateRefs(
 		diff,
+		nil,
 		&catalog.Database{Tables: []catalog.Table{{Name: "events", Partitioned: true}}},
 		postgresIndexDBInfo(),
-		DiffPolicy{ConcurrentIndex: true},
+		ConcurrentIndexAll,
 	)
 
 	c.Assert(err, qt.IsNotNil)
@@ -163,11 +164,12 @@ func TestConcurrentIndexPolicy_HonorsATableTheBuildIsLegalOn(t *testing.T) {
 				{Index: schemamodel.Index{Name: "idx_events_tenant", Fields: []string{"tenant"}}, TableName: "events"},
 			})
 
-			refs, err := concurrentIndexRefsForPolicy(
+			refs, err := concurrentIndexCreateRefs(
 				diff,
+				nil,
 				&catalog.Database{Tables: tt.tables},
 				postgresIndexDBInfo(),
-				DiffPolicy{ConcurrentIndex: true},
+				ConcurrentIndexAll,
 			)
 
 			c.Assert(err, qt.IsNil)
