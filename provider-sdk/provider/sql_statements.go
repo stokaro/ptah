@@ -80,7 +80,7 @@ func validateSQLStatementFragments(description *protocol.Description, engine str
 		if fragment.GetBindingId() != "" || fragment.GetSubject() != nil || fragment.GetInheritedAttributes() != nil {
 			return sourceError("SQL statement fragment carries a binding, subject, or inherited attributes")
 		}
-		if !opensSQLStatement(fragment.GetSql(), claim.GetWords()) {
+		if !opensWithClaim(declaring, fragment.GetSql(), claim.GetWords()) {
 			return sourceError("SQL statement fragment does not open with its claim's words")
 		}
 		for _, kind := range claim.GetModels() {
@@ -90,55 +90,4 @@ func validateSQLStatementFragments(description *protocol.Description, engine str
 		}
 	}
 	return nil
-}
-
-// opensSQLStatement checks only the claimed prefix. The shared frontend and
-// the provider's own grammar decide how to read the rest of the statement.
-func opensSQLStatement(text string, words []string) bool {
-	for _, word := range words {
-		text = afterSQLTrivia(text)
-		if !opensWith(text, []string{word}) {
-			return false
-		}
-		text = text[len(word):]
-	}
-	return true
-}
-
-func afterSQLTrivia(text string) string {
-	for {
-		text = strings.TrimLeft(text, " \t\r\n\f\v")
-		switch {
-		case strings.HasPrefix(text, "--"):
-			line := strings.IndexAny(text, "\r\n")
-			if line < 0 {
-				return ""
-			}
-			text = text[line:]
-		case strings.HasPrefix(text, "/*"):
-			text = afterSQLBlockComment(text[2:])
-		default:
-			return text
-		}
-	}
-}
-
-func afterSQLBlockComment(text string) string {
-	depth := 1
-	for len(text) > 1 {
-		switch text[:2] {
-		case "/*":
-			depth++
-			text = text[2:]
-		case "*/":
-			depth--
-			text = text[2:]
-			if depth == 0 {
-				return text
-			}
-		default:
-			text = text[1:]
-		}
-	}
-	return ""
 }
