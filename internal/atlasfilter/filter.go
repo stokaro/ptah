@@ -2262,7 +2262,7 @@ func (s *exclusionState) excludeGeneratedPrimaryKeys(
 			addKeyColumn(table.StructName, part.Name)
 		}
 		for _, column := range s.liveKeys.primaryColumns(s, table) {
-			addKeyColumn(table.StructName, column)
+			addKeyColumn(table.StructName, s.declaredColumn(fields, table, column))
 		}
 	}
 	kept = slices.Clone(tables)
@@ -2288,6 +2288,18 @@ func (s *exclusionState) excludeGeneratedPrimaryKeys(
 		kept[i] = withoutPrimaryKey(table)
 	}
 	return kept, removedKeys
+}
+
+// declaredColumn is column as fields spell it on table, where the target reads
+// both spellings as one name, and column where table declares none.
+func (s *exclusionState) declaredColumn(fields []schemamodel.Field, table schemamodel.Table, column string) string {
+	at := slices.IndexFunc(fields, func(field schemamodel.Field) bool {
+		return field.StructName == table.StructName && s.names.column(field.Name) == s.names.column(column)
+	})
+	if at < 0 {
+		return column
+	}
+	return fields[at].Name
 }
 
 // leaveKey returns field as a column of a primary key the exclusion left
