@@ -97,9 +97,10 @@ var existenceGuard = regexp.MustCompile(`IF (NOT )?EXISTS`)
 
 // TestCompatMigrateDiffEngineGuardsE2E_ADropStopsOnAnotherState diffs a removal
 // on each engine and holds both of its files to no existence guard. Applied to
-// the database it was planned for, the file removes the objects and the rollback
-// puts them back. Applied once more, the second run stops on the first drop,
-// where a guard would make the statement do nothing and the file report success.
+// the database it was planned for, the file removes the objects. Applied once
+// more, the second run stops on the first drop, where a guard would make the
+// statement do nothing and the file report success. The rollback then puts the
+// objects back.
 func TestCompatMigrateDiffEngineGuardsE2E_ADropStopsOnAnotherState(t *testing.T) {
 	for _, test := range engineGuardsCases {
 		t.Run(test.name, func(t *testing.T) {
@@ -112,9 +113,13 @@ func TestCompatMigrateDiffEngineGuardsE2E_ADropStopsOnAnotherState(t *testing.T)
 			c.Assert(existenceGuard.FindString(pairs[1].Up), qt.Equals, "", qt.Commentf("%s", pairs[1].Up))
 			c.Assert(existenceGuard.FindString(pairs[0].Down), qt.Equals, "", qt.Commentf("%s", pairs[0].Down))
 			applyEngineFile(c, target, test.dialect, pairs[0].Up)
+			held := heldColumns(c, target, test.kept)
 			applyEngineFile(c, target, test.dialect, pairs[1].Up)
+			c.Assert(held, qt.Not(qt.Equals), "0")
 			c.Assert(heldColumns(c, target, test.kept), qt.Equals, "0")
 			c.Assert(firstStatementError(c, target, test.dialect, pairs[1].Up), qt.IsNotNil)
+			applyEngineFile(c, target, test.dialect, pairs[1].Down)
+			c.Assert(heldColumns(c, target, test.kept), qt.Equals, held)
 		})
 	}
 }
