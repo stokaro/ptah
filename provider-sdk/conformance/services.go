@@ -196,13 +196,13 @@ func (r *run) unknownSessionCalls(ctx context.Context, c *conn) []string {
 		return err == nil
 	}
 	if offers(provider.InspectFeature) {
-		if _, err := invoke(ctx, r, c, "Inspect", c.client.Inspect, &protocol.InspectRequest{SessionId: unknownSession}); answered("Inspect", err) {
+		if _, err := send(ctx, r, c, "Inspect", c.client.Inspect, &protocol.InspectRequest{SessionId: unknownSession}); answered("Inspect", err) {
 			failures = append(failures, "Inspect read a session the provider never opened"+under)
 		}
 	}
 	if offers(provider.ExecuteFeature) {
 		request := r.executeRequest(c, unknownSession, "ptah-conformance-unknown-session", []*protocol.Unit{{ChangeId: "ptah-conformance", Body: &protocol.Unit_Sql{Sql: "SELECT 1"}}})
-		result, err := invoke(ctx, r, c, "Execute", c.client.Execute, request)
+		result, err := send(ctx, r, c, "Execute", c.client.Execute, request)
 		if answered("Execute", err) {
 			r.observeResultReason(c, "Execute", result.GetDiagnostic())
 			if result.GetOutcome() == protocol.Execution_APPLIED || result.GetAppliedCount() != 0 {
@@ -213,7 +213,7 @@ func (r *run) unknownSessionCalls(ctx context.Context, c *conn) []string {
 	if offers(provider.LocksFeature) {
 		for _, method := range []string{"TryLock", "CheckLock"} {
 			request := &protocol.LockRequest{Scope: &protocol.LockScope{SessionId: unknownSession, LockId: "ptah-conformance-" + method, Name: defaultLockName}, RequestId: "ptah-conformance-" + method}
-			result, err := invoke(ctx, r, c, method, lockCall(c, method), request)
+			result, err := send(ctx, r, c, method, lockCall(c, method), request)
 			if answered(method, err) {
 				r.observeResultReason(c, method, result.GetDiagnostic())
 				if result.GetOutcome() == protocol.LockResult_ACQUIRED {
@@ -224,7 +224,7 @@ func (r *run) unknownSessionCalls(ctx context.Context, c *conn) []string {
 	}
 	if offers(provider.TransactionsFeature) {
 		request := &protocol.BeginTransactionRequest{SessionId: unknownSession, TransactionId: "ptah-conformance-unknown-session", Isolation: protocol.TransactionIsolation_DEFAULT}
-		if _, err := invoke(ctx, r, c, "BeginTransaction", c.client.BeginTransaction, request); answered("BeginTransaction", err) {
+		if _, err := send(ctx, r, c, "BeginTransaction", c.client.BeginTransaction, request); answered("BeginTransaction", err) {
 			failures = append(failures, "BeginTransaction began a transaction in a session the provider never opened"+under)
 		}
 	}

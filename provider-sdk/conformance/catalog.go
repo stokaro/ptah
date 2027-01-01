@@ -43,6 +43,7 @@ const (
 	checkChanges           = "live.changes"
 	checkRefused           = "live.refused"
 	checkLiveCalls         = "live.calls"
+	checkExercised         = "services.exercised"
 	checkReasons           = "reasons.negotiated"
 	checkRedacted          = "reasons.redacted"
 )
@@ -84,6 +85,8 @@ func Checks() []CheckInfo {
 		{ID: checkChanges, Summary: "A change applies with every unit confirmed, reverts, and the database then reads as it did before.", Live: true},
 		{ID: checkRefused, Summary: "A refused unit is NOT_APPLIED with nothing applied, and a confirmed prefix is what the database holds.", Live: true},
 		{ID: checkLiveCalls, Summary: "A session-bound call answers within the contract: a valid reply, or the refusal the call expects.", Live: true},
+		{ID: checkExercised, Summary: "Every service the description offers received a request other than an empty one, and a request or a reply used every other feature. " +
+			"The check never fails: it does not apply while something was left out, and its detail names what."},
 		{ID: checkReasons, Summary: "A refusal or a result carries a reason only when both sides list errors.reasons, and then exactly one reason of the valid shape."},
 		{ID: checkRedacted, Summary: "No reason, message or session field the provider sends quotes the live address, its credential or the canary."},
 	}

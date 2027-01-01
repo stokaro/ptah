@@ -1108,6 +1108,17 @@ process, the check then requires a second process to fail to open the
 database while the first holds a session of it
 ([ADR 0107](../docs/adr/0107-the-lock-check-of-an-engine-one-process-holds-contends-from-that-process.md)).
 
+An empty request reaches every RPC, and the run passes any answer to it but
+`Unimplemented`. So `services.exercised` names what the run did not put to use:
+each offered service with the RPCs that received nothing else, and each offered
+feature without an RPC that no message of the run names in its
+`target_features`. Its status is then `not-applicable`, and `passed` when
+nothing was left out. It never fails a provider, because the configuration
+decides what a run exercises. The suite sends no write of the seeds, the
+revision history, the migration log or the repeatable record, and no call of
+the dev database or the embedding store, so a provider that offers one of them
+tests it itself.
+
 A refusal or result may carry a reason only when both sides list
 `errors.reasons`. The suite checks the shape of the reason. It also checks
 that no reason, gRPC error, execution or transaction message, context root

@@ -335,6 +335,11 @@ func TestConformance(t *testing.T) {
 ```
 
 The report marks checks outside the provider's feature set as inapplicable.
+Read the detail of `services.exercised` too. It names each offered service that
+received only an empty request and each offered feature that no message used. A
+run with no failure says nothing about those, such as the writes of a revision
+history, a statement timeout or a dev database, so cover them with tests of
+your own.
 
 ## Test an executable from another language
 
