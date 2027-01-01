@@ -18,7 +18,9 @@ import (
 // as it does in the host's lexer.
 //
 // It checks the claimed words alone. The shared frontend and the provider's
-// own grammar decide how to read the rest.
+// own grammar decide how to read the rest. It skips every -- and every block
+// comment, whatever dash_comment_needs_space and executable_comments say: the
+// host's lexer applied both before it sent the text.
 func opensWithClaim(engine *protocol.Engine, text string, words []string) bool {
 	if lexical := engine.GetQueryDialect().GetLexical(); lexical != nil {
 		return opensWith(text, words, statedReading(lexical))

@@ -1497,9 +1497,12 @@ column list, up to the next top-level comma or the end of the statement.
 White space and comments may stand between the words, so the text a provider
 receives can be `ROW /* 30 days */ TTL 2 MINUTES`. The SDK finds the words by the
 engine's [lexical rules](#query-builder-spelling): what opens and ends a
-comment, which characters are white space and which ones continue a word. For an
-engine that states no lexical rules, it accepts either reading of a nested block
-comment. A SQL statement claim is matched in the same way.
+comment, which characters are white space and which ones continue a word. It does
+not apply `dash_comment_needs_space` and `executable_comments`: it skips every
+`--` and every `/* ... */` in front of a word. The host's lexer applies both
+before it sends a clause. For an engine that states no lexical rules, the SDK
+accepts either reading of a nested block comment. A SQL statement claim is
+matched in the same way.
 
 The host sends the clause to `DecodeSource` as a fragment of a `SQL` document:
 `sql_table_clause` holds the claim, the content is the clause's text with its
@@ -2310,7 +2313,9 @@ columns, at most 10,000 rows a page and within the message limit. A page token
 resumes the read; the caller never repeats a request whose reply it did not
 get. A missing table is a complete page with `exists=false`; an empty table is a
 complete page with `exists=true` and no rows. A read that cannot finish is an
-error and no page. The SDK refuses a page of another table, more rows than the
+error and no page.
+
+The SDK refuses a page of another table, more rows than the
 bound, an unset value, a value of the wrong kind, and a completion that
 disagrees with the next page token. Every unfinished page returns a fresh token:
 the SDK refuses one that repeats the token of its request, and Ptah refuses a
@@ -2540,14 +2545,22 @@ spells comments, names, quotes, white space and escapes:
 
 - The provider and each engine that states one of the rules list the feature
   beside `query.lexical`. A host that does not list it receives the other
-  lexical rules without these, and can refuse a file the engine accepts, so an
-  engine whose text depends on one requires contract 26.10 as its minimum.
+  lexical rules without these.
+- An engine whose files depend on one of these rules sets its minimum contract to
+  26.10. An older host can refuse such a file, and it can also misread one
+  without an error. It ends a `--` comment at a carriage return, so it can lose
+  the `CREATE TABLE` after the comment and plan to drop the table.
 - The SDK refuses a comment marker that is empty, holds a space, is repeated or
   is `--`, and a `whitespace` character that is ASCII or repeated.
 - The SDK refuses two rules that read the same characters in different ways:
   `dollar_names` beside a rule of `query.lexical-dollars`, `non_ascii_names`
   beside `whitespace` or `unicode_quotes`, and `hash_names` beside a comment
   marker that begins with `#`.
+- An engine that states `dollar_names` has no dollar-quoted string anywhere. The
+  host then does not read
+  `CREATE FUNCTION ... LANGUAGE JAVASCRIPT AS $$ ... $$`, which the built-in
+  MySQL dialect reads by a rule of its routine grammar. No field of
+  `QueryLexical` states that rule.
 - A MySQL-compatible engine states `line_comments` with `#`,
   `line_comments_end_at_line_feed`, `dollar_names`, `digit_leading_names` and
   `non_ascii_names`, beside `backslash_escapes`, `dash_comment_needs_space` and
@@ -4161,7 +4174,9 @@ engine both declare this two-way feature, which requires
 
 The list is the whole set: with the feature negotiated, an index the list does
 not name is absent, so a host compares declared indexes with the held ones
-instead of finding every declared index missing. Each index has a name unique
+instead of finding every declared index missing.
+
+Each index has a name unique
 within its table and binds the table's exact name and schema. It names a key,
 as columns, parts or both, and every key column, covered column and part names a
 column of the table. The key columns and the covered columns name each one once.

@@ -58,11 +58,13 @@ const QueryLexicalIdentifierEscapesFeature = "query.lexical-identifier-escapes"
 // outside ASCII (whitespace), and names that hold a dollar sign
 // (dollar_names), begin with a digit (digit_leading_names) or hold any
 // character outside ASCII (non_ascii_names). A host that does not list it reads
-// the text without these rules, as a host of contract 26.9 does, and can refuse
-// a file the engine accepts, so an engine whose text depends on one requires
-// contract 26.10 as its minimum. It is a two-way feature: the provider lists
-// it, and so does each engine that states one of the rules, beside
-// QueryLexicalFeature. Contract 26.10.
+// the text without these rules, as a host of contract 26.9 does. It can refuse a
+// file the engine accepts, and it can misread one without an error, such as one
+// that holds a carriage return in a -- comment, and plan to drop the table it
+// lost. So an engine whose files depend on one of the rules sets its minimum
+// contract to 26.10. It is a two-way feature: the provider lists it, and so does
+// each engine that states one of the rules, beside QueryLexicalFeature.
+// Contract 26.10.
 const QueryLexicalTextFeature = "query.lexical-text"
 
 // lexicalAddition is a feature that adds rules to QueryLexical. An engine that

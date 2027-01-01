@@ -162,7 +162,9 @@ host's own, and an engine whose text needs another lexer lists `sql.scan`.
 One feature holds all nine rules, because an engine of a family needs several
 of them together and no host reads a part of them. The provider and each engine
 that states one list it beside `query.lexical`, and a host that does not list it
-receives the other lexical rules without these. The SDK refuses a comment
+receives the other lexical rules without these. Such a host can also misread a
+file without an error and plan to drop a table it lost, so an engine whose files
+depend on one of the rules sets its minimum contract to 26.10. The SDK refuses a comment
 marker or a white space character of an invalid shape, and two rules that read
 the same characters in different ways, such as `dollar_names` beside
 `dollar_parameters`: the lexer would drop one of them without a word, and the
