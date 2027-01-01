@@ -11,12 +11,23 @@
     "renderer-consumers-import-builtins": 0,
     "renderer-imports-comparator": 0,
     "shared-imports-atlas-cli": 0,
-    "shared-packages-name-dialects": 9,
+    "shared-packages-name-dialects": 55,
     "sql-reader-links-owners": 0
   },
   "packages": {
     "shared-packages-name-dialects": {
-      "internal/liquibaserun": 9
+      "internal/cli/atlas": 3,
+      "internal/cli/dbcapabilities": 1,
+      "internal/cli/migrate": 2,
+      "internal/cli/migrateup": 1,
+      "internal/cli/schema": 3,
+      "internal/embedconnect": 1,
+      "internal/liquibaserun": 9,
+      "internal/migrationlintreport": 2,
+      "internal/onlineddl": 3,
+      "internal/planner/schemaprecondition": 5,
+      "internal/preflight": 8,
+      "internal/vulnerability": 17
     }
   }
 }
