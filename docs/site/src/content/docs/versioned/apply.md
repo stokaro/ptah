@@ -269,7 +269,7 @@ connection. The run pings that session every second, and asks
 it again before a statement once the last answer is a second old. A session
 that does not answer is treated as a lost lock:
 the statement running then is canceled, nothing more runs, and the run fails
-with the loss.
+with the loss. Oracle finishes the running statement before the run stops.
 
 Every spelling refuses. `PTAH_MIGRATION_LOCK_TIMEOUT` fills the flag on each of
 those commands, and `migration.migration_lock_timeout` in
