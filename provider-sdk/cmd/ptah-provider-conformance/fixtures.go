@@ -40,6 +40,12 @@ type fixtureFile struct {
 			Tables []json.RawMessage `json:"tables"`
 		} `json:"changes"`
 		Refused []json.RawMessage `json:"refused"`
+		Calls   []struct {
+			Name    string          `json:"name"`
+			Method  string          `json:"method"`
+			Request json.RawMessage `json:"request"`
+			Refused bool            `json:"refused"`
+		} `json:"calls"`
 	} `json:"live"`
 }
 
@@ -58,6 +64,7 @@ type fixtures struct {
 	inProcessLocks bool
 	changes        []conformance.Change
 	refused        []*protocol.Unit
+	liveCalls      []conformance.LiveCall
 }
 
 func readFixtures(path string) (*fixtures, error) {
@@ -104,7 +111,56 @@ func readFixtures(path string) (*fixtures, error) {
 	if loaded.refused, err = decodeMessages[protocol.Unit](file.Live.Refused, "a unit"); err != nil {
 		return nil, fmt.Errorf("refused units: %w", err)
 	}
+	for _, call := range file.Live.Calls {
+		request, err := methodRequest(call.Method, call.Request)
+		if err != nil {
+			return nil, fmt.Errorf("live call %s: %w", call.Name, err)
+		}
+		if err := checkSessionBound(request); err != nil {
+			return nil, fmt.Errorf("live call %s: %w", call.Name, err)
+		}
+		loaded.liveCalls = append(loaded.liveCalls, conformance.LiveCall{Name: call.Name, Refused: call.Refused,
+			Request: func(session *protocol.Session) proto.Message { return inSession(request, session.GetId()) }})
+	}
 	return loaded, nil
+}
+
+// sessionID returns the message of a session-bound request that holds its
+// session ID, the request itself or its scope, and the field that holds it.
+func sessionID(request protoreflect.Message) (protoreflect.Message, protoreflect.FieldDescriptor) {
+	if field := request.Descriptor().Fields().ByName("session_id"); field != nil {
+		return request, field
+	}
+	scope := request.Descriptor().Fields().ByName("scope")
+	if scope == nil || scope.Message() == nil {
+		return nil, nil
+	}
+	field := scope.Message().Fields().ByName("session_id")
+	if field == nil {
+		return nil, nil
+	}
+	return request.Mutable(scope).Message(), field
+}
+
+// checkSessionBound refuses a request without a place for a session ID, and
+// one that states an ID: the suite opens the session and fills it in.
+func checkSessionBound(request proto.Message) error {
+	holder, field := sessionID(request.ProtoReflect())
+	if holder == nil {
+		return fmt.Errorf("a %s is not bound to a session; put it in the offline calls", request.ProtoReflect().Descriptor().Name())
+	}
+	if holder.Has(field) {
+		return errors.New("the request states a session ID, which the suite fills in after it opens the session")
+	}
+	return nil
+}
+
+// inSession is request for the session id names.
+func inSession(request proto.Message, id string) proto.Message {
+	bound := proto.CloneOf(request)
+	holder, field := sessionID(bound.ProtoReflect())
+	holder.Set(field, protoreflect.ValueOfString(id))
+	return bound
 }
 
 // methodRequest decodes the request of a method of the provider service.

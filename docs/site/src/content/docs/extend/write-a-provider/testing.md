@@ -291,7 +291,8 @@ The suite knows no engine, so it works with what you give it:
 - an address whose credential is the suite's canary, which nothing the
   provider sends back may quote;
 - the address of a database it may change, with changes to apply and revert,
-  the tables you expect after each change, and statements the database refuses.
+  the tables you expect after each change, statements the database refuses, and
+  reads of a session, such as rows, seed tables or the revision history.
 
 With none of them, it still checks the handshake, the description, the
 negotiation and every service the description offers, without a database.
@@ -367,7 +368,8 @@ If `ptah-provider-conformance` is unavailable, add Go's binary installation
 directory to `PATH`. The runner reads the database address from
 `PTAH_CONFORMANCE_ADDRESS`, an optional credential canary address from
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS`, and the requests and changes from
-`-fixtures`. Set the probe credential to `ptah-conformance-canary-3f9c1a`.
+`-fixtures`. A request of `live.calls` leaves the session ID out, and the runner
+fills it in. Set the probe credential to `ptah-conformance-canary-3f9c1a`.
 A nonempty credential address without this text causes exit 2.
 Pass `-sha256` to verify a known digest before launch. The runner
 exits 1 when a check fails. Confirm the live checks show `passed` when you

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -262,6 +263,29 @@ func TestConformanceCommandExpectations(t *testing.T) {
 	}
 }
 
+// The fixture file names session-bound reads without a session ID, which the
+// command fills in for the session it opens: in the request, or in its scope.
+func TestConformanceCommandLiveCalls(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+
+	exit, report := runWithFixtures(c, command, "devdb", `{"live":{"calls":[
+		{"name":"objects","method":"ListDevObjects","request":{}},
+		{"name":"history","method":"ReadHistory","request":{"scope":{"table":"revisions","format":"NATIVE"},"maxRevisions":10}},
+		{"name":"select","method":"RunStatement","request":{"requestId":"select","sql":"SELECT 1","access":"READ_ONLY","maxRows":1}},
+		{"name":"broken","method":"RunStatement","request":{"requestId":"broken","sql":"SELECT 1","access":"READ_ONLY","maxRows":1},"refused":true}
+	]}}`)
+
+	c.Assert(exit, qt.Equals, 1)
+	calls := slices.DeleteFunc(slices.Clone(report.Results), func(result conformance.Result) bool { return !strings.HasPrefix(result.ID, "live.calls") })
+	c.Assert(calls, qt.DeepEquals, []conformance.Result{
+		{ID: "live.calls.objects", Status: conformance.Passed},
+		{ID: "live.calls.history", Status: conformance.Passed},
+		{ID: "live.calls.select", Status: conformance.Passed},
+		{ID: "live.calls.broken", Status: conformance.Failed, Detail: "RunStatement answered a request it must refuse"},
+	})
+}
+
 func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	command := buildConformanceCommand(c)
@@ -274,6 +298,8 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 		{"trailing", "{} {}", "trailing", nil},
 		{"both", `{"live":{"changes":[{"name":"bad","apply":{"render":{},"units":[{}]}}]}}`, "render and units", nil},
 		{"reply of another message", `{"calls":[{"name":"bad","method":"Render","request":{},"reply":{"tables":[]}}]}`, "decode the Render reply", nil},
+		{"live call without a session", `{"live":{"calls":[{"name":"bad","method":"Render","request":{}}]}}`, "a RenderRequest is not bound to a session; put it in the offline calls", nil},
+		{"live call with a session ID", `{"live":{"calls":[{"name":"bad","method":"ReadHistory","request":{"scope":{"sessionId":"s"}}}]}}`, "states a session ID", nil},
 		{"refused with a reply", `{"calls":[{"name":"bad","method":"Render","request":{},"refused":true,"reply":{}}]}`, "expects both a refusal and a reply", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

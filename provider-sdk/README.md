@@ -1184,7 +1184,11 @@ go run ptah.run/provider-sdk/cmd/ptah-provider-conformance \
 `request` in the Protobuf JSON mapping, `refused`, and the expected `reply`),
 `models`, and `live` with `schemas`, `lock_name`, `in_process_locks`, `changes`
 (each `apply` and `revert` a `render` request or a list of `units`, and the
-expected `tables`) and `refused` units.
+expected `tables`), `refused` units and `calls`, the session-bound reads (each
+a `name`, a `method`, its `request` and `refused`). The session exists only
+while the suite runs, so a live call leaves the session ID out, and the command
+fills it in, in the request or in its scope. It reports each one as
+`live.calls.<name>`.
 
 `PTAH_CONFORMANCE_ADDRESS` names the live database and
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS` the credential address; neither is a
