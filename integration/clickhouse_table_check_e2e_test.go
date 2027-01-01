@@ -3,12 +3,16 @@
 package integration_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	neturl "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -77,11 +81,13 @@ func checkInsert(c *qt.C, conn *dbschema.DatabaseConnection, row string) error {
 
 // hiddenRowGuard is the SELECT that stops the plan when the user running it
 // does not read every row table t stores.
-const hiddenRowGuard = "SELECT throwIf(ifNull((SELECT count() FROM `t`) < " +
-	"((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
-	"AND stored1 > ((SELECT count() + 0 FROM `t`) AS read2) AND read2 < " +
+const hiddenRowGuard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
+	"> ((SELECT count() FROM `t`) AS read1) AND read1 < " +
 	"((SELECT sum(total_rows) + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored2) " +
-	"AND stored2 > (SELECT count() + 0 + 0 FROM `t`), 0), " +
+	"AND stored2 > ((SELECT count() + 0 FROM `t`) AS read2) AND read2 < " +
+	"((SELECT sum(total_rows) + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored3) " +
+	"AND stored3 > ((SELECT count() + 0 + 0 FROM `t`) AS read3) AND read3 < " +
+	"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
 	"A row policy, or a filter or a limit in the user''s settings, hides them. " +
 	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0;\n"
@@ -406,6 +412,68 @@ func TestApplyClickHouseTableChecks_StopsWhereTheUserDoesNotReadEveryRow(t *test
 			})
 		}
 	}
+}
+
+// TestApplyClickHouseTableChecks_WritesDoNotStopThePlan runs the statement that
+// compares the rows the user reads with the rows table t stores while four
+// connections write to t. A row policy that hides nothing applies to the user,
+// so the server counts the rows by reading them. The current line gives every
+// read of t in one statement the snapshot of the first, and answers each read of
+// system.tables anew. No run of the statement stops.
+func TestApplyClickHouseTableChecks_WritesDoNotStopThePlan(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, url)
+			rebuildExec(c, conn, strings.TrimSuffix(createdT, ";\n"))
+			rebuildPolicy(c, conn, "every", "t", "id >= 0")
+			schema := writeSchemaSQL(c, checkedT+"CREATE ROW POLICY every ON t USING id >= 0 TO ALL;\n")
+			planned := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", schema, "--dry-run")
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			guard := regexp.MustCompile(`(?m)^SELECT throwIf\(.*'cannot add a CHECK to t: .*$`).FindString(planned.Stdout)
+			c.Assert(guard, qt.Not(qt.Equals), "", historyComment(planned))
+
+			stopWriting := writeConcurrently(c, url, "INSERT INTO t SELECT rand64(), 1", 4)
+			stopped := make([]error, 0)
+			for range 400 {
+				_, err := conn.ExecContext(c.Context(), guard)
+				stopped = append(stopped, err)
+			}
+			written := stopWriting()
+
+			c.Assert(errors.Join(stopped...), qt.IsNil)
+			c.Assert(written > 0, qt.IsTrue)
+		})
+	}
+}
+
+// writeConcurrently repeats statement on each of the given number of
+// connections to the database at url. The function it returns stops them and
+// reports how many statements succeeded.
+func writeConcurrently(c *qt.C, url, statement string, connections int) (stop func() int64) {
+	c.Helper()
+	ctx, cancel := context.WithCancel(c.Context())
+	var written atomic.Int64
+	var writers sync.WaitGroup
+	for range connections {
+		conn := connectDevDialect(c, url)
+		writers.Go(func() {
+			for ctx.Err() == nil {
+				if _, err := conn.ExecContext(ctx, statement); err == nil {
+					written.Add(1)
+				}
+			}
+		})
+	}
+	stop = func() int64 {
+		cancel()
+		writers.Wait()
+		return written.Load()
+	}
+	c.Cleanup(func() { stop() })
+	return stop
 }
 
 // createdT is table t as a schema file, and checkedT is the same table with

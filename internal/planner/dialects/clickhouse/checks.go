@@ -175,30 +175,49 @@ func (p *Planner) hiddenRowGuards(builder objectidentity.Builder, additions []ad
 // out, since total_rows counts both.
 //
 // A table that receives writes is no reason to stop, and two counts of it never
-// describe one moment. The server takes the counts in the order the statement
-// names them, and the condition asks for a stored count above the read ones on
-// both sides of it, twice. An INSERT between two counts raises the later one
-// and a merge that removes rows lowers it, so either alone leaves a comparison
-// that does not hold. Measured with six sessions writing, on 24.10 and 26.12:
-// none of 3134 runs over a MergeTree and a ReplacingMergeTree table stopped,
-// where one read count compared with one stored count stopped 324 of 729 runs on
-// 24.10.
+// describe one moment. So the statement takes the stored count on both sides of
+// each read one, and stops when each read count is below both of its neighbors.
+// The server takes the counts in the order the statement names them. An INSERT
+// raises the count after it and a merge that removes rows lowers it, so a table
+// that hides nothing meets the condition only when both happen, in turn, around
+// each of the three read counts. The stored count comes first because from 25.12
+// on all reads of a table in one statement share the snapshot of the first,
+// while system.tables answers anew each time: with a read count first, every
+// INSERT behind it looks like a hidden row.
+//
+// Measured on 24.3, 24.10 and 26.12 with six sessions writing and a row policy
+// that hides nothing: 0 of 20297 runs over a MergeTree table stopped, and 0 of
+// 60884 over a ReplacingMergeTree table whose merges remove rows. OPTIMIZE FINAL
+// in a loop beside the writes stopped 11 of 25328. Writes can also cover a row
+// the user cannot read: where the policy hides one row and six sessions insert
+// ten rows at a time, 24.3 and 24.10 stopped about a third of the runs, and
+// 26.12 all of them. system.parts has the stored rows of each part, which no
+// write changes, but reading it takes a grant that system.tables does not.
 //
 // Only an engine of the MergeTree family counts its stored rows exactly. For
 // any other table the sum is NULL and the condition false.
 func hiddenRowGuard(table string) string {
+	const rounds = 3
 	database, name := tableCatalogNames(table)
 	// A scalar subquery runs once however often a statement repeats it, so a
 	// count that has to be taken again is spelled another way. The statement
 	// begins with SELECT, which the rehearsal on a dev database takes for a
 	// read of the catalog.
-	read := func(again string) string { return "(SELECT count()" + again + " FROM " + quoteTable(table) + ")" }
-	stored := func(again string) string {
-		return "(SELECT sum(total_rows)" + again + " FROM system.tables WHERE database = " + database + " AND name = " + name + " AND engine LIKE '%MergeTree')"
+	read := func(round int) string {
+		return fmt.Sprintf("((SELECT count()%s FROM %s) AS read%d)", strings.Repeat(" + 0", round-1), quoteTable(table), round)
 	}
-	hidden := read("") + " < (" + stored("") + " AS stored1) AND stored1 > (" + read(" + 0") + " AS read2) AND read2 < (" +
-		stored(" + 0") + " AS stored2) AND stored2 > " + read(" + 0 + 0")
-	return fmt.Sprintf("SELECT throwIf(ifNull(%s, 0), %s) SETTINGS apply_deleted_mask = 0, final = 0;", hidden,
+	stored := func(round int) string {
+		return fmt.Sprintf("((SELECT sum(total_rows)%s FROM system.tables WHERE database = %s AND name = %s AND engine LIKE '%%MergeTree') AS stored%d)",
+			strings.Repeat(" + 0", round-1), database, name, round)
+	}
+	before := stored(1)
+	conditions := make([]string, 0, 2*rounds)
+	for round := 1; round <= rounds; round++ {
+		conditions = append(conditions, before+" > "+read(round), fmt.Sprintf("read%d < %s", round, stored(round+1)))
+		before = fmt.Sprintf("stored%d", round+1)
+	}
+	return fmt.Sprintf("SELECT throwIf(ifNull(%s, 0), %s) SETTINGS apply_deleted_mask = 0, final = 0;",
+		strings.Join(conditions, " AND "),
 		chcolumn.StringLiteral("cannot add a CHECK to "+table+": the user running the plan does not read every row "+table+" stores, "+
 			"so the scan for rows the CHECK refuses would miss some. "+
 			"A row policy, or a filter or a limit in the user's settings, hides them. "+

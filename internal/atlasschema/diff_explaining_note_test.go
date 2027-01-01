@@ -42,11 +42,13 @@ table "t" {
 // of the statement it lands on.
 func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing.T) {
 	const scan = "SELECT throwIf(count() > 0, 't_held is broken by rows shop.t holds') FROM `shop`.`t` WHERE NOT ifNull((v > 0), 0);\n"
-	const guard = "SELECT throwIf(ifNull((SELECT count() FROM `shop`.`t`) < " +
-		"((SELECT sum(total_rows) FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
-		"AND stored1 > ((SELECT count() + 0 FROM `shop`.`t`) AS read2) AND read2 < " +
+	const guard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
+		"> ((SELECT count() FROM `shop`.`t`) AS read1) AND read1 < " +
 		"((SELECT sum(total_rows) + 0 FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored2) " +
-		"AND stored2 > (SELECT count() + 0 + 0 FROM `shop`.`t`), 0), " +
+		"AND stored2 > ((SELECT count() + 0 FROM `shop`.`t`) AS read2) AND read2 < " +
+		"((SELECT sum(total_rows) + 0 + 0 FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored3) " +
+		"AND stored3 > ((SELECT count() + 0 + 0 FROM `shop`.`t`) AS read3) AND read3 < " +
+		"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 		"'cannot add a CHECK to shop.t: the user running the plan does not read every row shop.t stores, so the scan for rows the CHECK refuses would miss some. " +
 		"A row policy, or a filter or a limit in the user''s settings, hides them. " +
 		"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0;\n"

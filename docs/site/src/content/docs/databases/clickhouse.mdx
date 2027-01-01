@@ -2388,9 +2388,14 @@ a limit in the user's settings, can hide a row from that user, and the counts wo
 miss it. So the first statement of such a plan compares the rows the user reads with
 `total_rows` of `system.tables`, which nothing filters. When the user reads fewer
 rows, the apply stops with code 395 before it changes the table. Run it as a user
-that reads every row. Rows written to the table during the comparison do not stop
-the plan. Only tables of the `MergeTree` family have this check, since other engines
-do not report an exact `total_rows`.
+that reads every row. Only tables of the `MergeTree` family have this check, since
+other engines do not report an exact `total_rows`.
+
+The statement takes the two counts several times in turn, so the plan does not stop
+because other sessions write to the table or a merge removes rows. `OPTIMIZE TABLE
+... FINAL` can stop it when it runs beside those writes; apply the plan again then.
+Writes can also cover a small number of hidden rows, and the plan then goes on. Run
+it while nobody writes to the table, or as a user that reads every row.
 
 The counts read the whole table twice for each `CHECK` the plan adds, so on a large
 table they cost what two of those `SELECT` statements cost. To find the rows before
