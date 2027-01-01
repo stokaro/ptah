@@ -301,17 +301,13 @@ func (n sqlNames) add(schema, name string) bool {
 }
 
 func validateSQLTables(identifiers *protocol.ComparisonIdentifiers, result *protocol.SQLSchema) error {
-	rules := identifiers.GetRules()
+	rules, qualified := identifiers.GetRules(), foldedQualifiedName(identifiers)
 	names := make(sqlNames)
 	for _, table := range result.GetTables() {
 		if strings.TrimSpace(table.GetName()) == "" {
 			return sqlSchemaError("table needs a name")
 		}
-		schema := table.GetSchema()
-		if schema == "" {
-			schema = identifiers.GetDefaultSchema()
-		}
-		if !names.add(sqlFold(rules.GetTableNames(), schema), sqlFold(rules.GetTableNames(), table.GetName())) {
+		if !names.add(qualified(table.GetSchema(), table.GetName())) {
 			return sqlSchemaError("duplicate table")
 		}
 		columns := make(map[string]bool)
@@ -326,78 +322,25 @@ func validateSQLTables(identifiers *protocol.ComparisonIdentifiers, result *prot
 	return nil
 }
 
-// validateSQLObjects checks the collections that have no wire form of their
-// own: namespaces, enums, views, sequences, roles and grants.
+// validateSQLObjects checks the namespaces and enums of a reading, and its
+// views, sequences, roles and grants by the rules of a declaration. A view
+// shares the table namespace of the rules, so it cannot take a table's name.
 func validateSQLObjects(identifiers *protocol.ComparisonIdentifiers, result *protocol.SQLSchema) error {
 	if err := validateNamespaceDeclarations(result.GetNamespaces()); err != nil {
 		return err
 	}
+	qualified := foldedQualifiedName(identifiers)
 	enums := make(sqlNames)
 	for _, declared := range result.GetEnums() {
-		if !comparisonReason(declared.GetName()) || !enums.add(declared.GetSchema(), declared.GetName()) {
+		if !comparisonReason(declared.GetName()) || !enums.add(qualified(declared.GetSchema(), declared.GetName())) {
 			return sqlSchemaError("missing or duplicate enum")
 		}
 	}
-	if err := validateSQLViews(identifiers, result); err != nil {
-		return err
-	}
-	if err := validateSQLSequences(identifiers, result.GetSequences()); err != nil {
-		return err
-	}
-	return validateSQLPrincipals(result)
-}
-
-// validateSQLViews requires a view to share the table namespace of the rules:
-// a view cannot take the name of a table or of another view.
-func validateSQLViews(identifiers *protocol.ComparisonIdentifiers, result *protocol.SQLSchema) error {
-	rules := identifiers.GetRules()
 	relations := make(sqlNames)
-	qualified := func(schema, name string) (string, string) {
-		if schema == "" {
-			schema = identifiers.GetDefaultSchema()
-		}
-		return sqlFold(rules.GetTableNames(), schema), sqlFold(rules.GetTableNames(), name)
-	}
 	for _, table := range result.GetTables() {
 		relations.add(qualified(table.GetSchema(), table.GetName()))
 	}
-	for _, view := range result.GetViews() {
-		if strings.TrimSpace(view.GetName()) == "" || strings.TrimSpace(view.GetBody()) == "" || !relations.add(qualified(view.GetSchema(), view.GetName())) {
-			return sqlSchemaError("view needs a unique name and a body")
-		}
-	}
-	return nil
-}
-
-func validateSQLSequences(identifiers *protocol.ComparisonIdentifiers, sequences []*protocol.SQLSequence) error {
-	names := make(sqlNames)
-	for _, sequence := range sequences {
-		schema := sequence.GetSchema()
-		if schema == "" {
-			schema = identifiers.GetDefaultSchema()
-		}
-		if strings.TrimSpace(sequence.GetName()) == "" || !names.add(schema, sequence.GetName()) ||
-			(sequence.Increment != nil && sequence.GetIncrement() == 0) {
-			return sqlSchemaError("sequence needs a unique name and a nonzero increment")
-		}
-	}
-	return nil
-}
-
-func validateSQLPrincipals(result *protocol.SQLSchema) error {
-	roles := make(sqlNames)
-	for _, role := range result.GetRoles() {
-		if strings.TrimSpace(role.GetName()) == "" || !roles.add("", role.GetName()) {
-			return sqlSchemaError("role needs a unique name")
-		}
-	}
-	for _, grant := range result.GetGrants() {
-		if strings.TrimSpace(grant.GetRole()) == "" || len(grant.GetPrivileges()) == 0 || strings.TrimSpace(grant.GetTarget().GetKind()) == "" ||
-			slices.ContainsFunc(grant.GetPrivileges(), func(privilege string) bool { return strings.TrimSpace(privilege) == "" }) {
-			return sqlSchemaError("grant needs a role, privileges and a target kind")
-		}
-	}
-	return nil
+	return validateCommonDeclarations(identifiers, relations, result)
 }
 
 // validateSQLCommonAdditions refuses the fields contract 25.3 adds to a role
@@ -412,9 +355,6 @@ func validateSQLCommonAdditions(engine *protocol.Engine, result *protocol.SQLSch
 	for _, grant := range result.GetGrants() {
 		if len(grant.GetColumns()) != 0 && !negotiated {
 			return sqlSchemaError("grant columns need " + CommonObjectsFeature)
-		}
-		if err := validateColumnList(grant.GetColumns()); err != nil {
-			return err
 		}
 	}
 	return nil

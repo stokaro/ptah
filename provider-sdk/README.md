@@ -1286,7 +1286,11 @@ fails: a request that does not name a `DOCUMENT` engine, a reply with the wrong
 document count or order, a span outside its text, an unowned or unnegotiated
 native object, a duplicate object under the engine's identifier rules,
 missing coverage, a missing or repeated trace, and an incomplete reply without
-an error diagnostic.
+an error diagnostic. Views, sequences, roles and grants follow the rules of a
+declaration in [Common objects](#common-objects), and sequence and enum names
+the rule for table names. So a reading with a membership that is empty,
+repeated or the role itself is refused, and so is a grant whose target has no
+name, other than a grant on the database.
 
 Every field of the host's common database model has a home in the reply or is
 refused by name:
@@ -2761,7 +2765,7 @@ validates, spells and renders:
 
 Both transport boundaries refuse a kind the engine does not carry, an empty
 name, a grant without a role, privileges or a target, a role that is a member
-of itself in a declaration, an identity repeated under the engine's identifier rules, and a
+of itself, an identity repeated under the engine's identifier rules, and a
 prepared entry that changed its identity or its collection's length.
 
 ### View facets and replacement observations
