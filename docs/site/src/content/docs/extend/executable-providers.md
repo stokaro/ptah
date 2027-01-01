@@ -790,7 +790,10 @@ created when it cleans up.
 The engine's identifier rules decide which names are one schema, and that schema
 is created once. Two spellings of one schema that are not declared alike, such as
 `schema "app" {}` beside `schema "App"` with a comment, are refused by a render
-and by a comparison, since one creation cannot carry both.
+and by a comparison, since one creation cannot carry both. A render from nothing
+creates every schema but the engine's own default one. The schema a session
+resolved is created as well, so the statements of `ptah db read` also run in a
+database that does not hold it.
 
 A rehearsal of a comparison narrowed to some schemas recreates on the dev
 database the objects of the target that its statements name outside the

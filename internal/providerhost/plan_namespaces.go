@@ -286,16 +286,17 @@ func (h heldSchemas) read(current *catalog.Database) {
 // for a render from nothing: each schema it declares other than the engine's
 // default one and, where the engine carries namespaces, each schema one of its
 // tables, views or sequences is in. semantics decides which names are one
-// schema, as it does for a plan, so each schema is created once. A declared
-// schema other than the default on an engine without namespaces is refused,
-// since nothing could create it.
+// schema, as it does for a plan, so each schema is created once. The default
+// schema in semantics may be one a session resolved. That one exists in the
+// session's database and not in the one a render starts from, so it is created
+// as well. A declared schema other than the engine's default on an engine
+// without namespaces is refused, since nothing could create it.
 func (t *target) declaredNamespaceCreations(source *schemamodel.Database, semantics identifier.Semantics) ([]ast.Node, error) {
 	if err := t.refuseConflictingSchemas(source.Schemas, semantics); err != nil {
 		return nil, err
 	}
 	existing := heldSchemas{keys: make(map[string]bool), semantics: semantics}
 	existing.hold(t.engine.GetDefaultSchema())
-	existing.hold(semantics.DefaultSchema)
 	created := heldSchemas{keys: maps.Clone(existing.keys), semantics: semantics}
 	var nodes []ast.Node
 	for _, namespace := range source.Schemas {

@@ -42,6 +42,8 @@ type namespaces struct {
 	leases map[string]string
 	// uninspected reads every schema as uninspected.
 	uninspected bool
+	// sessionSchema is the default schema a session reports, or empty for main.
+	sessionSchema string
 }
 
 // schemasPath is the file beside a database that holds the schemas created
@@ -231,12 +233,19 @@ func ownStatement(sql string) bool {
 	return schema || view
 }
 
-// Open adds the capability a comparison of views reads, where the engine
-// carries them.
+// Open reports the default schema the program was given for its sessions, and
+// adds the capability a comparison of views reads, where the engine carries
+// them.
 func (p *namespaces) Open(ctx context.Context, request *protocol.OpenRequest) (*protocol.Session, error) {
 	session, err := p.Provider.Open(ctx, request)
-	if err != nil || !p.views {
-		return session, err
+	if err != nil {
+		return nil, err
+	}
+	if p.sessionSchema != "" {
+		session.DefaultSchema = p.sessionSchema
+	}
+	if !p.views {
+		return session, nil
 	}
 	if session.Capabilities == nil {
 		session.Capabilities = make(map[string]bool)

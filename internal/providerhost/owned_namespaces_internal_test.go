@@ -236,7 +236,8 @@ func TestDeclaredNamespaceCreations_HappyPath(t *testing.T) {
 
 // The engine's rules decide which names are one schema, as they do for a
 // plan: an engine that ignores ASCII case creates a schema once however often
-// and however its name is spelled, and never the default one.
+// and however its name is spelled, and never its default one. The schema a
+// session resolved is not that one: it is created with its comment.
 func TestDeclaredNamespaceCreationsFollowTheIdentifierRules(t *testing.T) {
 	folding := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
 	exact := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact}
@@ -254,6 +255,8 @@ func TestDeclaredNamespaceCreationsFollowTheIdentifierRules(t *testing.T) {
 		{name: "case matters", source: source, semantics: exact,
 			want: [][2]string{{"app", "Application"}, {"APP", ""}, {"AUDIT", ""}, {"App", ""}, {"Main", ""}, {"audit", ""}}},
 		{name: "the default schema in another case", source: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "Main"}}}, semantics: folding},
+		{name: "the schema a session resolved", source: source, want: [][2]string{{"app", "Application"}, {"AUDIT", ""}},
+			semantics: identifier.Semantics{DefaultSchema: "app", TableNames: identifier.ComparisonASCIIInsensitive}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
