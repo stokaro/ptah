@@ -338,7 +338,7 @@ func detectMySQLWireDialect(version string) string {
 // that column is a MariaDB extension -- so without this every MySQL schema
 // read spent a round trip being told error 1054 (stokaro/ptah#916).
 func (Service) NewReader(_ *connector.Pool, info catalog.ServerInfo, runner sqlrunner.Runner) catalog.SchemaReader {
-	reader := mysql.NewMySQLReaderWithCapabilities(runner, info.Schema, info.Capabilities)
+	reader := mysql.NewMySQLReaderWithCapabilities(runner, info.Capabilities)
 	reader.SetNameFolding(info.NameFolding)
 	return reader
 }

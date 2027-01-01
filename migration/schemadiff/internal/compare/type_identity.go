@@ -1,10 +1,10 @@
 package compare
 
 import (
-	"fmt"
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -59,7 +59,7 @@ func desiredTypesOf(desired *schemamodel.Database, semantics identifier.Semantic
 func createdTypeChange(desired schemamodel.Field, current catalog.Column, currentType string, types desiredTypes) (change string, decided bool) {
 	held, created := heldTypeRef(current, currentType)
 	wanted, declared := types.wantedTypeRef(desired)
-	change = fmt.Sprintf("%s -> %s", currentType, strings.TrimSpace(desired.Type))
+	change = difftypes.ChangeText(currentType, strings.TrimSpace(desired.Type))
 	if !created && pgtypename.BuiltIn(desired.Type) && pgtypename.Format(desired.Type) == pgtypename.Format(currentType) {
 		return "", true
 	}

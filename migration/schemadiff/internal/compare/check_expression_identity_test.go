@@ -10,7 +10,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_TwoTablesDifferingOnlyByCaseKeepTheirOwnCheck pins that a
@@ -73,9 +72,7 @@ func TestConstraints_TwoTablesDifferingOnlyByCaseKeepTheirOwnCheck(t *testing.T)
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.ConstraintsWithSemantics(declared, live, diff,
-		&config.CompareOptions{Dialect: platform.Postgres, CheckExpressions: checks},
-		checkSemantics())
+	on(c, platform.Postgres).withChecks(checks).under(checkSemantics()).constraints(declared, live, diff)
 
 	c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"ck_score"},
 		qt.Commentf("T's declaration differs from its catalog CHECK and must be reported"))

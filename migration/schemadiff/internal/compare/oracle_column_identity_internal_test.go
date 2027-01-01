@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/schemaprep"
 )
 
 // TestNormalizeColumnTypesForDialect_AsksWhatTheRendererWouldWrite holds the
@@ -183,12 +184,12 @@ func TestSameColumnNames_ComparesUnderTheDialectsRule(t *testing.T) {
 
 			semantics := identifier.ForDialect(test.dialect)
 
-			c.Assert(sameColumnNames(semantics, []string{"author_id"}, []string{"AUTHOR_ID"}),
+			c.Assert(schemaprep.SameColumnNames(semantics, []string{"author_id"}, []string{"AUTHOR_ID"}),
 				qt.Equals, test.wantEqual)
 			// The control every row shares: two genuinely different columns
 			// must never collide, and neither must two lists of unequal length.
-			c.Assert(sameColumnNames(semantics, []string{"author_id"}, []string{"post_id"}), qt.IsFalse)
-			c.Assert(sameColumnNames(semantics, []string{"a", "b"}, []string{"a"}), qt.IsFalse)
+			c.Assert(schemaprep.SameColumnNames(semantics, []string{"author_id"}, []string{"post_id"}), qt.IsFalse)
+			c.Assert(schemaprep.SameColumnNames(semantics, []string{"a", "b"}, []string{"a"}), qt.IsFalse)
 		})
 	}
 }

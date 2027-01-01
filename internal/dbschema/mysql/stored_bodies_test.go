@@ -95,7 +95,7 @@ func TestReader_ReadsBodiesOnTheSessionsAConnectionLimitAllows_HappyPath(t *test
 			c.Assert(db.SQL.PingContext(t.Context()), qt.IsNil)
 			open := db.SQL.Stats().OpenConnections
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			bodies := make(map[string]string)
@@ -125,7 +125,7 @@ func TestReader_ReadsBodiesOnACappedPool_HappyPath(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			c.Cleanup(cancel)
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(ctx)
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(ctx)
 
 			c.Assert(err, qt.IsNil)
 			bodies := make(map[string]string)
@@ -200,7 +200,7 @@ func TestReader_ASessionRefusedForTheBodiesFailsTheRead_FailurePath(t *testing.T
 			db := dbtest.OpenWithConnect(t, handler, connect)
 			db.SQL.SetMaxIdleConns(test.idle)
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.wantErr))
 			c.Assert(err, qt.ErrorIs, test.wantIs)
@@ -318,7 +318,7 @@ func TestReader_AsksAboutAMissingObjectOnTheSessionThatMissedIt_FailurePath(t *t
 	db.SQL.SetMaxOpenConns(1)
 	switching.pool.Store(db.SQL)
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 	switching.other.Wait()
 
 	c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta("failed to read the body of trigger trg_\u00e9: it no longer exists: "+
@@ -373,7 +373,7 @@ func TestReader_RefusesAModeShowCreateReports_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, recreatedUnder(test.catalog, test.mode)))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.wantErr))
 			c.Assert(got, qt.IsNil)
@@ -476,7 +476,7 @@ func TestReader_AnObjectShowCreateDoesNotFindFailsTheRead_FailurePath(t *testing
 			handler := missingObjects(test.catalog, test.number, test.message, test.client, test.listed)
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, handler))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.wantErr))
 			var serverErr *mysqldriver.MySQLError

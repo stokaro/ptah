@@ -70,7 +70,7 @@ func TestReader_NamesNoDatabaseInAOneDatabaseRead(t *testing.T) {
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 				localNamesCatalog("fx").answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Authored(t.Context()))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Authored(t.Context()))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(viewsAndRoutines(got), qt.DeepEquals, []string{
@@ -101,7 +101,7 @@ func TestReader_NamesEachObjectsDatabaseInAServerRead(t *testing.T) {
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 				localNamesCatalog(nil).answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Authored(t.Context()))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Authored(t.Context()))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(viewsAndRoutines(got), qt.DeepEquals, []string{
@@ -139,7 +139,7 @@ func TestReader_NamesNoDatabaseOnASequenceInAOneDatabaseRead(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 		sequenceCatalog{localNamesCatalog("fx")}.answer))
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
 		ReadSchemaContext(readscope.Authored(t.Context()))
 
 	c.Assert(err, qt.IsNil)
@@ -154,7 +154,7 @@ func TestReader_NamesTheDatabaseOnASequenceInAServerRead(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 		sequenceCatalog{localNamesCatalog(nil)}.answer))
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
 		ReadSchemaContext(readscope.Authored(t.Context()))
 
 	c.Assert(err, qt.IsNil)
@@ -188,7 +188,7 @@ func TestReader_AsksSelectorsAboutRoutinesAndViewsInTheirDatabase(t *testing.T) 
 		localNamesCatalog(nil).answer))
 	var asked []string
 
-	_, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Selecting(t.Context(), objectsAsked(&asked)))
+	_, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Selecting(t.Context(), objectsAsked(&asked)))
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(asked, qt.Contains, "routines fx/f_double")
@@ -250,7 +250,7 @@ func TestReader_NamesNoDatabaseInASequenceDefaultInAOneDatabaseRead(t *testing.T
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 		sequenceDefaultCatalog{sequenceCatalog{localNamesCatalog("fx")}}.answer))
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
 		ReadSchemaContext(readscope.Authored(t.Context()))
 
 	c.Assert(err, qt.IsNil)
@@ -272,7 +272,7 @@ func TestReader_NamesTheDatabaseInASequenceDefaultInAServerRead(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"},
 		sequenceDefaultCatalog{sequenceCatalog{localNamesCatalog(nil)}}.answer))
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.Of(map[capability.Capability]bool{capability.Sequences: true})).
 		ReadSchemaContext(readscope.Authored(t.Context()))
 
 	c.Assert(err, qt.IsNil)

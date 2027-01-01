@@ -32,7 +32,7 @@ func TestReader_RecordsTheAccountBesideAViewsDefiner(t *testing.T) {
 			catalog.routines = nil
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"}, catalog.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Authored(t.Context()))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Authored(t.Context()))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Views, qt.HasLen, 1)

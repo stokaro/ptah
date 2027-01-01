@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestViewDefinitions_TheCheckOptionIsCompared covers the rule this comparison
@@ -94,11 +93,8 @@ func TestViewDefinitions_TheCheckOptionIsCompared(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			viewDiff := compare.ViewDefinitionsWithDialect(
-				schemamodel.View{Name: "v", Body: "SELECT 1", WithCheck: test.withCheck, LocalCheck: test.local},
-				catalog.View{Name: "v", Body: "SELECT 1", CheckOption: test.reported},
-				"postgres",
-			)
+			viewDiff := on(c, "postgres").view(c, schemamodel.View{Name: "v", Body: "SELECT 1", WithCheck: test.withCheck, LocalCheck: test.local},
+				catalog.View{Name: "v", Body: "SELECT 1", CheckOption: test.reported})
 
 			c.Assert(viewDiff.Changes["with_check"], qt.Equals, test.wantChange,
 				qt.Commentf("%s", test.why))
@@ -127,7 +123,7 @@ func TestViewDefinitions_ACheckOptionInTheQuery(t *testing.T) {
 				c := qt.New(t)
 				declared := schemamodel.View{Name: "v", Body: test.body}
 
-				diff := compare.ViewDefinitionsWithDialect(declared, catalog.View{Name: "v", Body: query, CheckOption: test.reported}, dialect)
+				diff := on(c, dialect).view(c, declared, catalog.View{Name: "v", Body: query, CheckOption: test.reported})
 
 				c.Assert(diff.Changes, qt.DeepEquals, test.want)
 				c.Assert(diff.Desired, qt.DeepEquals, declared)
@@ -158,7 +154,7 @@ func TestViewDefinitions_AnOptionTheAuthorNamed(t *testing.T) {
 			c := qt.New(t)
 			held := catalog.View{Name: "v", Body: query + " WITH CHECK OPTION CONSTRAINT V_CK"}
 
-			diff := compare.ViewDefinitionsWithDialect(test.declared, held, "oracle")
+			diff := on(c, "oracle").view(c, test.declared, held)
 
 			c.Assert(len(diff.Changes) > 0, qt.Equals, test.changed, qt.Commentf("%v", diff.Changes))
 			c.Assert(diff.PreviousBody, qt.Equals, held.Body)

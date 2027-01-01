@@ -7,9 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestGrants_ObjectGrants_HappyPath compares grants on YDB scheme objects an
@@ -35,7 +33,7 @@ func TestGrants_ObjectGrants_HappyPath(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("ydb"))
+	provided("ydb").grants(desired, database, diff)
 
 	c.Assert(diff.GrantsAdded, qt.DeepEquals, []difftypes.GrantRef{
 		{Role: "reader", Privilege: "YDB.GRANULAR.SELECT_ROW", ObjectType: "SECRET", ObjectName: "app.events"},
@@ -69,7 +67,7 @@ func TestGrants_KeepsASecretsImplicitEntry(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("ydb"))
+			provided("ydb").grants(desired, database, diff)
 
 			c.Assert(diff.GrantsAdded, qt.HasLen, 0)
 			c.Assert(diff.GrantsRemoved, qt.HasLen, 0)

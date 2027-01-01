@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/planner/changenode"
 	"ptah.run/internal/tableref"
 )
 
@@ -109,12 +110,12 @@ func (p *Planner) revokeDenies(result []ast.Node, diff *difftypes.SchemaDiff, dr
 		}
 		if held, kept := d.keptOnWholeObject(diff, denied, dropped); kept {
 			result = append(result, ast.NewGrantPrivilege(denied.Role, denied.ObjectType, denied.ObjectName, []string{denied.Privilege}).
-				SetColumns(grantColumns(denied)).
+				SetColumns(changenode.GrantColumns(denied)).
 				SetWithOption(held.WithOption && !removes(diff.GrantOptionsRevoked, held)))
 			continue
 		}
 		result = append(result, ast.NewRevokePrivilege(denied.Role, denied.ObjectType, denied.ObjectName, []string{denied.Privilege}).
-			SetColumns(grantColumns(denied)).
+			SetColumns(changenode.GrantColumns(denied)).
 			SetGrantedBy(p.revokeGrantor(denied)))
 	}
 	return result
@@ -192,7 +193,7 @@ func (d denies) deny(diff *difftypes.SchemaDiff, denied difftypes.GrantRef, drop
 		return nil, err
 	}
 	return ast.NewDenyPrivilege(denied.Role, denied.ObjectType, denied.ObjectName, []string{denied.Privilege}).
-		SetColumns(grantColumns(denied)).
+		SetColumns(changenode.GrantColumns(denied)).
 		SetCascade(cascade), nil
 }
 

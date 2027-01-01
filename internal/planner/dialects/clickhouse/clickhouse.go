@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/planner/changenode"
 	"ptah.run/internal/planner/columnchange"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/schemaprecondition"
@@ -310,7 +311,7 @@ func modifiedColumn(table string, change difftypes.ColumnDiff, enums []schemamod
 	if change.Desired.Name == "" {
 		return nil, fmt.Errorf("%w: the diff carries no column definition for %s.%s", ptaherr.ErrInvalidSchemaDiff, table, change.ColumnName)
 	}
-	nodes := appendColumnComment(nil, table, change)
+	nodes := changenode.AppendColumnComment(nil, table, change)
 	if change.CommentChange != nil && len(change.Changes) == 0 {
 		return nodes, nil
 	}
@@ -326,7 +327,7 @@ func modifiedColumn(table string, change difftypes.ColumnDiff, enums []schemamod
 			PreviousType:          columnchange.PreviousType(change),
 			TypeNarrows:           change.TypeNarrows,
 			TypeNarrowingKnown:    change.PreviousType != "",
-			PreviousNullable:      previousColumnNullable(change.Changes["nullable"]),
+			PreviousNullable:      columnchange.WasTrue(change.Changes["nullable"]),
 			HasPreviousNullable:   change.Changes["nullable"] != "",
 			PreviousDefault:       previousDefault,
 			HasPreviousDefault:    defaultChanged,
@@ -428,27 +429,4 @@ func (p *Planner) dropTable(name string) ast.Node {
 		drop.SetComment("WARNING: dropping table will delete all data")
 	}
 	return drop
-}
-
-func previousColumnNullable(change string) bool {
-	before, _, ok := strings.Cut(change, " -> ")
-	return ok && strings.TrimSpace(before) == "true"
-}
-
-// appendColumnComment plans a column's comment change as a statement of its
-// own. MODIFY COLUMN restates the type and the default and leaves the comment
-// the column holds, so a change planned only as one never reaches the server
-// and is planned again on every apply.
-func appendColumnComment(result []ast.Node, table string, colDiff difftypes.ColumnDiff) []ast.Node {
-	if colDiff.CommentChange == nil {
-		return result
-	}
-	return append(result, &ast.AlterTableNode{
-		Name: table,
-		Operations: []ast.AlterOperation{&ast.SetCommentOperation{
-			Column:     colDiff.ColumnName,
-			Comment:    colDiff.CommentChange.Desired,
-			HasCurrent: colDiff.CommentChange.Current != "",
-		}},
-	})
 }

@@ -50,8 +50,8 @@ import (
 	"ptah.run/internal/typechange"
 )
 
-// TableColumns compares the columns of one table under no dialect's rules. It is
-// [TableColumnsWithDialect] with an empty dialect.
+// TableColumnsWithSemantics compares the columns of one table under explicit
+// catalog identifier rules, with none of the facts a [TableContext] carries.
 //
 // The fields of an embedded struct are expanded first, by
 // [generatedschema.FieldsForTable], and compared as columns of the table.
@@ -60,29 +60,6 @@ import (
 // holds them as one created from scratch does. Removed columns keep the order
 // the table holds them in, so a rollback puts them back where they were.
 // Modified columns are sorted by name.
-func TableColumns(genTable schemamodel.Table, dbTable catalog.Table, desired *schemamodel.Database) difftypes.TableDiff {
-	return TableColumnsWithDialect(genTable, dbTable, desired, "")
-}
-
-// TableColumnsWithDialect compares one table's columns with dialect-aware
-// normalization for catalog-rewritten generated expressions.
-func TableColumnsWithDialect(
-	genTable schemamodel.Table,
-	dbTable catalog.Table,
-	desired *schemamodel.Database,
-	dialect string,
-) difftypes.TableDiff {
-	return TableColumnsWithSemantics(
-		genTable,
-		dbTable,
-		desired,
-		dialect,
-		identifier.ForDialect(dialect),
-	)
-}
-
-// TableColumnsWithSemantics compares one table's columns using explicit
-// catalog identifier rules.
 func TableColumnsWithSemantics(
 	genTable schemamodel.Table,
 	dbTable catalog.Table,
@@ -311,110 +288,6 @@ func storedCommentChange(dialect, desired, current string) *difftypes.CommentCha
 	return commentChange(desired, current)
 }
 
-// Columns performs detailed property-level comparison between a generated column and database column.
-//
-// This function is the most granular level of schema comparison, analyzing individual
-// column properties to detect differences that require migration. It handles complex
-// cross-database type normalization and property comparison logic.
-//
-// # Property Comparison Categories
-//
-// The function compares five main categories of column properties:
-//  1. **Data Types**: Handles cross-database type normalization and comparison
-//  2. **Nullability**: Considers primary key implications and explicit nullable settings
-//  3. **Primary Key**: Compares primary key constraint status
-//  4. **Uniqueness**: Compares unique constraint status
-//  5. **Default Values**: Handles auto-increment special cases and type-specific normalization
-//
-// # Complex Logic Areas
-//
-// **Type Normalization**:
-//   - Uses Type() to handle cross-database type variations
-//   - Considers both DataType and UDTName from database introspection
-//   - Handles PostgreSQL user-defined types vs standard types
-//
-// **Nullability Logic**:
-//   - Primary key columns are always NOT NULL regardless of field definition
-//   - Explicit nullable settings override default behavior
-//   - Database "YES"/"NO" strings converted to boolean for comparison
-//
-// **Auto-increment Handling**:
-//   - SERIAL columns have special default value handling
-//   - Database shows sequence defaults, but entities expect empty defaults
-//   - Prevents false positives for auto-increment columns
-//
-// # Example Comparisons
-//
-// **Type difference detection**:
-//
-//	```
-//	Generated: VARCHAR(255)
-//	Database:  VARCHAR(100)
-//	Result:    Changes["type"] = "varchar -> varchar" (normalized)
-//	```
-//
-// **Nullability change**:
-//
-//	```
-//	Generated: nullable=false
-//	Database:  nullable=true
-//	Result:    Changes["nullable"] = "true -> false"
-//	```
-//
-// **Primary key promotion**:
-//
-//	```
-//	Generated: primary=true
-//	Database:  primary=false
-//	Result:    Changes["primary_key"] = "false -> true"
-//	```
-//
-// **Default value normalization**:
-//
-//	```
-//	Generated: default=""
-//	Database:  default_expr="NULL"
-//	Result:    No change (both normalize to empty string)
-//	```
-//
-// # Parameters
-//
-//   - genCol: Generated column definition from Go struct field
-//   - dbCol: Current database column from introspection
-//
-// # Return Value
-//
-// Returns a ColumnDiff with:
-//   - ColumnName: Name of the column being compared
-//   - Changes: Map of property changes in "old -> new" format
-//
-// # Cross-Database Considerations
-//
-// The function handles database-specific variations:
-//   - **PostgreSQL**: UDT names, SERIAL types, native boolean types
-//   - **MySQL/MariaDB**: TINYINT boolean representation, AUTO_INCREMENT
-//   - **Type mapping**: Intelligent normalization for accurate comparison
-func Columns(genCol schemamodel.Field, dbCol catalog.Column) difftypes.ColumnDiff {
-	return ColumnsWithDialect(genCol, dbCol, "")
-}
-
-// ColumnsWithDialect compares two columns using dialect-specific expression
-// normalization where catalog readback rewrites equivalent SQL.
-//
-// It knows nothing about which type names the desired schema declares as
-// domains, so it decides a domain from the DATABASE column alone. Every
-// comparison that has a desired schema to consult goes through
-// tableColumnsWithSemantics, which passes that set down.
-func ColumnsWithDialect(genCol schemamodel.Field, dbCol catalog.Column, dialect string) difftypes.ColumnDiff {
-	return ColumnsWithRules(genCol, dbCol, dialect, schemacomparison.Rules{})
-}
-
-// ColumnsWithRules is [ColumnsWithDialect] with the target's comparison rules,
-// whose column members are nil where it registers none.
-func ColumnsWithRules(genCol schemamodel.Field, dbCol catalog.Column, dialect string, rules schemacomparison.Rules) difftypes.ColumnDiff {
-	return columnsWithDesiredTypes(genCol, dbCol, dialect, desiredTypes{}, columnContext{rules: rules.Columns, generated: rules.GeneratedExpressions})
-}
-
 // columnContext carries what a column comparison needs about the table it sits
 // in and about the server that answered for the schema.
 //
@@ -483,6 +356,14 @@ func (ctx columnContext) columnSpelling(dialect, column string) (config.ColumnSp
 	return spelling, ok && spelling.Resolved
 }
 
+// columnsWithDesiredTypes compares one column both sides hold, and returns each
+// property that differs under its key in Changes, as [difftypes.ChangeText]
+// writes it. types are the types the desired schema declares, which the type of
+// a column can name, and ctx is what is known of the table and the server.
+//
+// A column of a primary key is NOT NULL whatever its declaration says, and the
+// default of an auto-increment column belongs to its sequence, so neither is a
+// difference.
 func columnsWithDesiredTypes(
 	genCol schemamodel.Field,
 	dbCol catalog.Column,
@@ -504,7 +385,7 @@ func columnsWithDesiredTypes(
 
 	heldUpdate, wantedUpdate := updateExpression(dbCol.Facets, dialect), updateExpression(genCol.Facets, dialect)
 	if heldUpdate != wantedUpdate {
-		colDiff.Changes["on_update"] = heldUpdate + " -> " + wantedUpdate
+		colDiff.Changes["on_update"] = difftypes.ChangeText(heldUpdate, wantedUpdate)
 	}
 
 	dbRawType := dbCol.RawType()
@@ -664,9 +545,9 @@ func columnCollationChange(desired schemamodel.Field, current catalog.Column, di
 		if declaredCollationHolds(declared, desired.Type, held, collationNamesOn(facts.CollationNames, aliases)) {
 			return ""
 		}
-		return held + " -> " + declared
+		return difftypes.ChangeText(held, declared)
 	}
-	change := current.Collate + " -> " + desired.Collate
+	change := difftypes.ChangeText(current.Collate, desired.Collate)
 	if qualifiedCollations.Get(dialect) {
 		if qualifiedCollationHolds(desired.Collate, current) {
 			return ""
@@ -879,7 +760,7 @@ func applyDeclaredSerial(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field
 		expression = "nextval('" + quotedSequence(ctx.schema, colDiff.SerialSequence) + "')"
 	}
 	delete(colDiff.Changes, "default")
-	colDiff.Changes["default_expr"] = live + " -> " + expression
+	colDiff.Changes["default_expr"] = difftypes.ChangeText(live, expression)
 	colDiff.Desired.DefaultExpr = expression
 }
 
@@ -967,7 +848,7 @@ func identityChange(genCol schemamodel.Field, dbCol catalog.Column, dialect stri
 		if declared == held {
 			return ""
 		}
-		return held + " -> " + declared
+		return difftypes.ChangeText(held, declared)
 	}
 	if !facts.IdentityColumns {
 		return ""
@@ -977,7 +858,7 @@ func identityChange(genCol schemamodel.Field, dbCol catalog.Column, dialect stri
 		(declared == "" && declaresSerial(genCol) && held != identityAlways) {
 		return ""
 	}
-	return held + " -> " + declared
+	return difftypes.ChangeText(held, declared)
 }
 
 // identityMatchesLiveSerial reports a declared identity generated BY DEFAULT over a
@@ -1101,7 +982,7 @@ func columnDefaultChange(
 			return "", ""
 		}
 		if !sameColumnDefault(genCol, genDefault, dbDefault, genType, dialect, ctx) {
-			return idxName, fmt.Sprintf("%s -> %s", dbDefault, shownDefault(genCol, genDefault, genType))
+			return idxName, difftypes.ChangeText(dbDefault, shownDefault(genCol, genDefault, genType))
 		}
 	}
 
@@ -1751,10 +1632,10 @@ func nationalCharCollationMatches(collation, charset string) bool {
 // declaredColumnTypeChange compares a catalog type with a declared one, as written.
 func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect string) string {
 	if comparisonOf(dialect).MapsDeclaredTypes && oracleCharacterTypeChanged(dbRawType, oracletype.Map(genCol.Type)) {
-		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
+		return difftypes.ChangeText(dbRawType, genCol.Type)
 	}
 	if comparisonOf(dialect).MapsPortableTypes && sqlServerCharacterWidthChanged(dbRawType, genCol.Type) {
-		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
+		return difftypes.ChangeText(dbRawType, genCol.Type)
 	}
 	// A type spelled with its size and one spelled without it name what the engine builds
 	// for both, as `char` and `char(1)` do everywhere and `float` and `float(53)` do on
@@ -1774,9 +1655,9 @@ func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect strin
 	case genType != dbType:
 		return typeChangeText(dbRawType, genCol.Type, dbType, genType, dialect)
 	case timePrecisionOf(dbRawType, precision) != timePrecisionOf(genCol.Type, precision):
-		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
+		return difftypes.ChangeText(dbRawType, genCol.Type)
 	case shouldReportSizedTypeChange(arrayElementOf(dbRawType), arrayElementOf(genCol.Type), dialect):
-		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
+		return difftypes.ChangeText(dbRawType, genCol.Type)
 	}
 	return ""
 }
@@ -1921,7 +1802,7 @@ func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
 // on ClickHouse, whose change holds the canonical types where the raw ones may not be.
 func typeChangeOperands(change, dbRawType, renderedType, dialect string) (before, after string) {
 	if comparisonOf(dialect).NullableTypes {
-		before, after, _ = strings.Cut(change, " -> ")
+		before, after, _ = difftypes.CutChange(change)
 		return before, after
 	}
 	return dbRawType, renderedType
@@ -2015,7 +1896,7 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 		return ""
 	}
 	if change == "" {
-		return fmt.Sprintf("%s -> %s", current, rendered)
+		return difftypes.ChangeText(current, rendered)
 	}
 	return change
 }
@@ -2420,9 +2301,9 @@ func resolvedDeclaredType(declared, dialect string, defaultIntSize int) string {
 // so there the raw spellings are reported instead (stokaro/ptah#2040).
 func typeChangeText(dbRawType, genRawType, dbNormalized, genNormalized, dialect string) string {
 	if comparisonOf(dialect).TypeAffinity {
-		return fmt.Sprintf("%s -> %s", strings.TrimSpace(dbRawType), strings.TrimSpace(genRawType))
+		return difftypes.ChangeText(strings.TrimSpace(dbRawType), strings.TrimSpace(genRawType))
 	}
-	return fmt.Sprintf("%s -> %s", dbNormalized, genNormalized)
+	return difftypes.ChangeText(dbNormalized, genNormalized)
 }
 
 // clickHouseColumnTypeChange compares a ClickHouse column's type as the
@@ -2458,7 +2339,7 @@ func clickHouseColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, 
 	if chtype.Canonical(declared) == chtype.Canonical(current) {
 		return ""
 	}
-	return fmt.Sprintf("%s -> %s", current, declared)
+	return difftypes.ChangeText(current, declared)
 }
 
 // clickHouseMappedType is the type the ClickHouse renderer writes for a
@@ -2672,7 +2553,7 @@ func generatedColumnDiff(
 	if sameExpression && genKind == dbKind {
 		return ""
 	}
-	return fmt.Sprintf("%s %s -> %s %s", dbKind, dbExpr, genKind, genExpr)
+	return difftypes.ChangeText(dbKind+" "+dbExpr, genKind+" "+genExpr)
 }
 
 // resolvedExpression is what a server answered about the expression of a
@@ -2695,7 +2576,7 @@ func generatedKindDiff(genCol schemamodel.Field, dbCol catalog.Column) string {
 	if genKind == dbKind {
 		return ""
 	}
-	return fmt.Sprintf("%s -> %s", dbKind, genKind)
+	return difftypes.ChangeText(dbKind, genKind)
 }
 
 // normalizeGeneratedExpression reduces a generated column's expression to the
@@ -2820,7 +2701,7 @@ func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacom
 
 func applyColumnDifference(changes map[string]string, key string, difference *schemacomparison.ColumnDifference) {
 	if difference.Relation == schemacomparison.ColumnChanged {
-		changes[key] = fmt.Sprintf("%s -> %s", difference.Current, difference.Desired)
+		changes[key] = difftypes.ChangeText(difference.Current, difference.Desired)
 	}
 }
 
@@ -2849,7 +2730,7 @@ func columnNullable(field schemamodel.Field, dialect string, ctx columnContext) 
 func applyColumnSequence(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, ctx columnContext) {
 	if receipt, owned := ctx.receipts[schemacomparison.ColumnSequence]; owned {
 		for _, change := range receipt.Sequence.Changes {
-			colDiff.Changes[string(change.Attribute)] = fmt.Sprintf("%s -> %s", change.Current, change.Desired)
+			colDiff.Changes[string(change.Attribute)] = difftypes.ChangeText(change.Current, change.Desired)
 		}
 		if len(receipt.Sequence.Changes) > 0 {
 			colDiff.CurrentSequenceRestart = dbCol.SequenceRestart
@@ -2903,7 +2784,7 @@ func applyOwnedSequenceType(colDiff *difftypes.ColumnDiff, genCol schemamodel.Fi
 	if keepsColumnType && !pgtypename.IntegerWidens(held, declared) {
 		return
 	}
-	colDiff.Changes["sequence_type"] = held + " -> " + declared
+	colDiff.Changes["sequence_type"] = difftypes.ChangeText(held, declared)
 	colDiff.OwnedSequence = dbCol.OwnedSequence
 }
 
@@ -2922,7 +2803,7 @@ func applyDefaultNameChange(changes map[string]string, genCol schemamodel.Field,
 		dbCol.DefaultConstraintName == declared {
 		return
 	}
-	changes["default_name"] = dbCol.DefaultConstraintName + " -> " + declared
+	changes["default_name"] = difftypes.ChangeText(dbCol.DefaultConstraintName, declared)
 }
 
 // updateExpression lets a target describe its automatic update clause.
@@ -2947,10 +2828,10 @@ func applyIdentityOptions(colDiff *difftypes.ColumnDiff, genCol schemamodel.Fiel
 		switch {
 		case heldErr != nil || desiredErr != nil:
 			if dbCol.IdentityOptions != genCol.IdentityOptions {
-				colDiff.Changes["identity_options"] = cmp.Or(dbCol.IdentityOptions, held.String()) + " -> " + genCol.IdentityOptions
+				colDiff.Changes["identity_options"] = difftypes.ChangeText(cmp.Or(dbCol.IdentityOptions, held.String()), genCol.IdentityOptions)
 			}
 		case held != desired:
-			colDiff.Changes["identity_options"] = held.String() + " -> " + desired.String()
+			colDiff.Changes["identity_options"] = difftypes.ChangeText(held.String(), desired.String())
 		}
 	}
 }

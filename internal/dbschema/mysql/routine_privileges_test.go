@@ -66,7 +66,7 @@ func TestReader_ReadsThePrivilegesOnRoutines_HappyPath(t *testing.T) {
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, dbtest.MySQLAllGrants,
 				procsPriv(rows, nil, visibleCatalog{selected: "shop", routines: [][]driver.Value{procedureRow("p", "SELECT 1"), functionRow("price", "RETURN 1")}}.answer)))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.RoutinePrivileges, qt.DeepEquals, catalog.RoutinePrivileges{Grants: []catalog.RoutineGrant{
@@ -120,7 +120,7 @@ func TestReader_KeepsTheAccountsOwnRowOnRoutinesWithARoleActive(t *testing.T) {
 			db := dbtest.Open(t, currentRole(test.role, dbtest.MySQLSession(test.version, grants,
 				procsPriv(rows, nil, visibleCatalog{selected: "shop", routines: [][]driver.Value{procedureRow("p", "SELECT 1"), functionRow("price", "RETURN 1")}}.answer))))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.RoutinePrivileges, qt.DeepEquals, catalog.RoutinePrivileges{Grants: test.want})
@@ -142,7 +142,7 @@ func TestReader_RecordsThePrivilegesOnRoutinesTheReaderMayNotGrant(t *testing.T)
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, grants,
 		procsPriv(rows, nil, visibleCatalog{selected: "shop", routines: [][]driver.Value{procedureRow("p", "SELECT 1"), functionRow("price", "RETURN 1")}}.answer)))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.RoutinePrivileges, qt.DeepEquals, catalog.RoutinePrivileges{Grants: []catalog.RoutineGrant{
@@ -161,7 +161,7 @@ func TestReader_ReadsNoPrivilegesOnRoutinesTheDropKeeps(t *testing.T) {
 		procsPriv([][]driver.Value{{"u1", "%", "p", "PROCEDURE", "Execute"}}, refused, visibleCatalog{selected: "shop", routines: [][]driver.Value{procedureRow("p", "SELECT 1"), functionRow("price", "RETURN 1")}}.answer))
 	db := dbtest.Open(t, automaticSPPrivileges(0, session))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.RoutinePrivileges, qt.DeepEquals, catalog.RoutinePrivileges{})
@@ -176,7 +176,7 @@ func TestReader_RecordsARefusedReadOfThePrivilegesOnRoutines(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants,
 		procsPriv(nil, refused, visibleCatalog{selected: "shop", routines: [][]driver.Value{procedureRow("p", "SELECT 1"), functionRow("price", "RETURN 1")}}.answer)))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.RoutinePrivileges, qt.DeepEquals, catalog.RoutinePrivileges{Refused: true})
@@ -189,7 +189,7 @@ func TestReader_ReadsThePrivilegesOnRoutines_FailurePath(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants,
 		procsPriv(nil, broken, visibleCatalog{selected: "shop", routines: [][]driver.Value{procedureRow("p", "SELECT 1"), functionRow("price", "RETURN 1")}}.answer)))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, `failed to read privileges on routines: .*connection reset`)
 	c.Assert(got, qt.IsNil)
@@ -208,7 +208,7 @@ func TestReader_LeavesOutPrivilegesOnMissingRoutines(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants,
 		procsPriv(rows, nil, visible.answer)))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.RoutinePrivileges.Grants, qt.DeepEquals, []catalog.RoutineGrant{

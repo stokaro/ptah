@@ -7,9 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestConstraints_NameCaseFollowsTheEngineThatResolvesIt pins which spellings of
@@ -60,11 +58,10 @@ func TestConstraints_NameCaseFollowsTheEngineThatResolvesIt(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.ConstraintsWithSemantics(
+			on(c, test.dialect).constraints(
 				widgetDeclaringLowerCaseConstraint(),
 				widgetReportingUpperCaseConstraint(),
-				diff, nil, identifier.ForDialect(test.dialect),
-			)
+				diff)
 
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.wantAdded)
 			c.Assert(diff.ConstraintsRemoved.Names(), qt.DeepEquals, test.wantRemoved)
@@ -135,11 +132,10 @@ func TestConstraints_ASynthesizedForeignKeyMatchesTheCatalogsSpelling(t *testing
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.ConstraintsWithSemantics(
+			on(c, "mysql").constraints(
 				widgetReferencingParent(),
 				parentAndWidgetHoldingForeignKey(test.catalogSpelling),
-				diff, nil, identifier.ForDialect("mysql"),
-			)
+				diff)
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)

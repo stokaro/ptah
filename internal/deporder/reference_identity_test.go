@@ -20,7 +20,7 @@ func TestTablesForCreate_PreservesStructuralIdentity(t *testing.T) {
 	c.Assert(tables[1].StructName, qt.Equals, "Literal")
 }
 
-func TestGeneratedTableDependencies_PreservesStructuralIdentity(t *testing.T) {
+func TestTableGraph_PreservesStructuralIdentity(t *testing.T) {
 	c := qt.New(t)
 	schema := referenceCollisionSchema()
 	schema.Tables = append(schema.Tables, schemamodel.Table{StructName: "Child", Name: "children"})
@@ -29,7 +29,7 @@ func TestGeneratedTableDependencies_PreservesStructuralIdentity(t *testing.T) {
 		{StructName: "Child", Name: "qualified_id", Type: "INTEGER", Foreign: "tenant.data(id)"},
 	}
 
-	dependencies := deporder.GeneratedTableDependencies(schema)
+	dependencies := deporder.TableGraph(schema).Dependencies
 
 	c.Assert(dependencies["children"], qt.DeepEquals, []string{`"tenant.data"`, "tenant.data"})
 }

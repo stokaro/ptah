@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // Only one of the two engines records the USING clause it was given, so only
@@ -60,7 +59,7 @@ func TestIndexes_MariaDBAccessMethod_FailurePath(t *testing.T) {
 			desired, current := accessMethodPair(test.desiredType, test.reportedType)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, current, diff, platform.MariaDB, builtinRules(c, platform.MariaDB))
+			on(c, platform.MariaDB).indexes(desired, current, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, want)
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, want)
@@ -93,7 +92,7 @@ func TestIndexes_MariaDBAccessMethod_HappyPath(t *testing.T) {
 			desired, current := accessMethodPair(test.desiredType, test.reportedType)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, current, diff, test.dialect, builtinRules(c, test.dialect))
+			on(c, test.dialect).indexes(desired, current, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)

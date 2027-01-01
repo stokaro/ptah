@@ -6,8 +6,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
-	"ptah.run/config"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -42,7 +42,7 @@ func TestTablesAndColumns_CountsThePairs(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TablesAndColumns(desired, database, diff)
+	on(c, platform.Postgres).tables(c, desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Tables: 1, Columns: 2})
 	c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, []string{"audit"})
@@ -66,7 +66,7 @@ func TestTablesAndColumns_CountsATableThatDoesNotDiffer(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TablesAndColumns(desired, database, diff)
+	on(c, platform.Postgres).tables(c, desired, database, diff)
 
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Tables: 1, Columns: 1})
@@ -92,7 +92,7 @@ func TestIndexes_CountsTheIndexesThePlanKeeps(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Indexes(desired, database, diff)
+	on(c, platform.Postgres).indexes(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Indexes: 2})
 	c.Assert(diff.IndexVisibilityChanged, qt.HasLen, 1)
@@ -115,7 +115,7 @@ func TestEnums_CountsTheTypesAndValuesBothSidesHold(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Enums(desired, database, diff)
+	on(c, platform.Postgres).enums(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Enums: 1, EnumValues: 2})
 	c.Assert(diff.EnumsAdded, qt.HasLen, 1)
@@ -177,8 +177,8 @@ func TestRLS_CountsPoliciesAndEnabledTablesBothSidesHold(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.RLSPolicies(desired, database, diff, compare.CoverageOf(desired, database))
-	compare.RLSEnabledTables(desired, database, diff)
+	on(c, platform.Postgres).policies(desired, database, diff)
+	on(c, platform.Postgres).rowSecurity(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{RLSPolicies: 1, RLSEnabledTables: 1})
 	c.Assert(diff.RLSPoliciesAdded, qt.HasLen, 1)
@@ -225,7 +225,7 @@ func TestConstraints_CountsTheConstraintsThePlanKeeps(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Constraints(desired, database, diff, &config.CompareOptions{})
+	on(c, platform.Postgres).constraints(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Constraints: 1})
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
@@ -261,7 +261,7 @@ func TestSequences_CountsTheSequencesBothSidesHold(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Sequences(desired, database, diff, compare.CoverageOf(desired, database))
+	on(c, platform.Postgres).sequences(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Sequences: 2})
 	c.Assert(diff.SequencesModified, qt.HasLen, 1)
@@ -293,25 +293,9 @@ func TestViewLikes_CountsTheViewsBothSidesHold(t *testing.T) {
 			{Schema: "public", Name: "monthly", Body: "SELECT 3"},
 		},
 	}
-	tests := []struct {
-		name    string
-		compare func(*difftypes.SchemaDiff)
-	}{
-		{
-			name: "by name",
-			compare: func(diff *difftypes.SchemaDiff) {
-				compare.ViewsWithDialect(desired, database, diff, "postgres")
-				compare.MaterializedViewsWithDialect(desired, database, diff, "postgres")
-			},
-		},
-		{
-			name: "by identity",
-			compare: func(diff *difftypes.SchemaDiff) {
-				semantics := identifier.ForDialect("postgres")
-				compare.ViewsWithSemantics(desired, database, diff, "postgres", semantics, nil, compare.ViewSession{}, nil)
-				compare.MaterializedViewsWithSemantics(desired, database, diff, "postgres", semantics, nil, compare.ViewSession{}, nil)
-			},
-		},
+	tests := []struct{ name, dialect string }{
+		{name: "by name", dialect: platform.ClickHouse},
+		{name: "by identity", dialect: platform.Postgres},
 	}
 
 	for _, test := range tests {
@@ -319,7 +303,8 @@ func TestViewLikes_CountsTheViewsBothSidesHold(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			test.compare(diff)
+			on(c, test.dialect).views(c, desired, database, diff)
+			on(c, test.dialect).materializedViews(c, desired, database, diff)
 
 			c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Views: 2, MaterializedViews: 1})
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -346,7 +331,7 @@ func TestTriggers_CountsTheTriggersBothSidesHold(t *testing.T) {
 	})
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, database, diff, "mysql")
+	on(c, "mysql").triggers(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Triggers: 1})
 	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
@@ -379,7 +364,7 @@ func TestGrants_CountsTheGrantsBothSidesHold(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Grants(desired, database, diff)
+	on(c, platform.Postgres).grants(desired, database, diff)
 
 	c.Assert(diff.Matched, qt.Equals, difftypes.MatchedCounts{Grants: 3})
 	c.Assert(diff.GrantOptionsAdded, qt.HasLen, 1)

@@ -1435,7 +1435,7 @@ func withDeclaredObjects(diff *difftypes.SchemaDiff, desired *schemamodel.Databa
 		completed.DeclaredTables = desired.Tables
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired).Dependencies
 	}
 	if len(completed.DeclaredFunctions.Order) == 0 {
 		completed.DeclaredFunctions = difftypes.FunctionOrderingOf(desired)

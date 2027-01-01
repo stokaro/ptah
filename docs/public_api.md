@@ -538,6 +538,17 @@ of removed tables hold between them, so a planner drops a referenced table after
 the tables that reference it, which a declaration that no longer names them
 cannot order.
 
+`schemamodel.TableGraphOf` derives from the declarations which tables each table
+is created after and which foreign keys reference their own table. It changes
+nothing and needs no `Finalize`. `BuildDependencyGraph` stores its result, and
+`SelfReferencingFK.SameConstraint` says when two such keys are one.
+
+The `Changes` maps of a `difftypes` modification hold each change as one text,
+`old -> new`. `difftypes.ChangeText` writes it and `difftypes.CutChange` reads
+the two values back. A value can contain an arrow of its own, such as a default
+that reads a JSON field. Where that makes the text ambiguous, the separator is
+an arrow with more dashes than any other in the text.
+
 `schemacapture.PrimaryKeyFacets` and `DatabasePrimaryKeyFacets` address the
 settings of a table's primary key: those of the first PRIMARY KEY constraint
 the table owns, or the table's `PrimaryKeyFacets`, so a comparison and an owner

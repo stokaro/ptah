@@ -43,8 +43,8 @@ import (
 type columnChangeChecks struct {
 	drops     []ast.Node
 	readds    []ast.Node
-	dropped   map[constraintHostKey]struct{}
-	renamed   map[constraintHostKey]string
+	dropped   map[difftypes.ConstraintIdentity]struct{}
+	renamed   map[difftypes.ConstraintIdentity]string
 	holders   []difftypes.ConstraintRemovalInfo
 	semantics identifier.Semantics
 }
@@ -105,13 +105,13 @@ func (c columnChangeChecks) nameOf(table, name string) string {
 // on a rollback, so a rollback puts back what the forward plan left and its
 // own disables and validations restore the rest.
 func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChangeChecks {
-	plan := columnChangeChecks{dropped: make(map[constraintHostKey]struct{}), renamed: make(map[constraintHostKey]string)}
+	plan := columnChangeChecks{dropped: make(map[difftypes.ConstraintIdentity]struct{}), renamed: make(map[difftypes.ConstraintIdentity]string)}
 	if diff == nil || p.targetDialect() != platform.SQLServer {
 		return plan
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	plan.semantics = semantics
-	removed := make(map[constraintHostKey]bool, len(diff.ConstraintsRemoved))
+	removed := make(map[difftypes.ConstraintIdentity]bool, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
 		removed[info.Identity] = true
 	}
@@ -147,7 +147,7 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 			}
 		}
 	}
-	held := make(map[constraintHostKey]struct{})
+	held := make(map[difftypes.ConstraintIdentity]struct{})
 	for _, holder := range slices.Concat(
 		sqlservercolumnchange.NameHolders(p.targetDialect(), diff, semantics),
 		sqlservercolumnchange.DefaultNameHolders(p.targetDialect(), diff, semantics),
@@ -463,7 +463,7 @@ func refuseComputedDependents(table difftypes.TableDiff, columns sqlservercolumn
 // named of table, which the diff keeps, where the plan has no name to add it
 // back under ([serverNamedCheckRefusal]).
 func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDiff, columns sqlservercolumnchange.Columns, semantics identifier.Semantics) error {
-	removed := make(map[constraintHostKey]bool, len(diff.ConstraintsRemoved))
+	removed := make(map[difftypes.ConstraintIdentity]bool, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
 		removed[info.Identity] = true
 	}

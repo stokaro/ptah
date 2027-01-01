@@ -185,29 +185,17 @@ func reverseColumnDiffs(
 ) []difftypes.ColumnDiff {
 	reversed := make([]difftypes.ColumnDiff, len(columnDiffs))
 	for i, columnDiff := range columnDiffs {
-		// For column changes, we need to reverse the direction of changes
-		reversedChanges := make(map[string]string)
-		for key, change := range columnDiff.Changes {
-			// Split "old -> new" and reverse to "new -> old"
-			parts := strings.Split(change, " -> ")
-			if len(parts) == 2 {
-				reversedChanges[key] = parts[1] + " -> " + parts[0]
-			} else {
-				// If format is unexpected, keep as is
-				reversedChanges[key] = change
-			}
-		}
 		desired := priorColumn(prior, tableName, columnDiff.ColumnName, semantics)
 		// A serial column's prior field writes no default, since its type implies
 		// one. The forward plan took that default away, and only the change says
 		// what it was.
-		if restored, found := strings.CutSuffix(columnDiff.Changes["default_expr"], " -> "); found && desired.Default == "" && desired.DefaultExpr == "" {
+		if restored, after, found := difftypes.CutChange(columnDiff.Changes["default_expr"]); found && after == "" && desired.Default == "" && desired.DefaultExpr == "" {
 			desired.DefaultExpr = restored
 		}
 		sequence, sequenceSchema := restoredSerialSequence(columnDiff.Changes["default_expr"], tableName, removedSequences, semantics)
 		reversed[i] = difftypes.ColumnDiff{
 			ColumnName:           columnDiff.ColumnName,
-			Changes:              reversedChanges,
+			Changes:              reverseChangeMap(columnDiff.Changes),
 			Desired:              desired,
 			CommentChange:        reverseCommentChange(columnDiff.CommentChange),
 			CharsetChange:        reverseCharsetChange(columnDiff.CharsetChange),

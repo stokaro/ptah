@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/rundiag"
 )
@@ -198,6 +199,26 @@ func TestConverts(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(roundingscan.Converts(test.dialect, test.statement, change), qt.Equals, test.want)
+		})
+	}
+}
+
+func TestReferencedTables(t *testing.T) {
+	tests := []struct {
+		name, statement string
+		want            []string
+	}{
+		{name: "every parent, in order", want: []string{"parent", "app.tenant"},
+			statement: "ALTER TABLE prices MODIFY amount decimal(8,1), ADD CONSTRAINT fk1 FOREIGN KEY (pid) REFERENCES parent(id), " +
+				"ADD FOREIGN KEY (tid) REFERENCES `app`.`tenant`(id)"},
+		{name: "a name in double quotes", want: []string{"parent"}, statement: `ALTER TABLE prices ADD FOREIGN KEY (pid) REFERENCES "parent"(id)`},
+		{name: "a column of that name", statement: "ALTER TABLE prices MODIFY `references` decimal(8,1)"},
+		{name: "a word in a literal", statement: "ALTER TABLE prices MODIFY amount decimal(8,1) COMMENT 'REFERENCES parent(id)'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(roundingscan.ReferencedTables(platform.MySQL, test.statement), qt.DeepEquals, test.want)
 		})
 	}
 }

@@ -68,12 +68,12 @@ func TestMaterializedViewQuery_KeepsTheQuery(t *testing.T) {
 	}
 }
 
-// TestMaterializedViewsWithDialect_ComparesTheQuery pins the comparison that
+// TestMaterializedViews_ComparesTheQuery pins the comparison that
 // converges: a materialized view declared WITH NO DATA against the definition
 // PostgreSQL reports for it, which has no clause. Compared with the clause, the
 // view is changed on every plan, which drops and creates it and every view
 // that reads it (stokaro/ptah#5006).
-func TestMaterializedViewsWithDialect_ComparesTheQuery(t *testing.T) {
+func TestMaterializedViews_ComparesTheQuery(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -93,11 +93,11 @@ func TestMaterializedViewsWithDialect_ComparesTheQuery(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.MaterializedViewsWithDialect(&schemamodel.Database{
+			on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 				MaterializedViews: []schemamodel.MaterializedView{{Name: "order_snapshot", Body: test.declared}},
 			}, &catalog.Database{
 				MatViews: []catalog.MaterializedView{{Name: "order_snapshot", Body: test.stored}},
-			}, diff, platform.Postgres)
+			}, diff)
 
 			c.Assert(diff.MaterializedViewsModified, qt.HasLen, 0)
 			c.Assert(diff.Matched.MaterializedViews, qt.Equals, 1)
@@ -105,19 +105,19 @@ func TestMaterializedViewsWithDialect_ComparesTheQuery(t *testing.T) {
 	}
 }
 
-// TestMaterializedViewsWithDialect_DetectsAChangedQueryWithTheClause is the
+// TestMaterializedViews_DetectsAChangedQueryWithTheClause is the
 // control: the clause hides no change to the query, and the change keeps the
 // declared clause, so the view the plan creates again is created as declared.
-func TestMaterializedViewsWithDialect_DetectsAChangedQueryWithTheClause(t *testing.T) {
+func TestMaterializedViews_DetectsAChangedQueryWithTheClause(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 	declared := "SELECT sum(amount) AS total, count(*) AS n FROM orders WITH NO DATA"
 
-	compare.MaterializedViewsWithDialect(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{Name: "order_snapshot", Body: declared}},
 	}, &catalog.Database{
 		MatViews: []catalog.MaterializedView{{Name: "order_snapshot", Body: "SELECT sum(amount) AS total FROM orders"}},
-	}, diff, platform.Postgres)
+	}, diff)
 
 	c.Assert(diff.MaterializedViewsModified, qt.HasLen, 1)
 	c.Assert(diff.MaterializedViewsModified[0].Changes["body"], qt.Equals,

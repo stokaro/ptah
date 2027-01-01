@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestFunctionDefinitions_AParameterTypeIsComparedByWhatItMeans pins that the
@@ -59,11 +58,8 @@ func TestFunctionDefinitions_AParameterTypeIsComparedByWhatItMeans(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Parameters: test.declared, Body: "SELECT 1"},
-				catalog.Function{Name: "f", Parameters: test.reported, Body: "SELECT 1"},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Parameters: test.declared, Body: "SELECT 1"},
+				catalog.Function{Name: "f", Parameters: test.reported, Body: "SELECT 1"})
 
 			c.Assert(diff.Changes["parameters"], qt.Equals, "")
 		})
@@ -80,11 +76,8 @@ func TestFunctionDefinitions_AParameterTypeIsComparedByWhatItMeans(t *testing.T)
 func TestFunctionDefinitions_AParameterNameIsNotATypeAlias(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.FunctionDefinitionsWithDialect(
-		schemamodel.Function{Name: "f", Parameters: "float8 integer", Body: "SELECT 1"},
-		catalog.Function{Name: "f", Parameters: "float8 integer", Body: "SELECT 1"},
-		platform.Postgres,
-	)
+	diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Parameters: "float8 integer", Body: "SELECT 1"},
+		catalog.Function{Name: "f", Parameters: "float8 integer", Body: "SELECT 1"})
 
 	c.Assert(diff.Changes["parameters"], qt.Equals, "")
 }
@@ -106,11 +99,8 @@ func TestFunctionDefinitions_AGenuinelyDifferentParameterTypeIsStillAChange(t *t
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Parameters: test.declared, Body: "SELECT 1"},
-				catalog.Function{Name: "f", Parameters: test.reported, Body: "SELECT 1"},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Parameters: test.declared, Body: "SELECT 1"},
+				catalog.Function{Name: "f", Parameters: test.reported, Body: "SELECT 1"})
 
 			c.Assert(diff.Changes["parameters"], qt.Not(qt.Equals), "")
 		})
@@ -122,11 +112,8 @@ func TestFunctionDefinitions_AGenuinelyDifferentParameterTypeIsStillAChange(t *t
 func TestFunctionDefinitions_Float8IsAServerAlias(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.FunctionDefinitionsWithDialect(
-		schemamodel.Function{Name: "f", Parameters: "a float8", Body: "SELECT 1"},
-		catalog.Function{Name: "f", Parameters: "a double precision", Body: "SELECT 1"},
-		platform.MySQL,
-	)
+	diff := on(c, platform.MySQL).function(c, schemamodel.Function{Name: "f", Parameters: "a float8", Body: "SELECT 1"},
+		catalog.Function{Name: "f", Parameters: "a double precision", Body: "SELECT 1"})
 
 	c.Assert(diff.Changes["parameters"], qt.Equals, "")
 }

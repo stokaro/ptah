@@ -100,7 +100,7 @@ func TestReader_IndexBlockSizeWithoutMatchingStatistics_FailurePath(t *testing.T
 func (s *blockSizeServer) read(c *qt.C, ctx context.Context) error {
 	c.Helper()
 	db := dbtest.Open(c, dbtest.MySQLSession(dbtest.MariaDBVersion, dbtest.MySQLAllGrants, s.answer))
-	_, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(ctx)
+	_, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(ctx)
 	return err
 }
 

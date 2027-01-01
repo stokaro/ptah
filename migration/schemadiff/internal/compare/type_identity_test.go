@@ -23,7 +23,7 @@ func TestQualifiedTypeName_ACatalogNameKeepsItsDot(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := qualifiedTypeDiff(test.declared, "level.v", test.schema)
+			diff := qualifiedTypeDiff(c, test.declared, "level.v", test.schema)
 
 			c.Assert(diff.TablesModified, qt.HasLen, test.changes)
 		})

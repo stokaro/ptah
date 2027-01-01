@@ -101,8 +101,8 @@ func (m *Migrator) replayUpInItsMode(ctx context.Context, migration *Migration) 
 	if err != nil {
 		return err
 	}
-	if usesTransactionalProgressWitness(m.connectionDialect(), own.mode) {
-		if err := m.requireTransactionalTarget(ctx, migration); err != nil {
+	if m.witnessIn(own.mode) != nil {
+		if err := m.requireTransactionalTarget(ctx, migration, MigrationDirectionUp); err != nil {
 			return err
 		}
 	}

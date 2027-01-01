@@ -112,7 +112,7 @@ func TestReader_ReadsAWholeServer_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, serverCatalog(test.selected)))
-			reader := mysql.NewMySQLReader(db.SQL, "")
+			reader := mysql.NewMySQLReader(db.SQL)
 			reader.SetSchemas(test.databases)
 
 			got, err := reader.ReadSchemaContext(t.Context())
@@ -158,7 +158,7 @@ func TestReader_ReadsTheNamedDatabasesOfAWholeServer_HappyPath(t *testing.T) {
 				answer, _ := session(query, args)
 				return map[bool]dbtest.QueryResult{true: folding, false: answer}[strings.TrimSpace(query) == mysqlname.FoldsNamesQuery], nil
 			})
-			reader := mysql.NewMySQLReader(db.SQL, "")
+			reader := mysql.NewMySQLReader(db.SQL)
 			reader.SetSchemas([]string{"R2"})
 
 			got, err := reader.ReadSchemaContext(t.Context())
@@ -181,7 +181,7 @@ func TestReader_ReadsTheNamedDatabasesOfAWholeServer_FailurePath(t *testing.T) {
 		result, _ := session(query, args)
 		return result, refused
 	})
-	reader := mysql.NewMySQLReader(db.SQL, "")
+	reader := mysql.NewMySQLReader(db.SQL)
 	reader.SetSchemas([]string{"r2"})
 
 	got, err := reader.ReadSchemaContext(t.Context())
@@ -201,7 +201,7 @@ func TestReader_ReadsAWholeServer_FailurePath(t *testing.T) {
 		return result, refused
 	}))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, `failed to list databases: .*SELECT command denied`)
 	c.Assert(got, qt.IsNil)

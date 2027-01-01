@@ -38,11 +38,8 @@ func TestFunctionDefinitions_ADefaultIsComparedAsWritten(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Parameters: test.declared},
-				catalog.Function{Name: "f", Parameters: test.observed},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Parameters: test.declared},
+				catalog.Function{Name: "f", Parameters: test.observed})
 
 			c.Assert(diff.Changes["parameters"], qt.Equals, "")
 		})
@@ -66,11 +63,8 @@ func TestFunctionDefinitions_ADifferentDefaultIsAChange(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Parameters: test.declared},
-				catalog.Function{Name: "f", Parameters: test.observed},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Parameters: test.declared},
+				catalog.Function{Name: "f", Parameters: test.observed})
 
 			c.Assert(diff.Changes["parameters"], qt.Not(qt.Equals), "")
 		})

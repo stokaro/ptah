@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestIndexes_SQLServerFilteredPredicateSpelling proves that filtered-index
@@ -109,7 +108,7 @@ func TestIndexes_SQLServerFilteredPredicateSpelling(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, "sqlserver", builtinRules(c, "sqlserver"))
+			on(c, "sqlserver").indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, test.wantAdditions)
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, test.wantRemovals)
@@ -141,7 +140,7 @@ func TestIndexes_PredicateBracketSpellingStaysSignificantOutsideSQLServer(t *tes
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.IndexesWithDialect(desired, database, diff, "postgres", builtinRules(c, "postgres"))
+	on(c, "postgres").indexes(desired, database, diff)
 
 	ref := []difftypes.IndexRef{{Name: "idx_users_filtered", TableName: "users"}}
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, ref)

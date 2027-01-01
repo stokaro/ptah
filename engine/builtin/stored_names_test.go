@@ -99,6 +99,32 @@ func TestGetOrderedCreateStatements_NamesHoldingQuotesReadBack(t *testing.T) {
 	}
 }
 
+// A backtick inside a double-quoted schema name is part of the name, so the dot
+// after it still separates the schema from the table.
+func TestGetOrderedCreateStatements_ASchemaNameHoldingABacktick(t *testing.T) {
+	tests := []struct {
+		dialect string
+		want    string
+	}{
+		{dialect: platform.Postgres, want: "CREATE TABLE \"a`b\".\"c\" ("},
+		{dialect: platform.SQLite, want: "CREATE TABLE \"a`b\".\"c\" ("},
+		{dialect: platform.Oracle, want: "CREATE TABLE \"a`b\".\"c\" ("},
+		{dialect: platform.SQLServer, want: "CREATE TABLE [a`b].[c] ("},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			read, _, err := sqlschema.Read([]byte("CREATE TABLE \"a`b\".\"c\" (id INTEGER PRIMARY KEY);"), test.dialect)
+			c.Assert(err, qt.IsNil)
+
+			statements, err := builtin.GetOrderedCreateStatements(&read, test.dialect)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Join(statements, "\n"), qt.Contains, test.want)
+		})
+	}
+}
+
 // A statement about one object names it as the server stores it. Read without
 // its quotes, DROP POLICY and ALTER ROLE reach the object of the plain name.
 func TestRenderSQL_NamesKeepTheirQuotes(t *testing.T) {

@@ -9,9 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // tableRows is what a catalog read reports for role on public.t, one row per
@@ -251,8 +249,7 @@ func TestGrants_All(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(&test.desired, &catalog.Database{Grants: test.database}, diff,
-				identifier.ForDialect(platform.Postgres))
+			on(c, platform.Postgres).grants(&test.desired, &catalog.Database{Grants: test.database}, diff)
 
 			c.Assert(plannedGrants(diff.GrantsAdded), qt.DeepEquals, test.wantAdded)
 			c.Assert(plannedGrants(diff.GrantsRemoved), qt.DeepEquals, test.wantRemoved)

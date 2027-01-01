@@ -176,8 +176,8 @@ func (d keyColumnDrops) droppedWith(table, column string, caps capability.Capabi
 
 // keysDroppedWithColumns keys the primary keys the column drops hold, which the
 // constraint removals leave out.
-func (d keyColumnDrops) keysDroppedWithColumns() map[constraintHostKey]struct{} {
-	dropped := make(map[constraintHostKey]struct{})
+func (d keyColumnDrops) keysDroppedWithColumns() map[difftypes.ConstraintIdentity]struct{} {
+	dropped := make(map[difftypes.ConstraintIdentity]struct{})
 	for _, drop := range d.byTable {
 		if !drop.replaced {
 			dropped[drop.key.Identity] = struct{}{}

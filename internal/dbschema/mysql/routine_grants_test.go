@@ -55,7 +55,7 @@ func TestReader_ReadsTheGrantsOnRoutines_HappyPath(t *testing.T) {
 		return answer(query, args)
 	})
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(routineGrantsOf(got.Grants), qt.DeepEquals, []catalog.Grant{
@@ -82,7 +82,7 @@ func TestReader_RefusedTheGrantsOnRoutines_FailurePath(t *testing.T) {
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, procsPriv(nil, refused,
 		foldedPrivileges(visibleCatalog{selected: "shop", routines: [][]driver.Value{functionRow("f1", "RETURN 1")}}.answer))))
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Roles, qt.IsNil)

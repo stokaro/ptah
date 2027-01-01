@@ -8,9 +8,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // grantTarget is the part of a planned grant these rows tell apart: what the
@@ -58,7 +56,7 @@ func grantTargets(grants []difftypes.GrantRef) []grantTarget {
 	return targets
 }
 
-// TestGrantsWithSemantics_QualifiedTargetIdentity pins that a grant is matched
+// TestGrants_QualifiedTargetIdentity pins that a grant is matched
 // by the object it is about rather than by the string that object was written
 // as.
 //
@@ -71,7 +69,7 @@ func grantTargets(grants []difftypes.GrantRef) []grantTarget {
 //
 // This is stokaro/ptah#1232's defect in a comparator that builds its own key,
 // collected as an instance of stokaro/ptah#1276.
-func TestGrantsWithSemantics_QualifiedTargetIdentity(t *testing.T) {
+func TestGrants_QualifiedTargetIdentity(t *testing.T) {
 	tests := []grantIdentityCase{
 		{
 			// The headline row: identical grant, two spellings.
@@ -169,7 +167,7 @@ func TestGrantsWithSemantics_QualifiedTargetIdentity(t *testing.T) {
 			database := &catalog.Database{Grants: test.database}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect(platform.Postgres))
+			on(c, platform.Postgres).grants(desired, database, diff)
 
 			c.Assert(grantTargets(diff.GrantsAdded), qt.DeepEquals, test.wantAdded)
 			c.Assert(grantTargets(diff.GrantsRemoved), qt.DeepEquals, test.wantRemoved)

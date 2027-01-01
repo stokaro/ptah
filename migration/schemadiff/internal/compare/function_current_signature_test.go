@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // A modification carries the argument list that addresses the routine as the
@@ -16,11 +15,10 @@ import (
 // the catalog, and the declared parameter list describes the routine the change
 // creates instead (stokaro/ptah#3288).
 
-func TestFunctionDefinitionsWithDialect_CarriesTheCatalogIdentity(t *testing.T) {
+func TestFunctionDefinitions_CarriesTheCatalogIdentity(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.FunctionDefinitionsWithDialect(
-		schemamodel.Function{Name: "total", Parameters: "m bigint", Returns: "bigint", Language: "sql", Body: "SELECT 1"},
+	diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "total", Parameters: "m bigint", Returns: "bigint", Language: "sql", Body: "SELECT 1"},
 		catalog.Function{
 			Name:              "total",
 			Parameters:        "n integer DEFAULT 1",
@@ -28,9 +26,7 @@ func TestFunctionDefinitionsWithDialect_CarriesTheCatalogIdentity(t *testing.T) 
 			Returns:           "integer",
 			Language:          "sql",
 			Body:              "SELECT 1",
-		},
-		platform.Postgres,
-	)
+		})
 
 	c.Assert(diff.Changes["returns"], qt.Equals, "integer -> bigint")
 	c.Assert(diff.CurrentSignature, qt.DeepEquals, new("n integer"))
@@ -38,14 +34,11 @@ func TestFunctionDefinitionsWithDialect_CarriesTheCatalogIdentity(t *testing.T) 
 
 // A reader that supplies no identity leaves the recorded parameters, as the
 // catalog spelled them rather than as the comparison folds them.
-func TestFunctionDefinitionsWithDialect_CarriesTheRecordedParametersWithoutAnIdentity(t *testing.T) {
+func TestFunctionDefinitions_CarriesTheRecordedParametersWithoutAnIdentity(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.FunctionDefinitionsWithDialect(
-		schemamodel.Function{Name: "total", Parameters: "n integer", Returns: "bigint", Language: "sql", Body: "SELECT 1"},
-		catalog.Function{Name: "total", Parameters: "IN n integer", Returns: "integer", Language: "sql", Body: "SELECT 1"},
-		platform.Postgres,
-	)
+	diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "total", Parameters: "n integer", Returns: "bigint", Language: "sql", Body: "SELECT 1"},
+		catalog.Function{Name: "total", Parameters: "IN n integer", Returns: "integer", Language: "sql", Body: "SELECT 1"})
 
 	c.Assert(diff.Changes["returns"], qt.Equals, "integer -> bigint")
 	c.Assert(diff.CurrentSignature, qt.DeepEquals, new("IN n integer"))
@@ -57,20 +50,17 @@ func TestFunctionDefinitionsWithDialect_CarriesTheRecordedParametersWithoutAnIde
 // The planner drops such a routine as `f()`. An identity of nil would leave the
 // statement naming the routine, and the server refuses that wherever the name
 // is overloaded.
-func TestFunctionDefinitionsWithDialect_AZeroArgumentRoutineCarriesAnEmptyIdentity(t *testing.T) {
+func TestFunctionDefinitions_AZeroArgumentRoutineCarriesAnEmptyIdentity(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.FunctionDefinitionsWithDialect(
-		schemamodel.Function{Name: "scalar", Returns: "bigint", Language: "sql", Body: "SELECT 1"},
+	diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "scalar", Returns: "bigint", Language: "sql", Body: "SELECT 1"},
 		catalog.Function{
 			Name:              "scalar",
 			IdentityArguments: new(""),
 			Returns:           "integer",
 			Language:          "sql",
 			Body:              "SELECT 1",
-		},
-		platform.Postgres,
-	)
+		})
 
 	c.Assert(diff.Changes["returns"], qt.Equals, "integer -> bigint")
 	c.Assert(diff.CurrentSignature, qt.DeepEquals, new(""))

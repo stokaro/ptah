@@ -23,17 +23,15 @@ type spelledView struct {
 }
 
 // bodyChange compares the two sides of view.
-func bodyChange(view spelledView) string {
-	return compare.ViewDefinitionsWithDialect(
-		schemamodel.View{Name: "v", Body: view.declared},
-		catalog.View{Name: "v", Body: view.stored},
-		view.dialect,
-	).Changes["body"]
+func bodyChange(c *qt.C, view spelledView) string {
+	c.Helper()
+	return on(c, view.dialect).view(c, schemamodel.View{Name: "v", Body: view.declared},
+		catalog.View{Name: "v", Body: view.stored}).Changes["body"]
 }
 
-// TestViewDefinitionsWithDialect_ADifferentQueryIsAChange holds two queries that
+// TestViewDefinitions_ADifferentQueryIsAChange holds two queries that
 // return other values, or name a column in another way, to a body change.
-func TestViewDefinitionsWithDialect_ADifferentQueryIsAChange(t *testing.T) {
+func TestViewDefinitions_ADifferentQueryIsAChange(t *testing.T) {
 	tests := []spelledView{
 		{name: "a comparison beside an operator", dialect: platform.SQLite, declared: "SELECT sum((a = 1) * b) AS x FROM t", stored: "SELECT sum(a = 1 * b) AS x FROM t"},
 		{name: "a comparison not grouped beside an operator", dialect: platform.SQLite, declared: "SELECT 1 + a = b AS x FROM t", stored: "SELECT 1 + (a = b) AS x FROM t"},
@@ -75,14 +73,14 @@ func TestViewDefinitionsWithDialect_ADifferentQueryIsAChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(bodyChange(test), qt.Not(qt.Equals), "")
+			c.Assert(bodyChange(c, test), qt.Not(qt.Equals), "")
 		})
 	}
 }
 
-// TestViewDefinitionsWithDialect_OneQueryInTwoSpellingsIsNoChange holds a query
+// TestViewDefinitions_OneQueryInTwoSpellingsIsNoChange holds a query
 // and another spelling of it to no change.
-func TestViewDefinitionsWithDialect_OneQueryInTwoSpellingsIsNoChange(t *testing.T) {
+func TestViewDefinitions_OneQueryInTwoSpellingsIsNoChange(t *testing.T) {
 	tests := []spelledView{
 		{name: "comparisons under AND", dialect: platform.SQLite, declared: "SELECT id FROM t WHERE (a = 1) AND (b = 2)", stored: "SELECT id FROM t WHERE a = 1 AND b = 2"},
 		{name: "a comparison as a select-list expression", dialect: platform.SQLite, declared: "SELECT (a = 1) AS x, (b > 2) FROM t", stored: "SELECT a = 1 AS x, b > 2 FROM t"},
@@ -120,7 +118,7 @@ func TestViewDefinitionsWithDialect_OneQueryInTwoSpellingsIsNoChange(t *testing.
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(bodyChange(test), qt.Equals, "")
+			c.Assert(bodyChange(c, test), qt.Equals, "")
 		})
 	}
 }

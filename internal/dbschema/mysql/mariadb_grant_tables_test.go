@@ -79,7 +79,7 @@ func TestReader_ReadsTheOwnGrantsOfAMariaDBRole_HappyPath(t *testing.T) {
 		inheritingPrivileges(visibleCatalog{selected: "app", tables: []string{"t2"}}.answer))
 	db := dbtest.Open(t, session)
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Grants, qt.DeepEquals, []catalog.Grant{

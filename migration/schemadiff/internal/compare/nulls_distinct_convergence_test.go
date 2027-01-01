@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // An unset NullsDistinct is not a third state, and comparing it as one is a
@@ -53,7 +52,7 @@ func TestIndexes_NullsDistinctConvergence_HappyPath(t *testing.T) {
 			desired, current := nullsDistinctIndexes(test.desired, test.current)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, current, diff, "postgres", builtinRules(c, "postgres"))
+			on(c, "postgres").indexes(desired, current, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -83,7 +82,7 @@ func TestIndexes_NullsDistinctConvergence_FailurePath(t *testing.T) {
 			desired, current := nullsDistinctIndexes(test.desired, test.current)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, current, diff, "postgres", builtinRules(c, "postgres"))
+			on(c, "postgres").indexes(desired, current, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, want)
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, want)

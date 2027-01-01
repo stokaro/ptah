@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
@@ -83,6 +84,7 @@ func compareNumbered(dialect string) *difftypes.SchemaDiff {
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = dialect
 	diff := &difftypes.SchemaDiff{}
-	compare.Constraints(desired, current, diff, opts)
+	// An engine nobody ships registers no rules.
+	compare.ConstraintsWithRules(desired, current, diff, opts, identifier.ForDialect(dialect), nil)
 	return diff
 }

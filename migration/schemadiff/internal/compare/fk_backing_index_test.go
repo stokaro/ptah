@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // postsForeignKey is the constraint both #1258 fixtures carry. MySQL reports it
@@ -80,7 +79,7 @@ func TestIndexes_ForeignKeyBackingIndexIdempotency(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, "mysql", builtinRules(c, "mysql"))
+			on(c, "mysql").indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -161,7 +160,7 @@ func TestIndexes_ForeignKeyBackingIndexDrift(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, "mysql", builtinRules(c, "mysql"))
+			on(c, "mysql").indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, test.wantAdditions)
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, test.wantRemovals)
@@ -199,7 +198,7 @@ func TestIndexes_ForeignKeyBackingIndexDialects(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, test.dialect, builtinRules(c, test.dialect))
+			on(c, test.dialect).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)

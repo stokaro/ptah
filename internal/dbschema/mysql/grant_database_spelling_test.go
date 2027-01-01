@@ -63,7 +63,7 @@ func TestReader_QualifiesGrantsWithTheDatabaseItDescribes_HappyPath(t *testing.T
 		foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer))
 	db := dbtest.Open(t, session)
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Grants, qt.DeepEquals, []catalog.Grant{

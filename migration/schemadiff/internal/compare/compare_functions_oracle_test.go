@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // oracleDeclaredFunction is the declaration the cases below compare against
@@ -61,8 +60,7 @@ func TestFunctionDefinitions_OracleAcceptsEitherSpellingOfTheDefaultMode(t *test
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitionsWithDialect(
-				oracleDeclaredFunction(test.parameters), oracleLiveFunction(), platform.Oracle)
+			diff := on(c, platform.Oracle).function(c, oracleDeclaredFunction(test.parameters), oracleLiveFunction())
 
 			c.Assert(diff.Changes, qt.HasLen, 0)
 		})
@@ -77,8 +75,7 @@ func TestFunctionDefinitions_OracleAcceptsEitherSpellingOfTheDefaultMode(t *test
 // signature unplanned.
 func TestFunctionDefinitions_OracleStillReportsARealParameterChange(t *testing.T) {
 	c := qt.New(t)
-	diff := compare.FunctionDefinitionsWithDialect(
-		oracleDeclaredFunction("p IN VARCHAR2"), oracleLiveFunction(), platform.Oracle)
+	diff := on(c, platform.Oracle).function(c, oracleDeclaredFunction("p IN VARCHAR2"), oracleLiveFunction())
 
 	c.Assert(diff.Changes["parameters"], qt.Equals, "p in number -> p in varchar2")
 }
@@ -104,8 +101,7 @@ func TestFunctionDefinitions_OracleKeepsOUTAndINOUT(t *testing.T) {
 			c := qt.New(t)
 			live := oracleLiveFunction()
 			live.Parameters = test.live
-			diff := compare.FunctionDefinitionsWithDialect(
-				oracleDeclaredFunction(test.declared), live, platform.Oracle)
+			diff := on(c, platform.Oracle).function(c, oracleDeclaredFunction(test.declared), live)
 
 			c.Assert(len(diff.Changes) == 0, qt.Equals, test.wantEqual)
 		})
@@ -125,7 +121,7 @@ func TestFunctions_OracleMatchesADeclarationToTheUpperCaseNameItCreated(t *testi
 	database := &catalog.Database{Functions: []catalog.Function{oracleLiveFunction()}}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.FunctionsWithDialect(desired, database, diff, platform.Oracle)
+	on(c, platform.Oracle).functions(desired, database, diff)
 
 	c.Assert(diff.FunctionsAdded, qt.HasLen, 0)
 	c.Assert(diff.FunctionsRemoved, qt.HasLen, 0)
@@ -142,7 +138,7 @@ func TestFunctions_OracleStillReportsAFunctionThatIsNotThere(t *testing.T) {
 	database := &catalog.Database{Functions: []catalog.Function{oracleLiveFunction()}}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.FunctionsWithDialect(desired, database, diff, platform.Oracle)
+	on(c, platform.Oracle).functions(desired, database, diff)
 
 	c.Assert(diff.FunctionsAdded.Names(), qt.DeepEquals, []string{"fn_triple"})
 	c.Assert(diff.FunctionsRemoved.Names(), qt.DeepEquals, []string{"FN_DOUBLE"})

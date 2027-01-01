@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/objectowner"
+	"ptah.run/internal/planner/changenode"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinebody"
 )
@@ -609,9 +610,7 @@ func routineCandidates(diff *difftypes.SchemaDiff, rebuild *viewRebuild) []rebui
 			current.Returns = before
 		}
 		// The server recorded what the routine depends on from the body it
-		// holds, so a SQL-standard body is read as the database holds it. A
-		// body that holds " -> " itself is cut short there, which reads less,
-		// never more.
+		// holds, so a SQL-standard body is read as the database holds it.
 		if before := previousColumnType(fnDiff.Changes["body"]); before != "" {
 			current.Body = before
 		}
@@ -1237,7 +1236,7 @@ func grantPlanned(diff *difftypes.SchemaDiff, grant difftypes.GrantRef, semantic
 func grantNode(grant difftypes.GrantRef) ast.Node {
 	return ast.NewGrantPrivilege(grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege}).
 		SetArguments(grant.Arguments).
-		SetColumns(grantColumns(grant)).
+		SetColumns(changenode.GrantColumns(grant)).
 		SetWithOption(grant.WithOption)
 }
 

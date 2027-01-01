@@ -125,7 +125,7 @@ func functionRoundTripSchema(body string) *schemamodel.Database {
 func applyPlannedSQL(c *qt.C, db *sql.DB, dialect string, desired *schemamodel.Database) []string {
 	c.Helper()
 
-	reader := mysql.NewMySQLReader(db, "")
+	reader := mysql.NewMySQLReader(db)
 	live, err := reader.ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 
@@ -147,7 +147,7 @@ func applyPlannedSQL(c *qt.C, db *sql.DB, dialect string, desired *schemamodel.D
 func readBackDiff(c *qt.C, db *sql.DB, desired *schemamodel.Database) *difftypes.SchemaDiff {
 	c.Helper()
 
-	reader := mysql.NewMySQLReader(db, "")
+	reader := mysql.NewMySQLReader(db)
 	live, err := reader.ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 	return must.Must(schemadiff.Compare(c.Context(), desired, live, must.Must(builtin.New())))

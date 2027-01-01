@@ -1,4 +1,4 @@
-package mysql_test
+package mysqllike_test
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
-	"ptah.run/engine/builtin/internal/dialects/mysql"
+	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 	"ptah.run/internal/devclean/mysqlreplay"
 	"ptah.run/internal/devclean/replay"
 )
@@ -43,7 +43,7 @@ func TestMySQLRenderer_MaterializedViewIsRefused(t *testing.T) {
 
 	err := ast.NewCreateMaterializedView("user_stats").
 		SetBody("SELECT id, COUNT(*) FROM users GROUP BY id").
-		Accept(mysql.New())
+		Accept(mysqllike.New("mysql"))
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, ".*materialized views are not supported by MySQL or MariaDB.*")

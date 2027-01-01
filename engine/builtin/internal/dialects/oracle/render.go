@@ -659,12 +659,10 @@ func unquoteIdentifier(identifier string) string {
 	return identifier
 }
 
-// splitQualifiedIdentifier splits on the dots separating name parts, leaving
-// dots inside a quoted part alone. Each part is a slice of the input, for the
-// reason the SQLite renderer's copy of this scan records: rebuilding it byte by
-// byte re-encoded every non-ASCII byte as its own code point.
+// splitQualifiedIdentifier splits a name at the dots outside its
+// double-quoted and backtick-quoted parts.
 func splitQualifiedIdentifier(identifier string) []string {
-	return ddlparts.SplitQualified(identifier)
+	return sqlident.SplitQuoted(identifier, "\"`")
 }
 
 // collateClause renders the COLLATE clause of column, naming collation.

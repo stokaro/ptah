@@ -18,7 +18,7 @@ func TestTableStorageKeepsEngineAndExplicitRowFormat(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, mysqlStorageCatalog(c))
 
-	result, err := NewMySQLReader(db.SQL, "app").readTables(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
+	result, err := NewMySQLReader(db.SQL).readTables(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
 
 	c.Assert(err, qt.IsNil)
 	tables := result.tables
@@ -51,7 +51,7 @@ func TestColumnReadRefusesProtectedAttributesOnSelectedTables(t *testing.T) {
 					{"areas", "value", "point", "point", "YES", nil, nil, nil, nil, int64(1), nil, nil, test.extra, nil, "", test.srs},
 				}}, nil
 			})
-			reader := NewMySQLReader(db.SQL, "app")
+			reader := NewMySQLReader(db.SQL)
 			account := sessionAccount{version: "8.0.46"}
 			_, err := reader.readColumnsByTable(t.Context(), "app", "app", account)
 			c.Assert(err, qt.ErrorMatches, ".*value.*areas.*"+test.name+".*")

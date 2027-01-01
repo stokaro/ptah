@@ -53,11 +53,8 @@ func TestFunctionDefinitions_ComparesTheSQLMode(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", SQLMode: test.declared},
-				catalog.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", SQLMode: test.held},
-				platform.MySQL,
-			)
+			diff := on(c, platform.MySQL).function(c, schemamodel.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", SQLMode: test.declared},
+				catalog.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", SQLMode: test.held})
 
 			c.Assert(diff.Changes, qt.DeepEquals, test.want)
 		})
@@ -112,7 +109,7 @@ func TestFunctionDefinitions_RecreatesWithTheHeldState(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(test.declared, held, platform.MySQL)
+			diff := on(c, platform.MySQL).function(c, test.declared, held)
 
 			c.Assert(slices.Sorted(maps.Keys(diff.Changes)), qt.DeepEquals, test.wantChanges)
 			c.Assert(diff.Desired.SQLMode, qt.DeepEquals, test.wantMode)
@@ -138,12 +135,12 @@ func TestTriggers_RecreatesWithTheHeldSQLMode(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.TriggersWithDialect(&schemamodel.Database{Triggers: []schemamodel.Trigger{{
+			on(c, platform.MySQL).triggers(&schemamodel.Database{Triggers: []schemamodel.Trigger{{
 				Name: "trg", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 2", SQLMode: test.declared,
 			}}}, &catalog.Database{Triggers: []catalog.Trigger{{
 				Name: "trg", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 1",
 				SQLMode: new("NO_ENGINE_SUBSTITUTION"),
-			}}}, diff, platform.MySQL)
+			}}}, diff)
 
 			c.Assert(diff.TriggersModified, qt.HasLen, 1)
 			c.Assert(diff.TriggersModified[0].Desired.SQLMode, qt.DeepEquals, test.want)

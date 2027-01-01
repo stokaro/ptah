@@ -239,6 +239,15 @@ func TestPlannerWritesNoDDLForARelationTheSchemaDoesNotDeclare(t *testing.T) {
 			unwantedSQL: "ADD COLUMN",
 		},
 		{
+			name:    "a foreign key of an added column on a table declared in another schema",
+			desired: reportingUsers,
+			diff: &difftypes.SchemaDiff{DeclaredTables: reportingUsers.Tables, TablesModified: []difftypes.TableDiff{{
+				TableName:    "app.users",
+				ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "parent_id", Type: "INTEGER", Foreign: "users(id)"}},
+			}}},
+			unwantedSQL: "FOREIGN KEY",
+		},
+		{
 			name:    "a column modification on a table declared in another schema",
 			desired: reportingUsers,
 			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{

@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // A function that declares OUT arguments may leave RETURNS out, and PostgreSQL
@@ -32,11 +31,8 @@ func TestFunctionDefinitions_AnOmittedReturnIsTheOneTheArgumentsImply(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Kind: test.kind, Parameters: test.parameters},
-				catalog.Function{Name: "f", Kind: test.kind, Parameters: test.parameters, Returns: test.observed},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Kind: test.kind, Parameters: test.parameters},
+				catalog.Function{Name: "f", Kind: test.kind, Parameters: test.parameters, Returns: test.observed})
 
 			c.Assert(diff.Changes["returns"], qt.Equals, "")
 		})
@@ -59,11 +55,8 @@ func TestFunctionDefinitions_AnImpliedReturnStillSeesAChange(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Parameters: "a integer, out b text", Returns: test.declared},
-				catalog.Function{Name: "f", Parameters: "a integer, out b text", Returns: test.observed},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Parameters: "a integer, out b text", Returns: test.declared},
+				catalog.Function{Name: "f", Parameters: "a integer, out b text", Returns: test.observed})
 
 			c.Assert(diff.Changes["returns"], qt.Not(qt.Equals), "")
 		})

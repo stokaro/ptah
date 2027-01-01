@@ -24,100 +24,6 @@ import (
 	"ptah.run/internal/typechange"
 )
 
-// TablesAndColumns performs comprehensive table and column comparison between generated and database schemas.
-//
-// This function is the core table comparison engine that identifies structural differences
-// between the target schema (from Go struct annotations) and the current database schema.
-// It handles table additions, removals, and detailed column-level modifications.
-//
-// # Comparison Process
-//
-// The function performs comparison in three phases:
-//  1. **Table Discovery**: Creates lookup maps for efficient table comparison
-//  2. **Table Diff Analysis**: Identifies added and removed tables
-//  3. **Column Comparison**: For existing tables, performs detailed column analysis
-//
-// # Algorithm Complexity
-//
-// - Time Complexity: O(n + m + k) where n=generated tables, m=database tables, k=total columns
-// - Space Complexity: O(n + m) for lookup maps
-// - Optimized for large schemas with efficient map-based lookups
-//
-// # Embedded Field Handling
-//
-// The function properly handles embedded fields by delegating to TableColumns(),
-// which processes embedded fields through the transform package to ensure generated
-// fields are correctly compared against database columns.
-//
-// # Example Scenarios
-//
-// **New table detection**:
-//   - Generated schema has "users" table
-//   - Database schema doesn't have "users" table
-//   - Result: "users" added to diff.TablesAdded
-//
-// **Removed table detection**:
-//   - Database has "archived_data" table
-//   - Generated schema doesn't define "archived_data"
-//   - Result: "archived_data" added to diff.TablesRemoved
-//
-// **Modified table detection**:
-//   - Both schemas have "products" table
-//   - Column structures differ (new columns, type changes, etc.)
-//   - Result: TableDiff added to diff.TablesModified
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from executor introspection
-//   - diff: SchemaDiff structure to populate with discovered differences
-//
-// # Side Effects
-//
-// Modifies the provided diff parameter by populating:
-//   - diff.TablesAdded: Tables that need to be created
-//   - diff.TablesRemoved: Tables that exist in database but not in target schema
-//   - diff.TablesModified: Tables with structural differences
-//
-// # Output Consistency
-//
-// Results are sorted alphabetically for consistent output across multiple runs,
-// ensuring deterministic migration generation and reliable testing.
-func TablesAndColumns(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	TablesAndColumnsWithDialect(desired, current, diff, "")
-}
-
-// TablesAndColumnsWithDialect performs table and column comparison with
-// dialect-aware normalization for surfaces whose catalogs rewrite expressions.
-func TablesAndColumnsWithDialect(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	dialect string,
-) {
-	TablesAndColumnsWithSemantics(
-		desired,
-		database,
-		diff,
-		dialect,
-		identifier.ForDialect(dialect),
-		CoverageOf(desired, database),
-	)
-}
-
-// TablesAndColumnsWithSemantics compares tables and columns using explicit
-// identifier rules while retaining target spelling in the produced diff.
-func TablesAndColumnsWithSemantics(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	dialect string,
-	semantics identifier.Semantics,
-	cov Coverage,
-) {
-	TablesAndColumnsWithTableContext(desired, database, diff, dialect, semantics, cov, TableContext{}, capability.Capabilities{})
-}
-
 // TableContext carries selected preparation and server-reported spellings.
 // Its zero value preserves declared flags and uses no server normalization.
 type TableContext struct {
@@ -163,11 +69,18 @@ type TableContext struct {
 	undecidedExpressions *[]difftypes.UndecidedExpression
 }
 
-// TablesAndColumnsWithTableContext is [TablesAndColumnsWithSemantics] told
-// how the target itself spells each declared generated expression, column type
-// and column default, and what the target can do: with
-// [capability.SerialSequenceOptions] in caps, the start and the increment of a
-// Serial column's sequence are compared too. Nil caps compares neither.
+// TablesAndColumnsWithTableContext compares the tables of both schemas and the
+// columns of each table both hold, and records the result on diff. A table only
+// the declaration holds goes to TablesAdded and one only the database holds to
+// TablesRemoved, where cov says the other side describes its schema. One with
+// another structure goes to TablesModified. Each list is sorted by name. A
+// table is paired by its schema and its name under semantics, and each side
+// keeps its own spelling in diff.
+//
+// spellings is how the target itself spells each declared generated expression,
+// column type and column default, and caps what the target can do: with
+// [capability.SerialSequenceOptions], the start and the increment of a Serial
+// column's sequence are compared too. Nil caps compares neither.
 func TablesAndColumnsWithTableContext(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -225,9 +138,9 @@ func TablesAndColumnsWithTableContext(
 	diff.DeclaredForeignKeys = difftypes.ForeignKeyDeclarationsOf(desired)
 	// The declaration's dependency graph orders removals alongside tables that
 	// remain. Captured observations retain their own prior constraints.
-	diff.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+	graph := deporder.TableGraph(desired)
+	diff.DeclaredTableDependencies = graph.Dependencies
 	members := tablemembers.New(desired, semantics)
-	var self map[string][]schemamodel.SelfReferencingFK
 	// The ordering inputs for creating functions: a body may call another
 	// function, and the additions are sorted by name rather than by either.
 	diff.DeclaredFunctions = difftypes.FunctionOrderingOf(desired)
@@ -243,12 +156,9 @@ func TablesAndColumnsWithTableContext(
 	for identity, table := range genTables {
 		if _, exists := dbTables[identity]; !exists {
 			table, _ = schemaprep.NameCreatedPrimaryKey(desired, table, dialect, held)
-			if self == nil {
-				self = deporder.GeneratedSelfReferencingForeignKeys(desired)
-			}
 			key := table.QualifiedName()
 			creation := difftypes.TableCreationFrom(tableDiffName(table.Schema, table.Name, dialect), members.Declare(table),
-				diff.DeclaredTableDependencies[key], self[key])
+				graph.Dependencies[key], graph.SelfReferences[key])
 			diff.TablesAdded = append(diff.TablesAdded, creation)
 		}
 	}

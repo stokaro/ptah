@@ -8,9 +8,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
-	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // coveredIndexes compares one index on dialect whose desired and database
@@ -21,8 +19,7 @@ func coveredIndexes(dialect string, desired, database []string) *difftypes.Schem
 	held := databaseIndex([]catalog.IndexPart{{Name: "a"}})
 	held.IncludeColumns = database
 	diff := &difftypes.SchemaDiff{}
-	compare.IndexesWithDialect(&schemamodel.Database{Indexes: []schemamodel.Index{declared}}, &catalog.Database{Indexes: []catalog.Index{held}},
-		diff, dialect, schemacomparison.Rules{})
+	provided(dialect).indexes(&schemamodel.Database{Indexes: []schemamodel.Index{declared}}, &catalog.Database{Indexes: []catalog.Index{held}}, diff)
 	return diff
 }
 

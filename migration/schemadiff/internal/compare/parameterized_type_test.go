@@ -7,10 +7,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
-// TestColumnsWithDialect_ParameterizedTypeKeepsItsParameters drives the
+// TestColumns_ParameterizedTypeKeepsItsParameters drives the
 // comparator over a declared type whose parameter list carries a token that
 // names a type elsewhere.
 //
@@ -31,7 +30,7 @@ import (
 // format and the storage form are all filled in. What this test measures is
 // unchanged by that -- INT8 among the parameters still has to leave a vector,
 // and a row answering "integer" fails whichever spelling the vector takes.
-func TestColumnsWithDialect_ParameterizedTypeKeepsItsParameters(t *testing.T) {
+func TestColumns_ParameterizedTypeKeepsItsParameters(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -51,18 +50,15 @@ func TestColumnsWithDialect_ParameterizedTypeKeepsItsParameters(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "embedding", Type: tt.declared},
-				catalog.Column{Name: "embedding", DataType: "VECTOR"},
-				"oracle",
-			)
+			diff := on(c, "oracle").column(c, schemamodel.Field{Name: "embedding", Type: tt.declared},
+				catalog.Column{Name: "embedding", DataType: "VECTOR"})
 
 			c.Assert(diff.Changes["type"], qt.Equals, tt.want)
 		})
 	}
 }
 
-// TestColumnsWithDialect_ParameterizedTypeIsNotItsParameter is the destructive
+// TestColumns_ParameterizedTypeIsNotItsParameter is the destructive
 // half of the same rule.
 //
 // Folding a declaration onto a token from its parameter list does not only
@@ -70,7 +66,7 @@ func TestColumnsWithDialect_ParameterizedTypeKeepsItsParameters(t *testing.T) {
 // token's own type, and an equal type is a change the comparator never
 // reports. A bigint column that has to become a vector then stays a bigint,
 // through every plan and every apply, with nothing in the output to read.
-func TestColumnsWithDialect_ParameterizedTypeIsNotItsParameter(t *testing.T) {
+func TestColumns_ParameterizedTypeIsNotItsParameter(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -86,11 +82,8 @@ func TestColumnsWithDialect_ParameterizedTypeIsNotItsParameter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "embedding", Type: tt.declared},
-				catalog.Column{Name: "embedding", DataType: tt.dbType},
-				"postgres",
-			)
+			diff := on(c, "postgres").column(c, schemamodel.Field{Name: "embedding", Type: tt.declared},
+				catalog.Column{Name: "embedding", DataType: tt.dbType})
 
 			c.Assert(diff.Changes["type"], qt.Equals, tt.want)
 		})

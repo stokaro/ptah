@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/lintscan"
+	"ptah.run/internal/planner/columnchange"
 )
 
 // WithLockPolicies returns a planner that limits exclusive locks during
@@ -31,7 +32,7 @@ func temporaryName(kind, name string) string {
 }
 
 func (p *Planner) notNullProof(table difftypes.TableDiff, column difftypes.ColumnDiff, removed difftypes.ConstraintRemovals, semantics identifier.Semantics) string {
-	if !p.notNullLockSafe || !previousColumnNullable(column.Changes["nullable"]) || column.Desired.Nullable {
+	if !p.notNullLockSafe || !columnchange.WasTrue(column.Changes["nullable"]) || column.Desired.Nullable {
 		return ""
 	}
 	for _, check := range table.Current.Constraints {

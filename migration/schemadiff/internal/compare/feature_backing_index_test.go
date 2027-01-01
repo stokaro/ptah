@@ -10,7 +10,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // Feature ownership is a catalog fact. Common index comparison must not know
@@ -35,7 +34,7 @@ func TestIndexes_FeatureBackingIndex(t *testing.T) {
 				{Name: "guard_index", TableName: "other_widget", Columns: []string{"room"}},
 			}}
 			diff := &difftypes.SchemaDiff{}
-			compare.IndexesWithDialect(&schemamodel.Database{Indexes: test.desired}, live, diff, "postgres", builtinRules(c, "postgres"))
+			on(c, "postgres").indexes(&schemamodel.Database{Indexes: test.desired}, live, diff)
 			c.Assert(diff.IndexAdditions(), qt.HasLen, test.additions)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, test.removals)
 		})

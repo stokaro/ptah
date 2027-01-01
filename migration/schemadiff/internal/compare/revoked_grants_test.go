@@ -8,9 +8,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // plannedGrant is a planned grant as these rows compare it.
@@ -158,7 +156,7 @@ func TestGrants_RevokedGrants(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(&test.desired, &test.database, diff, identifier.ForDialect(platform.Postgres))
+			on(c, platform.Postgres).grants(&test.desired, &test.database, diff)
 
 			c.Assert(plannedGrants(diff.GrantsAdded), qt.DeepEquals, test.wantAdded)
 			c.Assert(plannedGrants(diff.GrantsRemoved), qt.DeepEquals, test.wantRemoved)

@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
@@ -231,7 +232,7 @@ func TestRLSPolicies_DelegatesWithDialectlessSemantics(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.RLSPolicies(generatedSharedPolicyName(), database, diff, compare.Coverage{})
+	on(c, platform.Postgres).policies(generatedSharedPolicyName(), database, diff)
 
 	c.Assert(policyRefPairs(diff.RLSPoliciesAdded), qt.DeepEquals, [][2]string{
 		{"tenant_isolation", "zeta_orders"},
