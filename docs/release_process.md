@@ -136,6 +136,9 @@ that job stays skipped and npm is not a release channel.
    git push origin v0.1.2
    ```
 
+   The workflow first checks that the tagged commit is on `master`, and stops
+   before it builds anything when it is not.
+
    A tag with a prerelease part, such as `v0.2.0-rc.1`, publishes a release
    candidate under its own version and moves nothing that names the newest
    release. GitHub marks it a prerelease, the images carry the version tag

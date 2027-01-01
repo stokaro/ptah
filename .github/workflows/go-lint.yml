@@ -164,6 +164,7 @@ jobs:
           set -euo pipefail
           scripts/check-release-image-mirror-selftest.sh
           scripts/check-release-image-signatures-selftest.sh
+          scripts/check-release-commit-selftest.sh
 
       # The report runs only on a night something failed, so the rule that keeps
       # one open issue is driven here with a stub in place of gh.
