@@ -18,8 +18,8 @@ import (
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/exeext"
 )
 
 // TestInferenceRolloutGateE2E is the interface a Kubernetes rollout waits on.
@@ -60,9 +60,7 @@ func TestInferenceRolloutGateE2E(t *testing.T) {
 	defer endpoint.Close()
 	specPath := writeCLISpec(c, endpoint.URL)
 
-	repoRoot := e2eRepoRoot(t)
-	binary := filepath.Join(c.TempDir(), "ptah"+exeext.Suffix)
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	runInference(c, ctx, "prepare", "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID)
 	runInference(c, ctx, "backfill",

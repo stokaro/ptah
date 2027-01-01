@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // A rollback that fails leaves its revision row dirty, and the commands that
@@ -61,7 +62,7 @@ func appliedDirectory(c *qt.C, binary string, files map[string]string, upFlags .
 // than report the rollback done. The refusal names the repair that ends it.
 func TestMigrationsDownRefusesTheRevisionAFailedRollbackLeftE2E(t *testing.T) {
 	c := qt.New(t)
-	binary := builtPtah(t, c)
+	binary := clirun.Build(c, clirun.Ptah)
 	dir, target := appliedDirectory(c, binary,
 		ownTransactionDownFiles("DROP TABLE t3;\nINSERT INTO missing_table VALUES (1);\nDROP TABLE t2;\n"))
 	out, err := rollBackApplied(c, binary, dir, target, rollback{})
@@ -113,7 +114,7 @@ func completedRollback(c *qt.C, binary string) (dir, target string) {
 // ptah.yaml, and each row names golang-migrate at one of them. The status
 // names that repair, with the runner.
 func TestMigrationsRepairRunnerFinishesACompletedRollbackE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -159,7 +160,7 @@ func TestMigrationsRepairRunnerFinishesACompletedRollbackE2E(t *testing.T) {
 // one statement at a time and refuses its BEGIN. The refusal names the runner,
 // and the revision stays.
 func TestMigrationsRepairRunnerRefusesTheFileOwnTransactionsE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -197,7 +198,7 @@ func TestMigrationsRepairRunnerRefusesTheFileOwnTransactionsE2E(t *testing.T) {
 // operator restored what the rollback reverted.
 func TestMigrationsRepairRunnerRecordsARestoredRollbackE2E(t *testing.T) {
 	c := qt.New(t)
-	binary := builtPtah(t, c)
+	binary := clirun.Build(c, clirun.Ptah)
 	dir, target := appliedDirectory(c, binary, ownTransactionDownFiles(
 		"BEGIN;\nDROP TABLE t2;\nCOMMIT;\nINSERT INTO missing_table VALUES (1);\nDROP TABLE t3;\n"))
 	out, err := rollBackApplied(c, binary, dir, target, rollback{flags: []string{"--runner", "golang-migrate"}})
@@ -221,7 +222,7 @@ func TestMigrationsRepairRunnerRecordsARestoredRollbackE2E(t *testing.T) {
 // A runner Ptah does not model is refused before the directory is read and
 // the database is opened, whichever source names it.
 func TestMigrationsRepairRunnerRefusesAnUnknownRunnerE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string

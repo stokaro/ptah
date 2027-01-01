@@ -4,11 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestOracleColumnUniqueChangeE2E applies a file that changes the keys of
@@ -27,8 +28,7 @@ func TestOracleColumnUniqueChangeE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE gains (id NUMBER(10) PRIMARY KEY, a VARCHAR2(20))`,
@@ -80,8 +80,7 @@ func TestOracleReferencedColumnUniqueDropE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE parent (id NUMBER(10) PRIMARY KEY, code VARCHAR2(20) UNIQUE, other VARCHAR2(20) UNIQUE)`,

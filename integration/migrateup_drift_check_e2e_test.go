@@ -15,6 +15,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/migration/migrator"
 )
 
@@ -31,20 +32,17 @@ type driftCheckRun struct {
 	binary, migrationsDir, targetURL, shadowURL string
 }
 
-// newDriftCheckRun builds ptah once per test and gives it a target at
+// newDriftCheckRun gives ptah a target at
 // version, holding one row, with each statement in outOfBand run on it
 // afterwards, and an empty shadow database of its own.
 func newDriftCheckRun(c *qt.C, t *testing.T, version string, outOfBand ...string) driftCheckRun {
 	c.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 	run := driftCheckRun{
-		binary:        filepath.Join(t.TempDir(), "ptah"),
+		binary:        clirun.Build(c, clirun.Ptah),
 		migrationsDir: t.TempDir(),
 		targetURL:     postgresScratchDevURL(c, "ptah_drift_target"),
 		shadowURL:     postgresScratchDevURL(c, "ptah_drift_shadow"),
 	}
-	buildPtah(c, ctx, e2eRepoRoot(t), run.binary)
 	for name, content := range driftCheckMigrations {
 		c.Assert(os.WriteFile(filepath.Join(run.migrationsDir, name), []byte(content), 0o600), qt.IsNil)
 	}

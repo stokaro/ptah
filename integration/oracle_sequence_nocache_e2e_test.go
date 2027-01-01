@@ -4,11 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestOracleNoCacheSequenceE2E inspects a NOCACHE sequence, applies the file
@@ -21,8 +22,7 @@ func TestOracleNoCacheSequenceE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{"CREATE SEQUENCE sn NOCACHE"})
 	run := func(args ...string) (string, string, error) {

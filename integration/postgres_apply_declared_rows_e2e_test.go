@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -66,8 +67,7 @@ func TestPostgresApplyDeclaredRowsE2E(t *testing.T) {
 
 	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binary := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	root := filepath.Join(workDir, "entities")
 	c.Assert(os.MkdirAll(root, 0o750), qt.IsNil)
@@ -121,8 +121,7 @@ func TestPostgresApplyRefusesARowFileOutsideTheProjectE2E(t *testing.T) {
 
 	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binary := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	// The file the declaration reaches for exists, so the refusal is about where
 	// it is rather than about it being missing.

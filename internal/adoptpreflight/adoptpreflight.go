@@ -471,17 +471,19 @@ func stateFinding(snapshot migrator.MigrationStatusSnapshot) Finding {
 
 // unfinishedReason says why one row is not a finished migration, or "" when it
 // is. Each clause is a separate way for a run to stop, and a row can carry
-// more than one -- the first that matches is the one worth printing.
+// more than one -- the first that matches is the one worth printing. A reader
+// marks every such row dirty, so that word comes last: it is the answer for a
+// row that says nothing more.
 func unfinishedReason(revision migrator.MigrationRevision) string {
 	switch {
-	case revision.Dirty:
-		return "dirty"
 	case revision.Error != "":
 		return "failed: " + firstLine(revision.Error)
-	case revision.Total > 0 && revision.Applied < revision.Total:
-		return fmt.Sprintf("%d of %d statements applied", revision.Applied, revision.Total)
 	case revision.Direction == migrator.MigrationDirectionDown:
 		return "left behind by a rollback"
+	case revision.Total > 0 && revision.Applied < revision.Total:
+		return fmt.Sprintf("%d of %d statements applied", revision.Applied, revision.Total)
+	case revision.Dirty:
+		return "dirty"
 	}
 	return ""
 }

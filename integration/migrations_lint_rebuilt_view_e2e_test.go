@@ -6,13 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -24,8 +24,7 @@ func TestMigrationsLintRebuiltViewDoesNotReportOldColumnReaderE2E(t *testing.T) 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	admin, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
 	defer admin.Close()
@@ -53,8 +52,7 @@ func TestMigrationsLintReportsColumnsAViewReadsInItsClausesE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	admin, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
 	defer admin.Close()
@@ -80,8 +78,7 @@ func TestMigrationsLintReportsSQLFunctionReadingDroppedColumnE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	admin, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
 	defer admin.Close()

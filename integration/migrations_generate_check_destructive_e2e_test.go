@@ -5,11 +5,12 @@ package integration_test
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestMigrationsGenerateCheckDestructiveNamesTheFlagE2E holds two tables in a
@@ -24,8 +25,7 @@ func TestMigrationsGenerateCheckDestructiveNamesTheFlagE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	target := sqliteScratchURL(c)
 	held := writeDeclaredSchema(c, "CREATE TABLE audit (id INTEGER PRIMARY KEY);\n"+
 		"CREATE TABLE notes (id INTEGER PRIMARY KEY);\nCREATE TABLE kept (id INTEGER PRIMARY KEY);\n")

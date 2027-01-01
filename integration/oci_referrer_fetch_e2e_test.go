@@ -12,6 +12,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestOCIReferrerFetchReadsTheReportPtahWroteE2E is the round trip
@@ -30,8 +32,7 @@ func TestOCIReferrerFetchReadsTheReportPtahWroteE2E(t *testing.T) {
 	registry := requiredOCIRegistry(t)
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -92,8 +93,7 @@ func TestOCIReferrerFetchReadsTheLintReportE2E(t *testing.T) {
 
 	registry := requiredOCIRegistry(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	suffix := time.Now().UnixNano()
 	migrationsDir := filepath.Join(t.TempDir(), "migrations")

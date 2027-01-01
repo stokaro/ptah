@@ -35,11 +35,8 @@ func TestMigrateLintGitBaseE2E(t *testing.T) {
 	_, lookErr := exec.LookPath("git")
 	c.Assert(lookErr, qt.IsNil, qt.Commentf("git is required by this contour"))
 
-	repoRoot := e2eRepoRoot(t)
-	compatBinary := filepath.Join(t.TempDir(), "ptah-compat")
-	nativeBinary := filepath.Join(t.TempDir(), "ptah")
-	buildPtahCompat(c, ctx, repoRoot, compatBinary)
-	buildPtah(c, ctx, repoRoot, nativeBinary)
+	compatBinary := clirun.Build(c, clirun.Compat)
+	nativeBinary := clirun.Build(c, clirun.Ptah)
 
 	dir := newGitFixtureRepository(c, ctx, compatBinary)
 

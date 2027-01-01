@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // applyTextReportRow is one `ptah-compat migrate apply` run without --format
@@ -53,8 +55,7 @@ func TestAtlasMigrateApplyTextReportE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 
 	tests := []applyTextReportRow{
 		{
@@ -201,8 +202,7 @@ func TestAtlasMigrateApplyTextReportE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 
 	tests := []applyTextReportRow{
 		{

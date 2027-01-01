@@ -15,6 +15,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -144,7 +145,7 @@ func nullBackfillRow(c *qt.C, db *sql.DB) string {
 // NULL.
 func TestStrictCompatMigrateDiffWritesNoNullBackfill_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	for _, diff := range nullBackfillDiffs {
 		t.Run(diff.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -164,7 +165,7 @@ func TestStrictCompatMigrateDiffWritesNoNullBackfill_FailurePath(t *testing.T) {
 // the strict rows above differ by the policy and not by the directory.
 func TestStrictCompatMigrateDiffWritesNoNullBackfill_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	for _, diff := range nullBackfillDiffs {
 		t.Run(diff.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -187,7 +188,7 @@ func TestStrictCompatMigrateDiffWritesNoNullBackfill_HappyPath(t *testing.T) {
 // filled with the default and the apply completes.
 func TestStrictCompatSchemaApplyWritesNoNullBackfill(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
 		name       string
 		env        []string
@@ -225,7 +226,7 @@ func TestStrictCompatSchemaApplyWritesNoNullBackfill(t *testing.T) {
 // under the full surface, and SET NOT NULL alone under strict mode.
 func TestStrictCompatSchemaDiffWritesNoNullBackfill(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
 		name        string
 		env         []string

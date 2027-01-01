@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -75,9 +75,7 @@ func TestLiveCapabilityResolutionStaysOffDefaultStderrE2E(t *testing.T) {
 
 	t.Run("a clean binary run writes nothing to stderr", func(t *testing.T) {
 		c := qt.New(t)
-		repoRoot := e2eRepoRoot(t)
-		binaryPath := filepath.Join(c.TempDir(), "ptah-compat")
-		buildPtahCompat(c, ctx, repoRoot, binaryPath)
+		binaryPath := clirun.Build(c, clirun.Compat)
 
 		adminDB, err := sql.Open("pgx", dbURL)
 		c.Assert(err, qt.IsNil)

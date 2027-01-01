@@ -40,7 +40,7 @@ type compatProviderBinaries struct {
 func buildCompatProviderBinaries(c *qt.C) compatProviderBinaries {
 	c.Helper()
 	return compatProviderBinaries{
-		compat:   buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat"),
+		compat:   clirun.Build(c, clirun.Compat),
 		provider: testutils.BuildFixtureProvider(c, "locks"),
 	}
 }

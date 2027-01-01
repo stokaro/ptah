@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	_ "github.com/go-sql-driver/mysql" // registers the MySQL driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -81,9 +82,7 @@ func TestMariaDBGeneratedColumnReplaysE2E(t *testing.T) {
 		"tag":       "'NULL'",
 	})
 
-	repoRoot := e2eRepoRoot(t)
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	dir := c.TempDir()
 	documentPath := filepath.Join(dir, "source.hcl")

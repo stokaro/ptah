@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -24,13 +25,14 @@ import (
 // drop.
 func TestSchemaCleanSpacedSchema_HappyPath(t *testing.T) {
 	commands := []struct {
-		name, binary, pkg string
-		args              []string
+		name   string
+		target clirun.Target
+		args   []string
 	}{
-		{name: "ptah db drop-all", binary: "ptah", pkg: "ptah.run/cmd/ptah", args: []string{"db", "drop-all", "--auto-approve", "--db-url"}},
-		{name: "ptah-compat schema clean", binary: "ptah-compat", pkg: "ptah.run/cmd/ptah-compat", args: []string{"schema", "clean", "--auto-approve", "--url"}},
+		{name: "ptah db drop-all", target: clirun.Ptah, args: []string{"db", "drop-all", "--auto-approve", "--db-url"}},
+		{name: "ptah-compat schema clean", target: clirun.Compat, args: []string{"schema", "clean", "--auto-approve", "--url"}},
 		{
-			name: "ptah-compat schema clean --include", binary: "ptah-compat", pkg: "ptah.run/cmd/ptah-compat",
+			name: "ptah-compat schema clean --include", target: clirun.Compat,
 			args: []string{"schema", "clean", "--auto-approve", "--include", "*[type=sequence]", "--url"},
 		},
 	}
@@ -70,7 +72,7 @@ func TestSchemaCleanSpacedSchema_HappyPath(t *testing.T) {
 				query := parsed.Query()
 				query.Del("search_path")
 				parsed.RawQuery = query.Encode() + "&search_path=" + url.PathEscape(fmt.Sprintf("%q", spaced))
-				binary := buildSchemaInspectBinary(c, test.binary, test.pkg)
+				binary := clirun.Build(c, test.target)
 
 				stdout, stderr, code := runAtlasBinary(binary, nil, append(test.args, parsed.String())...)
 

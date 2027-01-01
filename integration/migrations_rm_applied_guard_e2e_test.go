@@ -14,8 +14,8 @@ import (
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/testutils"
 )
 
 // rmGuardMigration is one version of the fixture history, written as the two
@@ -69,10 +69,8 @@ func TestMigrationsRmAppliedGuardPostgresE2E(t *testing.T) {
 	createRmGuardSchema(c, ctx, db, schema)
 	defer dropRmGuardSchema(c, context.Background(), db, schema)
 
-	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binary := filepath.Join(workDir, "ptah"+testutils.ExecutableSuffix)
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	migrationsDir := filepath.Join(workDir, "migrations")
 	c.Assert(os.MkdirAll(migrationsDir, 0o750), qt.IsNil)

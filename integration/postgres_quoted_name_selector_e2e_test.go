@@ -6,13 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -28,8 +28,7 @@ func TestPostgresQuotedNameSelectorE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	native := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), native)
+	native := clirun.Build(c, clirun.Ptah)
 	dbURL := quotedNameDatabase(c, ctx, dbtarget.URL(t, dbtarget.PostgreSQL), []string{
 		`CREATE SCHEMA app2`,
 		`CREATE TABLE app2."""q""" (id int PRIMARY KEY)`,

@@ -58,6 +58,43 @@ test "schema" "smoke" {
 `,
 		"checks/c.sql":           "-- +ptah check name=\"ready\" assert=\"SELECT 1\"\nSELECT 1;\n",
 		"seeds/001_seed.dev.sql": "SELECT 1;\n",
+		"inference.yaml": `version: 1
+name: docs
+source:
+  schema: public
+  table: docs
+  key_fields: [id]
+  input_fields: [body]
+  version_strategy: updated_at
+  version_field: updated_at
+  mutable: true
+preprocessing:
+  separator: "\n"
+  null_policy: empty
+  empty_policy: skip
+  unicode_normalization: none
+  truncate: refuse
+model:
+  provider: openai-compatible
+  endpoint_class: local
+  endpoint: http://127.0.0.1:1/v1
+  identifier: stub
+  revision: "1"
+  reported_dimension: 4
+  normalization: none
+target:
+  schema: public
+  table: docs
+  column: embedding
+  representation: vector
+  metric: cosine
+  index_method: hnsw
+consistency:
+  mode: outbox
+policy:
+  require_exact_approval: true
+  require_consistency_mode: true
+`,
 		"script.hcl": `script "query" "one" {
   sql = "SELECT 1"
 }

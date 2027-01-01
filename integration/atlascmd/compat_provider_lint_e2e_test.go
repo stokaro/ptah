@@ -18,6 +18,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/testutils"
@@ -35,7 +36,7 @@ var compatFixtureAliases = map[string][]string{"ydb-lint": {"ydbs"}}
 func newCompatLintFixture(c *qt.C, command, providerID, engine string) compatProviderFixture {
 	c.Helper()
 	binaries := compatProviderBinaries{
-		compat:   buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat"),
+		compat:   clirun.Build(c, clirun.Compat),
 		provider: testutils.BuildFixtureProvider(c, command),
 	}
 	dir := c.TempDir()
@@ -269,7 +270,7 @@ func TestCompatSchemaPlanLintsAPlanOfTheProvidersDatabase(t *testing.T) {
 // connects; the `schema` group only prints its help and reads none.
 func TestCompatSchemaPlanReadsTheManifestVariable(t *testing.T) {
 	c := qt.New(t)
-	f := compatProviderFixture{binaries: compatProviderBinaries{compat: buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")}, dir: c.TempDir()}
+	f := compatProviderFixture{binaries: compatProviderBinaries{compat: clirun.Build(c, clirun.Compat)}, dir: c.TempDir()}
 
 	_, stderr, code := f.run([]string{"PTAH_PROVIDER_CONFIG="}, "schema", "plan", "--from", "fixture:///target.db", "--to", "file://schema.yaml")
 	c.Assert(code, qt.Equals, 1)

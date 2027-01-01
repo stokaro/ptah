@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // flywayReportE2EFile is one entry of `.Pending` in a `migrate apply` report.
@@ -95,8 +97,7 @@ func TestAtlasMigrateApplyFlywayReportE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
 
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 
 	files := map[string]string{
 		"V1__a.sql": "CREATE TABLE a (id int);\n",

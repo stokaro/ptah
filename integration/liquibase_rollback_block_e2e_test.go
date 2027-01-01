@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // liquibaseRollbackBlockChangelog rolls its first changeset back with a
@@ -38,10 +40,8 @@ func TestLiquibaseRollbackBlockE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	native := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), native)
-	compat := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), compat)
+	native := clirun.Build(c, clirun.Ptah)
+	compat := clirun.Build(c, clirun.Compat)
 
 	t.Run("native import rolls back as Liquibase does", func(t *testing.T) {
 		c := qt.New(t)
@@ -97,8 +97,7 @@ func TestLiquibaseRollbackBlockE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	work := c.TempDir()
 	writeLiquibaseSource(c, work, "changelog.sql", "--liquibase formatted sql\n--changeset s:1\n"+
 		"CREATE TABLE accounts (id int);\n/* liquibase rollback\nDELETE FROM accounts\nWHERE id = 1;\n*/\n")

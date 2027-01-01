@@ -49,7 +49,7 @@ Unset PTAH_ATLAS_STRICT_COMPAT to use Ptah's full compatibility surface.
 // cannot tell `migrate ls` having been absorbed from `migrate ls` having run.
 func TestStrictCompatProcessAnswersEachRemovedClass(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
 		name       string
 		args       []string
@@ -103,7 +103,7 @@ func TestStrictCompatProcessAnswersEachRemovedClass(t *testing.T) {
 
 func TestStrictCompatProcessUsesPtahGateDiagnostics(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
 		name       string
 		args       []string
@@ -177,7 +177,7 @@ func TestStrictCompatProcessUsesPtahGateDiagnostics(t *testing.T) {
 
 func TestFullCompatProcessRetainsExtensionsByDefault(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 
 	tests := []struct {
 		name string
@@ -201,7 +201,7 @@ func TestFullCompatProcessRetainsExtensionsByDefault(t *testing.T) {
 
 func TestStrictCompatProcessRejectsInvalidPolicyBeforeDispatch(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := [][]string{{"--help"}, {"version"}, {"unknown-command"}}
 
 	for _, args := range tests {
@@ -223,7 +223,7 @@ func TestStrictCompatProcessRejectsInvalidPolicyBeforeDispatch(t *testing.T) {
 
 func TestStrictCompatProcessRejectsExtensionEnvironmentBeforeDispatch(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	for _, assignment := range []string{
 		"PTAH_ATLAS_INSPECT_ALL_BLOCKS=1",
 		"PTAH_MIGRATIONS_DIR=/must-not-be-read",
@@ -260,7 +260,7 @@ func TestStrictCompatProcessRejectsExtensionEnvironmentBeforeDispatch(t *testing
 
 func TestStrictCompatProcessValidatesRetainedEnvironmentBeforeDispatch(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 
 	stdout, stderr, code := runAtlasBinary(
 		compat,
@@ -287,7 +287,7 @@ func TestStrictCompatProcessValidatesRetainedEnvironmentBeforeDispatch(t *testin
 // redden here rather than pass. See stokaro/ptah#1476.
 func TestStrictCompatProcessRefusesMalformedDerivedEnvironmentBeforeDispatch(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 
 	for _, name := range []string{
 		"PTAH_ATLAS_IGNORE_ENV_SCHEMAS",
@@ -315,7 +315,7 @@ func TestStrictCompatProcessRefusesMalformedDerivedEnvironmentBeforeDispatch(t *
 
 func TestNativeProcessIgnoresStrictCompatEnvironment(t *testing.T) {
 	c := qt.New(t)
-	native := buildSchemaInspectBinary(c, "ptah", "ptah.run/cmd/ptah")
+	native := clirun.Build(c, clirun.Ptah)
 
 	stdout, stderr, code := runAtlasBinary(
 		native,
@@ -330,7 +330,7 @@ func TestNativeProcessIgnoresStrictCompatEnvironment(t *testing.T) {
 
 func TestStrictCompatRefusesProDesiredObjectsWhileFullModeRetainsThem(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	fromPath := filepath.Join(dir, "from.sql")
 	toPath := filepath.Join(dir, "to.sql")
@@ -365,7 +365,7 @@ func TestStrictCompatRefusesProDesiredObjectsWhileFullModeRetainsThem(t *testing
 
 func TestStrictCompatRefusesProInspectTemplateFunctionsBeforeSourceWork(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	for _, function := range []string{"hcl", "split", "write"} {
 		t.Run(function, func(t *testing.T) {
 			c := qt.New(t)
@@ -389,7 +389,7 @@ func TestStrictCompatRefusesProInspectTemplateFunctionsBeforeSourceWork(t *testi
 
 func TestStrictCompatRefusesAuthoredInspectExtensionsBeforeDevReset(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	schemaPath := filepath.Join(dir, "schema.sql")
 	devPath := filepath.Join(dir, "dev.db")
@@ -416,7 +416,7 @@ func TestStrictCompatRefusesAuthoredInspectExtensionsBeforeDevReset(t *testing.T
 
 func TestStrictCompatRefusesUnknownAuthoredInspectHCL(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	schemaPath := filepath.Join(dir, "schema.hcl")
 	devPath := filepath.Join(dir, "dev.db")
@@ -439,7 +439,7 @@ func TestStrictCompatRefusesUnknownAuthoredInspectHCL(t *testing.T) {
 
 func TestStrictCompatRefusesYAMLSchemaWhileFullModeRetainsIt(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	schemaPath := filepath.Join(dir, "schema.yaml")
 	devPath := filepath.Join(dir, "dev.db")
@@ -476,7 +476,7 @@ func TestStrictCompatRefusesYAMLSchemaWhileFullModeRetainsIt(t *testing.T) {
 
 func TestStrictCompatRefusesIgnoredProjectConfigConstructs(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	configPath := filepath.Join(c.TempDir(), "atlas.hcl")
 	c.Assert(os.WriteFile(configPath, []byte(`env "local" {
   url     = "sqlite://file?mode=memory&_fk=1"
@@ -500,7 +500,7 @@ func TestStrictCompatRefusesIgnoredProjectConfigConstructs(t *testing.T) {
 
 func TestStrictCompatMatchesCommunityDynamicEnvTypeBoundary(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	configPath := filepath.Join(dir, "atlas.hcl")
 	databasePath := filepath.Join(dir, "database.db")
@@ -541,7 +541,7 @@ env {
 
 func TestStrictCompatValidatesEveryDynamicEnvironmentBeforeApply(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	configPath := filepath.Join(dir, "atlas.hcl")
 	migrationsDir := filepath.Join(dir, "migrations")
@@ -581,7 +581,7 @@ func TestStrictCompatValidatesEveryDynamicEnvironmentBeforeApply(t *testing.T) {
 
 func TestStrictCompatRefusesExtendedMigrationContentBeforeDatabaseWork(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
 		name       string
 		migration  string
@@ -705,7 +705,7 @@ func TestStrictCompatRefusesExtendedMigrationContentBeforeDatabaseWork(t *testin
 
 func TestStrictCompatPreflightsSourcesBeforeDatabaseAndLockArtifacts(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	strictEnv := []string{"PTAH_ATLAS_STRICT_COMPAT=1"}
 
 	t.Run("schema apply YAML before target connection", func(t *testing.T) {
@@ -819,7 +819,7 @@ func TestStrictCompatPreflightsSourcesBeforeDatabaseAndLockArtifacts(t *testing.
 
 func TestStrictCompatPreflightsMigrationDesiredSourcesBeforeWork(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	tests := []struct {
 		name string
 		args func(strictMigrationPreflightFixture) []string
@@ -886,7 +886,7 @@ func TestStrictCompatPreflightsMigrationDesiredSourcesBeforeWork(t *testing.T) {
 
 func TestFullCompatDoesNotPreflightMigrationDesiredSources(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := t.TempDir()
 	targetPath := filepath.Join(dir, "target.db")
 
@@ -952,7 +952,7 @@ func assertPathsDoNotExist(t *testing.T, paths ...string) {
 
 func TestStrictCompatRefusesExtendedMigrationContentBeforeImportWrites(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	sourceDir := filepath.Join(dir, "source")
 	destinationDir := filepath.Join(dir, "destination")
@@ -993,7 +993,7 @@ func TestStrictCompatRefusesExtendedMigrationContentBeforeImportWrites(t *testin
 
 func TestStrictCompatRefusesUnenforceableSchemaApplyLintPolicy(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	targetPath := filepath.Join(dir, "target.db")
 	devPath := filepath.Join(dir, "dev.db")
@@ -1047,7 +1047,7 @@ func TestStrictCompatRefusesUnenforceableSchemaApplyLintPolicy(t *testing.T) {
 
 func TestStrictCompatAllowsAtlasProjectGetenvInputs(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	databasePath := filepath.Join(dir, "project.db")
 	configPath := filepath.Join(dir, "atlas.hcl")
@@ -1074,7 +1074,7 @@ func TestStrictCompatAllowsAtlasProjectGetenvInputs(t *testing.T) {
 
 func TestStrictCompatSchemaCleanRefusesProObjectsBeforeDestruction(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	databasePath := filepath.Join(c.TempDir(), "clean.db")
 	conn, err := dbschema.ConnectToDatabase(context.Background(), "sqlite://"+databasePath)
 	c.Assert(err, qt.IsNil)
@@ -1145,7 +1145,7 @@ func TestStrictCompatSchemaCleanRefusesProObjectsBeforeDestruction(t *testing.T)
 
 func TestStrictCompatSchemaCleanRefusesCollateralTriggerDeletion(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	databasePath := filepath.Join(c.TempDir(), "clean-trigger.db")
 	conn, err := dbschema.ConnectToDatabase(t.Context(), "sqlite://"+databasePath)
 	c.Assert(err, qt.IsNil)
@@ -1215,7 +1215,7 @@ func TestStrictCompatSchemaInspectAndCleanRefusePostgresWriterOnlyObjects(t *tes
 	c.Assert(err, qt.IsNil)
 	dbschema.CloseAndWarn(conn)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	inspectArgs := []string{"schema", "inspect", "--url", scopedURL, "--format", "{{ json . }}"}
 	stdout, stderr, code := runAtlasBinary(
 		compat,
@@ -1300,7 +1300,7 @@ func TestStrictCompatSchemaInspectOmitsPostgresSystemBaselines(t *testing.T) {
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_baseline_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
 	)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	args := []string{"schema", "inspect", "--url", dbURL}
 
 	stdout, stderr, code := runAtlasBinary(
@@ -1340,7 +1340,7 @@ func TestStrictCompatSchemaInspectOmitsPublications(t *testing.T) {
 		"CREATE TABLE orders (id integer PRIMARY KEY)",
 		"CREATE PUBLICATION supabase_realtime FOR TABLE orders",
 	)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	args := []string{"schema", "inspect", "--url", dbURL}
 
 	strictOut, strictErr, strictCode := runAtlasBinary(compat, []string{"PTAH_ATLAS_STRICT_COMPAT=1"}, args...)
@@ -1368,7 +1368,7 @@ func TestStrictCompatSchemaCleanRevalidatesConfirmedSnapshotUnderRelationLock(t 
 	query.Set("lock_timeout", "5s")
 	query.Set("statement_timeout", "10s")
 	commandURL.RawQuery = query.Encode()
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdoutPath := filepath.Join(c.TempDir(), "stdout.txt")
 	stdoutFile, err := os.Create(stdoutPath)
 	c.Assert(err, qt.IsNil)
@@ -1448,7 +1448,7 @@ func TestStrictCompatSchemaApplyAndDiffRefusePostgresWriterOnlyObjects(t *testin
 	c.Assert(err, qt.IsNil)
 	dbschema.CloseAndWarn(conn)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	// Two refusals, one object, and the difference is which surface reaches it
 	// first. `schema apply` reads the target through the ordinary schema
 	// reader, which models a procedure (stokaro/ptah#1722), so the
@@ -1882,7 +1882,7 @@ func postgresViewExists(t *testing.T, dbURL, view string) bool {
 
 func TestStrictCompatSchemaInspectValidatesMigrationBeforeDevReset(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	dir := c.TempDir()
 	migrationsDir := filepath.Join(dir, "migrations")
 	c.Assert(os.MkdirAll(migrationsDir, 0o755), qt.IsNil)
@@ -1967,7 +1967,7 @@ func TestStrictCompatSchemaDiffPlansNoInspectedPublication(t *testing.T) {
 	toURL := dbtarget.NamedPostgres(c, server, "ptah_strict_pubdiff_to_"+suffix)
 	seedDatabase(c, fromURL, "CREATE TABLE orders (id integer PRIMARY KEY)")
 	seedDatabase(c, toURL, "CREATE TABLE orders (id integer PRIMARY KEY)", "CREATE PUBLICATION feed FOR TABLE orders")
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	args := []string{"schema", "diff", "--from", fromURL, "--to", toURL}
 
 	strictOut, strictErr, strictCode := runAtlasBinary(compat, []string{"PTAH_ATLAS_STRICT_COMPAT=1"}, args...)

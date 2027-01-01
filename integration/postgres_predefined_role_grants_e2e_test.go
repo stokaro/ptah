@@ -23,7 +23,7 @@ func TestSchemaApplyConvergesAGrantToAPredefinedRoleE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	t.Cleanup(cancel)
-	binaries := buildDiffSkipBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildDiffSkipBinaries(c)
 	const (
 		current = "CREATE TABLE t (id integer PRIMARY KEY);\nCREATE TABLE held (id integer PRIMARY KEY);\n" +
 			"GRANT SELECT ON held TO pg_monitor;\n"
