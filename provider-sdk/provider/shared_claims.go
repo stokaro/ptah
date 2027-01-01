@@ -147,14 +147,14 @@ func validateSharedSelections(description *protocol.Description) error {
 			if known, seen := kinds[kind]; seen {
 				if !sameScopeSelection(known.selection, selection) || !proto.Equal(known.engine.GetIdentifiers(), engine.GetIdentifiers()) ||
 					known.engine.GetDefaultSchema() != engine.GetDefaultSchema() {
-					return scopeSelectionError(fmt.Sprintf("engines %q and %q declare the selection of %s, or the names it reads, differently", known.engine.GetId(), engine.GetId(), kind))
+					return fmt.Errorf("%w: invalid scope selections: engines declare the scope selection of %s differently", ErrProtocol, kind)
 				}
 				continue
 			}
 			kinds[kind] = selected{engine, selection}
 			if grant := selection.GetGrantObjectType(); grant != "" {
 				if owner, taken := grants[grant]; taken {
-					return scopeSelectionError(fmt.Sprintf("grant object type %s names %s and %s", grant, owner, kind))
+					return fmt.Errorf("%w: invalid scope selections: grant object type %s names %s and %s", ErrProtocol, grant, owner, kind)
 				}
 				grants[grant] = kind
 			}

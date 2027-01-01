@@ -103,9 +103,9 @@ func TestValidateDescriptionSharedClaims_FailurePath(t *testing.T) {
 				d.Engines[1].Features = append(d.Engines[1].Features, provider.EntryKeysFeature)
 				d.Engines[1].GoSourceDirectives[0].Inherited = []string{"type"}
 			}},
-		{"one kind selected with two selector types", `engines "fixture" and "second" declare the selection of ` + topicKind + `, or the names it reads, differently`,
+		{"one kind selected with two selector types", "engines declare the scope selection of " + topicKind + " differently",
 			func(d *protocol.Description) { d.Engines[1].ScopeSelections[0].SelectorType = "stream" }},
-		{"one kind selected under two rules of names", `engines "fixture" and "second" declare the selection of ` + topicKind + `, or the names it reads, differently`,
+		{"one kind selected under two rules of names", "engines declare the scope selection of " + topicKind + " differently",
 			func(d *protocol.Description) { d.Engines[1].DefaultSchema = "other" }},
 		{"one grant object type of two kinds", "grant object type TOPIC names " + topicKind + " and " + poolKind, func(d *protocol.Description) {
 			d.Engines[0].ScopeSelections = d.Engines[0].ScopeSelections[:1]
