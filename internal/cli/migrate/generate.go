@@ -87,8 +87,8 @@ func NewMigrateGenerateCommand() *cobra.Command {
 		Short: "Generate migration files from schema differences",
 		Long: `Generate migration files from the difference between a desired schema and the current database schema.
 
-When --shadow-db is set, or migrate.generate.shadow_db is configured in ptah.yaml, Ptah verifies
-the generated candidate on the shadow database before writing files:
+When --shadow-db is set, or dev is configured in ptah.yaml or atlas.hcl, Ptah
+verifies the generated candidate on that database before writing files:
 it drops all shadow objects, replays existing migrations, applies the candidate, re-introspects the schema,
 and performs an up/down/up round-trip.
 
