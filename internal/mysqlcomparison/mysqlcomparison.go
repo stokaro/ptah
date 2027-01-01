@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/schemaprep"
 )
 
 // Rules returns the comparison rules of dialect, MySQL or MariaDB. The two
@@ -103,8 +104,8 @@ func (i Indexes) OptionsEqual(desired schemamodel.Index, current catalog.Index) 
 	if current.KeyPartsIncomplete {
 		return true
 	}
-	desiredParts := declaredParts(desired)
-	currentParts := reportedParts(current)
+	desiredParts := schemaprep.IndexKey(desired)
+	currentParts := schemaprep.ReportedIndexKey(current)
 	if len(desiredParts) != len(currentParts) {
 		// A different number of key parts is the shared comparison's to report.
 		return true
@@ -138,32 +139,6 @@ func methodChanged(desired schemamodel.Index, current catalog.Index, dialect str
 	// the dialect because only one of the two engines records what was asked
 	// for. [mysqlindex.MethodSatisfiedBy] carries the per-engine measurement.
 	return !mysqlindex.MethodSatisfiedBy(dialect, desired.Type, current.Method)
-}
-
-// declaredParts are the key parts of a declared index, or its fields as
-// ascending parts where it declares no parts.
-func declaredParts(index schemamodel.Index) []schemamodel.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]schemamodel.IndexPart, len(index.Fields))
-	for position, field := range index.Fields {
-		parts[position] = schemamodel.IndexPart{Name: field}
-	}
-	return parts
-}
-
-// reportedParts are the key parts of a reported index, or its columns as
-// ascending parts where the reader reported no parts.
-func reportedParts(index catalog.Index) []catalog.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]catalog.IndexPart, len(index.Columns))
-	for position, column := range index.Columns {
-		parts[position] = catalog.IndexPart{Name: column}
-	}
-	return parts
 }
 
 // GeneratedExpressions reads the expression of a MySQL or MariaDB generated
@@ -247,7 +222,7 @@ func (f ForeignKeyIndexes) BackingIndexes(
 	key catalog.Constraint,
 	semantics identifier.Semantics,
 ) []catalog.Index {
-	columns := uniqueStringsPreserveOrder(key.ColumnNamesOrDefault())
+	columns := schemaprep.WithoutRepeats(key.ColumnNamesOrDefault())
 	if len(columns) == 0 {
 		return nil
 	}
@@ -382,41 +357,13 @@ func indexBacksForeignKey(
 	if !known || len(parts) < len(columns) {
 		return false
 	}
-	return sameColumnNames(semantics, columns, parts[:len(columns)])
+	return schemaprep.SameColumnNames(semantics, columns, parts[:len(columns)])
 }
 
 // identifiersEqual compares two index names under the target's own rules.
 func identifiersEqual(semantics identifier.Semantics, left, right string) bool {
 	return semantics.IndexIdentityKey(strings.TrimSpace(left)) ==
 		semantics.IndexIdentityKey(strings.TrimSpace(right))
-}
-
-// sameColumnNames compares two column lists in order, under the target's
-// column-name comparison.
-func sameColumnNames(semantics identifier.Semantics, left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for position, name := range left {
-		if semantics.ColumnIdentityKey(name) != semantics.ColumnIdentityKey(right[position]) {
-			return false
-		}
-	}
-	return true
-}
-
-// uniqueStringsPreserveOrder drops the repeats of values, keeping the first.
-func uniqueStringsPreserveOrder(values []string) []string {
-	result := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
 }
 
 func sameParser(desired, current schemaext.Facets) bool {

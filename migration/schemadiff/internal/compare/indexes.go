@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/schemaprep"
 )
 
 // Indexes performs index comparison between generated and database schemas with intelligent filtering.
@@ -142,7 +143,7 @@ func (e generatedIndexEntry) compared() schemamodel.Index {
 		index.Type = e.kind
 	}
 	if e.nulls != nil {
-		parts := slices.Clone(effectiveGeneratedIndexParts(index))
+		parts := slices.Clone(schemaprep.IndexKey(index))
 		for i := range parts {
 			parts[i].NullsOrder = e.nulls[i]
 		}
@@ -295,7 +296,7 @@ func withPreparedKinds(
 		if kind, stated := kinds[entry.ref.TableName][entry.index.Name]; stated {
 			entry.kind, entry.kindStated = kind, true
 		}
-		if orders, stated := nulls[entry.ref.TableName][entry.index.Name]; stated && len(orders) == len(effectiveGeneratedIndexParts(entry.index)) {
+		if orders, stated := nulls[entry.ref.TableName][entry.index.Name]; stated && len(orders) == len(schemaprep.IndexKey(entry.index)) {
 			entry.nulls = orders
 		}
 		if condition, stated := conditions[entry.ref.TableName][entry.index.Name]; stated {
@@ -1060,8 +1061,8 @@ func namedKeyPartsContradict(
 	database catalog.Index,
 	semantics identifier.Semantics,
 ) bool {
-	generatedParts := effectiveGeneratedIndexParts(desired)
-	databaseParts := effectiveDatabaseIndexParts(database)
+	generatedParts := schemaprep.IndexKey(desired)
+	databaseParts := schemaprep.ReportedIndexKey(database)
 	if len(databaseParts) > len(generatedParts) {
 		return true
 	}
@@ -1176,8 +1177,8 @@ func ruledIndexKeysChanged(
 	if database.KeyPartsIncomplete {
 		return namedKeyPartsContradict(desired, database, semantics)
 	}
-	generatedParts := effectiveGeneratedIndexParts(desired)
-	databaseParts := effectiveDatabaseIndexParts(database)
+	generatedParts := schemaprep.IndexKey(desired)
+	databaseParts := schemaprep.ReportedIndexKey(database)
 	if len(generatedParts) != len(databaseParts) {
 		return true
 	}
@@ -1193,28 +1194,6 @@ func ruledIndexKeysChanged(
 	return false
 }
 
-func effectiveGeneratedIndexParts(index schemamodel.Index) []schemamodel.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]schemamodel.IndexPart, len(index.Fields))
-	for position, field := range index.Fields {
-		parts[position] = schemamodel.IndexPart{Name: field}
-	}
-	return parts
-}
-
-func effectiveDatabaseIndexParts(index catalog.Index) []catalog.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]catalog.IndexPart, len(index.Columns))
-	for position, column := range index.Columns {
-		parts[position] = catalog.IndexPart{Name: column}
-	}
-	return parts
-}
-
 // keptIndexTexts returns resolved with each text the declaration writes as the
 // server prints the one it holds put back in its place: the two are one
 // expression, whatever the server makes of it a second time. PostgreSQL 18
@@ -1228,10 +1207,10 @@ func keptIndexTexts(desired schemamodel.Index, database catalog.Index, resolved 
 	if strings.TrimSpace(desired.Condition) == strings.TrimSpace(database.Condition) {
 		resolved.Predicate = desired.Condition
 	}
-	held := effectiveDatabaseIndexParts(database)
+	held := schemaprep.ReportedIndexKey(database)
 	expressions := slices.Clone(resolved.Expressions)
 	next := 0
-	for position, part := range effectiveGeneratedIndexParts(desired) {
+	for position, part := range schemaprep.IndexKey(desired) {
 		if strings.TrimSpace(part.Expr) == "" {
 			continue
 		}

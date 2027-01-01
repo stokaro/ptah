@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"ptah.run/internal/schemaprep"
 )
 
 // simpleComparisonPattern is a comparison of two plain operands in parentheses,
@@ -26,8 +28,8 @@ func nonEmptyNames(names []string) []string {
 }
 
 func stringSetsEqual(left, right []string) bool {
-	left = uniqueStringsPreserveOrder(left)
-	right = uniqueStringsPreserveOrder(right)
+	left = schemaprep.WithoutRepeats(left)
+	right = schemaprep.WithoutRepeats(right)
 	sort.Strings(left)
 	sort.Strings(right)
 	return slices.Equal(left, right)
@@ -38,19 +40,6 @@ func cloneBoolPtr(value *bool) *bool {
 		return nil
 	}
 	return new(*value)
-}
-
-func uniqueStringsPreserveOrder(values []string) []string {
-	result := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
 }
 
 // nullsDistinctEqual compares two NULLS [NOT] DISTINCT states, reading an

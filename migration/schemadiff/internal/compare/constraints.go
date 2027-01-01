@@ -606,7 +606,7 @@ func primaryKeyConstraintChanged(
 	if comparisonOf(dialect).ConstraintComments && genConstraint.Comment != dbConstraint.Comment {
 		return true
 	}
-	return !sameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
+	return !schemaprep.SameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
 		!stringSetsEqual(genConstraint.IncludeColumns, dbConstraint.IncludeColumns) ||
 		deferralChanged(genConstraint, dbConstraint) ||
 		temporalKeyChanged(genConstraint, dbConstraint, semantics) ||
@@ -829,7 +829,7 @@ func uniqueConstraintChanged(
 	semantics identifier.Semantics,
 ) bool {
 	// Reordering columns changes the leading keys of the backing index.
-	return !sameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
+	return !schemaprep.SameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
 		!stringSetsEqual(genConstraint.IncludeColumns, dbConstraint.IncludeColumns) ||
 		!nullsDistinctEqual(genConstraint.NullsDistinct, dbConstraint.NullsDistinct) ||
 		deferralChanged(genConstraint, dbConstraint) ||
@@ -853,7 +853,7 @@ func temporalKeyChanged(
 	if !genConstraint.WithoutOverlaps {
 		return false
 	}
-	return !sameColumnNames(semantics, lastOf(genConstraint.Columns), lastOf(dbConstraint.ColumnNamesOrDefault()))
+	return !schemaprep.SameColumnNames(semantics, lastOf(genConstraint.Columns), lastOf(dbConstraint.ColumnNamesOrDefault()))
 }
 
 // lastOf answers the last element of columns as a list of its own, or none.

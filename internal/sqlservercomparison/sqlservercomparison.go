@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mssqlkey"
+	"ptah.run/internal/schemaprep"
 )
 
 // Rules returns SQL Server's comparison rules.
@@ -41,8 +42,8 @@ func (IndexDefinitions) DefinitionChanged(desired schemamodel.Index, current cat
 // keyPartsChanged compares the key columns and their directions in order,
 // under the target's column-name comparison.
 func keyPartsChanged(desired schemamodel.Index, current catalog.Index, semantics identifier.Semantics) bool {
-	desiredParts := declaredParts(desired)
-	currentParts := reportedParts(current)
+	desiredParts := schemaprep.IndexKey(desired)
+	currentParts := schemaprep.ReportedIndexKey(current)
 	if len(desiredParts) != len(currentParts) {
 		return true
 	}
@@ -54,32 +55,6 @@ func keyPartsChanged(desired schemamodel.Index, current catalog.Index, semantics
 		}
 	}
 	return false
-}
-
-// declaredParts are the key parts of a declared index, or its fields as
-// ascending parts where it declares no parts.
-func declaredParts(index schemamodel.Index) []schemamodel.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]schemamodel.IndexPart, len(index.Fields))
-	for position, field := range index.Fields {
-		parts[position] = schemamodel.IndexPart{Name: field}
-	}
-	return parts
-}
-
-// reportedParts are the key parts of a reported index, or its columns as
-// ascending parts where the reader reported no parts.
-func reportedParts(index catalog.Index) []catalog.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]catalog.IndexPart, len(index.Columns))
-	for position, column := range index.Columns {
-		parts[position] = catalog.IndexPart{Name: column}
-	}
-	return parts
 }
 
 // IndexPredicates reads the predicate of a SQL Server filtered index.

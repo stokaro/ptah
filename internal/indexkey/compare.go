@@ -6,6 +6,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/schemaprep"
 )
 
 // SameKeys reports, for two indexes of dialect, whether each key of the
@@ -14,7 +15,7 @@ import (
 // comparison's to compare, and so is a different number of keys, for which it
 // answers true.
 func SameKeys(declared schemamodel.Index, reported catalog.Index, dialect string) bool {
-	declaredParts, reportedParts := declaredParts(declared), reportedParts(reported)
+	declaredParts, reportedParts := schemaprep.IndexKey(declared), schemaprep.ReportedIndexKey(reported)
 	if len(declaredParts) != len(reportedParts) {
 		return true
 	}
@@ -32,32 +33,6 @@ func SameKeys(declared schemamodel.Index, reported catalog.Index, dialect string
 		}
 	}
 	return true
-}
-
-// declaredParts are the keys of a declared index, which has columns alone
-// where no key states a clause.
-func declaredParts(index schemamodel.Index) []schemamodel.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]schemamodel.IndexPart, len(index.Fields))
-	for position, field := range index.Fields {
-		parts[position] = schemamodel.IndexPart{Name: field}
-	}
-	return parts
-}
-
-// reportedParts are the keys of an index a server reports. A reader that
-// reported columns alone reported no clause for any of them.
-func reportedParts(index catalog.Index) []catalog.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]catalog.IndexPart, len(index.Columns))
-	for position, column := range index.Columns {
-		parts[position] = catalog.IndexPart{Name: column}
-	}
-	return parts
 }
 
 // SameOperatorClass reports whether two spellings of an operator class on
