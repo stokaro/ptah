@@ -223,13 +223,44 @@ func TestDeclaredNamespaceCreations_HappyPath(t *testing.T) {
 		Tables: []schemamodel.Table{{Name: "t", Schema: "app"}, {Name: "u", Schema: "audit"}, {Name: "v"}},
 		Views:  []schemamodel.View{{Name: "reports.daily", Body: "SELECT 1"}}}
 
-	nodes, err := namespaceTarget().declaredNamespaceCreations(source)
+	exact := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact}
+	nodes, err := namespaceTarget().declaredNamespaceCreations(source, exact)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(createdNames(nodes), qt.DeepEquals, [][2]string{{"app", "Application"}, {"audit", ""}, {"reports", ""}})
-	nodes, err = commonObjectTarget(everyCommonKind...).declaredNamespaceCreations(&schemamodel.Database{Tables: source.Tables})
+	nodes, err = commonObjectTarget(everyCommonKind...).declaredNamespaceCreations(&schemamodel.Database{Tables: source.Tables}, exact)
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodes, qt.HasLen, 0)
+}
+
+// The engine's rules decide which names are one schema, as they do for a
+// plan: an engine that ignores ASCII case creates a schema once however often
+// and however its name is spelled, and never the default one.
+func TestDeclaredNamespaceCreationsFollowTheIdentifierRules(t *testing.T) {
+	folding := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
+	exact := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact}
+	source := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app", Comment: "Application"}},
+		Tables:    []schemamodel.Table{{Name: "t", Schema: "App"}, {Name: "u", Schema: "AUDIT"}, {Name: "v", Schema: "Main"}},
+		Sequences: []schemamodel.Sequence{{Name: "s", Schema: "audit"}},
+		Views:     []schemamodel.View{{Name: "APP.daily", Body: "SELECT 1"}}}
+	for _, test := range []struct {
+		name      string
+		source    *schemamodel.Database
+		semantics identifier.Semantics
+		want      [][2]string
+	}{
+		{name: "case is ignored", source: source, semantics: folding, want: [][2]string{{"app", "Application"}, {"AUDIT", ""}}},
+		{name: "case matters", source: source, semantics: exact,
+			want: [][2]string{{"app", "Application"}, {"APP", ""}, {"AUDIT", ""}, {"App", ""}, {"Main", ""}, {"audit", ""}}},
+		{name: "the default schema in another case", source: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "Main"}}}, semantics: folding},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			nodes, err := namespaceTarget().declaredNamespaceCreations(test.source, test.semantics)
+			c.Assert(err, qt.IsNil)
+			c.Assert(createdNames(nodes), qt.DeepEquals, test.want)
+		})
+	}
 }
 
 func TestDeclaredNamespaceCreations_FailurePath(t *testing.T) {
@@ -248,7 +279,7 @@ func TestDeclaredNamespaceCreations_FailurePath(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := row.target.declaredNamespaceCreations(row.source)
+			nodes, err := row.target.declaredNamespaceCreations(row.source, identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact})
 			c.Assert(err, qt.ErrorMatches, row.want)
 			c.Assert(nodes, qt.IsNil)
 		})

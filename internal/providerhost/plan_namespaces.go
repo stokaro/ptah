@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -51,21 +52,16 @@ func (p commonPlanner) namespaceSteps(diff *difftypes.SchemaDiff) (creations, re
 		return nil, nil
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.target)
-	held := make(map[string]bool, len(diff.HeldSchemas)+1)
+	held := heldSchemas{keys: make(map[string]bool, len(diff.HeldSchemas)+1), semantics: semantics}
 	for _, schema := range diff.HeldSchemas {
-		held[semantics.TableIdentityKey(schema)] = true
+		held.hold(schema)
 	}
-	held[semantics.TableIdentityKey(semantics.DefaultSchema)] = true
+	held.hold(semantics.DefaultSchema)
 	needed := make([]string, 0, len(diff.SchemasAdded))
-	// A schema keeps its bytes, since ` a` and `a` are two schemas; only a
-	// blank name needs nothing.
 	need := func(schema string) {
-		key := semantics.TableIdentityKey(schema)
-		if strings.TrimSpace(schema) == "" || held[key] {
-			return
+		if held.claim(schema) {
+			needed = append(needed, schema)
 		}
-		held[key] = true
-		needed = append(needed, schema)
 	}
 	for _, schema := range diff.SchemasAdded {
 		need(schema.Name)
@@ -213,6 +209,17 @@ func (h heldSchemas) holds(schema string) bool {
 	return h.keys[h.semantics.TableIdentityKey(schema)]
 }
 
+// claim holds schema and reports whether nothing held it before, which is
+// when a creation has to bring it. A schema keeps its bytes, since ` a` and
+// `a` are two schemas; only a blank name needs nothing.
+func (h heldSchemas) claim(schema string) bool {
+	if strings.TrimSpace(schema) == "" || h.holds(schema) {
+		return false
+	}
+	h.hold(schema)
+	return true
+}
+
 // declaration holds the schema of each table, view, materialized view,
 // sequence and provider object desired declares.
 func (h heldSchemas) declaration(desired *schemamodel.Database) {
@@ -255,14 +262,18 @@ func (h heldSchemas) read(current *catalog.Database) {
 // declaredNamespaceCreations creates the schemas a whole declaration needs,
 // for a render from nothing: each schema it declares other than the engine's
 // default one and, where the engine carries namespaces, each schema one of its
-// tables, views or sequences is in. A declared schema other than the default
-// on an engine without namespaces is refused, since nothing could create it.
-func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast.Node, error) {
-	defaultSchema := t.engine.GetDefaultSchema()
-	created := map[string]bool{defaultSchema: true, "": true}
+// tables, views or sequences is in. semantics decides which names are one
+// schema, as it does for a plan, so each schema is created once. A declared
+// schema other than the default on an engine without namespaces is refused,
+// since nothing could create it.
+func (t *target) declaredNamespaceCreations(source *schemamodel.Database, semantics identifier.Semantics) ([]ast.Node, error) {
+	existing := heldSchemas{keys: make(map[string]bool), semantics: semantics}
+	existing.hold(t.engine.GetDefaultSchema())
+	existing.hold(semantics.DefaultSchema)
+	created := heldSchemas{keys: maps.Clone(existing.keys), semantics: semantics}
 	var nodes []ast.Node
 	for _, namespace := range source.Schemas {
-		if namespace.Name == defaultSchema {
+		if existing.holds(namespace.Name) {
 			if err := onlyFields(namespace, "Name"); err != nil {
 				return nil, err
 			}
@@ -274,8 +285,7 @@ func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast
 		if err := onlyFields(namespace, "Name", "Comment"); err != nil {
 			return nil, err
 		}
-		if !created[namespace.Name] {
-			created[namespace.Name] = true
+		if created.claim(namespace.Name) {
 			nodes = append(nodes, &ast.CreateSchemaNode{Name: namespace.Name, Comment: namespace.Comment})
 		}
 	}
@@ -295,12 +305,10 @@ func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast
 		}
 	}
 	slices.Sort(named)
-	for _, schema := range slices.Compact(named) {
-		if strings.TrimSpace(schema) == "" || created[schema] {
-			continue
+	for _, schema := range named {
+		if created.claim(schema) {
+			nodes = append(nodes, &ast.CreateSchemaNode{Name: schema})
 		}
-		created[schema] = true
-		nodes = append(nodes, &ast.CreateSchemaNode{Name: schema})
 	}
 	return nodes, nil
 }
