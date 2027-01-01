@@ -166,9 +166,5 @@ func rateLimited(response *http.Response) bool {
 	return response.StatusCode == http.StatusForbidden && err == nil && remaining == 0
 }
 
-var (
-	// errNotFound reports an asset the server does not have.
-	errNotFound = errors.New("not found")
-	// errInterrupted reports a body that ended before it was complete.
-	errInterrupted = errors.New("interrupted")
-)
+// errNotFound reports an asset the server does not have.
+var errNotFound = errors.New("not found")
