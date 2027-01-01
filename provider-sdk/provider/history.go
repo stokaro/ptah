@@ -178,15 +178,19 @@ func ValidateMutateHistoryRequest(request *protocol.MutateHistoryRequest) error 
 }
 
 // HistoryError records whether a mutation took effect. UNKNOWN wraps
-// ErrOutcomeUnknown; confirmed conflicts and refusals wrap ErrExecution.
-// Provider-authored diagnostics are not included in its text.
+// ErrOutcomeUnknown; confirmed conflicts and refusals wrap ErrExecution. Its
+// zero value records an unknown outcome. Reason is the provider's reason for
+// the outcome, from the result's diagnostic, and is empty when the result gave
+// none, ErrorReasonsFeature was not negotiated, or the result was malformed.
 type HistoryError struct {
 	Outcome protocol.HistoryResult_Outcome
+	Reason  string
 }
 
-// Error describes the outcome without exposing provider diagnostics.
+// Error describes the outcome, followed by the provider's reason when there is
+// one. It never includes HistoryResult.message or diagnostic_code.
 func (e *HistoryError) Error() string {
-	return fmt.Sprintf("provider history outcome is %s", e.Outcome)
+	return withReason(fmt.Sprintf("provider history outcome is %s", e.Outcome), e.Reason)
 }
 
 // Unwrap distinguishes uncertain writes from confirmed refusals.
@@ -197,7 +201,10 @@ func (e *HistoryError) Unwrap() error {
 	return ErrExecution
 }
 
-// ValidateHistoryResult checks the exact request binding and outcome shape.
+// ValidateHistoryResult checks the exact request binding and outcome shape. It
+// accepts a diagnostic of any shape beside any outcome: the SDK removes or
+// replaces one that may not be shown on both sides of the transport, because
+// refusing the result would make a confirmed outcome unknown.
 func ValidateHistoryResult(scope *protocol.HistoryScope, requestID string, result *protocol.HistoryResult) error {
 	if err := ValidateHistoryScope(scope); err != nil {
 		return err
@@ -214,7 +221,10 @@ func ValidateHistoryResult(scope *protocol.HistoryScope, requestID string, resul
 }
 
 // CheckHistoryResult accepts only confirmed application. Missing, malformed,
-// or mismatched receipts leave the outcome unknown and never permit retry.
+// or mismatched receipts leave the outcome unknown and never permit retry. The
+// error of a write that did not apply carries the result's diagnostic in
+// HistoryError.Reason when ValidateDiagnostic accepts it; as with
+// CheckExecution, the negotiation is the transport's to enforce.
 func CheckHistoryResult(scope *protocol.HistoryScope, requestID string, result *protocol.HistoryResult) error {
 	if err := ValidateHistoryResult(scope, requestID, result); err != nil {
 		return errors.Join(err, &HistoryError{})
@@ -222,5 +232,5 @@ func CheckHistoryResult(scope *protocol.HistoryScope, requestID string, result *
 	if result.GetOutcome() == protocol.HistoryResult_APPLIED {
 		return nil
 	}
-	return &HistoryError{Outcome: result.GetOutcome()}
+	return &HistoryError{Outcome: result.GetOutcome(), Reason: resultReason(result.GetDiagnostic())}
 }

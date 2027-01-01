@@ -16,6 +16,11 @@ func nesting(nested bool) *protocol.QueryDialect {
 	return &protocol.QueryDialect{Lexical: &protocol.QueryLexical{NestedComments: nested}}
 }
 
+// reading is the query dialect of an engine that states lexical.
+func reading(lexical *protocol.QueryLexical) *protocol.QueryDialect {
+	return &protocol.QueryDialect{Lexical: lexical}
+}
+
 // The host matches a claim against its lexer's tokens, so the claim of a
 // clause or a statement is found behind whatever the lexer skips. A block
 // comment follows the nesting rule the engine states, and an engine that
@@ -38,6 +43,11 @@ func TestClaimedWordsBehindComments_HappyPath(t *testing.T) {
 		{name: "a comment that reopens at once", text: "create /* a /*/ b */ c */ topic events"},
 		{name: "an engine without nesting", dialect: nesting(false), text: "create /* a /* b */ topic events"},
 		{name: "an engine with nesting", dialect: nesting(true), text: "create /* a /* b */ c */ topic events"},
+		{name: "a comment the engine opens with #", dialect: reading(&protocol.QueryLexical{LineComments: []string{"#"}}), text: "create # a\n topic events"},
+		{name: "a comment the engine opens with //", dialect: reading(&protocol.QueryLexical{LineComments: []string{"#", "//"}}), text: "create // a\n topic events"},
+		{name: "a line comment a line feed alone ends", dialect: reading(&protocol.QueryLexical{LineCommentsEndAtLineFeed: true}), text: "create -- a\rtable\ntopic events"},
+		{name: "white space the engine lists", dialect: reading(&protocol.QueryLexical{Whitespace: "\u200b"}), text: "create\u200btopic events"},
+		{name: "a name character after the last word of an engine without the rule", dialect: nesting(false), text: "create topic$ events"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -61,6 +71,11 @@ func TestClaimedWordsBehindComments_FailurePath(t *testing.T) {
 		{name: "a nested comment on an engine without nesting", dialect: nesting(false), text: "create /* a /* b */ c */ topic events"},
 		{name: "a comment left open on an engine with nesting", dialect: nesting(true), text: "create /* a /* b */ topic events"},
 		{name: "a hash on an engine with lexical rules", dialect: nesting(false), text: "create # a\n topic events"},
+		{name: "a line comment a line feed alone ends", dialect: reading(&protocol.QueryLexical{LineCommentsEndAtLineFeed: true}), text: "create -- a\rtopic events"},
+		{name: "white space the engine leaves out", dialect: reading(&protocol.QueryLexical{Whitespace: "\u200b"}), text: "create\u1680topic events"},
+		{name: "U+00A0 where it is a name character", dialect: reading(&protocol.QueryLexical{NonAsciiNames: true}), text: "create\u00a0topic events"},
+		{name: "a word that goes on outside ASCII", dialect: reading(&protocol.QueryLexical{NonAsciiNames: true}), text: "create topic\u00e9 events"},
+		{name: "a word that goes on with a dollar sign", dialect: reading(&protocol.QueryLexical{DollarNames: true}), text: "create topic$ events"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

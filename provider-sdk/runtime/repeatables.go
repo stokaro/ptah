@@ -36,13 +36,16 @@ func prepareRepeatablesCall(request *protocol.PrepareRepeatablesRequest) session
 		timeout: CallTimeout, transaction: request.GetScope().GetTransactionId(),
 		validateInput:  provider.ValidatePrepareRepeatablesRequest,
 		validateOutput: provider.ValidatePrepareRepeatablesResult,
+		reasons:        negotiatedRepeatable,
 		uncertain:      func() error { return &provider.RepeatableError{} },
 	}
 }
 
 // PrepareRepeatables creates a missing record or verifies an existing one,
 // once. A lost acknowledgment leaves the outcome unknown; the client never
-// retries a database operation.
+// retries a database operation. Under provider.ErrorReasonsFeature, a result
+// other than APPLIED may carry the provider's reason, which the returned
+// provider.RepeatableError carries as Execute's error does.
 func (c *Client) PrepareRepeatables(ctx context.Context, request *protocol.PrepareRepeatablesRequest) (*protocol.RepeatableResult, error) {
 	result, err := prepareRepeatablesCall(request).call(ctx, c, request, c.rpc.PrepareRepeatables)
 	if err != nil {
@@ -85,6 +88,7 @@ func mutateRepeatableCall(request *protocol.MutateRepeatableRequest) sessionCall
 		timeout: CallTimeout, transaction: request.GetScope().GetTransactionId(),
 		validateInput:  provider.ValidateMutateRepeatableRequest,
 		validateOutput: provider.ValidateRepeatableResult,
+		reasons:        negotiatedRepeatable,
 		uncertain:      func() error { return &provider.RepeatableError{} },
 	}
 }
@@ -92,7 +96,7 @@ func mutateRepeatableCall(request *protocol.MutateRepeatableRequest) sessionCall
 // MutateRepeatable sends one atomic write to the record. APPLIED inside a
 // transaction confirms execution only; FinishTransaction confirms durability.
 // A write that did not apply returns a [*provider.RepeatableError] carrying
-// its outcome.
+// its outcome, and the provider's reason as PrepareRepeatables does.
 func (c *Client) MutateRepeatable(ctx context.Context, request *protocol.MutateRepeatableRequest) (*protocol.RepeatableResult, error) {
 	result, err := mutateRepeatableCall(request).call(ctx, c, request, c.rpc.MutateRepeatable)
 	if err != nil {

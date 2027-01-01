@@ -87,12 +87,6 @@ func TestObservedIndexesRequireACompleteNegotiatedRecord(t *testing.T) {
 		{"unknown key part column beside known columns", func(_ *protocol.Description, s *protocol.Schema) {
 			s.Tables[0].Indexes[0].Parts = []*protocol.CapturedIndexPart{{Column: "missing"}}
 		}},
-		{"repeated key part column", func(_ *protocol.Description, s *protocol.Schema) {
-			s.Tables[0].Indexes[1].Columns, s.Tables[0].Indexes[1].Parts = nil, []*protocol.CapturedIndexPart{{Column: "label"}, {Column: "label"}}
-		}},
-		{"covered key part column", func(_ *protocol.Description, s *protocol.Schema) {
-			s.Tables[0].Indexes[0].Columns, s.Tables[0].Indexes[0].Parts = nil, []*protocol.CapturedIndexPart{{Column: "id"}}
-		}},
 		{"negative shards", func(_ *protocol.Description, s *protocol.Schema) { s.Tables[0].Indexes[0].HashShardBuckets = -1 }},
 		{"invalid owner", func(_ *protocol.Description, s *protocol.Schema) {
 			s.Tables[0].Indexes[0].ManagedBy = &protocol.ComparisonIdentity{Kind: "constraint"}
@@ -110,8 +104,9 @@ func TestObservedIndexesRequireACompleteNegotiatedRecord(t *testing.T) {
 	}
 }
 
-// An index states its key as columns, as parts or as both, and a part may be
-// an expression over a column the key also names.
+// An index states its key as columns, as parts or as both. A part may be an
+// expression over a column the key also names, and parts may name a column
+// again, in the key and among the covered columns, as PostgreSQL's indexes do.
 func TestObservedIndexKeyParts_HappyPath(t *testing.T) {
 	t.Parallel()
 	label, lowered := &protocol.CapturedIndexPart{Column: "label"}, &protocol.CapturedIndexPart{Expression: "lower(label)"}
@@ -123,6 +118,8 @@ func TestObservedIndexKeyParts_HappyPath(t *testing.T) {
 		{name: "parts alone", parts: []*protocol.CapturedIndexPart{label}},
 		{name: "the same key as columns and as parts", columns: []string{"label"}, parts: []*protocol.CapturedIndexPart{label}},
 		{name: "a column and an expression over it", parts: []*protocol.CapturedIndexPart{label, lowered}},
+		{name: "one column under two operator classes", parts: []*protocol.CapturedIndexPart{label, {Column: "label", OperatorClass: "text_pattern_ops"}}},
+		{name: "a key part that is covered too", parts: []*protocol.CapturedIndexPart{{Column: "id"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

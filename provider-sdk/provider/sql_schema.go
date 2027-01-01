@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"ptah.run/provider-sdk/internal/sqlreading"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -325,7 +326,9 @@ func validateSQLTables(identifiers *protocol.ComparisonIdentifiers, result *prot
 
 // validateSQLObjects checks the namespaces and enums of a reading, and its
 // views, sequences, roles and grants by the rules of a declaration. A view
-// shares the table namespace of the rules, so it cannot take a table's name.
+// shares the table namespace of the rules, so it cannot take a table's name. A
+// role may list a group again, as a document with two GRANT statements states
+// it.
 func validateSQLObjects(identifiers *protocol.ComparisonIdentifiers, result *protocol.SQLSchema) error {
 	if err := validateNamespaceDeclarations(result.GetNamespaces()); err != nil {
 		return err
@@ -341,7 +344,7 @@ func validateSQLObjects(identifiers *protocol.ComparisonIdentifiers, result *pro
 	for _, table := range result.GetTables() {
 		relations.add(qualified(table.GetSchema(), table.GetName()))
 	}
-	return validateCommonDeclarations(identifiers, relations, result)
+	return validateCommonDeclarations(identifiers, relations, sqlreading.WithoutRepeatedMemberships(result))
 }
 
 // validateSQLCommonAdditions refuses the fields contract 25.3 adds to a role

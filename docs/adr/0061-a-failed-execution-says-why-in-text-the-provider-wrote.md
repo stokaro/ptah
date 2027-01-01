@@ -2,7 +2,7 @@
 
 Status: Proposed
 
-Contract: 25.18
+Contract: 25.18, 26.10
 
 Deciders: Ptah maintainers
 
@@ -173,3 +173,56 @@ and the abort flag. Rejected.
   table, such as a key the table holds (PRECONDITION_FAILED, issue 2012)` for
   a key the table holds. Ptah v0.19.0, which lists `errors.reasons` and
   predates the fields, prints the outcome alone.
+
+## Amendments
+
+Contract 26.10 adds the same field to the results of the writes that keep the
+state of a migration run (stokaro/ptah#9243):
+
+```proto
+message HistoryResult {
+  // ...fields 1 to 5 unchanged...
+  ProviderDiagnostic diagnostic = 6;
+}
+
+message MetadataResult {
+  // ...fields 1 to 4 unchanged...
+  ProviderDiagnostic diagnostic = 5;
+}
+
+message RepeatableResult {
+  // ...fields 1 to 5 unchanged...
+  ProviderDiagnostic diagnostic = 6;
+}
+```
+
+A provider refuses a revision table of another layout, a log that holds a
+trigger or a record that another owner holds with a result, not with a failed
+call. Without the field the provider has to choose: the result confirms that
+nothing changed and gives no reason, and a failed call gives a reason and
+reads as an unknown outcome. Measured with the SQLite fixture provider, whose
+`PrepareHistory` refused in each way:
+
+```text
+error: error running migrations: failed to initialize migrations table: provider history outcome is REFUSED
+error: error running migrations: failed to initialize migrations table: operation outcome is unknown: provider history outcome is UNKNOWN
+provider write history failed (FailedPrecondition): the revision table has another layout
+```
+
+The rules above hold unchanged. The feature stays `errors.reasons`, for the
+reason this record gives: an SDK of an earlier minor can neither set nor read
+the fields. A result carries a diagnostic only with an outcome other than
+`APPLIED`. Both ends remove one that was not negotiated or that accompanies
+`APPLIED`, and put the SDK's sentence in place of a malformed one and keep the
+result.
+
+`provider.HistoryError` and `provider.RepeatableError` gain `Reason`. A refused
+write to the log or to the tag store returns a `provider.MetadataError`, which
+holds the outcome, the reason and which of the two stores the write addressed.
+Its text names the store: `provider migration log outcome is REJECTED:
+<reason>`. A metadata write whose call fails returns the same error with the
+outcome `UNKNOWN`.
+
+`HistoryResult.message` and `HistoryResult.diagnostic_code` stay in the
+contract, and no host prints them. Removing them would raise the contract's
+major, and they cost a provider nothing to leave empty.
