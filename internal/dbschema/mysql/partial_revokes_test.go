@@ -123,7 +123,7 @@ func TestReader_TakesPartialRevokesFromGrantsOnEveryDatabase_HappyPath(t *testin
 				visibleCatalog{selected: test.selected, databases: test.databases, tables: []string{"t1"}}.answer)
 			db := dbtest.Open(t, partiallyRevoked(session))
 
-			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.WideGrants, qt.DeepEquals, test.wantGrants)
@@ -189,7 +189,7 @@ func TestReader_ReadsARoleRowInAnotherCaseUnderPartialRevokes_HappyPath(t *testi
 		visibleCatalog{selected: "x_y", tables: []string{"t1"}}.answer)
 	db := dbtest.Open(t, rowInAnotherCase(session))
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.WideAccess, qt.DeepEquals, []catalog.WideAccess{

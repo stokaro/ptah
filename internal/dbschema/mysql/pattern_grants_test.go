@@ -137,7 +137,7 @@ func TestReader_ReadsGrantsOnADatabasePattern(t *testing.T) {
 				wideGrantsOf(test.patterns, test.patternErr, foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
 			db := dbtest.Open(t, session)
 
-			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.WideGrants, qt.DeepEquals, test.want)
@@ -160,7 +160,7 @@ func TestReader_ReadsTheTableGrantsOfAnAccountThatCannotSeeTheRoutineColumns(t *
 			foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
 	db := dbtest.Open(t, session)
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.WideGrants, qt.DeepEquals, []catalog.WideGrant{
@@ -180,7 +180,7 @@ func TestReader_ReadsGrantsOnADatabasePattern_FailurePath(t *testing.T) {
 		wideGrantsOf(nil, errors.New("connection reset by peer"), foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
 	db := dbtest.Open(t, session)
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*failed to read grants on database patterns: .*connection reset by peer.*`)
 	c.Assert(got, qt.IsNil)
@@ -315,7 +315,7 @@ func TestReader_ReadsTheAccessWideGrantsGive(t *testing.T) {
 				wideGrantsOf(test.patterns, test.patternErr, foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer))))
 			db := dbtest.Open(t, serverSettings(test.settings, session))
 
-			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.WideAccess, qt.DeepEquals, test.want)

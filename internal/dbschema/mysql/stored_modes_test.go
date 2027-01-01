@@ -24,7 +24,7 @@ func TestReader_RefusesStoredProgramModes_FailurePath(t *testing.T) {
 				fixture := storedModeCatalog(kind, "STRICT_TRANS_TABLES,"+mode, "STRICT_TRANS_TABLES")
 				db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, fixture.answer))
 
-				got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+				got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 				c.Assert(err, qt.ErrorMatches, `.*cannot read `+kind+` "fx.program": stored sql_mode includes `+mode+`.*`)
 				c.Assert(got, qt.IsNil)
@@ -40,7 +40,7 @@ func TestReader_RefusesSessionProgramModes_FailurePath(t *testing.T) {
 			fixture := storedModeCatalog(kind, "", "PIPES_AS_CONCAT")
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, fixture.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, `.*cannot read `+kind+` "fx.program": session sql_mode includes PIPES_AS_CONCAT.*`)
 			c.Assert(got, qt.IsNil)
@@ -53,7 +53,7 @@ func TestReader_RefusesAMatchingNonportableMode_FailurePath(t *testing.T) {
 	fixture := storedModeCatalog("function", " pipes_as_concat ,STRICT_TRANS_TABLES", "PIPES_AS_CONCAT")
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, fixture.answer))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, `.*stored sql_mode includes PIPES_AS_CONCAT.*`)
 	c.Assert(got, qt.IsNil)
@@ -70,7 +70,7 @@ func TestReader_ReadsPortableStoredPrograms_HappyPath(t *testing.T) {
 				fixture := storedModeCatalog(kind, mode, mode)
 				db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, fixture.answer))
 
-				got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+				got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(len(got.Functions)+len(got.Triggers), qt.Equals, 1)
@@ -93,7 +93,7 @@ func TestReader_LeavesUnusedStoredProgramKindsOut_HappyPath(t *testing.T) {
 			fixture := storedModeCatalog(row.kind, "ANSI", "")
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, fixture.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Without(t.Context(), row.left))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Without(t.Context(), row.left))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.IsNotNil)
@@ -107,7 +107,7 @@ func TestReader_ProgramModeRefusalNamesTheObject_FailurePath(t *testing.T) {
 	fixture.routines[0][0] = "a.b`c"
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, fixture.answer))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, `.*`+regexp.QuoteMeta(`procedure "fx.a.b`+"`"+`c": stored sql_mode includes HIGH_NOT_PRECEDENCE`)+`.*`)
 	c.Assert(got, qt.IsNil)

@@ -100,7 +100,7 @@ func propertyFunction(fn schemamodel.Function) *schemamodel.Database {
 func applyPropertySQL(c *qt.C, db *sql.DB, dialect string, desired *schemamodel.Database) []string {
 	c.Helper()
 
-	reader := mysql.NewMySQLReader(db, "")
+	reader := mysql.NewMySQLReader(db)
 	live, err := reader.ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 
@@ -125,7 +125,7 @@ func applyPropertySQL(c *qt.C, db *sql.DB, dialect string, desired *schemamodel.
 func propertyDiff(c *qt.C, db *sql.DB, dialect string, desired *schemamodel.Database) *difftypes.SchemaDiff {
 	c.Helper()
 
-	reader := mysql.NewMySQLReader(db, "")
+	reader := mysql.NewMySQLReader(db)
 	live, err := reader.ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 	return must.Must(schemadiff.CompareWithDialect(c.Context(), desired, live, dialect, must.Must(builtin.New())))
@@ -504,7 +504,7 @@ func TestFunctionParametersIgnoreASameNamedProcedure_Integration(t *testing.T) {
 			// Both routines come back now, keyed apart by kind: information_schema
 			// .PARAMETERS keys both by SPECIFIC_NAME, so a map keyed by name alone
 			// would hand one routine the other's arguments.
-			reader := mysql.NewMySQLReader(db, "")
+			reader := mysql.NewMySQLReader(db)
 			live, err := reader.ReadSchemaContext(t.Context())
 			c.Assert(err, qt.IsNil)
 			c.Assert(live.Functions, qt.HasLen, 2)
@@ -693,7 +693,7 @@ func TestFunctionCaseCollidingDeclarationsAreRefused_Integration(t *testing.T) {
 				},
 			}}
 
-			reader := mysql.NewMySQLReader(db, "")
+			reader := mysql.NewMySQLReader(db)
 			live, err := reader.ReadSchemaContext(t.Context())
 			c.Assert(err, qt.IsNil)
 			// The comparison must refuse, naming both spellings, rather than

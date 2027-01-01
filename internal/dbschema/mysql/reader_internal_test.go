@@ -380,7 +380,7 @@ func TestReadIndexes_AssemblesKeysFromTheirParts(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			reader := NewMySQLReader(statisticsDB(c, test.rows).SQL, "app")
+			reader := NewMySQLReader(statisticsDB(c, test.rows).SQL)
 
 			indexes, err := reader.readIndexes(t.Context(), "app")
 
@@ -436,7 +436,7 @@ func TestReadIndexes_ReportsAKeyPartItCannotName(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			reader := NewMySQLReader(statisticsDB(c, test.rows).SQL, "app")
+			reader := NewMySQLReader(statisticsDB(c, test.rows).SQL)
 
 			indexes, err := reader.readIndexes(t.Context(), "app")
 
@@ -473,7 +473,7 @@ func statisticsDB(c *qt.C, rows [][]driver.Value) *dbtest.DB {
 func TestReadFunctionsCarriesReplacementOwnershipFacts(t *testing.T) {
 	c := qt.New(t)
 	db := functionOwnershipDB(c)
-	reader := NewMySQLReader(db.SQL, "app")
+	reader := NewMySQLReader(db.SQL)
 
 	read, err := reader.readFunctions(t.Context(), "mysql", "app")
 
@@ -560,7 +560,7 @@ func TestReadIndexes_ReadsAFunctionalKeyPart(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			reader := NewMySQLReader(functionalKeyPartDB(c, test.statistics, test.collation).SQL, "app")
+			reader := NewMySQLReader(functionalKeyPartDB(c, test.statistics, test.collation).SQL)
 
 			indexes, err := reader.readIndexes(t.Context(), "app")
 

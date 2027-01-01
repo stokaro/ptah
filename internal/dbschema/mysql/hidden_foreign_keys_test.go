@@ -114,7 +114,7 @@ func TestReader_ReadsForeignKeysTableConstraintsHides_HappyPath(t *testing.T) {
 	}
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion, []string{"GRANT SELECT, TRIGGER, EXECUTE ON `fx`.* TO `app`@`%`"}, fake.answer))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Without(t.Context(), readscope.Constraints))
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Without(t.Context(), readscope.Constraints))
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(foreignKeys(got), qt.DeepEquals, []string{
@@ -139,7 +139,7 @@ func TestReader_ReadsHiddenForeignKeysOnlyWhereTheyAreHidden(t *testing.T) {
 		db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion,
 			[]string{"GRANT SELECT, SHOW VIEW, TRIGGER ON `fx`.* TO `app`@`%`", "GRANT SHOW_ROUTINE ON *.* TO `app`@`%`"}, fake.answer))
 
-		got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Without(t.Context(), readscope.Constraints))
+		got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Without(t.Context(), readscope.Constraints))
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(foreignKeys(got), qt.HasLen, 0)
@@ -149,7 +149,7 @@ func TestReader_ReadsHiddenForeignKeysOnlyWhereTheyAreHidden(t *testing.T) {
 		db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MariaDBVersion,
 			[]string{"GRANT SELECT, SHOW VIEW, TRIGGER, SHOW CREATE ROUTINE ON `fx`.* TO `app`@`%`"}, fake.answer))
 
-		got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+		got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(foreignKeys(got), qt.HasLen, 0)

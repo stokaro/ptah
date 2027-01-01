@@ -61,7 +61,7 @@ func TestReadRolesMarksNonAuthenticatingPasswordsAbsent(t *testing.T) {
 					},
 				}[strings.Contains(query, "SELECT COUNT(*)")], nil
 			})
-			reader := NewMySQLReader(db.SQL, "app")
+			reader := NewMySQLReader(db.SQL)
 
 			roles, elsewhere, err := reader.readRoles(t.Context())
 
@@ -117,7 +117,7 @@ func TestReadRolesInto_RecordsWhyTheRoleCatalogWasNotRead(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, dbtest.MySQLAllGrants, refusingMySQLCatalog(test.refused)))
-			reader := NewMySQLReader(db.SQL, "app")
+			reader := NewMySQLReader(db.SQL)
 
 			schema := &catalog.Database{}
 			account := sessionAccount{grants: mysqlgrants.Parse(dbtest.MySQLAllGrants, mysqlgrants.Options{})}
@@ -173,7 +173,7 @@ func TestReadRolesInto_RecordsARoleOnAnotherHost(t *testing.T) {
 						},
 					}[roleQueryKind(query)]()
 				}))
-			reader := NewMySQLReader(db.SQL, "app")
+			reader := NewMySQLReader(db.SQL)
 			schema := &catalog.Database{}
 			account := sessionAccount{
 				grants:  mysqlgrants.Parse(dbtest.MySQLAllGrants, mysqlgrants.Options{}),

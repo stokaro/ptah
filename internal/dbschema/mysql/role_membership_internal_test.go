@@ -97,7 +97,7 @@ func TestReadRoleMemberships_ReadsTheTableThisEngineHas(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := membershipDB(c, test.hasRoleEdges, test.hasRolesMap, test.rows)
-			reader := NewMySQLReader(db.SQL, "app")
+			reader := NewMySQLReader(db.SQL)
 
 			memberships, err := reader.readRoleMemberships(t.Context(), &mysqlgrants.Names{MariaDB: test.hasRolesMap})
 
@@ -157,7 +157,7 @@ func TestReadRoleMemberships_Collision(t *testing.T) {
 		{"mbig", "%", "macct@localhost", "%", false},
 		{"mbig", "%", "macct", "localhost", false},
 	})
-	reader := NewMySQLReader(db.SQL, "app")
+	reader := NewMySQLReader(db.SQL)
 	names := &mysqlgrants.Names{}
 
 	memberships, err := reader.readRoleMemberships(t.Context(), names)
@@ -327,7 +327,7 @@ func TestReadConnectedRole(t *testing.T) {
 			}
 			schema := &catalog.Database{}
 
-			err := NewMySQLReader(db.SQL, "app").readConnectedRole(t.Context(), schema, names)
+			err := NewMySQLReader(db.SQL).readConnectedRole(t.Context(), schema, names)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(schema.ConnectedRole, qt.Equals, test.want)
@@ -420,7 +420,7 @@ func TestReadMandatoryRoles_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, mandatoryQuery(test.value, test.version, ""))
 
-			got, err := NewMySQLReader(db.SQL, "app").readMandatoryRoles(t.Context(), &mysqlgrants.Names{MariaDB: test.mariaDB})
+			got, err := NewMySQLReader(db.SQL).readMandatoryRoles(t.Context(), &mysqlgrants.Names{MariaDB: test.mariaDB})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.unread, qt.IsNil)
@@ -460,7 +460,7 @@ func TestReadMandatoryRoles_GrammarAndDuplicates(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, mandatoryQuery(test.value, test.version, ""))
 
-			got, err := NewMySQLReader(db.SQL, "app").readMandatoryRoles(t.Context(), &mysqlgrants.Names{})
+			got, err := NewMySQLReader(db.SQL).readMandatoryRoles(t.Context(), &mysqlgrants.Names{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.unread, qt.IsNil)
@@ -498,7 +498,7 @@ func TestReadMandatoryRoles_Unread(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, mandatoryQuery("mand", test.version, test.refused))
 
-			got, err := NewMySQLReader(db.SQL, "app").readMandatoryRoles(t.Context(), &mysqlgrants.Names{})
+			got, err := NewMySQLReader(db.SQL).readMandatoryRoles(t.Context(), &mysqlgrants.Names{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.memberships, qt.IsNil)
@@ -517,7 +517,7 @@ func TestReadMandatoryRoles_FailurePath(t *testing.T) {
 	cancel()
 	db := dbtest.Open(t, mandatoryQuery("mand", "8.4.13", ""))
 
-	got, err := NewMySQLReader(db.SQL, "app").readMandatoryRoles(ctx, &mysqlgrants.Names{})
+	got, err := NewMySQLReader(db.SQL).readMandatoryRoles(ctx, &mysqlgrants.Names{})
 
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(got.memberships, qt.IsNil)

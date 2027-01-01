@@ -39,8 +39,7 @@ import (
 
 // Reader reads schema information from MySQL/MariaDB databases
 type Reader struct {
-	db     sqlrunner.Runner
-	schema string
+	db sqlrunner.Runner
 	// caps is the target's capability set, or nil where the caller has none.
 	// Nil is not "no capabilities": it means the reader asks the catalog and
 	// reads the shape off the answer, which is what every caller did before
@@ -136,24 +135,18 @@ type indexKey struct {
 	index string
 }
 
-// NewMySQLReader creates a new MySQL schema reader
-func NewMySQLReader(db sqlrunner.Runner, schema string) *Reader {
-	return NewMySQLReaderWithCapabilities(db, schema, capability.Capabilities{})
+// NewMySQLReader creates a MySQL schema reader. It reads the database the
+// session has selected, which each read asks the server for.
+func NewMySQLReader(db sqlrunner.Runner) *Reader {
+	return NewMySQLReaderWithCapabilities(db, capability.Capabilities{})
 }
 
 // NewMySQLReaderWithCapabilities creates a MySQL schema reader that knows the
 // shape of the target's catalog. Pass nil to keep the sniffing behavior: the
 // set only decides which spelling of a catalog read is attempted first, and
 // every fallback stays in place either way (stokaro/ptah#916).
-func NewMySQLReaderWithCapabilities(db sqlrunner.Runner, schema string, caps capability.Capabilities) *Reader {
-	if schema == "" {
-		schema = "information_schema"
-	}
-	return &Reader{
-		db:     db,
-		schema: schema,
-		caps:   caps,
-	}
+func NewMySQLReaderWithCapabilities(db sqlrunner.Runner, caps capability.Capabilities) *Reader {
+	return &Reader{db: db, caps: caps}
 }
 
 // ReadSchema is [Reader.ReadSchemaContext] under context.Background(), the

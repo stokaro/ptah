@@ -1861,39 +1861,6 @@ func discardConn(conn *sql.Conn) {
 	})
 }
 
-// isCreateTableStatement checks if a SQL statement is a CREATE TABLE statement
-func (w *Writer) isCreateTableStatement(sqlExpr string) bool {
-	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sqlExpr)), "CREATE TABLE")
-}
-
-// isCreateIndexStatement checks if a SQL statement is a CREATE INDEX statement
-func (w *Writer) isCreateIndexStatement(sqlExpr string) bool {
-	return strings.Contains(strings.ToUpper(strings.TrimSpace(sqlExpr)), "CREATE") &&
-		strings.Contains(strings.ToUpper(strings.TrimSpace(sqlExpr)), "INDEX")
-}
-
-// extractTableNameFromCreateTable extracts table name from CREATE TABLE statement
-func (w *Writer) extractTableNameFromCreateTable(sqlExpr string) string {
-	// Simple regex to extract table name from "CREATE TABLE tablename ("
-	parts := strings.Fields(strings.TrimSpace(sqlExpr))
-	if len(parts) >= 3 && strings.ToUpper(parts[0]) == "CREATE" && strings.ToUpper(parts[1]) == "TABLE" {
-		return strings.TrimSuffix(parts[2], "(")
-	}
-	return ""
-}
-
-// extractTableNameFromCreateIndex extracts table name from CREATE INDEX statement
-func (w *Writer) extractTableNameFromCreateIndex(sqlExpr string) string {
-	// Look for "ON tablename" pattern
-	parts := strings.Fields(strings.TrimSpace(sqlExpr))
-	for i, part := range parts {
-		if strings.ToUpper(part) == "ON" && i+1 < len(parts) {
-			return strings.TrimSuffix(parts[i+1], "(")
-		}
-	}
-	return ""
-}
-
 // SetDryRun enables or disables dry run mode
 func (w *Writer) SetDryRun(dryRun bool) {
 	w.dryRun = dryRun
