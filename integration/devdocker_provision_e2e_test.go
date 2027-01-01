@@ -209,11 +209,7 @@ func TestDevDockerProvisionsAReachableServerAndRemovesIt(t *testing.T) {
 	// Registered immediately, so a failure in any assertion below still removes
 	// the container. That is the same discipline the production consumers use
 	// and it is what the failing-run census further down measures.
-	released := false
-	c.Cleanup(func() {
-		release()
-		released = true
-	})
+	c.Cleanup(release)
 
 	// The URL is a real one for the dialect the docker URL named, not the
 	// docker URL passed through.
@@ -269,8 +265,6 @@ func TestDevDockerProvisionsAReachableServerAndRemovesIt(t *testing.T) {
 
 	_ = conn.Close()
 	release()
-	released = true
-	c.Assert(released, qt.IsTrue)
 
 	after := devDockerCensus(c)
 	c.Assert(after, qt.DeepEquals, before,

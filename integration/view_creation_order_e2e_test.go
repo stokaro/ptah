@@ -131,9 +131,7 @@ func TestViewCycleIsRefusedByNameE2E(t *testing.T) {
 // whose common table expressions, carry the name of the other view. Neither
 // view reads the other, so the server creates both in any order, and the run
 // applies them. Read as references, the names close a ring, and the run
-// refuses the schema as a cycle. The next run is not planned here: MariaDB
-// stores a common table expression in a form its comparison does not read
-// back, which has nothing to do with the order.
+// refuses the schema as a cycle. The next run plans nothing.
 func TestViewsWhoseNamesReadNoViewApplyE2E(t *testing.T) {
 	shapes := []struct {
 		name string
@@ -162,6 +160,10 @@ func TestViewsWhoseNamesReadNoViewApplyE2E(t *testing.T) {
 				var views int
 				c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(), engine.viewCount).Scan(&views), qt.IsNil)
 				c.Assert(views, qt.Equals, 2)
+
+				again := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
+				c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+				c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 			})
 		}
 	}
