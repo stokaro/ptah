@@ -4161,10 +4161,11 @@ The list is the whole set: with the feature negotiated, an index the list does
 not name is absent, so a host compares declared indexes with the held ones
 instead of finding every declared index missing. Each index has a name unique
 within its table and binds the table's exact name and schema. It names a key,
-as columns, parts or both, and every key and covered column is a known column
-named once, in the columns and in the parts alike. A part with neither a column
-nor an expression refuses. A primary key is
-not an index here: `Table.primary_key` records it. An index the common model
+as columns, parts or both, and every key column, covered column and part names a
+column of the table. The key columns and the covered columns name each one once.
+Parts may name a column again, as `(label, label text_pattern_ops)` does in
+PostgreSQL. A part with neither a column nor an expression refuses. A primary
+key is not an index here: `Table.primary_key` records it. An index the common model
 cannot describe stays in the provider's native facets and is left out of the
 list rather than approximated. The list is inspection evidence, never a table
 creation operand.

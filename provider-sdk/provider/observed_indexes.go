@@ -107,27 +107,24 @@ func validateInspectedTableIndexes(table *protocol.Table) error {
 }
 
 // validateObservedIndexColumns refuses a key or covered column the table does
-// not hold, and one named twice. An index may state its key both as columns
-// and as parts, so each statement of the key is checked with the covered
-// columns and not with the other one.
+// not hold, and a name that the key columns and the covered columns repeat. The
+// parts may name one column again: PostgreSQL holds
+// (label, label text_pattern_ops) and (id) INCLUDE (id).
 func validateObservedIndexColumns(index *protocol.ObservedIndex, columns map[string]bool) error {
-	var parts []string
 	for _, part := range index.GetParts() {
 		switch {
-		case part.GetColumn() != "":
-			parts = append(parts, part.GetColumn())
-		case part.GetExpression() == "":
+		case part.GetColumn() == "" && part.GetExpression() == "":
 			return fmt.Errorf("%w: observed index %q has a key part with neither column nor expression", ErrProtocol, index.GetName())
+		case part.GetColumn() != "" && !columns[part.GetColumn()]:
+			return fmt.Errorf("%w: observed index %q has a key part on a column the table does not hold", ErrProtocol, index.GetName())
 		}
 	}
-	for _, key := range [][]string{index.GetColumns(), parts} {
-		seen := make(map[string]bool)
-		for _, name := range slices.Concat(key, index.GetIncludeColumns()) {
-			if !columns[name] || seen[name] {
-				return fmt.Errorf("%w: observed index %q names an unknown or repeated column", ErrProtocol, index.GetName())
-			}
-			seen[name] = true
+	seen := make(map[string]bool)
+	for _, name := range slices.Concat(index.GetColumns(), index.GetIncludeColumns()) {
+		if !columns[name] || seen[name] {
+			return fmt.Errorf("%w: observed index %q names an unknown or repeated column", ErrProtocol, index.GetName())
 		}
+		seen[name] = true
 	}
 	return nil
 }
