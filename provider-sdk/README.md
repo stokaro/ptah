@@ -1190,8 +1190,8 @@ and `passfile`, which names a file, does not.
 A call during which the provider's process ends is a failure wherever it
 happens, and never a refusal, although gRPC gives both `Unavailable`. The detail
 says that the process ended during the call. A later check on the same process
-says that it had already ended, so the first of them names the call to look at.
-This needs a process, so it applies to an executable target.
+says that it had already ended, and during which call. This needs a process, so
+it applies to an executable target.
 
 Under a host that lists fewer features, a provider may refuse what it cannot
 serve without them, as long as it does not use what the host did not list. A

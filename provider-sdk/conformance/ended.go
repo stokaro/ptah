@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -14,8 +15,8 @@ import (
 // the provider meant.
 var errEnded = errors.New("the provider's process ended during the call")
 
-// errAlreadyEnded reports a call on a link whose process an earlier call
-// ended, so a report names the call that ended it once.
+// errAlreadyEnded reports a call on a link whose process is gone. See
+// [link.gone].
 var errAlreadyEnded = errors.New("the provider's process had already ended before the call")
 
 const (
@@ -26,17 +27,29 @@ const (
 	exitPoll = 20 * time.Millisecond
 )
 
-// ended reports whether the process of the link is gone.
-func (l *link) ended() bool { return l.exited != nil && l.exited() }
+// gone returns errAlreadyEnded when the process of the link ended before
+// this call, with the call that ended it, which a check may not have
+// reported: the suite closes a session after the check that used it.
+func (l *link) gone() error {
+	switch {
+	case l.exited == nil || !l.exited():
+		return nil
+	case l.endedIn == "":
+		return errAlreadyEnded
+	default:
+		return fmt.Errorf("%w; it ended during %s", errAlreadyEnded, l.endedIn)
+	}
+}
 
-// failure is err as the suite reads it: err itself when the provider
-// answered, and errEnded when its process ended instead.
-func (l *link) failure(err error) error {
+// failure is the err of a call of method as the suite reads it: err itself
+// when the provider answered, and errEnded when its process ended instead.
+func (l *link) failure(method string, err error) error {
 	if l.exited == nil || status.Code(err) != codes.Unavailable {
 		return err
 	}
 	for deadline := time.Now().Add(exitWait); time.Now().Before(deadline); time.Sleep(exitPoll) {
 		if l.exited() {
+			l.endedIn = method
 			return errEnded
 		}
 	}

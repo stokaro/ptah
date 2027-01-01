@@ -137,7 +137,7 @@ func (r *run) services(ctx context.Context) {
 		cancel()
 		if err != nil {
 			r.observeError(r.all, entry.method, err)
-			err = r.all.failure(err)
+			err = r.all.failure(entry.method, err)
 		}
 		if unanswered(err) {
 			// Every RPC after this one would fail the same way.

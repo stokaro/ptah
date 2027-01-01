@@ -67,6 +67,9 @@ type memoryDefects struct {
 	cancelRequest     string
 	cancelBeforeApply bool
 	cancel            context.CancelFunc
+	// loseRefused answers a batch of the refused units with an error in place
+	// of a result.
+	loseRefused bool
 }
 
 type memoryProvider struct {
@@ -426,6 +429,9 @@ func (m *memoryProvider) Execute(_ context.Context, request *protocol.ExecuteReq
 		if m.defects.cancelBeforeApply {
 			return nil, context.Canceled
 		}
+	}
+	if m.defects.loseRefused && strings.HasPrefix(request.GetRequestId(), "ptah-conformance-refused-") {
+		return nil, refuse(codes.Internal, "the memory engine lost the batch")
 	}
 	tables := m.databases[session.database]
 	for i, unit := range request.GetUnits() {

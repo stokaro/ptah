@@ -469,6 +469,32 @@ func TestCheck_RefusedPrefixCleanup(t *testing.T) {
 	}
 }
 
+// A call without a result says what came of it, for a refused unit alone and
+// behind the prefix it ends.
+func TestCheck_RefusedUnitWithoutAResult_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	config := memoryConfig(conformance.InProcess(newMemoryProvider(memoryDefects{loseRefused: true}).server()), "lost")
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failures(), qt.DeepEquals, []conformance.Result{{ID: "live.refused", Status: conformance.Failed, Detail: "" +
+		"refused unit 0 has no confirmed outcome: Execute refused: Internal: the memory engine lost the batch\n" +
+		"the prefix and a refused unit have no confirmed outcome: Execute refused: Internal: the memory engine lost the batch\n" +
+		"the database read the same after the change as before it"}})
+}
+
+func TestCheck_LostCommit_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	config := memoryConfig(conformance.Wire(wireTarget(c, newMemoryProvider(memoryDefects{}), wireDefects{loseCommit: true})), "commit")
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failures(), qt.DeepEquals, []conformance.Result{{ID: "live.transactions", Status: conformance.Failed,
+		Detail: "committing an empty transaction did not answer COMMITTED: Unavailable: the commit got no answer"}})
+}
+
 func TestCheck_AmbiguousPassword_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	config := memoryConfig(conformance.InProcess(newMemoryProvider(memoryDefects{}).server()), "admin")

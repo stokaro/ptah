@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"google.golang.org/grpc/codes"
@@ -78,13 +79,13 @@ func (r *run) transactionSequence(ctx context.Context, c *conn, session *protoco
 	default:
 		again, err := r.finish(ctx, c, session, "t1", rollback)
 		if err != nil || !proto.Equal(again, first) {
-			failures = append(failures, "a repeated rollback did not return the stored result")
+			failures = append(failures, "a repeated rollback did not return the stored result"+because(err))
 		}
 	}
 	if err := r.begin(ctx, c, session, "t2", protocol.TransactionIsolation_DEFAULT); err != nil {
 		failures = append(failures, "a second transaction did not begin: "+errorText(err))
 	} else if committed, err := r.finish(ctx, c, session, "t2", commit); err != nil || provider.CheckTransactionResult(commit, committed) != nil {
-		failures = append(failures, "committing an empty transaction did not answer COMMITTED")
+		failures = append(failures, "committing an empty transaction did not answer COMMITTED"+because(err))
 	}
 	fenced, err := r.finish(ctx, c, session, "t3", rollback)
 	switch {
@@ -96,6 +97,15 @@ func (r *run) transactionSequence(ctx context.Context, c *conn, session *protoco
 		failures = append(failures, r.expectBeginRefused(ctx, c, session, "t3", "a fenced ID")...)
 	}
 	return failures
+}
+
+// because is what came of a failed call, for the end of a failure, or empty
+// for a call that answered.
+func because(err error) string {
+	if err == nil {
+		return ""
+	}
+	return ": " + errorText(err)
 }
 
 // An unresolved RPC cannot tell us whether the level is supported or an
@@ -129,7 +139,7 @@ func (r *run) serializable(ctx context.Context, c *conn, session *protocol.Sessi
 	}
 	rollback := protocol.FinishTransactionRequest_ROLLBACK
 	if result, err := r.finish(ctx, c, session, "t4", rollback); err != nil || provider.CheckTransactionResult(rollback, result) != nil {
-		return "", fmt.Errorf("rolling back a serializable transaction failed")
+		return "", errors.New("rolling back a serializable transaction failed" + because(err))
 	}
 	return "", nil
 }

@@ -370,6 +370,23 @@ func TestConformanceTellsACrashFromARefusal_FailurePath(t *testing.T) {
 	c.Assert(details["calls.render-create"], qt.Equals, "")
 }
 
+// The same holds for a live unit the database refuses: the crash is in the
+// detail of the call that ended the process.
+func TestConformanceNamesACrashOnARefusedUnit_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "provider")
+	config := fixtureConformance(c, binary)
+	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_CRASH_ON_REFUSAL=execute"}})
+	config.Live.Refused = []*protocol.Unit{{ChangeId: "missing", Body: &protocol.Unit_Sql{Sql: `DROP TABLE "missing";`}}}
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failures(), qt.HasLen, 1, qt.Commentf("%v", report.Err()))
+	c.Assert(report.Failures()[0].ID, qt.Equals, "live.refused")
+	c.Assert(report.Failures()[0].Detail, qt.Contains, "refused unit 0 has no confirmed outcome: Execute refused: the provider's process ended during the call\n")
+}
+
 func TestConformanceRejectsStaleSession_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	config := fixtureConformance(c, buildFixture(c, "provider"))
