@@ -28,7 +28,10 @@ func (r *Runtime) ReadRoutineBodies(ctx context.Context, request routineext.Read
 	if err := routineext.ValidateRead(request, result); err != nil {
 		return routineext.ReadResult{}, fmt.Errorf("routine body reader of %q: %w", reader.owner, err)
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return routineext.ReadResult{}, err
+	}
+	return result, nil
 }
 
 // routineReader is the target whose reader reads the bodies of the target a

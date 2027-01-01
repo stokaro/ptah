@@ -373,6 +373,12 @@ func TestChecks_CheckMigrations_HappyPath(t *testing.T) {
 func TestChecks_CheckMigrations_FailurePath(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	during, cancelDuring := context.WithCancel(context.Background())
+	cancelingCheck := dropCheck(false)
+	cancelingCheck.Statement = func(lintext.Target, *lintext.File, *lintext.Statement) (bool, string) {
+		cancelDuring()
+		return true, "found"
+	}
 	both := dropCheck(false)
 	both.File = func(lintext.Target, []lintext.File, int) []lintext.Violation { return nil }
 	baselineCheck := dropCheck(false)
@@ -389,6 +395,7 @@ func TestChecks_CheckMigrations_FailurePath(t *testing.T) {
 		{"a check whose rule reads a baseline", context.Background(), lintext.Checks{baselineCheck},
 			`.*check test/drop-table reads a baseline, which Checks cannot ask for; implement Service`},
 		{"cancellation", canceled, lintext.Checks{dropCheck(false)}, `context canceled`},
+		{"cancellation while the last check runs", during, lintext.Checks{cancelingCheck}, `context canceled`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
