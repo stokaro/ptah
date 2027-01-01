@@ -147,7 +147,7 @@ func publishVerificationFor(
 	}
 	record, buildErr := embedrelease.NewVerificationRecord(
 		embedrelease.VerificationOf(
-			opened.loaded.Spec.Identity().Digest, report, nil, measuredAt))
+			opened.loaded.Spec.Identity().Digest, report, measuredAt))
 	return publishRecord(ctx, out, options, evidence, record, buildErr, swallowed)
 }
 
@@ -423,7 +423,7 @@ func recordVerified(
 		return err
 	}
 	run.VerificationRef = embedrelease.VerificationOf(
-		run.GenerationIdentity, report, nil, time.Time{}).MeasurementDigest()
+		run.GenerationIdentity, report, time.Time{}).MeasurementDigest()
 	if planDigest != "" {
 		run.CutoverPlanRef, run.ApprovalRef = planDigest, ""
 		if approval != nil {
