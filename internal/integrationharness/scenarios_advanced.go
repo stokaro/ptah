@@ -647,32 +647,6 @@ func compareLiveSchema(ctx context.Context, conn *dbschema.DatabaseConnection, v
 	return nil
 }
 
-// rollbackToVersion performs a rollback to a specific version by generating and applying down migrations
-func rollbackToVersion(ctx context.Context, conn *dbschema.DatabaseConnection, vem *VersionedEntityManager, targetVersionDir, description string) error {
-	// Load target version entities
-	if err := vem.LoadEntityVersion(targetVersionDir); err != nil {
-		return fmt.Errorf("failed to load target version %s: %w", targetVersionDir, err)
-	}
-
-	// Generate migration SQL to reach target state
-	statements, _, err := vem.GenerateMigrationSQL(ctx, conn)
-	if err != nil {
-		return fmt.Errorf("failed to generate rollback migration SQL: %w", err)
-	}
-
-	// If no statements, we're already at the target state
-	if len(statements) == 0 {
-		return nil
-	}
-
-	// Apply the rollback migration
-	if err := vem.ApplyMigrationFromEntities(ctx, conn, description); err != nil {
-		return fmt.Errorf("failed to apply rollback migration: %w", err)
-	}
-
-	return nil
-}
-
 // validateEmptySchema validates that the database schema is empty (no tables)
 func validateEmptySchema(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 	// Read current schema

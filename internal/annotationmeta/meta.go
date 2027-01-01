@@ -10,7 +10,6 @@ package annotationmeta
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"ptah.run/core/annotation"
@@ -212,19 +211,6 @@ func commentBody(comment string) string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(comment), "//"))
 }
 
-// KnownAttributes returns a set containing every declared attribute name.
-func (c Catalog) KnownAttributes(directive string) map[string]bool {
-	spec, ok := c.Lookup(directive)
-	if !ok {
-		return nil
-	}
-	out := make(map[string]bool, len(spec.Attributes))
-	for _, attr := range spec.Attributes {
-		out[attr.Name] = true
-	}
-	return out
-}
-
 // MissingRequiredAttributes returns required attributes whose values are absent
 // or empty without AllowEmpty. Parsing and export use the same predicate so a
 // directive an owner writes has the same meaning when the frontend reads it.
@@ -304,52 +290,12 @@ func isIdentifierPart(part string) bool {
 	return true
 }
 
-// AttributeNames returns sorted attribute names for directive.
-func (c Catalog) AttributeNames(directive string) []string {
-	spec, ok := c.Lookup(directive)
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(spec.Attributes))
-	for _, attr := range spec.Attributes {
-		names = append(names, attr.Name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// SensitiveAttributes returns the attribute names of directive whose values are
-// credentials, including alias spellings. Display surfaces use this to redact a
-// value without re-deriving which attributes are secret.
-func (c Catalog) SensitiveAttributes(directive string) map[string]bool {
-	found, ok := c.Lookup(directive)
-	if !ok {
-		return nil
-	}
-	sensitive := make(map[string]bool)
-	for _, attribute := range found.Attributes {
-		if attribute.Sensitive {
-			sensitive[attribute.Name] = true
-		}
-	}
-	// An alias of a sensitive attribute is just as sensitive.
-	for _, attribute := range found.Attributes {
-		if attribute.AliasFor != "" && sensitive[attribute.AliasFor] {
-			sensitive[attribute.Name] = true
-		}
-	}
-	if len(sensitive) == 0 {
-		return nil
-	}
-	return sensitive
-}
-
 // AllSensitiveAttributes returns every attribute name marked Sensitive on any
 // directive of the catalog, including alias spellings.
 //
-// Redaction uses this rather than SensitiveAttributes because a redactor must be
-// the widest matcher in the system, not the narrowest. It must still protect a
-// sensitive attribute when the surrounding directive is malformed.
+// It takes no directive, because a redactor must be the widest matcher in the
+// system, not the narrowest. It must still protect a sensitive attribute when
+// the surrounding directive is malformed.
 func (c Catalog) AllSensitiveAttributes() map[string]bool {
 	sensitive := make(map[string]bool)
 	for _, directive := range c.directives {
