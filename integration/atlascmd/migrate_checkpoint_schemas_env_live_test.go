@@ -40,11 +40,12 @@ func TestMigrateCheckpointSchemasEnvironmentLivePostgres(t *testing.T) {
 
 	runCheckpointCompat(c, "migrate", "checkpoint", "--dev-url", devURL, "--dir", "file://"+filepath.ToSlash(dir), "scoped")
 
-	written, err := filepath.Glob(filepath.Join(dir, "*_scoped.sql"))
+	written, err := filepath.Glob(filepath.Join(dir, "*_checkpoint.sql"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(written, qt.HasLen, 1)
 	checkpoint, err := os.ReadFile(written[0])
 	c.Assert(err, qt.IsNil)
+	c.Assert(string(checkpoint), qt.Matches, `(?s)-- atlas:checkpoint scoped\n.*`)
 	c.Assert(string(checkpoint), qt.Contains, fmt.Sprintf(`CREATE TABLE "%s"."users"`, appSchema))
 	c.Assert(string(checkpoint), qt.Not(qt.Contains), auditSchema)
 }
