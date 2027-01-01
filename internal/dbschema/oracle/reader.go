@@ -968,6 +968,13 @@ func (r *Reader) readReferencedKeys(ctx context.Context) (map[keyName]referenced
 // PRIMARY KEY or UNIQUE constraint gets a backing index with the constraint's
 // own name, and reading it back as a declared index would make the comparison
 // see an index the declaration never wrote beside the constraint it did.
+//
+// Oracle also creates the unique index I_SNAP$_<view> over the grouping columns
+// of a materialized view that aggregates, to refresh it by, and marks it as
+// nothing of its own: GENERATED is N and CONSTRAINT_INDEX is NO. Read as a
+// declared index, it is one the schema does not declare, and the plan after the
+// creation drops it. So an index of that name on the storage table of a
+// materialized view is left out. Measured on 23.26.
 const indexQuery = `
 SELECT i.index_name, i.table_name, i.uniqueness, i.index_type
 FROM all_indexes i
@@ -976,6 +983,9 @@ WHERE i.owner = :1
   AND i.index_name NOT LIKE 'BIN$%'
   AND i.constraint_index = 'NO'
   AND i.index_type <> 'LOB'
+  AND NOT (i.index_name LIKE 'I\_SNAP$\_%' ESCAPE '\' AND EXISTS (
+        SELECT 1 FROM all_mviews mv
+        WHERE mv.owner = i.table_owner AND mv.container_name = i.table_name))
 ORDER BY i.table_name, i.index_name`
 
 // indexColumnQuery reads the key parts of every index, with the expression
