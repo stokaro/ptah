@@ -34,7 +34,7 @@ The system operates through four main layers:
 
 ### Key Design Principles
 
-- **Database Agnostic**: Core logic works across supported PostgreSQL-family, MySQL, MariaDB, and ClickHouse workflows, and the engines executable providers serve
+- **Database Agnostic**: Core logic works across the [built-in engines](#supported-databases) and the engines executable providers serve
 - **AST-Based**: Uses Abstract Syntax Trees for type-safe SQL generation
 - **Visitor Pattern**: Enables dialect-specific rendering without modifying core AST
 - **Dependency Aware**: Automatically handles table creation order based on foreign keys
@@ -74,7 +74,7 @@ The system operates through four main layers:
 
 #### Internal SQL Parser
 - **Purpose**: Converts SQL tokens into Abstract Syntax Tree nodes
-- **Supported Statements**: CREATE TABLE, ALTER TABLE, CREATE INDEX, CREATE TYPE
+- **Supported Statements**: `CREATE`, `ALTER`, `DROP` and `COMMENT` for schema objects, and `GRANT`, `REVOKE` and `DENY`. [SQL schema files](site/src/content/docs/schema/sql.md) lists each statement
 - **Integration**: Works with AST package to generate standardized nodes
 
 ### 2. Core Processing
@@ -100,7 +100,7 @@ The system operates through four main layers:
 
 #### renderer Package
 - **Purpose**: Converts AST nodes to dialect-specific SQL statements
-- **Supported Dialects**: PostgreSQL-family targets, MySQL, MariaDB, and ClickHouse
+- **Supported Dialects**: the names `builtin.SupportedDialects` returns; [Capabilities](capabilities.md) says what each one renders
 - **Functionality**: Implements visitor pattern to traverse AST and generate SQL
 
 ### 3. Database Integration
@@ -108,10 +108,10 @@ The system operates through four main layers:
 #### dbschema Package
 - **Purpose**: Reads existing database schemas and manages connections
 - **Key Types**:
-  - `DBSchema`: Complete database schema representation
-  - `DBTable`, `DBColumn`, `DBIndex`: Database object representations
-  - `SchemaReader`: Interface for reading database schemas
-  - `SchemaWriter`: Interface for writing to databases
+  - `DatabaseConnection`: An open connection with its server facts, reader and writer
+  - `catalog.Database`, with `catalog.Table`, `catalog.Column` and `catalog.Index`: What one read of a database returned
+  - `catalog.SchemaReader`: Interface for reading database schemas
+  - `catalog.SchemaWriter`: Interface for writing to databases
 - **Functionality**: Database introspection and connection management
 
 ### 4. Migration System
@@ -133,8 +133,8 @@ names. PostgreSQL, YugabyteDB, and SQLite use schema-scoped index
 names. CockroachDB drops use its `table@index` target form so duplicate index
 names on other tables remain unambiguous.
 
-`SchemaDiff.IndexAdditions()` and `SchemaDiff.IndexRemovals()` return copies
-of the canonical `[]IndexRef` fields.
+`SchemaDiff.IndexAdditions()` and `SchemaDiff.IndexRemovals()` return the
+changes as `[]IndexRef`.
 
 Every reference carries its owning table; planners reject incomplete
 references and target-schema index collisions before generating SQL. For
@@ -195,82 +195,20 @@ may reference it after the column drop, including in generated down migrations.
 
 ## Key Data Structures
 
-### Database Schema Representation
+The declarations are the reference for the fields; each has a comment.
 
-```go
-// Core schema representation from Go annotations
-type Database struct {
-    Schemas       []Schema
-    Tables         []Table
-    Fields         []Field
-    Indexes        []Index
-    Enums          []Enum
-    EmbeddedFields []EmbeddedField
-    Dependencies   map[string][]string
-}
-
-// Database schema read from live database
-type DBSchema struct {
-    Tables      []DBTable
-    Enums       []DBEnum
-    Indexes     []DBIndex
-    Constraints []DBConstraint
-}
-```
-
-### AST Node Hierarchy
-
-```go
-// Base interface for all AST nodes
-type Node interface {
-    Accept(visitor Visitor) error
-}
-
-// Key node implementations
-type CreateTableNode struct {
-    Name        string
-    Columns     []*ColumnNode
-    Constraints []*ConstraintNode
-    Options     map[string]string
-}
-
-type ColumnNode struct {
-    Name         string
-    DataType     string
-    Constraints  []ColumnConstraint
-    DefaultValue *DefaultValue
-}
-
-type UpsertNode struct {
-    Table             string
-    InsertColumns     []string
-    Values            []string
-    MatchColumns      []string
-    UpdateAssignments []UpsertAssignment
-}
-```
-
-### Migration Representation
-
-```go
-// Schema differences for migration planning
-type SchemaDiff struct {
-    TablesAdded              TableChanges
-    TablesRemoved            TableRemovals
-    TablesModified           []TableDiff
-    EnumsAdded               []string
-    EnumsRemoved             []string
-    IndexesAdded             []IndexRef
-    IndexesRemoved           []IndexRef
-}
-
-type IndexRef struct {
-    Name      string
-    TableName string
-}
-```
+| Type | What it holds |
+| --- | --- |
+| [`schemamodel.Database`](../core/schemamodel/types.go) | The desired schema that Go annotations and every schema file format produce |
+| [`catalog.Database`](../catalog/types.go) | The current schema one read of a server returned |
+| [`ast.Node`](../core/ast/nodes.go) | A statement, such as `CreateTableNode`, `ColumnNode` or `IndexNode`, that a renderer visits |
+| [`difftypes.SchemaDiff`](../core/difftypes/types.go) | The difference between the two schemas; each added object carries its own definition |
 
 ## Supported Databases
+
+Ptah has built-in support for the engines below. The
+[feature matrix](site/src/content/docs/atlas/feature-matrix.md) and
+[Capabilities](capabilities.md) say what each one supports.
 
 ### PostgreSQL
 - Full support including enums, constraints, indexes, RLS policies, roles, grants, extensions, and functions
@@ -292,6 +230,18 @@ type IndexRef struct {
 - Capability presets disable only the PostgreSQL features each measured target
   line lacks, such as CockroachDB advisory locks or `DROP INDEX CONCURRENTLY`
   on both distributed targets
+
+### SQLite
+- Runs in process, so it needs no server
+- A change that SQLite's `ALTER TABLE` has no form for rebuilds the table
+
+### SQL Server
+- T-SQL rendering and introspection through the `sys` catalog views
+- Transactional DDL for ordinary migration execution; see [SQL Server support](sqlserver.md)
+
+### Oracle
+- Rendering and introspection through the data dictionary views
+- Each statement commits on its own, so a failed migration can leave earlier statements applied
 
 ### Spanner
 - Served only by the optional executable provider `stokaro/ptah-spanner-plugin`,
