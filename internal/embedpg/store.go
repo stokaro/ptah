@@ -90,7 +90,16 @@ func beginStoreTransaction(ctx context.Context, source transactionStarter) (*sql
 // EnsureSchema creates the store's tables if they are not there.
 //
 // It is idempotent because a worker starting is the normal time to call it, and
-// several of them start at once.
+// several of them start at once. CREATE TABLE IF NOT EXISTS alone does not
+// serve them: two sessions that both find the table missing both insert its
+// catalog rows, and the second one fails on a unique index of the catalog. So
+// each statement runs under one advisory lock, and the second session finds
+// what the first one committed.
+//
+// A statement is a transaction of its own. CREATE INDEX IF NOT EXISTS locks its
+// table even when the index is there, and a transaction that held those locks
+// on several store tables could deadlock with the lifecycle transactions, which
+// write the same tables in another order.
 //
 // Rendering uses the caller's selected service and PostgreSQL profile. Every
 // statement is validated before execution begins.
@@ -100,9 +109,29 @@ func (s *Store) EnsureSchema(ctx context.Context, service renderer.Service, caps
 		return err
 	}
 	for _, statement := range statements {
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("create store schema: %w", err)
+		if err := s.createStoreObject(ctx, statement); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// createStoreObject runs one statement of the store schema while no other
+// session runs one.
+func (s *Store) createStoreObject(ctx context.Context, statement string) error {
+	tx, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lifecycleLock(ctx, tx, "store", "schema"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, statement); err != nil {
+		return fmt.Errorf("create store schema: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("create store schema: %w", err)
 	}
 	return nil
 }
