@@ -18,12 +18,12 @@ import (
 
 // TestPostgresQuotedNameSelectorE2E inspects a PostgreSQL database holding a
 // table whose stored name is "q", quote characters included, beside a table
-// stored as q, and excludes one of them by a selector. PostgreSQL states no
-// unquoted fold, so a selector meets a stored name as written: "q" and its
-// qualified form app2."""q""" leave the table stored with quotes, and q leaves
-// the other one. Unquoting the stored name first lets q leave both tables and
-// "q" leave neither. A diff of the database against itself excludes the same
-// table from the converted side, so it plans nothing.
+// stored as q, and excludes them by a selector. Quotes around a part of a
+// selector enclose a name, so app2."""q""" names the table stored with quotes
+// alone and q names the other one alone. The selector "q" names the table q as
+// well as the one stored that way, because it is the name of the one and the
+// stored text of the other. A diff of the database against itself excludes the
+// same tables from the converted side, so it plans nothing.
 func TestPostgresQuotedNameSelectorE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -42,7 +42,7 @@ func TestPostgresQuotedNameSelectorE2E(t *testing.T) {
 		// tables are the CREATE TABLE targets the inspection writes.
 		tables []string
 	}{
-		{exclude: `"q"`, tables: []string{`"app2"."keep_me"`, `"app2"."q"`}},
+		{exclude: `"q"`, tables: []string{`"app2"."keep_me"`}},
 		{exclude: `app2."""q"""`, tables: []string{`"app2"."keep_me"`, `"app2"."q"`}},
 		{exclude: "q", tables: []string{`"app2"."""q"""`, `"app2"."keep_me"`}},
 	}

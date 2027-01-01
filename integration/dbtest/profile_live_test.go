@@ -760,9 +760,11 @@ func violationRules(profile *dbtest.CaseProfile) []string {
 }
 
 // heldChange rewrites the table and holds the lock until the observer has
-// sampled it, so every limit below has something observed to decide on.
-var heldChange = dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN r integer DEFAULT (random() * 10)::integer;\n" +
-	waitForObserverSample}
+// sampled it, so every limit below has something observed to decide on. The step
+// runs its statements one by one, so without the transaction the lock ends with
+// the ALTER TABLE, and a sample that comes after it finds none.
+var heldChange = dbtest.Step{Exec: "BEGIN;\nALTER TABLE t ADD COLUMN r integer DEFAULT (random() * 10)::integer;\n" +
+	waitForObserverSample + ";\nCOMMIT"}
 
 // TestProfile_LimitsFailTheCase_FailurePath is what a CI job fails on: each
 // limit, exceeded, fails the case and keeps the report.
@@ -787,7 +789,7 @@ func TestProfile_LimitsFailTheCase_FailurePath(t *testing.T) {
 					report := runProfile(c, serverURL, &dbtest.ProfileOptions{Limits: test.limits},
 						profiledCase("limit", heldChange))
 
-					c.Assert(report.Failed(), qt.IsTrue)
+					c.Assert(report.Failed(), qt.IsTrue, qt.Commentf("report: %s", report.Text()))
 					result := report.Cases[0]
 					c.Assert(result.ProfileFailed, qt.IsTrue)
 					c.Assert(result.Steps[2].Passed, qt.IsTrue)

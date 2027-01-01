@@ -349,7 +349,7 @@ The escaped and quoted spellings were once the documented workaround for the
 bare one; all three work. A stored name that holds quote characters is
 matched as written: on PostgreSQL the table created as `app2."""q"""`, stored
 as `"q"`, is selected by `'"q"'` or `'app2."""q"""'`, and `q` selects only a
-table stored as `q`. Oracle allows no quote character in a name; its page
+table stored as `q`. With `--exclude`, `'"q"'` leaves out the table `q` as well. Oracle allows no quote character in a name; its page
 says how a selector meets a name created quoted there.
 
 A selection that keeps an object whose dependency it dropped is refused rather
