@@ -521,8 +521,12 @@ directories declared in `atlas.hcl` resolve relative to the directory containing
 that `atlas.hcl` file, not the process working directory. Both relative and
 absolute project values must resolve inside that directory after symbolic-link
 resolution. Explicit CLI `--dir` values keep CLI semantics and resolve relative
-to the process working directory unless they are absolute. Other URI schemes
-are rejected.
+to the process working directory unless they are absolute.
+
+A `migration.dir` can also name a remote directory. An `oci://`, `s3://`,
+`gs://` or `azureblob://` directory is pulled, and an `atlas://` directory is
+read from the storage that `env.migration.repo.url` or `PTAH_ATLAS_REGISTRY`
+names. Any other URI scheme is rejected.
 
 ## Expression evaluation
 
@@ -1091,10 +1095,12 @@ sources. Ptah evaluates those references before reporting the ignored block.
 An undefined reference is still an error.
 
 The ignored category is limited to names that Atlas CE itself accepts without
-acting on. The CLI writes one warning per ignored source location:
+acting on. The CLI writes one warning line for a command. It names a single
+ignored setting, and it counts several:
 
 ```text
 warning: atlas.hcl attribute "project" at atlas.hcl:2 is ignored for Atlas compatibility and has no effect
+warning: 3 atlas.hcl settings are ignored for Atlas compatibility and have no effect; PTAH_LOG_LEVEL=debug lists them
 ```
 
 This distinction preserves Atlas CE's unknown-name behavior without hiding a
