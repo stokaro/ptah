@@ -1753,9 +1753,10 @@ func dropCleanupObjectsOnce(
 	return nil
 }
 
-// refusedDrop says which object a cleanup could not drop.
+// refusedDrop says which object a cleanup could not drop, and with err names
+// what depends on it where the server told.
 func refusedDrop(object postgresCleanupObject, err error) error {
-	return fmt.Errorf("failed to drop %s %s: %w", object.Kind, object.Name, err)
+	return fmt.Errorf("failed to drop %s %s%s: %w", object.Kind, object.Name, dropDependents(err), err)
 }
 
 func dropCleanupObjects(
@@ -3332,7 +3333,7 @@ func dropPostgresUserSchemas(ctx context.Context, tx cleanupConn, schemas []stri
 			return fmt.Errorf(
 				"failed to drop user schema %q from PostgreSQL database realm%s: %w",
 				schema,
-				schemaDependents(err),
+				dropDependents(err),
 				err,
 			)
 		}
@@ -3340,17 +3341,18 @@ func dropPostgresUserSchemas(ctx context.Context, tx cleanupConn, schemas []stri
 	return nil
 }
 
-// schemaDependents names what kept a schema from being dropped, in the
-// server's words, or returns nothing when the server gave none.
+// dropDependents names what kept a schema or an object in it from being
+// dropped, in the server's words, or returns nothing when the server gave none.
 //
-// A schema is dropped with RESTRICT once the objects the cleanup lists are
-// gone, so what remains is an object it does not list, such as a text search
-// configuration. The server's error says only that "other objects depend on
-// it"; the detail it sends beside the error names them, `text search
-// configuration keep_ts depends on schema public`.
-func schemaDependents(err error) string {
-	var serverErr *pgconn.PgError
-	if !errors.As(err, &serverErr) || serverErr.Detail == "" {
+// Every drop of a cleanup is a RESTRICT one, so what refuses it is an object
+// the cleanup does not list, such as a text search configuration, or one
+// outside the schemas it empties. The server's error says only that "other
+// objects depend on it"; the detail it sends beside the error names them,
+// `view app.v depends on table w1`. Only the detail of that refusal is read:
+// another error's may hold row values.
+func dropDependents(err error) string {
+	serverErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || serverErr.Code != dependentObjectsStillExist || serverErr.Detail == "" {
 		return ""
 	}
 	return " (" + strings.ReplaceAll(serverErr.Detail, "\n", "; ") + ")"

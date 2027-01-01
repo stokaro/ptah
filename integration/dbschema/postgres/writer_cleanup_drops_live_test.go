@@ -104,3 +104,27 @@ func openTraced(c *qt.C, rawURL, database string) (*dropLog, *sql.DB) {
 	config.Database, config.Tracer = database, log
 	return log, stdlib.OpenDB(*config)
 }
+
+// TestWriterDropAllTables_LiveNamesWhatHoldsAnObject_FailurePath names the view
+// outside the cleaned schema that holds a table. PostgreSQL and YugabyteDB
+// answer that other objects depend on the table and name them in the detail of
+// the error alone.
+func TestWriterDropAllTables_LiveNamesWhatHoldsAnObject_FailurePath(t *testing.T) {
+	for _, server := range cleanupServers[:2] {
+		t.Run(server.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			database := newPostgresWriterLiveDatabase(c, ctx, requirePostgresWriterFamilyLiveURL(c, server.engine))
+			defer database.cleanup()
+			_, err := database.db.ExecContext(ctx, `CREATE TABLE public.w1 (id int, a int);
+CREATE SCHEMA app;
+CREATE VIEW app.v AS SELECT a FROM public.w1`)
+			c.Assert(err, qt.IsNil)
+
+			err = postgres.NewPostgreSQLWriterForRunnerWithCapabilities(database.db, "public", server.dialect, server.caps).DropAllTables(ctx)
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*failed to drop table w1 \(view app\.v depends on table w1\).*`)
+		})
+	}
+}

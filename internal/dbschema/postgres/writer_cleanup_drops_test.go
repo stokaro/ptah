@@ -78,3 +78,35 @@ func TestWriterDropAllTables_SkipsWhatWentWithItsTable(t *testing.T) {
 		late,
 	})
 }
+
+// A refused drop names what depends on the object, which the server sends
+// beside its message. The detail of any other error stays out of the text,
+// because it may quote a row.
+func TestWriterDropAllTables_NamesWhatHoldsAnObject_FailurePath(t *testing.T) {
+	const drop = `DROP TABLE IF EXISTS "public"."w1" RESTRICT`
+	for _, test := range []struct {
+		name    string
+		refusal *pgconn.PgError
+		want    string
+	}{
+		{name: "dependents", refusal: &pgconn.PgError{Severity: "ERROR", Code: "2BP01",
+			Message: "cannot drop table w1 because other objects depend on it",
+			Detail:  "view app.v depends on table w1\nview app.w depends on table w1"},
+			want: `failed to drop table w1 (view app.v depends on table w1; view app.w depends on table w1): SQL execution failed: ` +
+				`ERROR: cannot drop table w1 because other objects depend on it (SQLSTATE 2BP01)`},
+		{name: "another error", refusal: &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: "duplicate key", Detail: "Key (a)=(secret) exists"},
+			want: `failed to drop table w1: SQL execution failed: ERROR: duplicate key (SQLSTATE 23505)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var drops []string
+			writer := cleanupOf(c, [][]driver.Value{{"table", "public", "w1", nil, drop}},
+				map[string]refusedUntil{drop: {drop: "never", err: test.refusal}}, &drops)
+
+			err := writer.DropAllTables(t.Context())
+
+			c.Assert(err, qt.ErrorAs, new(*pgconn.PgError))
+			c.Assert(err.Error(), qt.Equals, `refusing to clean schema "public": `+test.want+"\nSQL: "+drop)
+		})
+	}
+}
