@@ -32,5 +32,8 @@ func isUnsupportedRenameError(err error) bool {
 	return errors.Is(err, syscall.EINVAL) ||
 		errors.Is(err, syscall.ENOSYS) ||
 		errors.Is(err, syscall.EOPNOTSUPP) ||
+		// macOS gives this error a number of its own and answers it for a
+		// volume without the flag.
+		errors.Is(err, syscall.ENOTSUP) ||
 		errors.Is(err, errConditionalRenameUnavailable)
 }
