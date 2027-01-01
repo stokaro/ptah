@@ -3102,9 +3102,6 @@ type externalSchemaDataSource struct {
 }
 
 func (p atlasParser) externalSchemaDataSource(block *hclsyntax.Block) (externalSchemaDataSource, error) {
-	if len(block.Body.Blocks) > 0 {
-		return externalSchemaDataSource{}, unsupportedBlock(block.Body.Blocks[0])
-	}
 	name := block.Labels[1]
 	source := externalSchemaDataSource{format: "sql"}
 	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
@@ -3112,15 +3109,11 @@ func (p atlasParser) externalSchemaDataSource(block *hclsyntax.Block) (externalS
 			return externalSchemaDataSource{}, err
 		}
 	}
-	if len(source.program) == 0 {
-		return externalSchemaDataSource{}, fmt.Errorf(
-			"atlas.hcl data.external_schema %q requires a non-empty program list at %s:%d",
-			name, block.TypeRange.Filename, block.TypeRange.Start.Line,
-		)
-	}
 	return source, nil
 }
 
+// parseExternalSchemaAttr reads one attribute into source. The names it can be
+// asked for are those [validateAtlasDataSourceShape] accepts.
 func (p atlasParser) parseExternalSchemaAttr(
 	name,
 	attrName string,
@@ -3167,9 +3160,8 @@ func (p atlasParser) parseExternalSchemaAttr(
 			return err
 		}
 		return applyExternalSchemaEnv(name, values, attr, source)
-	default:
-		return unsupportedAttr(attrName, attr)
 	}
+	return nil
 }
 
 func applyExternalSchemaFormat(
@@ -3311,16 +3303,6 @@ func (p atlasParser) resolveExternalSchemaWorkingDir(dir string) string {
 }
 
 func (p atlasParser) hclSchemaDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if len(block.Body.Blocks) > 0 {
-		return cty.NilVal, unsupportedBlock(block.Body.Blocks[0])
-	}
-	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
-		switch attrName {
-		case "path", "paths", "vars":
-		default:
-			return cty.NilVal, unsupportedAttr(attrName, attr)
-		}
-	}
 	values, err := p.hclSchemaVarsAttr(block.Body.Attributes["vars"])
 	if err != nil {
 		return cty.NilVal, err
@@ -3337,12 +3319,7 @@ func (p atlasParser) hclSchemaDataSource(block *hclsyntax.Block) (cty.Value, err
 // object an expression reads them through, returning both so the caller can
 // record the scope without re-deriving the list from the cty value.
 func (p atlasParser) hclSchemaDataSourceURLs(block *hclsyntax.Block) ([]string, cty.Value, error) {
-	pathAttr, hasPath := block.Body.Attributes["path"]
-	pathsAttr, hasPaths := block.Body.Attributes["paths"]
-	switch {
-	case hasPath && hasPaths:
-		return nil, cty.NilVal, unsupportedAttr("paths", pathsAttr)
-	case hasPath:
+	if pathAttr, hasPath := block.Body.Attributes["path"]; hasPath {
 		value, err := p.stringAttr("path", pathAttr)
 		if err != nil {
 			return nil, cty.NilVal, err
@@ -3354,26 +3331,23 @@ func (p atlasParser) hclSchemaDataSourceURLs(block *hclsyntax.Block) ([]string, 
 		return []string{url}, cty.ObjectVal(map[string]cty.Value{
 			"url": cty.StringVal(url),
 		}), nil
-	case hasPaths:
-		values, err := p.stringListAttr("paths", pathsAttr)
+	}
+	pathsAttr := block.Body.Attributes["paths"]
+	values, err := p.stringListAttr("paths", pathsAttr)
+	if err != nil {
+		return nil, cty.NilVal, err
+	}
+	urls := make([]string, 0, len(values))
+	for _, value := range values {
+		url, err := p.atlasLocalFileURL(value, pathsAttr)
 		if err != nil {
 			return nil, cty.NilVal, err
 		}
-		urls := make([]string, 0, len(values))
-		for _, value := range values {
-			url, err := p.atlasLocalFileURL(value, pathsAttr)
-			if err != nil {
-				return nil, cty.NilVal, err
-			}
-			urls = append(urls, url)
-		}
-		return urls, cty.ObjectVal(map[string]cty.Value{
-			"url": ctyStringList(urls),
-		}), nil
-	default:
-		return nil, cty.NilVal, fmt.Errorf("atlas.hcl data.hcl_schema %q requires path or paths at %s:%d",
-			block.Labels[1], block.TypeRange.Filename, block.TypeRange.Start.Line)
+		urls = append(urls, url)
 	}
+	return urls, cty.ObjectVal(map[string]cty.Value{
+		"url": ctyStringList(urls),
+	}), nil
 }
 
 // parseSchemaSources reads the desired-state sources of an env, from either
@@ -4546,24 +4520,20 @@ func (p atlasParser) scrubSensitive(text string) string {
 }
 
 // invalidValue reports a known key whose value is of the right type but breaks a
-// rule this parser enforces -- an absolute path, a URL scheme it does not read.
-// The rule's own error is carried through because it names both the rule and the
-// offending value; "unsupported atlas.hcl construct" names neither, and blames
-// the key, which is supported.
+// rule this parser enforces -- an absolute path, an unsupported URL scheme, a
+// malformed duration. The rule's own error is carried through because it names
+// both the rule and the offending value; "unsupported atlas.hcl construct" names
+// neither, and blames the key, which is supported.
 //
-// The text is scrubbed for the same reason evaluationFailed scrubs it: the value
-// may have come from a `sensitive = true` variable, and the rule's error quotes
-// the value.
-// invalidValue reports a value that evaluated successfully and then failed a
-// Ptah rule -- an unsupported URL scheme, a malformed duration.
-//
-// It withholds only when the value was DERIVED from a sensitive variable, and
-// scrubs otherwise. The distinction is what keeps the message useful. A bare
-// `path = var.secret` reaches the error with the variable's own bytes, so
-// scrubbing replaces them and the operator still learns what was wrong with the
-// value. `path = upper(var.secret)` does not: it puts `S3://SECRET` in the
-// error while the scrubber looks for `s3://secret`, which is measured and is
-// the reason this branch exists (stokaro/ptah#1810).
+// The rule's error quotes the value, and the value may have come from a
+// `sensitive = true` variable. The error is withheld only when the value was
+// DERIVED from a sensitive variable, and scrubbed otherwise. The distinction is
+// what keeps the message useful. A bare `path = var.secret` reaches the error
+// with the variable's own bytes, so scrubbing replaces them and the operator
+// still learns what was wrong with the value. `path = upper(var.secret)` does
+// not: it puts `S3://SECRET` in the error while the scrubber looks for
+// `s3://secret`, which is measured and is the reason this branch exists
+// (stokaro/ptah#1810).
 //
 // [atlasParser.evaluationFailed] withholds for a bare reference too, and that
 // asymmetry is deliberate: an HCL diagnostic quotes whatever sub-expression it
@@ -4606,22 +4576,8 @@ func emptyValue(name string, attr *hclsyntax.Attribute) error {
 		name, attr.NameRange.Filename, attr.NameRange.Start.Line)
 }
 
-// atlasProjectFunctions is the function set an atlas.hcl is evaluated with.
-//
-// It is deliberately NOT the schema evaluator's set, and the reason is
-// disclosure rather than scope. A `sensitive = true` variable is redacted by
-// replacing its literal bytes in a diagnostic, so a function that PRESERVES
-// those bytes stays safe -- `file(format("%s-x", var.token))` reports
-// `(sensitive value)-x` -- while one that transforms them does not:
-// `file(upper(var.token))` reported the secret uppercased, which a CI log then
-// keeps.
-//
-// Every function here is byte-preserving for its argument. Widening the set to
-// match the schema evaluator needs the redaction to follow a value rather than
-// a string, which cty marks are for; until then the wider set would trade a
-// missing function name for a leaked credential (stokaro/ptah#1696).
-// atlasProjectFunctions is the schema evaluator's function set with the
-// names this file binds itself overlaid on top.
+// atlasProjectFunctions is the function set an atlas.hcl is evaluated with: the
+// schema evaluator's set with the names this file binds itself overlaid on top.
 //
 // Writing the set out here as a short list of names makes `atlas.hcl` refuse
 // expressions a schema file evaluates -- `join(",", var.schemas)` among them,
@@ -4632,6 +4588,11 @@ func emptyValue(name string, attr *hclsyntax.Attribute) error {
 // The overlay direction is load-bearing: `file` and `fileset` here read the
 // PROJECT filesystem, and a shared entry of either name would read some other
 // directory while looking entirely correct.
+//
+// The set holds functions that change the bytes of their argument, such as
+// upper, so replacing a secret's bytes in a diagnostic is not enough to hide it.
+// The error paths withhold the text of an expression that derives a value from a
+// sensitive variable; see [atlasParser.invalidValue].
 func atlasProjectFunctions(fsys fs.FS) map[string]function.Function {
 	return atlashcl.WithProjectBoundFunctions(
 		atlashcl.ProjectFunctions(),
