@@ -3,6 +3,7 @@ package sqllint
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -169,8 +170,10 @@ type fileTable struct {
 
 // declaredTablesIn follows the tables through the file, from those schema
 // declares. Where the schema and a CREATE TABLE of the file state one table, the
-// schema decides its columns: it is the schema the index has to fit. A later
-// ALTER TABLE of the file changes them in both cases.
+// schema decides its columns: it is the schema the index has to fit. That holds
+// while the table of the schema stands. Once the file drops or renames it, or
+// holds a statement nothing read, which can do either, the CREATE TABLE states a
+// table of its own. A later ALTER TABLE changes the columns in every case.
 func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Database) fileDeclarations {
 	result := fileDeclarations{atIndex: make(map[*ast.IndexNode]map[string]bool), keyAdded: make(map[*ast.CreateTableNode]bool)}
 	declared := schemaColumns(schema, dialect)
@@ -179,9 +182,11 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		tables[name] = fileTable{columns: columns}
 	}
 	key := identifier.ForDialect(dialect).QualifiedTableIdentityKey
+	unread := false
 	for _, item := range items {
+		unread = unread || item.unread(dialect)
 		if item.findings != nil {
-			if name := unreadAlterTable(item.statement.sql, dialect); name != "" {
+			if name := unreadTable(item.statement.sql, dialect); name != "" {
 				delete(tables, key(name))
 			}
 			continue
@@ -189,8 +194,8 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		for _, node := range item.nodes {
 			switch n := node.(type) {
 			case *ast.CreateTableNode:
-				if columns, ok := declared[key(n.Name)]; ok {
-					tables[key(n.Name)] = fileTable{create: n, columns: columns}
+				if standing, ok := tables[key(n.Name)]; ok && standing.create == nil && !unread {
+					tables[key(n.Name)] = fileTable{create: n, columns: standing.columns}
 					continue
 				}
 				table, known := createdTable(n, dialect)
@@ -214,6 +219,19 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		}
 	}
 	return result
+}
+
+// unread reports a statement whose effect on the tables nothing read: one the
+// parser refused or stepped over, and one whose body is SQL of its own, such as
+// a DO block.
+func (item sourceItem) unread(dialect string) bool {
+	if item.findings != nil || len(nodelessStatement(item)) > 0 {
+		return true
+	}
+	ctx := Context{Dialect: dialect, statement: item.statement}
+	return slices.ContainsFunc(item.nodes, func(node ast.Node) bool {
+		return len((unsupportedRoutineRule{}).CheckStatement(ctx, node)) > 0
+	})
 }
 
 // createdTable is the table a CREATE TABLE states, and false for one whose
@@ -269,9 +287,11 @@ func (f fileDeclarations) alter(tables map[string]fileTable, alter *ast.AlterTab
 	tables[name] = table
 }
 
-// Read just enough of a failed ALTER to invalidate the affected table.
-// Keep quoted names intact for the same identity rules as a parsed name.
-func unreadAlterTable(sql, dialect string) string {
+// unreadTable is the table an ALTER, CREATE, CREATE OR REPLACE or DROP TABLE
+// names, read from a statement the parser refused. It reads just enough to
+// invalidate the table, and keeps quoted names intact for the same identity rules
+// as a parsed name. Any other statement answers "".
+func unreadTable(sql, dialect string) string {
 	scan := lexer.NewLexerWithOptions(sql, dialectlexer.Options(dialect))
 	next := func() *lexer.Token {
 		for {
@@ -281,12 +301,19 @@ func unreadAlterTable(sql, dialect string) string {
 			}
 		}
 	}
-	if !next().MatchIdentifierValue("ALTER") || !next().MatchIdentifierValue("TABLE") {
+	verb, token := next(), next()
+	if verb.MatchIdentifierValue("CREATE") && token.MatchIdentifierValue("OR") && next().MatchIdentifierValue("REPLACE") {
+		token = next()
+	}
+	known := slices.ContainsFunc([]string{"ALTER", "CREATE", "DROP"}, verb.MatchIdentifierValue)
+	if !known || !token.MatchIdentifierValue("TABLE") {
 		return ""
 	}
-	token := next()
-	if token.MatchIdentifierValue("IF") && next().MatchIdentifierValue("EXISTS") {
-		token = next()
+	token = next()
+	if token.MatchIdentifierValue("IF") {
+		for token.MatchIdentifierValue("IF") || token.MatchIdentifierValue("NOT") || token.MatchIdentifierValue("EXISTS") {
+			token = next()
+		}
 	}
 	if token.MatchIdentifierValue("ONLY") {
 		token = next()

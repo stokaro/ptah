@@ -257,7 +257,8 @@ compatibility retains the `MF104` warning.
 creates. An index on any other table passes, whatever columns it names. To check
 those indexes, supply the declarations with `ptah sql lint --schema-file` or
 `--root-dir`. The supplied schema is the starting point, and the `ALTER TABLE`
-statements of the file change it:
+statements of the file change it. A table the file drops or renames and creates
+again has the columns of its `CREATE TABLE`:
 
 ```bash
 ptah sql lint --dialect postgres --schema-file schema.sql index.sql

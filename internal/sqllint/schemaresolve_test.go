@@ -231,6 +231,15 @@ func TestLintSource_AFileChangesTheSuppliedSchema(t *testing.T) {
 		{"a renamed table", "ALTER TABLE users RENAME TO people; CREATE INDEX i ON people (nick);", true},
 		{"a schema-qualified name", "CREATE INDEX i ON public.users (nick);", true},
 		{"a table the file creates too", "CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", true},
+		{"a table the file drops and creates", "DROP TABLE users; CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", false},
+		{"a dropped and created table without the column", "DROP TABLE users; CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (email);", true},
+		{"a table the file renames and creates", "ALTER TABLE users RENAME TO old; CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", false},
+		{"the renamed table", "ALTER TABLE users RENAME TO old; CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON old (nick);", true},
+		{"a dropped schema", "DROP SCHEMA public CASCADE; CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", false},
+		{"a statement nothing read", "DO $$ BEGIN DROP TABLE users; END $$; CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", false},
+		{"a replaced table", "CREATE OR REPLACE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", false},
+		{"a drop with a clause nothing read", "DROP TABLE users CASCADE CONSTRAINTS; CREATE INDEX i ON users (nick);", false},
+		{"a statement nothing read beside an index", "DO $$ BEGIN PERFORM 1; END $$; CREATE INDEX i ON users (nick);", true},
 		{"a table without columns", "CREATE INDEX i ON bare (email);", false},
 	}
 	schema := usersSchema()
