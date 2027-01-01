@@ -128,6 +128,11 @@ ptah-compat migrate hash --dir file://migrations
 ptah-compat migrate apply --url "$DATABASE_URL" --dir file://migrations
 ```
 
+Use these commands in place of the native ones, not after them on the same
+directory and database. A directory that holds both `ptah.sum` and `atlas.sum`
+is refused until `--dir-format` names one, and `ptah-compat migrate apply`
+refuses the database that native `up` migrated as not clean.
+
 ## Next steps
 
 - Producing your first migration files? [Generate migrations](../generate/).

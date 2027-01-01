@@ -277,18 +277,11 @@ const atlasCheckpointDirective = "-- atlas:checkpoint"
 //
 // It returns 0 when no version outranks the directory -- a directory whose
 // newest migration already sits at the largest value an Atlas file name can
-// carry. Callers take the maximum of this and their own recursive bound anyway,
-// so 0 loses that comparison and the caller reports the exhaustion.
+// carry. Callers take the maximum of this and their own bound anyway, so
+// 0 loses that comparison and the caller reports the exhaustion.
 //
-// The scan is deliberately shallow, matching Atlas's own reader, which does not
-// recurse. Ptah's reader and its checkpoint replay DO recurse, so this value
-// alone does not guarantee the checkpoint sorts above everything its body
-// covers: a nested migration dated after the timestamp still outranks it, and a
-// fresh database would then run the checkpoint and replay that migration on top
-// of it. Callers writing into a directory Ptah will read must take the maximum
-// of this and the newest version from a recursive walk — see
-// resolveCheckpointVersion in internal/cli/migratecheckpoint. The signature is kept free
-// of that bound on purpose; supplying it is the caller's job.
+// The scan reads the top level alone, as a run of an Atlas directory does: a
+// .sql file in a subdirectory is no migration there.
 func ResolveAtlasCheckpointVersion(outputDir string) int64 {
 	return nextAvailableAtlasMigrationVersion(outputDir, nextAtlasMigrationVersion())
 }

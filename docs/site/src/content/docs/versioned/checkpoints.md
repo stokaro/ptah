@@ -312,9 +312,13 @@ named `<version>_<description>.sql` whose **first line** is the
 `ptah.sum`. The version is a UTC timestamp (`20060102150405`), as Atlas writes
 it. Ptah raises the timestamp to exceed the largest version number and
 sort after the last file by name. For example, a timestamp starting with
-`2` sorts before `3_b.sql`. An explicit `--version` must also sort after
-the files the checkpoint covers. If no numeric version can follow the last
-name, Ptah refuses to write the checkpoint. A checkpoint the migrator would refuse in transaction mode `file` carries
+`2` sorts before `3_b.sql`. An explicit `--version` must also sort after the
+files the checkpoint covers. If no numeric version can follow the last name,
+Ptah refuses to write the checkpoint.
+
+A `.sql` file in a subdirectory is not part of an Atlas-format directory: the
+checkpoint leaves it out and names it on standard error. A checkpoint the
+migrator would refuse in transaction mode `file` carries
 `-- atlas:txmode none` on the line after the checkpoint directive. There is no
 down body — the Atlas format is up-only, so an Atlas-format checkpoint is not
 reversible. See

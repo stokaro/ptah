@@ -590,14 +590,12 @@ const ptahVersionWidth = 10
 // checkpoint alone.
 //
 // The two rules are combined rather than trusted individually: the timestamp
-// is only used when it already outranks the whole history, and otherwise falls
-// back to the counter. [generator.ResolveAtlasCheckpointVersion] scans only the
-// top level, while the replay and the reader recurse, so on a directory with a
-// nested future-dated migration the timestamp alone sorts BELOW a file whose
-// SQL the checkpoint already contains — the fresh database would then run the
-// checkpoint and replay that migration on top of it, which is the double-apply
-// of stokaro/ptah#954. `latest` here comes from the recursive walk, so it sees
-// what the timestamp cannot.
+// is only used when it already outranks every migration the directory runs,
+// and otherwise falls back to the counter. A timestamp below a future-dated
+// migration would make a fresh database run the checkpoint and then replay
+// that migration on top of it. An Atlas directory runs its top-level files
+// alone, so a nested .sql file takes no part in either rule, the replay leaves
+// it out, and the command names it on standard error.
 //
 // An explicit --version must be a positive value that fits the format's
 // file-name shape and is above every existing migration — otherwise the

@@ -1382,8 +1382,8 @@ compat migrate verb:
 - **`atlas`** writes one up-only file, `<version>_<name>.sql`, whose first line
   is the `-- atlas:checkpoint` directive, and refreshes `atlas.sum`. The version
   is a UTC timestamp, raised to one above the newest migration in the directory
-  when that is higher — including migrations in subdirectories, which the replay
-  and the reader both see but a bare timestamp would sort below. There is no
+  when that is higher. A `.sql` file in a subdirectory is left out of the
+  checkpoint and named on standard error. There is no
   down file: the Atlas format is up-only, so an Atlas checkpoint is not
   reversible.
 - **`ptah`** writes the reversible pair
