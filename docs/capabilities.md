@@ -1458,11 +1458,7 @@ file, exactly as any other command reaching the same URL would.
   `ptah schema render` dropped a declared sequence, domain, role or function on
   clickhouse, mysql, mariadb, sqlserver and sqlite and exited 0 with no comment
   and no warning. A diagnostic naming a target that cannot host the object
-  states what Ptah generates rather than what the engine can do, because the
-  two differ: SQL Server has had `CREATE SEQUENCE` since 2012 and MySQL 8 has
-  roles, while Ptah still lacks convergent readers and planners for those kinds
-  there. SQL Server sequences therefore use a named skip; MySQL-family roles
-  fail closed because silently continuing would discard security state.
+  states what Ptah generates rather than what the engine can do.
   ClickHouse roles and grants have since left that list: they are planned,
   rendered, read back and diffed as statements (#1025, below), so the diagnostic
   they used to receive is now reserved for the kinds ClickHouse has no concept
