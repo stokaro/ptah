@@ -29,6 +29,11 @@ func updating(dialect string) (string, []any, error) {
 	return query.RenderUpdate(query.Update("t").Set("a", 1).Unconditional().Build(), dialect)
 }
 
+// updatingEveryRow has no WHERE clause and is not marked unconditional.
+func updatingEveryRow(dialect string) (string, []any, error) {
+	return query.RenderUpdate(query.Update("t").Set("a", 1).Build(), dialect)
+}
+
 func deleting(dialect string) (string, []any, error) {
 	return query.RenderDelete(query.DeleteFrom("t").Unconditional().Build(), dialect)
 }
@@ -40,7 +45,8 @@ func fullJoin(on query.Expression) *query.SelectStatement {
 
 // TestRender_ErrorTypes tells a caller apart, without reading the text, a
 // dialect the package does not know, a statement the dialect cannot express,
-// and a statement that is wrong for every dialect.
+// and a malformed statement. The dialect of a join and of an UPDATE is checked
+// before their parts, so one that is malformed too counts as unsupported.
 func TestRender_ErrorTypes(t *testing.T) {
 	on := query.Col("t", "id").EqCol(query.Col("u", "id"))
 	row := func() *query.InsertBuilder { return query.InsertInto("t").Columns("id", "a").Values(1, 2) }
@@ -57,7 +63,10 @@ func TestRender_ErrorTypes(t *testing.T) {
 		}},
 		{name: "a construct the dialect cannot express", construct: true, statements: []rendered{
 			{name: "FULL OUTER JOIN", render: selecting(fullJoin(on)), dialect: "mysql"},
+			{name: "FULL OUTER JOIN without a condition on MySQL", render: selecting(fullJoin(nil)), dialect: "mysql"},
+			{name: "FULL OUTER JOIN without a condition on SQLite", render: selecting(fullJoin(nil)), dialect: "sqlite"},
 			{name: "UPDATE", render: updating, dialect: "clickhouse"},
+			{name: "UPDATE without a WHERE clause", render: updatingEveryRow, dialect: "clickhouse"},
 			{name: "ON CONFLICT on SQL Server", render: inserting(row().OnConflictDoUpdate([]string{"id"}, "a").Build()), dialect: "sqlserver"},
 			{name: "ON CONFLICT on ClickHouse", render: inserting(row().OnConflictDoNothing().Build()), dialect: "clickhouse"},
 			{name: "ON CONFLICT on Oracle", render: inserting(row().OnConflictDoNothing().Build()), dialect: "oracle"},
@@ -68,9 +77,11 @@ func TestRender_ErrorTypes(t *testing.T) {
 		}},
 		{name: "a malformed statement", statements: []rendered{
 			{name: "a join without a condition", render: selecting(fullJoin(nil)), dialect: "postgres"},
+			{name: "UPDATE without a WHERE clause", render: updatingEveryRow, dialect: "postgres"},
 			{name: "no FROM table", render: selecting(query.Select("id").Build()), dialect: "postgres"},
 			{name: "a row of another length", render: inserting(query.InsertInto("t").Columns("id", "a").Values(1).Build()), dialect: "sqlserver"},
 			{name: "no statement", render: selecting(nil), dialect: "postgres"},
+			{name: "no statement for an unknown dialect", render: selecting(nil), dialect: "nope"},
 		}},
 	} {
 		for _, statement := range class.statements {

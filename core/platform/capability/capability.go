@@ -419,23 +419,23 @@ const (
 	CatalogKeepSequenceGrants Capability = "catalog_keep_sequence_grants"
 
 	// CatalogDependencies marks that the catalog exposes pg_depend, the
-	// dependency table the user-defined-type read joins to tell a type an
-	// extension owns from one the user declared.
+	// dependency table that tells an object an extension owns from one the user
+	// declared.
 	//
-	// It names the relation rather than the feature on purpose. An earlier
-	// draft of this key named the type system -- domains, composite types and
-	// range types -- and the live probe refuted it: CockroachDB 26.2 refuses
-	// CREATE DOMAIN (crdb#27796) and CREATE TYPE ... AS RANGE (crdb#27791) yet
-	// accepts a composite type, so no single key can stand for the three, and
-	// gating the read on "has the type system" would have skipped a read
-	// CockroachDB serves.
+	// It names the relation rather than the type system, because no one key can
+	// stand for domains, composite types and range types: CockroachDB 26.2
+	// refuses CREATE DOMAIN (crdb#27796) and CREATE TYPE ... AS RANGE
+	// (crdb#27791) yet accepts a composite type.
 	//
-	// The relation is the honest gate because it is what actually fails.
 	// Measured: `SELECT 1 FROM pg_depend LIMIT 1` is accepted by PostgreSQL and
 	// by CockroachDB, and answers `relation "pg_depend" does not exist` on the
-	// Cloud Spanner emulator through PGAdapter 0.55.2 -- and a missing relation
-	// cannot be stood in for by a constant the way a missing function can, so
-	// the read is skipped rather than reduced (stokaro/ptah#942).
+	// Cloud Spanner emulator through PGAdapter 0.55.2. A missing relation fails
+	// the whole statement that names it, and no constant can stand in for it
+	// (stokaro/ptah#942).
+	//
+	// The key describes a target, and the capability probe decides it. The
+	// PostgreSQL reader and writer do not ask it: every preset of PostgreSQL,
+	// CockroachDB and YugabyteDB, the dialects they serve, has the relation.
 	CatalogDependencies Capability = "catalog_dependencies"
 
 	// CatalogDefaultPrivileges marks a catalog that has pg_default_acl, the

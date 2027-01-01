@@ -648,6 +648,11 @@ not have to read its text:
 | A join, statement, or upsert the dialect cannot express | `ptaherr.ErrUnsupportedFeature` |
 | A malformed statement | neither |
 
+For a join and for an `UPDATE`, the dialect is checked first. A
+`FULL OUTER JOIN` without a condition on MySQL and an `UPDATE` without a `WHERE`
+clause on ClickHouse are malformed too, and match
+`ptaherr.ErrUnsupportedFeature`.
+
 ### OFFSET without LIMIT
 
 MySQL, MariaDB, and SQLite only accept `OFFSET` as a suffix of `LIMIT`, so
