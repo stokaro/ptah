@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // liquibaseIgnoreLinesChangelog skips a block, a count, and a whole changeset
@@ -30,10 +32,8 @@ func TestLiquibaseIgnoreLinesE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	native := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), native)
-	compat := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), compat)
+	native := clirun.Build(c, clirun.Ptah)
+	compat := clirun.Build(c, clirun.Compat)
 
 	t.Run("native import", func(t *testing.T) {
 		c := qt.New(t)
@@ -87,8 +87,7 @@ func TestLiquibasePropertyReferenceE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	work := c.TempDir()
 	writeLiquibaseSource(c, work, "changelog.sql",
 		"--liquibase formatted sql\n--property name:tbl value:from_property\n--changeset s:1\nCREATE TABLE ${tbl} (id int);\n")

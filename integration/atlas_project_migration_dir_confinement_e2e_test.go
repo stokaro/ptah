@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestAtlasProjectMigrationDirectoryConfinementE2E covers the config-to-writer
@@ -22,9 +24,7 @@ func TestAtlasProjectMigrationDirectoryConfinementE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 
-	repoRoot := e2eRepoRoot(t)
-	compatBinary := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, repoRoot, compatBinary)
+	compatBinary := clirun.Build(c, clirun.Compat)
 
 	escapeCases := []struct {
 		name   string

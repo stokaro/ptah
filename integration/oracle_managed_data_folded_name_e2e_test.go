@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -43,10 +44,8 @@ func TestOracleManagedDataFoldedNameE2E_HappyPath(t *testing.T) {
 	// drops below reach the server, and each run would leave its table behind.
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 
-	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binary := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	suffix := time.Now().UnixNano() % 100000000
 
@@ -132,10 +131,8 @@ func TestOracleManagedDataFoldedNameE2E_FailurePath(t *testing.T) {
 	// drops below reach the server, and each run would leave its table behind.
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 
-	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binary := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	table := fmt.Sprintf("ptah_md3321_col_%d", time.Now().UnixNano()%100000000)
 	createOracleFoldedTable(c, ctx, conn, table)

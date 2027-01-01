@@ -16,19 +16,7 @@ import (
 	"ptah.run/internal/agentapi"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/embedreport"
-	"ptah.run/internal/exeext"
 )
-
-// buildPtah builds ptah from this checkout. `ptah mcp` speaks the protocol on
-// the standard streams of its own process, so the server has to run as one.
-func buildPtah(c *qt.C) string {
-	c.Helper()
-	binary := filepath.Join(c.TempDir(), "ptah"+exeext.Suffix)
-	// #nosec G204 -- the test builds this checkout's own command.
-	output, err := exec.CommandContext(c.Context(), "go", "build", "-o", binary, "ptah.run/cmd/ptah").CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("go build:\n%s", output))
-	return binary
-}
 
 // recordingManifest writes a manifest that selects the fixture's build and
 // records the process it starts in a PID file of its own, so a test can tell
@@ -134,7 +122,7 @@ func factsOf(plan embedreport.Plan) map[string]embedreport.Fact {
 func TestMCPInferenceOnAProviderEngineE2E(t *testing.T) {
 	c := qt.New(t)
 	f := newInferenceFixture(c)
-	binary := buildPtah(c)
+	binary := clirun.Build(c, clirun.Ptah)
 	spec := f.writeSpec(c, inferenceSpec{column: "embedding", revision: "1"})
 	operator := f.recordingManifest(c, "operator")
 
@@ -177,7 +165,7 @@ func TestMCPInferenceBlocksAnUnsupportedProviderIndexE2E(t *testing.T) {
 	f := newInferenceFixture(c)
 	spec := f.writeSpec(c, inferenceSpec{column: "embedding", revision: "1", index: true})
 	operator := f.recordingManifest(c, "operator")
-	server := f.serveMCP(c, buildPtah(c), filepath.Dir(spec), "--provider-config", operator.manifestPath)
+	server := f.serveMCP(c, clirun.Build(c, clirun.Ptah), filepath.Dir(spec), "--provider-config", operator.manifestPath)
 
 	var planned agentapi.InferencePlanResponse
 	server.decode(c, server.call(c, "inference_plan", map[string]any{"spec": spec}), &planned)
@@ -200,7 +188,7 @@ func TestMCPReadDatabaseOnAProviderEngineE2E(t *testing.T) {
 	c := qt.New(t)
 	build := fixtureSpec(c, "provider")
 	f := inferenceFixture{cli: newProviderCLI(c, build), spec: build}
-	binary := buildPtah(c)
+	binary := clirun.Build(c, clirun.Ptah)
 	f.cli.plan(c)
 	f.cli.success(c, "apply", "--plan", f.cli.planPath, "--tx-mode", "none", "--auto-approve", "--json")
 	operator := f.recordingManifest(c, "operator")
@@ -227,7 +215,7 @@ func TestMCPReadDatabaseOnAProviderEngineE2E(t *testing.T) {
 func TestMCPInferenceProviderIsNotTheClientsToNameE2E(t *testing.T) {
 	c := qt.New(t)
 	f := newInferenceFixture(c)
-	binary := buildPtah(c)
+	binary := clirun.Build(c, clirun.Ptah)
 	spec := f.writeSpec(c, inferenceSpec{column: "embedding", revision: "1"})
 	operator := f.recordingManifest(c, "operator")
 	client := f.recordingManifest(c, "client")

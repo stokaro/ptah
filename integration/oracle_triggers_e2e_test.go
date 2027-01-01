@@ -121,8 +121,7 @@ func TestOracleTriggersE2E_Lifecycle(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 
 	steps := []struct {
@@ -225,8 +224,7 @@ func TestOracleTriggersE2E_ReadLeavesOutWhatItDoesNotModel(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, amount NUMBER(10), note VARCHAR2(100))",
@@ -269,8 +267,7 @@ func TestOracleTriggersE2E_ReadsBackAStatusMigration(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	enabled := writeDeclaredSchema(c, oracleStatusTrigger)
 	disabled := writeDeclaredSchema(c, oracleStatusTriggerOff)
@@ -330,8 +327,7 @@ func TestOracleTriggersE2E_UndeclaredTriggerIsKeptByExclusion(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, amount NUMBER(10), note VARCHAR2(100))",
@@ -457,8 +453,7 @@ func TestOracleTriggersE2E_LongestTextsReadBack(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	schemaPath := writeDeclaredSchema(c, oracleTriggerTable+oracleLongTrigger(4)+oracleWideTrigger(60))
 
@@ -492,8 +487,7 @@ func TestOracleTriggersE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	tests := []struct {
 		name     string
@@ -577,8 +571,7 @@ func TestOracleTriggersE2E_QuotedRowAlias(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	quoted := writeDeclaredSchema(c, oracleQuotedAliasTrigger(`"n"`))
 	bare := writeDeclaredSchema(c, oracleQuotedAliasTrigger("n"))
@@ -618,8 +611,7 @@ func TestOracleTriggersE2E_QuotedUpdateOfColumn(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	quoted := writeDeclaredSchema(c, oracleUpdateOfTrigger(`"note"`))
 	bare := writeDeclaredSchema(c, oracleUpdateOfTrigger("note"))

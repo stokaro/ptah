@@ -17,6 +17,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -40,8 +41,7 @@ func TestOracleCaseSensitiveNamesE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	tests := []struct {
 		name string
@@ -301,8 +301,7 @@ func TestOracleCaseSensitiveNamesE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	tests := []struct {
 		name     string
@@ -396,10 +395,8 @@ func TestOracleCaseSensitiveNamesE2E_ReadAsDesired(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	native := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), native)
-	compat := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), compat)
+	native := clirun.Build(c, clirun.Ptah)
+	compat := clirun.Build(c, clirun.Compat)
 	quoted := []string{
 		`CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY)`,
 		`CREATE TABLE "orders" (id NUMBER(10) PRIMARY KEY)`,
@@ -474,8 +471,7 @@ func TestOracleCaseSensitiveNamesE2E_InspectReplays(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	source, sourceURL, sourceConn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, sourceConn, []string{
 		`CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY)`,
@@ -651,8 +647,7 @@ func TestOracleBareDeclaredNameSelectorE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY)",
@@ -685,8 +680,7 @@ func TestOracleBareDeclaredNameSelectorE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY)",

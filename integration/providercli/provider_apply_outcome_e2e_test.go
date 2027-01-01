@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/exeext"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
@@ -388,7 +389,7 @@ func minimalProviderBuild(c *qt.C) (manifest string) {
 // one the last run applies.
 func TestShippedBinaryRefusesATransactionTheMinimalProviderCannotOpen(t *testing.T) {
 	c := qt.New(t)
-	binary := buildPtah(c)
+	binary := clirun.Build(c, clirun.Ptah)
 	manifest := minimalProviderBuild(c)
 	dir := c.TempDir()
 	database := filepath.Join(dir, "app.db")

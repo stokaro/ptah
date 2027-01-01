@@ -6,13 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -41,9 +41,7 @@ func TestNativeMigrationsLintReadsIndexesAndCollationsFromTheDevDatabaseE2E(t *t
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	repoRoot := e2eRepoRoot(t)
-	nativeBinary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, nativeBinary)
+	nativeBinary := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
@@ -231,8 +229,7 @@ func TestNativeMigrationsLintReadsIndexesAndCollationsFromTheDevDatabaseE2E(t *t
 // the change reads as a column gaining a collation, which costs nothing.
 func TestNativeMigrationsLintReadsAnInheritedCollationFromTheDevDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
-	ptahBinary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, t.Context(), e2eRepoRoot(t), ptahBinary)
+	ptahBinary := clirun.Build(c, clirun.Ptah)
 	const base = "CREATE TABLE notes (id int, body varchar(20), KEY notes_body (body)) " +
 		"DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;\n"
 	tests := []struct {

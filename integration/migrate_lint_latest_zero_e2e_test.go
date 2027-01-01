@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationlintreport"
 	migrationlint "ptah.run/migration/lint"
@@ -28,9 +29,7 @@ func TestCompatMigrateLintLatestZeroE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 
-	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 	migrationsDir := writeLatestZeroAtlasDir(c)
 
 	t.Run("zero without Git has no usable selector", func(t *testing.T) {

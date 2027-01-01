@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // statusTimingZone is the zone the applying process runs in: five hours and
@@ -28,8 +30,7 @@ func TestMigrationsStatusAndLogReportWhenEachMigrationRanE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("the zone database must hold %s, or the run below proves nothing", statusTimingZone))
 	_, offset := time.Now().In(zone).Zone()
 	c.Assert(offset, qt.Equals, 5*3600+45*60)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, c.Context(), e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	for _, engine := range mysqlServerEngines {
 		t.Run(engine.name, func(t *testing.T) {
 			c := qt.New(t)

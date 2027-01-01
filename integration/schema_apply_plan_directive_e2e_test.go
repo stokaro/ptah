@@ -12,6 +12,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -47,14 +48,9 @@ type planDirectiveNativeRow struct {
 // The plan comes from `ptah-compat schema plan --directive` because that is the
 // command that writes a `-- atlas:txmode` header into a native JSON plan; the
 // native `ptah schema plan` has no such flag.
-func planDirectiveNativeBinaries(c *qt.C, ctx context.Context, repoRoot string) (native, compat string) {
+func planDirectiveNativeBinaries(c *qt.C) (native, compat string) {
 	c.Helper()
-	dir := c.TempDir()
-	native = filepath.Join(dir, "ptah")
-	compat = filepath.Join(dir, "ptah-compat")
-	buildPtah(c, ctx, repoRoot, native)
-	buildPtahCompat(c, ctx, repoRoot, compat)
-	return native, compat
+	return clirun.Build(c, clirun.Ptah), clirun.Build(c, clirun.Compat)
 }
 
 // applyNativePlanDirectiveRow seeds a throwaway database, writes the row's plan
@@ -130,7 +126,7 @@ func TestSchemaApplyPlanDirectiveTxModeE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	native, compat := planDirectiveNativeBinaries(c, ctx, e2eRepoRoot(t))
+	native, compat := planDirectiveNativeBinaries(c)
 
 	tests := []planDirectiveNativeRow{
 		{
@@ -176,7 +172,7 @@ func TestSchemaApplyPlanDirectiveTxModeE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	native, compat := planDirectiveNativeBinaries(c, ctx, e2eRepoRoot(t))
+	native, compat := planDirectiveNativeBinaries(c)
 
 	tests := []struct {
 		row     planDirectiveNativeRow

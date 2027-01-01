@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // liquibaseSelectorRefusal is the explanation every selector refusal carries
@@ -28,8 +30,7 @@ func TestLiquibaseImportRunConditionsE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	tests := []struct {
 		name    string
@@ -124,8 +125,7 @@ func TestLiquibaseImportRunConditionsE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	tests := []struct {
 		name    string
@@ -174,8 +174,7 @@ func TestLiquibaseImportRunConditionsCompatE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Compat)
 	work := c.TempDir()
 	writeLiquibaseSource(c, work, "changelog.sql",
 		"--liquibase formatted sql\n--changeset s:1 dbms:mysql\nCREATE TABLE only_on_mysql (id int);\n")
@@ -202,8 +201,7 @@ func TestLiquibaseNumberedRunConditionsCompatE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Compat)
 	const refusal = `liquibase changeset s:1 in "1_only_mysql.sql" is conditional on dbms` + liquibaseSelectorRefusal
 
 	tests := []struct {

@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -28,6 +29,13 @@ const clirunPath = "ptah.run/internal/clirun"
 // finds none reports no finding and reads as a pass, so the floor is what says
 // the scan still reaches them.
 const minimumImporters = 5
+
+// minimumIntegrationFiles is the fewest test files under integration that the
+// second scan accepts reading, for the same reason.
+const minimumIntegrationFiles = 300
+
+// programs are the packages a test takes from clirun, as `go build` names them.
+var programs = []string{"./cmd/ptah", "./cmd/ptah-compat", "ptah.run/cmd/ptah", "ptah.run/cmd/ptah-compat"}
 
 // TestEveryPackageThatBuildsRemovesItsBuild is the rule this package exists
 // for: see the package documentation.
@@ -166,6 +174,44 @@ func TestGuardSeesAPackageThatDoesNotRemoveItsBuild(t *testing.T) {
 	}
 }
 
+// TestNoTestLinksTheProgramsItself holds the integration trees to the shared
+// build. A test that runs `go build` for ptah or ptah-compat links a program of
+// more than 170 MB again, and 250 tests did.
+func TestNoTestLinksTheProgramsItself(t *testing.T) {
+	c := qt.New(t)
+	root := repositoryRoot(c)
+
+	findings, read := directBuilds(c, root, goFiles(c, root))
+
+	c.Assert(read >= minimumIntegrationFiles, qt.IsTrue, qt.Commentf("read %d test files under integration", read))
+	c.Assert(findings, qt.HasLen, 0, qt.Commentf("use clirun.Build:\n%s", strings.Join(findings, "\n")))
+}
+
+func TestGuardSeesADirectBuild(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	files := map[string]string{
+		"integration/a_test.go":    "package a\n\nvar a = exec.Command(\"go\", \"build\", \"-o\", path, \"./cmd/ptah\")\n",
+		"integration/b_test.go":    "package a\n\nvar b = exec.CommandContext(ctx, \"go\", \"build\", \"ptah.run/cmd/ptah-compat\")\n",
+		"integration/c_test.go":    "package a\n\nvar c = exec.Command(\"go\", \"build\", \"./cmd/other\")\n",
+		"integration/d_test.go":    "package a\n\nvar d = exec.Command(\"go\", \"list\", \"./cmd/ptah\")\n",
+		"internal/build/e_test.go": "package a\n\nvar e = exec.Command(\"go\", \"build\", \"./cmd/ptah\")\n",
+	}
+	names := slices.Sorted(maps.Keys(files))
+	for name, source := range files {
+		c.Assert(os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o750), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(root, name), []byte(source), 0o600), qt.IsNil)
+	}
+
+	findings, read := directBuilds(c, root, names)
+
+	c.Assert(read, qt.Equals, 4)
+	c.Assert(findings, qt.DeepEquals, []string{
+		"integration/a_test.go:3: go build ./cmd/ptah",
+		"integration/b_test.go:3: go build ptah.run/cmd/ptah-compat",
+	})
+}
+
 // TestMainKeepsTheCodeOfAFailingPackage runs a test package whose one test
 // fails through clirun.Main, and expects go test to report the failure.
 //
@@ -217,6 +263,50 @@ func scan(c *qt.C, root string, files []string) (findings, importers []string) {
 	slices.Sort(findings)
 	slices.Sort(importers)
 	return findings, importers
+}
+
+// directBuilds returns each call in a test file under integration that passes
+// "build" and the package of a program clirun builds, and how many files it
+// read.
+func directBuilds(c *qt.C, root string, files []string) (findings []string, read int) {
+	c.Helper()
+	for _, name := range files {
+		if !strings.HasPrefix(name, "integration/") || !strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		read++
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, filepath.Join(root, name), nil, parser.SkipObjectResolution)
+		c.Assert(err, qt.IsNil)
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			words := literals(call.Args)
+			program := slices.IndexFunc(words, func(word string) bool { return slices.Contains(programs, word) })
+			if program >= 0 && slices.Contains(words, "build") {
+				findings = append(findings, fmt.Sprintf("%s:%d: go build %s", name, fset.Position(call.Pos()).Line, words[program]))
+			}
+			return true
+		})
+	}
+	return findings, read
+}
+
+// literals returns the strings a call names outright.
+func literals(args []ast.Expr) []string {
+	var words []string
+	for _, arg := range args {
+		literal, ok := arg.(*ast.BasicLit)
+		if !ok || literal.Kind != token.STRING {
+			continue
+		}
+		if word, err := strconv.Unquote(literal.Value); err == nil {
+			words = append(words, word)
+		}
+	}
+	return words
 }
 
 // callsMain reports whether a test file directly in dir declares a TestMain

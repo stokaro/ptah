@@ -23,6 +23,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/ociartifact"
@@ -109,8 +110,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 	registry := requiredOCIRegistry(t)
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -386,8 +386,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 	registry := requiredOCIRegistry(t)
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -647,8 +646,7 @@ func TestOCIMigrationTagSumProvenanceE2E(t *testing.T) {
 
 	registry := requiredOCIRegistry(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	suffix := time.Now().UnixNano()
 	migrationsDir := filepath.Join(t.TempDir(), "migrations")

@@ -18,6 +18,9 @@
 //   - Every directory with a test file that imports clirun has a TestMain that
 //     calls clirun.Main, under whatever name the file imports clirun as.
 //
+// A second test reads the files under integration and refuses a `go build` of
+// ptah or ptah-compat there, which links the program once more for each test.
+//
 // A third test runs a package whose one test fails through clirun.Main, and
 // expects the failure to reach go test. clirun's own tests cannot see a Main
 // that loses the exit code, because they run through it: the loss would hide

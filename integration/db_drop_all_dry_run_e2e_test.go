@@ -6,13 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -89,8 +89,7 @@ func TestDBDropAllDryRunE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	workDir := c.TempDir()
-	binary := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	populated := []string{"sequence order_number_seq", "table products", "view active_products"}
 	c.Assert(dropAllDryRunInventory(c, ctx, targetDB), qt.DeepEquals, populated)

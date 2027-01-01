@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // The native commands read an atlas.hcl that --config names, and resolve the
@@ -24,8 +25,7 @@ func TestNativeAtlasConfigRelativePaths_HappyPathE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	tests := []struct {
 		name       string
@@ -118,8 +118,7 @@ func TestNativeAtlasConfigRelativePaths_FailurePathE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	config := []string{"--config", "deploy/atlas.hcl", "--env", "prod"}
 	tests := []struct {

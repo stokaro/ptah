@@ -2,10 +2,12 @@ package testutils
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	qt "github.com/frankban/quicktest"
 )
@@ -14,8 +16,54 @@ import (
 // relative to the repository root.
 const fixtureProviderDirectory = "provider-sdk/testdata/fixture/"
 
+// keptFixtures holds the fixture executables this test binary has built, in a
+// directory that [KeepFixtureProviders] creates and removes.
+var keptFixtures struct {
+	sync.Mutex
+	dir   string
+	built map[fixtureBuild]string
+}
+
+// fixtureBuild is what decides the bytes of a fixture executable.
+type fixtureBuild struct {
+	command string
+	release FixtureRelease
+}
+
+// KeepFixtureProviders gives the fixture executables of a test binary their
+// directory, and returns the function that removes it. A package that builds a
+// fixture provider calls it in its TestMain:
+//
+//	func TestMain(m *testing.M) {
+//		defer testutils.KeepFixtureProviders()()
+//		clirun.Main(m)
+//	}
+//
+// Each pair of command and [FixtureRelease] is built once per test binary. The
+// executables of all fixtures take about 2 GB. A directory that cannot be
+// removed, because a provider still runs on Windows, is named on standard error.
+func KeepFixtureProviders() (remove func()) {
+	dir, err := os.MkdirTemp("", "ptah-fixture-providers-")
+	if err != nil {
+		panic(fmt.Sprintf("create a directory for the fixture providers: %v", err))
+	}
+	keptFixtures.Lock()
+	defer keptFixtures.Unlock()
+	keptFixtures.dir, keptFixtures.built = dir, make(map[fixtureBuild]string)
+	return func() {
+		keptFixtures.Lock()
+		defer keptFixtures.Unlock()
+		keptFixtures.dir, keptFixtures.built = "", nil
+		if err := os.RemoveAll(dir); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "testutils: remove the fixture providers: %v\n", err)
+		}
+	}
+}
+
 // BuildFixtureProvider builds one command of the fixture provider module and
-// returns the path of the executable.
+// returns the path of the executable. Every caller in one test binary gets the
+// same file for one command, so a test must not change it; see
+// [KeepFixtureProviders], which the package has to call.
 //
 // The build runs outside the checkout, against the host's published SDK
 // dependency: the module is copied from `git ls-files`, its local replacement
@@ -53,6 +101,24 @@ type FixtureRelease struct {
 // or two releases of one provider.
 func BuildFixtureProviderRelease(c *qt.C, command string, release FixtureRelease) string {
 	c.Helper()
+	keptFixtures.Lock()
+	defer keptFixtures.Unlock()
+	c.Assert(keptFixtures.dir, qt.Not(qt.Equals), "", qt.Commentf(
+		"call testutils.KeepFixtureProviders in the TestMain of the package, or each test builds the %s fixture again", command))
+	key := fixtureBuild{command: command, release: release}
+	if binary, ok := keptFixtures.built[key]; ok {
+		return binary
+	}
+	output, err := os.MkdirTemp(keptFixtures.dir, command+"-")
+	c.Assert(err, qt.IsNil)
+	binary := linkFixtureProvider(c, command, release, output)
+	keptFixtures.built[key] = binary
+	return binary
+}
+
+// linkFixtureProvider builds the executable into the directory output.
+func linkFixtureProvider(c *qt.C, command string, release FixtureRelease, output string) string {
+	c.Helper()
 	repo := strings.TrimSpace(string(runBuildCommand(c, ".", "go", "list", "-m", "-f", "{{.Dir}}", hostModule)))
 	dir := c.TempDir()
 	copyRoot, err := os.OpenRoot(dir)
@@ -83,7 +149,7 @@ func BuildFixtureProviderRelease(c *qt.C, command string, release FixtureRelease
 	if release.Version != "" {
 		linkFlags = append(linkFlags, "-X", fixtureVersionSymbol+"="+release.Version)
 	}
-	binary := filepath.Join(c.TempDir(), "provider"+ExecutableSuffix)
+	binary := filepath.Join(output, "provider"+ExecutableSuffix)
 	build := []string{"build", "-trimpath", "-o", binary}
 	if len(linkFlags) > 0 {
 		build = append(build, "-ldflags="+strings.Join(linkFlags, " "))

@@ -30,8 +30,7 @@ func TestMigrationsDownPlanRecordsItsRollbackInTheLogE2E(t *testing.T) {
 	defer cancel()
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)

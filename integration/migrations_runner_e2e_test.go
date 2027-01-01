@@ -66,14 +66,6 @@ func revisionApplied(c *qt.C, url string, version int64, table string) (int, boo
 	return applied, exists
 }
 
-// builtPtah builds the native binary once per test and returns its path.
-func builtPtah(t *testing.T, c *qt.C) string {
-	t.Helper()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, c.Context(), e2eRepoRoot(t), binary)
-	return binary
-}
-
 func runOwnTransactionFiles(c *qt.C, binary, config string, flags ...string) (target, output string, err error) {
 	c.Helper()
 	dir := runnerMigrations(c, ownTransactionFiles)
@@ -86,7 +78,7 @@ func runOwnTransactionFiles(c *qt.C, binary, config string, flags ...string) (ta
 }
 
 func TestMigrationsUpRunnerRefusesWrappedTransactionControlE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -113,7 +105,7 @@ func TestMigrationsUpRunnerRefusesWrappedTransactionControlE2E(t *testing.T) {
 }
 
 func TestMigrationsUpRunnerAppliesTheFileOwnTransactionsE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -139,7 +131,7 @@ func TestMigrationsUpRunnerAppliesTheFileOwnTransactionsE2E(t *testing.T) {
 // opens its own transaction before anything runs, and golang-migrate, which
 // runs that transaction as written, applies it.
 func TestMigrationsUpRunnerDecidesTheGateE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	tests := []struct {
 		name        string
 		flags       []string
@@ -177,7 +169,7 @@ func TestMigrationsUpRunnerDecidesTheGateE2E(t *testing.T) {
 // a migrator that wraps the file refuses the COMMIT, since no transaction of
 // the file's is open to close.
 func TestMigrationsLintRunnerDecidesTheReplayE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	tests := []struct {
 		name     string
 		flags    []string
@@ -318,7 +310,7 @@ func revisionRows(c *qt.C, url string) []string {
 // ptah.yaml. Each row names golang-migrate at one of them and the ptah runner
 // at the next one down, so a row passes only when the higher one wins.
 func TestMigrationsDownRunnerRollsBackTheFileOwnTransactionsE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -360,7 +352,7 @@ func TestMigrationsDownRunnerRollsBackTheFileOwnTransactionsE2E(t *testing.T) {
 // rolled back on the target.
 func TestMigrationsDownRunnerVerifiesOnTheShadowDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
-	binary := builtPtah(t, c)
+	binary := clirun.Build(c, clirun.Ptah)
 	shadow, _ := scratchReplayDatabase(c)
 
 	target, out, err := rollBack(c, binary, rollback{
@@ -380,7 +372,7 @@ func TestMigrationsDownRunnerVerifiesOnTheShadowDatabaseE2E(t *testing.T) {
 // drops what the second version created.
 func TestMigrationsDownRunnerPlansOnTheShadowDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
-	binary := builtPtah(t, c)
+	binary := clirun.Build(c, clirun.Ptah)
 	shadow, _ := scratchReplayDatabase(c)
 
 	target, out, err := rollBack(c, binary, rollback{
@@ -418,7 +410,7 @@ var implicitCommitUpFiles = map[string]string{
 // then runs on the target. The rows are the rehearsal of the down files and
 // the derived plan, which replays the up files.
 func TestMigrationsDownRunnerReplaysAnImplicitCommitOnTheShadowDatabaseE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	tests := []struct {
 		name    string
 		files   map[string]string
@@ -461,7 +453,7 @@ func TestMigrationsDownRunnerReplaysAnImplicitCommitOnTheShadowDatabaseE2E(t *te
 // both tables stay.
 func TestMigrationsDownRunnerDryRunLeavesTheDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
-	binary := builtPtah(t, c)
+	binary := clirun.Build(c, clirun.Ptah)
 	r := rollback{
 		files: ownTransactionDownFiles(downOwnTransactionsBody),
 		flags: []string{"--runner", "golang-migrate", "--dry-run"},
@@ -487,7 +479,7 @@ func TestMigrationsDownRunnerDryRunLeavesTheDatabaseE2E(t *testing.T) {
 // and refuses its transaction control before the file runs: both tables stay,
 // and so does the revision.
 func TestMigrationsDownRunnerRefusesWrappedTransactionControlE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -524,7 +516,7 @@ func TestMigrationsDownRunnerRefusesWrappedTransactionControlE2E(t *testing.T) {
 // the database is opened, whichever source names it: neither exists here, and
 // the refusal names the runner.
 func TestMigrationsDownRunnerRefusesAnUnknownRunnerE2E(t *testing.T) {
-	binary := builtPtah(t, qt.New(t))
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range []struct {
 		name   string
 		config string
@@ -553,7 +545,7 @@ func TestMigrationsDownRunnerRefusesAnUnknownRunnerE2E(t *testing.T) {
 // statements applied, on a row the next rollback refuses as dirty.
 func TestMigrationsDownRunnerRecordsTheCommittedTransactionE2E(t *testing.T) {
 	c := qt.New(t)
-	binary := builtPtah(t, c)
+	binary := clirun.Build(c, clirun.Ptah)
 	target, out, err := rollBack(c, binary, rollback{
 		files: ownTransactionDownFiles("BEGIN;\nDROP TABLE t2;\nCOMMIT;\nINSERT INTO missing_table VALUES (1);\nDROP TABLE t3;\n"),
 		flags: []string{"--runner", "golang-migrate"},

@@ -6,10 +6,12 @@ import (
 	"testing"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/testutils"
 )
 
-// TestMain runs the tests through clirun.Main, which removes the programs
-// clirun.Build compiled for them when they end.
+// TestMain removes the programs and the fixture providers the tests built when
+// they end.
 func TestMain(m *testing.M) {
+	defer testutils.KeepFixtureProviders()()
 	clirun.Main(m)
 }

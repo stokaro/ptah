@@ -13,8 +13,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/exeext"
 	"ptah.run/internal/revisiontable"
 )
 
@@ -53,8 +53,7 @@ func assertPlanLeavesTheSeedLedger(c *qt.C, repoRoot, dbURL string) {
 	c.Helper()
 	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah"+exeext.Suffix)
-	buildPtah(c, ctx, repoRoot, binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	c.Assert(err, qt.IsNil)
