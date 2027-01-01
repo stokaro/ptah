@@ -746,6 +746,15 @@ func mysqlFamilyPlan(dialect string) plan {
 			"SELECT table_name FROM information_schema.check_constraints LIMIT 1",
 			"the CHECK_CONSTRAINTS column that names the declaring table",
 		),
+		// The family reads a recursive common table expression and has no
+		// PostgreSQL catalog, so each statement is refused for the relation it
+		// names.
+		acceptance(capability.CatalogPartitions, nil,
+			"SELECT 1 FROM pg_inherits LIMIT 1",
+		),
+		acceptance(capability.CatalogRecursiveCTE, nil,
+			"WITH RECURSIVE m AS (SELECT relname FROM pg_class) SELECT relname FROM m LIMIT 1",
+		),
 		// Renaming a column in place. The MySQL family spells the table the
 		// same way, so the statement is the same question.
 		acceptance(capability.RenameColumnClause,
@@ -795,11 +804,6 @@ func mysqlFamilyUndecided() map[capability.Capability]string {
 			"have no COMMENT ON SCHEMA to accept or refuse, so there is no statement to send. Their " +
 			"renderer emits none either (stokaro/ptah#2651)",
 		capability.SequenceStartCounterOnly: "MySQL has no CREATE SEQUENCE for the bare statement control",
-		// The key asks whether a recursive CTE may also read the pg catalogs.
-		// The MySQL family has no pg catalogs, so the statement cannot be put
-		// to it and an answer would be to a different question.
-		capability.CatalogPartitions:   "pg_inherits is a PostgreSQL catalog the MySQL family has no spelling of",
-		capability.CatalogRecursiveCTE: "pg_class is a PostgreSQL catalog the MySQL family has no spelling of",
 		// The three PostgreSQL user-type kinds. This server has no spelling of
 		// any of the statements, so neither accepting nor refusing one would
 		// decide the key -- its answer would be to a different question
