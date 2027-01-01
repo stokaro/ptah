@@ -303,6 +303,33 @@ Read the columns as follows.
 
 </div>
 
+**`ptah db start`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
+| `--docker-url` | `string` | — | `PTAH_DOCKER_URL` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
+| `--name` | `string` | — | `PTAH_NAME` | — |
+| `--provider-config` | `string` | — | — | — |
+| `--provider-engine` | `string` | — | — | — |
+| `--provider-exchanges` | `string` | — | — | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
+
+</div>
+
+**`ptah db stop`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--name` | `string` | — | `PTAH_NAME` | — |
+
+</div>
+
 **`ptah db verify`**
 
 <div class="ptah-wide-table">
@@ -3035,5 +3062,29 @@ Read the columns as follows.
 | `--ignore` | `stringArray` | `[]` | `PTAH_IGNORE` | — |
 | `--min-severity` | `string` | — | — | — |
 | `--url`, `-u` | `stringArray` | `[]` | `PTAH_URL` | — |
+
+</div>
+
+**`ptah-compat tool docker`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--config`, `-c` | `string` | `file://atlas.hcl` | `PTAH_CONFIG` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
+| `--name` | `string` | — | `PTAH_NAME` | — |
+| `--url` | `string` | — | `PTAH_URL` | — |
+| `--var` | `<name>=<value>` | `[]` | `PTAH_VAR` | — |
+
+</div>
+
+**`ptah-compat tool docker kill`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--name` | `string` | — | `PTAH_NAME` | — |
 
 </div>

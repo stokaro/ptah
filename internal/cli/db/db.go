@@ -5,6 +5,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/dbcapabilities"
+	"ptah.run/internal/cli/dbcontainer"
 	"ptah.run/internal/cli/dbverify"
 	"ptah.run/internal/cli/dbvulnerabilities"
 	"ptah.run/internal/cli/dropall"
@@ -48,5 +49,7 @@ in the separate ptah-compat binary.`,
 
 	cmd.AddCommand(dbverify.NewVerifyCommand())
 	cmd.AddCommand(dbvulnerabilities.NewCommand())
+	cmd.AddCommand(dbcontainer.NewStartCommand())
+	cmd.AddCommand(dbcontainer.NewStopCommand())
 	return cmd
 }

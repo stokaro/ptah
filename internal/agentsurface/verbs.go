@@ -89,6 +89,11 @@ var verbs = map[string]Verb{
 		"drops every schema object in the database it is given"},
 	"db read": {TargetReads, ScratchNone,
 		"introspects the database and prints what it found"},
+	"db start": {TargetWrites, ScratchNone,
+		"creates a database in a new container that keeps running and runs the baseline of a docker block there; it refuses a " +
+			"container name that is taken, so no existing database is changed"},
+	"db stop": {TargetWrites, ScratchNone,
+		"removes a container that db start started, with the database in it and its data"},
 	"db vulnerabilities": {TargetReads, ScratchNone,
 		"reads the database product, server version and installed extensions, then matches them against a reviewed advisory " +
 			"snapshot it carries built in or fetches over HTTPS, naming only each scanned engine's snapshot file"},

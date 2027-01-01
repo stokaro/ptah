@@ -1028,7 +1028,8 @@ trust.
 A `docker://` or
 [`docker+<driver>://`](../../atlas/migrate-commands/#a-dev-database-from-a-named-image)
 dev URL starts a server for one command and removes it afterwards, so the
-server holds only what the run put there. On such a server,
+server holds only what the run put there. To keep a container, use
+[`ptah db start`](../../operate/local-database/). On a server of one command,
 replay also runs the statements it refuses elsewhere only because their effect
 reaches past the dev database:
 

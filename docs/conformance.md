@@ -203,10 +203,10 @@ derived rather than restated here.
 ## Verbs Beyond the CE Pin
 
 `atlas migrate ls`, `atlas migrate show`, `atlas schema stats`,
-`atlas schema validate`, `atlas script` and `atlas cloud` appear in current
-Atlas documentation but are not registered in the pinned conformance Atlas CE
-binary. `script` and `cloud` answer `unknown command` at exit 1; the four
-subcommands print the help of their command group at exit 0, as that binary
+`atlas schema validate`, `atlas script`, `atlas tool docker` and `atlas cloud`
+appear in current Atlas documentation but are not registered in the pinned
+conformance Atlas CE binary. `script`, `tool` and `cloud` answer `unknown command`
+at exit 1; the four subcommands print the help of their command group at exit 0, as that binary
 does for any subcommand it does not register. None is a community-version abort
 stub, so they are outside the CLI-surface parity target today.
 
@@ -225,6 +225,7 @@ them:
 | `schema lint` | Check conventions on the desired schema. | Outside strict mode, `ptah-compat schema lint` uses the native schema lint runner with project inputs, naming and declared rules. Atlas `.rule.hcl` imports remain unsupported. |
 | `schema validate` | Check a schema definition for structural problems. | `ptah-compat schema validate` accepts `--env` or `--url` with `--dev-url` and native source and dialect flags. It uses the dev dialect without opening a database and exits 1 on structural errors. |
 | `script loop\|query\|exec\|test\|push` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Outside strict mode, one regex match runs with project inputs, assertions, bound queries, masks and scheduled batches. Tests run on a dev database, and `script push` publishes the files to an OCI registry or a bucket. [Script support](site/src/content/docs/reference/atlas-commands.md) lists the limits. |
+| `tool docker` | Start a named database container from a `docker://` URL and print its URL, with the baseline of a `docker` block. `kill` removes it. | Outside strict mode, `ptah-compat tool docker` and `tool docker kill` run `ptah db start` and `ptah db stop`. The Atlas documentation says that the command cleans a database that is not empty. Ptah refuses it, so that no data is lost to a wrong name. |
 | `cloud` | Manage registry repositories, databases and deployment history from the terminal. | A pointer, not a command group: `ptah-compat cloud` answers `unknown command` at exit 1 and names what Ptah has locally ([`stokaro/ptah#1018`](https://github.com/stokaro/ptah/issues/1018)). |
 
 ### Names in the Atlas documentation
@@ -287,7 +288,7 @@ compares the status of each command with the commands that `ptah-compat` has.
 | `script query` | Command | Supported | Declared in HCL, as in Atlas. |
 | `script test` | Command | Supported | Runs on a dev database. |
 | `security scan` | Command | Supported | Set `PTAH_ATLAS_SECURITY_SCAN=1`. Native: `ptah db vulnerabilities`. |
-| `tool docker` | Command | Planned | stokaro/ptah#8896 |
+| `tool docker` | Command | Supported | With `kill`. Refuses a database that is not empty. Native: `ptah db start` and `ptah db stop`. |
 | `whoami` | Command | Not planned | No account and no license check. |
 | `azure_db_token` | Data source | Supported | Uses the default Azure credential. |
 | `blob_dir` | Data source | Supported | Reads the plain files below an S3, Google Cloud Storage or Azure prefix. |

@@ -80,6 +80,8 @@ rather than a person.
 | `ptah db capabilities` | Reads the server's version and catalogs to report the capability profile Ptah resolves | — |
 | `ptah db drop-all` | Drops every schema object in the database it is given | — |
 | `ptah db read` | Introspects the database and prints what it found | — |
+| `ptah db start` | Creates a database in a new container that keeps running and runs the baseline of a docker block there; it refuses a container name that is taken, so no existing database is changed | — |
+| `ptah db stop` | Removes a container that db start started, with the database in it and its data | — |
 | `ptah db verify` | Evaluates release assertions against the database it is given; every assertion is proved to be a read-only SELECT before it is sent, and the session is opened read-only wherever the engine has such a mode | — |
 | `ptah db vulnerabilities` | Reads the database product, server version and installed extensions, then matches them against a reviewed advisory snapshot it carries built in or fetches over HTTPS, naming only each scanned engine's snapshot file | — |
 | `ptah help` | Prints the help text of the verb it names, or of the root when it names none; the verb itself is not run and nothing is opened | — |

@@ -158,6 +158,7 @@
   "/operate/inference-migrations/",
   "/operate/kubernetes-operator/",
   "/operate/license-boundary/",
+  "/operate/local-database/",
   "/operate/object-storage/",
   "/operate/oci-registry/",
   "/operate/overview/",

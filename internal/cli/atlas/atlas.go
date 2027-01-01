@@ -349,7 +349,9 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 	if !policy.IsStrictCE() {
 		scriptCommand := newAtlasScriptCommand(policy)
 		cmd.AddCommand(scriptCommand)
-		projectCommands = append(projectCommands, scriptCommand)
+		toolCommand := newAtlasToolCommand()
+		cmd.AddCommand(toolCommand)
+		projectCommands = append(projectCommands, scriptCommand, toolCommand)
 	}
 	// `security` is outside the strict CE profile for the same reason, and
 	// inside the full one it is hidden behind PTAH_ATLAS_SECURITY_SCAN: unset,

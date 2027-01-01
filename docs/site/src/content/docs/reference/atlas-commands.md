@@ -112,6 +112,9 @@ listed.
 | `ptah-compat script test` | Run script tests against a dev database | — |
 | `ptah-compat security` | Security checks of connected databases | group, hidden |
 | `ptah-compat security scan` | Report known server vulnerabilities of connected databases | — |
+| `ptah-compat tool` | Tools for working with databases | group |
+| `ptah-compat tool docker` | Start a named database container and print its URL | group |
+| `ptah-compat tool docker kill` | Remove a database container that tool docker started, with its data | — |
 | `ptah-compat version` | Print Ptah version information | — |
 <!-- END GENERATED COMPAT COMMANDS -->
 
@@ -434,6 +437,9 @@ the file name it was installed as.
 | `ptah-compat script test` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat security` | unknown command | `1` | stderr | `ptah-compat security` |
 | `ptah-compat security scan` | unknown command | `1` | stderr | `ptah-compat security` |
+| `ptah-compat tool` | unknown command | `1` | stderr | `ptah-compat tool` |
+| `ptah-compat tool docker` | unknown command | `1` | stderr | `ptah-compat tool` |
+| `ptah-compat tool docker kill` | unknown command | `1` | stderr | `ptah-compat tool` |
 
 </div>
 

@@ -13,7 +13,7 @@
   ],
   "generator": "scripts/check-feature-inventory.sh --write",
   "claimed_floor": 79,
-  "claimed": 105,
+  "claimed": 107,
   "rows": [
     {
       "id": "cli-ptah-assist-context",
@@ -104,6 +104,18 @@
       "kind": "native-verb",
       "surface": "ptah db read",
       "claimed_by": "docs/site/src/content/docs/direct/inspect.md"
+    },
+    {
+      "id": "cli-ptah-db-start",
+      "kind": "native-verb",
+      "surface": "ptah db start",
+      "claimed_by": "docs/site/src/content/docs/operate/local-database.md"
+    },
+    {
+      "id": "cli-ptah-db-stop",
+      "kind": "native-verb",
+      "surface": "ptah db stop",
+      "claimed_by": "docs/site/src/content/docs/operate/local-database.md"
     },
     {
       "id": "cli-ptah-db-verify",

@@ -220,8 +220,8 @@
       "note": "Set `PTAH_ATLAS_SECURITY_SCAN=1`. Native: `ptah db vulnerabilities`."
     },
     "tool docker": {
-      "status": "planned",
-      "note": "stokaro/ptah#8896"
+      "status": "supported",
+      "note": "With `kill`. Refuses a database that is not empty. Native: `ptah db start` and `ptah db stop`."
     },
     "version": {
       "status": "community"
