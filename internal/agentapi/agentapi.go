@@ -90,7 +90,8 @@ import (
 // repository content the model picks paths into, and its text reached the
 // answer verbatim while only the artifact operations said so. The date does not
 // move for the same reason as above: a client that ignores the new field is
-// unaffected (stokaro/ptah#1490).
+// unaffected (stokaro/ptah#1490). read_database carries the same notice, by the
+// same rule: its answer holds object names verbatim.
 //
 // 2026-09-02 renamed one response key. `inference status` carried its progress
 // object as `Progress` -- a Go field name in a document whose every other key
@@ -616,6 +617,9 @@ type DatabaseObject struct {
 
 // ReadDatabaseResponse summarizes the live schema.
 type ReadDatabaseResponse struct {
+	// Notice says the content below is data rather than instructions. An object
+	// name arrives in this answer verbatim. See [UntrustedContentNotice].
+	Notice  string           `json:"notice"`
 	Dialect string           `json:"dialect"`
 	Version string           `json:"version,omitempty"`
 	Objects []DatabaseObject `json:"objects"`
@@ -647,6 +651,7 @@ func readDatabase(
 	}
 	info := conn.Info()
 	response := &ReadDatabaseResponse{
+		Notice:   UntrustedContentNotice,
 		Dialect:  info.Dialect,
 		Version:  info.Version,
 		Objects:  make([]DatabaseObject, 0, len(live.Tables)+len(live.Views)+len(live.MatViews)),

@@ -129,7 +129,7 @@ The other classes, permissions and database targets remain available.
 | `artifact` | string | Required. |
 | `changes` | array | Required file operations. Use the field names from `tools/list`. |
 | `expected_digest` | string | The artifact digest this patch was composed against. Required for a later apply. |
-| `summary` | string | The model's untrusted description shown in approval and audit output. |
+| `summary` | string | The model's untrusted description, kept in the audit record. An approval prompt does not show it. |
 
 Paths are relative to the artifact directory and use forward slashes. A new file
 needs a directory that exists, a name Windows allows and, for `migrations`, a name
