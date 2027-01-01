@@ -146,29 +146,10 @@ func (t *Target) URL() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read the address of database target %q: %w", t.name, err)
 	}
-	if addressWithoutLogin(current) != addressWithoutLogin(t.url) {
+	if boundAddress(current) != boundAddress(t.url) {
 		return "", fmt.Errorf("database target %q: %w", t.name, ErrMoved)
 	}
 	return current, nil
-}
-
-// addressWithoutLogin is a connection string without its user, password and
-// secret parameters, which is everything that says which database it names and
-// how it is reached. A login a secret manager issues can change its user name
-// together with its password.
-func addressWithoutLogin(connectionURL string) string {
-	displayed, _ := dburldisplay.Layout(connectionURL)
-	if mysqlURL, err := atlasurl.ParseMySQLURL(displayed); err == nil {
-		rendered := mysqlURL.URL()
-		rendered.User = nil
-		return rendered.String()
-	}
-	parsed, err := url.Parse(displayed)
-	if err != nil {
-		return displayed
-	}
-	parsed.User = nil
-	return parsed.String()
 }
 
 // Set is the collection of targets one process was configured with.

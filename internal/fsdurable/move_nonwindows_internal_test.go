@@ -80,6 +80,23 @@ func TestMoveFileNoReplace_WithoutTheRename_FailurePath(t *testing.T) {
 	}
 }
 
+// A copy that fails takes its destination with it, so a reader never finds the
+// start of a file. A directory opens like a file and fails at the first read.
+func TestMoveFileNoReplace_RemovesACopyThatFails(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	oldPath, newPath := filepath.Join(dir, "staged"), filepath.Join(dir, "published")
+	c.Assert(os.Mkdir(oldPath, 0o700), qt.IsNil)
+
+	err := moveFileNoReplace(oldPath, newPath, noRename, noLink)
+
+	c.Assert(err, qt.ErrorIs, syscall.EISDIR)
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 1)
+	c.Assert(entries[0].Name(), qt.Equals, "staged")
+}
+
 // A volume that refuses the flag is told apart from a failed rename, under
 // each of the numbers the error has.
 func TestClassifyConditionalRename_Unsupported(t *testing.T) {

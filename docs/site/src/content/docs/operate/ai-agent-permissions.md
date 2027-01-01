@@ -145,13 +145,20 @@ ptah mcp \
 
 Ptah reads the reference at startup and again for each connection. A job that
 writes a new password or a short-lived token into the file therefore needs no
-restart of the server. The file must be readable by its owner alone, and a
-reference that cannot be read stops the command.
+restart of the server. The file must be readable by its owner alone. A reference
+that cannot be read stops the command, and so does one that names a bare
+password instead of a URL.
 
-Only the user, the password and secret parameters may change. If the URL names
-another server, database or connection option than at startup, the call is
-refused, because the class and the approvals belong to the database you started
-with.
+Only the login may change: the password, a parameter that holds a password or a
+token, and the user name where the URL names a database. The user name has to
+stay on Oracle, where it names the schema, and on an engine a provider serves.
+If the URL names another server, database or connection option than at startup,
+the call is refused, because the class and the approvals belong to the database
+you started with.
+
+Percent-encode a reserved character in the password, such as `@`, `#` or `/`.
+Ptah cannot tell where the login ends when one is written as it is, so a later
+change of such a URL is refused.
 
 ## Serve a database through a provider
 

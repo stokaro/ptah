@@ -107,3 +107,28 @@ func TestDatabaseURL_ReferenceFailurePath(t *testing.T) {
 		})
 	}
 }
+
+// A reference to a bare password is refused before a client connects, and the
+// refusal repeats no part of it.
+func TestDatabaseURL_ReferenceToNoDatabase_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value string
+	}{
+		{name: "one word", value: "hunter2"},
+		{name: "two words", value: "hunter2:sesame"},
+		{name: "a scheme no engine has", value: "hunter2://sesame"},
+		{name: "a user and a password", value: "postgres:sesame"},
+		{name: "a login without a scheme", value: "hunter2:sesame@db.internal/shop"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv("APP_DATABASE", test.value)
+
+			_, err := buildSession(c, "--database-url", "env:APP_DATABASE", "--database-class", "dev")
+
+			c.Assert(err, qt.ErrorMatches, `--database-url: the value env:APP_DATABASE names does not start with the scheme of an engine .*`)
+			c.Assert(err.Error(), qt.Not(qt.Matches), `.*(hunter2|sesame).*`)
+		})
+	}
+}

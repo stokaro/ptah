@@ -31,6 +31,7 @@ func run(cmd *cobra.Command, opts *agentflags.Options, provider *providercommand
 	if err := refuseProviderWithoutADatabase(cmd, opts); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	opts.ServesScheme = provider.Serves
 	session, cleanup, err := agentflags.Build(cmd, opts, agentaudit.SurfaceMCP)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

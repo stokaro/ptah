@@ -630,8 +630,9 @@ database failure.
 Check `contract_version` before you read a report. It is the version of that
 command's document, and a reader that does not know it should refuse the
 document. It rises when a field changes meaning or leaves, and a new field does
-not raise it. `command` names the command that defines the document. Both fields
-start the documents of these commands:
+not raise it. `command` names the command that defines the document. Read both
+by name, since their place in a document can differ. They are in the documents of
+these commands:
 
 - `migrations up`, `down`, `status`, `log`, `lint` and `drift`
 - `migrations rollout plan`, `run` and `resume`

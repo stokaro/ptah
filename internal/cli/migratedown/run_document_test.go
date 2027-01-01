@@ -205,3 +205,33 @@ func TestMigrateDown_EnvironmentCannotApproveRollback(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, "(?s).*--json needs --confirm or --dry-run.*")
 	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
+
+// The prompt is text, so it leaves standard output to a run whose output is JSON,
+// however --log-format spells it.
+func TestMigrateDown_AsksBesideStructuredOutput(t *testing.T) {
+	const prompt = "Type 'YES' to confirm: "
+	for _, test := range []struct {
+		format             string
+		onStdout, onStderr int
+	}{
+		{format: "text", onStdout: 1},
+		{format: "json", onStderr: 1},
+		{format: "JSON", onStderr: 1},
+	} {
+		t.Run(test.format, func(t *testing.T) {
+			c := qt.New(t)
+			f := newDocumentRollback(c)
+			cmd := migratedown.NewMigrateDownCommand()
+			var stdout, stderr bytes.Buffer
+			cmd.SetIn(strings.NewReader("no\n"))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"--db-url", f.dbURL, "--migrations-dir", f.dir, "--target", "1", "--log-format", test.format})
+
+			_ = cmd.Execute()
+
+			c.Assert(strings.Count(stdout.String(), prompt), qt.Equals, test.onStdout, qt.Commentf("%s", stdout.String()))
+			c.Assert(strings.Count(stderr.String(), prompt), qt.Equals, test.onStderr, qt.Commentf("%s", stderr.String()))
+		})
+	}
+}

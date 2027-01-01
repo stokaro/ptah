@@ -609,8 +609,9 @@ A string, a number or a bool is carried as the text of the literal, so
 `tenant = 42` reaches the file as `"42"`. A list, a set or a map reaches a
 variable of a matching type, and its elements are converted to the element
 type. A value that does not convert is refused with the name of the variable.
-`schema test` passes the values on as `--var` flags, so it takes a list or a set
-of scalars and refuses an empty list, a map and a nested list.
+`schema test` reads the schema file with the same values. Its `.test.hcl` files
+read the strings, numbers and bools under the same names, and no list, set or
+map.
 
 A name the file does not declare is ignored. `vars = null` and `vars = {}` are
 both read as "no values given"; a value that is not a map is refused with
