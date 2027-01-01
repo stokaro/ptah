@@ -31,7 +31,7 @@ WITH scope AS (
     CASE WHEN c.collprovider IN ('i','b') THEN 'locale='||COALESCE(to_jsonb(c)->>'colllocale',to_jsonb(c)->>'colliculocale',c.collcollate)
      WHEN c.collcollate=c.collctype THEN 'locale='||c.collcollate ELSE 'lc_collate='||c.collcollate END,
     CASE WHEN c.collprovider='c' AND c.collcollate<>c.collctype THEN 'lc_ctype='||c.collctype END,
-    CASE WHEN NOT c.collisdeterministic THEN 'deterministic=false' END,
+    CASE WHEN to_jsonb(c)->>'collisdeterministic'='false' THEN 'deterministic=false' END,
     'rules='||NULLIF(to_jsonb(c)->>'collicurules','')],NULL))
  FROM pg_catalog.pg_collation c JOIN scope n ON n.oid=c.collnamespace WHERE c.oid>=16384
  UNION ALL

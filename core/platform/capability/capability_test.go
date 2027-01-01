@@ -176,6 +176,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"Postgres15":     capability.Postgres15(),
 		"Postgres16":     capability.Postgres16(),
 		"Postgres12":     capability.Postgres12(),
+		"Postgres11":     capability.Postgres11(),
 		"Postgres13":     capability.Postgres13(),
 		"ClickHouse24":   capability.ClickHouse24(),
 		"ClickHouse2510": capability.ClickHouse2510(),
@@ -599,6 +600,12 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		// because a live PostgreSQL 18 disagreed with Postgres17 on exactly one
 		// key -- named_not_null_constraints -- and agreed on the other 45
 		// decided rows (stokaro/ptah#2161).
+		// 13 is the oldest measured line. A version below it is recognized and
+		// never credited, and below 12 its preset has no generated column.
+		{"postgres 9.6", "postgres", "9.6", capability.Postgres11(), false, false, "19.x"},
+		{"postgres 11", "postgres", "PostgreSQL 11.16 (Debian 11.16-1.pgdg90+1)", capability.Postgres11(), false, false, "19.x"},
+		{"postgres 12", "postgres", "PostgreSQL 12.22", capability.Postgres12(), false, false, "19.x"},
+		{"postgres at the oldest measured line", "postgres", "PostgreSQL 13.0", capability.Postgres13(), true, false, "19.x"},
 		{"postgres below", "postgres", "PostgreSQL 13.14 (Debian)", capability.Postgres13(), true, false, "19.x"},
 		{"postgres inside", "postgres", "PostgreSQL 16.3 (Debian)", capability.Postgres16(), true, false, "19.x"},
 		{"postgres former current line", "postgres", "PostgreSQL 17.5", capability.Postgres17(), true, false, "19.x"},

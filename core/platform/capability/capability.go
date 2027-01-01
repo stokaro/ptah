@@ -3807,6 +3807,21 @@ func buildPostgres12() Capabilities {
 	return Postgres13().With(DropStoredGeneratedExpression, false)
 }
 
+// Postgres11 is the preset for every PostgreSQL before 12: unlike Postgres12
+// it has no generated column, and its catalog has no column that records one.
+//
+// No release line below 13 is measured, so a version this preset serves is
+// never credited to one. On 11.16 the capability probe agrees with it. 10.21
+// and 9.6.24 lack more: an INCLUDE list on an index, CREATE PROCEDURE, and
+// EXECUTE FUNCTION in a trigger are syntax errors there.
+func Postgres11() Capabilities { return presetPostgres11() }
+
+var presetPostgres11 = sync.OnceValue(buildPostgres11)
+
+func buildPostgres11() Capabilities {
+	return Postgres12().With(GeneratedColumns, false)
+}
+
 // ClickHouse24 is the preset for the ClickHouse 24.x line. It is deliberately
 // minimal: ClickHouse models constraints and indexes so differently that the
 // shared capability gates mostly do not apply; enums are inline column types
@@ -5291,6 +5306,7 @@ func NamedPresets() []NamedPreset {
 		{"MariaDB1052", MariaDB1052()},
 		{"MariaDB1011", MariaDB1011()},
 		{"MariaDB121", MariaDB121()},
+		{"Postgres11", Postgres11()},
 		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},

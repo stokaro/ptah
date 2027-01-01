@@ -393,6 +393,12 @@ func TestGenerateCommand_ServerVersionAnnouncesWhatItPlannedInstead(t *testing.T
 			want:    "is not a measured release line",
 		},
 		{
+			name:    "below the oldest measured line",
+			dialect: "postgres",
+			version: "11.22",
+			want:    "postgres 11.22 is not a measured release line",
+		},
+		{
 			name:    "past the top of the ladder",
 			dialect: "postgres",
 			version: "99.0",

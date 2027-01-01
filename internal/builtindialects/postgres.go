@@ -49,8 +49,9 @@ func postgres() descriptor.Dialect {
 			BannerTokens:  []string{"postgres"},
 			Versions: descriptor.Versions{
 				Scheme: "dotted",
-				Floor:  "Postgres12",
+				Floor:  "Postgres11",
 				Steps: []descriptor.VersionStep{
+					{Min: "12", Preset: "Postgres12"},
 					{Min: "13", Preset: "Postgres13"},
 					{Min: "14", Preset: "Postgres14"},
 					{Min: "15", Preset: "Postgres15"},
@@ -60,6 +61,7 @@ func postgres() descriptor.Dialect {
 					{Min: "19", Preset: "Postgres18"},
 				},
 				Attribution: "through-newest",
+				Oldest:      "13",
 				Newest:      "19",
 			},
 		},

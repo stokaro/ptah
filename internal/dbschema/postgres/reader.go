@@ -235,11 +235,16 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // ([Reader.readsDefaultBesideCurrent]), unless ctx carries
 // [readscope.UnqualifiedCurrent].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	reader := r
 	ambiguous := r.readsDefaultBesideCurrent() && !readscope.IsUnqualifiedCurrent(ctx)
 	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx) || ambiguous) && !r.qualified {
-		return r.qualifiedReader().readSchema(ctx)
+		reader = r.qualifiedReader()
 	}
-	return r.readSchema(ctx)
+	schema, err := reader.readSchema(ctx)
+	if err != nil {
+		return nil, r.explainOldServer(ctx, err)
+	}
+	return schema, nil
 }
 
 // readsDefaultBesideCurrent reports whether the read covers the dialect's default

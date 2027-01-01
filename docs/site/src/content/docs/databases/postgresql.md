@@ -263,6 +263,11 @@ declared password is refused at exit 2 for any other role; see
 
 ## Version-dependent behavior
 
+PostgreSQL 13 is the oldest release line Ptah measures. On an older server, or with
+an older `--server-version`, a command warns that the line is not a measured one.
+PostgreSQL 11 is the oldest version whose schema Ptah reads. A read of an older
+server stops with an error that names both versions.
+
 PostgreSQL release lines differ in grammar that reaches generated SQL:
 
 - Trigger modification uses single-statement `CREATE OR REPLACE TRIGGER` on
@@ -272,6 +277,8 @@ PostgreSQL release lines differ in grammar that reaches generated SQL:
   change an existing generated column between `STORED` and `VIRTUAL` stops
   with an error naming the column; see
   [The kind of a generated column](#the-kind-of-a-generated-column).
+- A `STORED` generated column requires PostgreSQL 12+. On an older line Ptah
+  refuses the declaration before anything is sent.
 - A `VIRTUAL` generated column requires PostgreSQL 18+. On an older line
   Ptah refuses the declaration before anything is sent; see the same section.
 - A column list on `ON DELETE SET NULL` or `ON DELETE SET DEFAULT` requires
