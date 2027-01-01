@@ -176,7 +176,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	secretrotation.Register(cmd)
 }
 
-//nolint:gocognit,gocyclo // Subcommand options share precedence and error reporting at dispatch.
+//nolint:gocyclo // Subcommand options share precedence and error reporting at dispatch.
 func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
 

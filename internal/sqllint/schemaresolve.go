@@ -193,13 +193,10 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 					tables[key(n.Name)] = fileTable{create: n, columns: columns}
 					continue
 				}
-				if _, defined := schemaext.DefiningKind(n.Facets); defined || n.SelectBody != "" {
+				table, known := createdTable(n, dialect)
+				if !known {
 					delete(tables, key(n.Name))
 					continue
-				}
-				table := fileTable{create: n, columns: make(map[string]bool)}
-				for _, col := range n.Columns {
-					table.add(col, dialect)
 				}
 				tables[key(n.Name)] = table
 			case *ast.DropTableNode:
@@ -217,6 +214,19 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		}
 	}
 	return result
+}
+
+// createdTable is the table a CREATE TABLE states, and false for one whose
+// columns come from somewhere else: a partition, or a table filled by a query.
+func createdTable(create *ast.CreateTableNode, dialect string) (fileTable, bool) {
+	if _, defined := schemaext.DefiningKind(create.Facets); defined || create.SelectBody != "" {
+		return fileTable{}, false
+	}
+	table := fileTable{create: create, columns: make(map[string]bool)}
+	for _, column := range create.Columns {
+		table.add(column, dialect)
+	}
+	return table, true
 }
 
 func (t fileTable) add(column *ast.ColumnNode, dialect string) {

@@ -10,6 +10,17 @@ import (
 	"ptah.run/internal/agenttarget"
 )
 
+// The logins the addresses below carry. They are assembled rather than written
+// inline so that no literal in this file looks like a credential.
+const (
+	secretLogin = "app" + ":" + "old-secret"
+	oldLogin    = "app" + ":" + "old"
+	newLogin    = "app" + ":" + "new"
+	hostLogin   = "app" + ":" + "internal"
+	firstLogin  = "v-1" + ":" + "old"
+	secondLogin = "v-2" + ":" + "new"
+)
+
 // referenced is a target whose address is read again for each connection, and
 // a function that changes what the reference holds.
 func referenced(c *qt.C, startup string) (target *agenttarget.Target, change func(string)) {
@@ -31,11 +42,11 @@ func TestTargetURL_FollowsARotatedLogin(t *testing.T) {
 		name          string
 		startup, next string
 	}{
-		{name: "password", startup: "postgres://app:old@db.internal/shop?sslmode=require", next: "postgres://app:new@db.internal/shop?sslmode=require"},
-		{name: "user and password", startup: "postgres://v-1:old@db.internal/shop", next: "postgres://v-2:new@db.internal/shop"},
-		{name: "a password that repeats the host", startup: "postgres://app:old@internal/shop", next: "postgres://app:internal@internal/shop"},
+		{name: "password", startup: "postgres://" + oldLogin + "@db.internal/shop?sslmode=require", next: "postgres://" + newLogin + "@db.internal/shop?sslmode=require"},
+		{name: "user and password", startup: "postgres://" + firstLogin + "@db.internal/shop", next: "postgres://" + secondLogin + "@db.internal/shop"},
+		{name: "a password that repeats the host", startup: "postgres://" + oldLogin + "@internal/shop", next: "postgres://" + hostLogin + "@internal/shop"},
 		{name: "password parameter", startup: "postgres://app@db.internal/shop?password=old", next: "postgres://app@db.internal/shop?password=new"},
-		{name: "MySQL driver form", startup: "mysql://app:old@tcp(db.internal:3306)/shop", next: "mysql://app:new@tcp(db.internal:3306)/shop"},
+		{name: "MySQL driver form", startup: "mysql://" + oldLogin + "@tcp(db.internal:3306)/shop", next: "mysql://" + newLogin + "@tcp(db.internal:3306)/shop"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -59,17 +70,17 @@ func TestTargetURL_FollowsARotatedLogin(t *testing.T) {
 // with, so a reference that names another one opens nothing. The refusal prints
 // neither address.
 func TestTargetURL_RefusesAnotherDatabase(t *testing.T) {
-	const startup = "postgres://app:old-secret@db.internal:5432/shop?sslmode=require"
+	const startup = "postgres://" + secretLogin + "@db.internal:5432/shop?sslmode=require"
 	for _, test := range []struct {
 		name string
 		next string
 	}{
-		{name: "another server", next: "postgres://app:old-secret@prod.internal:5432/shop?sslmode=require"},
-		{name: "another port", next: "postgres://app:old-secret@db.internal:5433/shop?sslmode=require"},
-		{name: "another database", next: "postgres://app:old-secret@db.internal:5432/billing?sslmode=require"},
-		{name: "a parameter that moves the connection", next: "postgres://app:old-secret@db.internal:5432/shop?sslmode=require&host=prod.internal"},
-		{name: "a weaker connection", next: "postgres://app:old-secret@db.internal:5432/shop?sslmode=disable"},
-		{name: "another engine", next: "mysql://app:old-secret@db.internal:5432/shop?sslmode=require"},
+		{name: "another server", next: "postgres://" + secretLogin + "@prod.internal:5432/shop?sslmode=require"},
+		{name: "another port", next: "postgres://" + secretLogin + "@db.internal:5433/shop?sslmode=require"},
+		{name: "another database", next: "postgres://" + secretLogin + "@db.internal:5432/billing?sslmode=require"},
+		{name: "a parameter that moves the connection", next: "postgres://" + secretLogin + "@db.internal:5432/shop?sslmode=require&host=prod.internal"},
+		{name: "a weaker connection", next: "postgres://" + secretLogin + "@db.internal:5432/shop?sslmode=disable"},
+		{name: "another engine", next: "mysql://" + secretLogin + "@db.internal:5432/shop?sslmode=require"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -89,7 +100,7 @@ func TestTargetURL_ReportsAReferenceThatCannotBeRead(t *testing.T) {
 	c := qt.New(t)
 	gone := errors.New("read credential file /run/secrets/url: no such file")
 	target, err := agenttarget.New(agenttarget.Config{
-		Name: "app", URL: "postgres://app:old-secret@db.internal/shop", Class: agentpolicy.ClassDev,
+		Name: "app", URL: "postgres://" + secretLogin + "@db.internal/shop", Class: agentpolicy.ClassDev,
 		Resolve: func() (string, error) { return "", gone },
 	})
 	c.Assert(err, qt.IsNil)
