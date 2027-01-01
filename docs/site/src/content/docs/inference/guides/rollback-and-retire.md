@@ -171,6 +171,9 @@ role can read them:
 - **No comment names the generation.** The retirement goes on. The plan names the
   table, so you can look there before you approve.
 
+A timeout, a canceled query or a lock on such a table says nothing about its rows.
+The retirement stops with the error of the server, so run it again.
+
 In outbox mode, the retirement of the last generation that reads a source removes
 the triggers on it. When somebody renamed or moved the source table, the triggers
 went with it. The retirement then refuses in the same way and names the table the

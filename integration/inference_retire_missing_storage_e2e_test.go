@@ -507,22 +507,30 @@ func TestInferenceFindsAGenerationBehindATableTheServerCannotReadE2E(t *testing.
 }
 
 // TestInferenceWaitsForATableThatIsLockedE2E drops the vector columns of a
-// generation while another session holds a lock on a table with vectors. The
-// table can be read a moment later, so a lock timeout is an error and no note.
+// generation while another session holds a lock on a table with vectors, and
+// retires over a connection that waits only so long. The table can be read a
+// moment later, so the timeout is an error and no note.
 func TestInferenceWaitsForATableThatIsLockedE2E(t *testing.T) {
-	c := qt.New(t)
-	db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
-	_, err := db.ExecContext(c.Context(), "CREATE TABLE archive (note text, hidden vector(3)); "+dropBoth)
-	c.Assert(err, qt.IsNil)
-	release := lockTable(c, db, "archive")
-	retire := []string{"--spec", spec, "--db-url", withSetting(dbURL, "lock_timeout", "300"), "--generation", generation}
+	for _, test := range []struct{ setting, milliseconds, state string }{
+		{setting: "lock_timeout", milliseconds: "300", state: "55P03"},
+		{setting: "statement_timeout", milliseconds: "2000", state: "57014"},
+	} {
+		t.Run(test.setting, func(t *testing.T) {
+			c := qt.New(t)
+			db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
+			_, err := db.ExecContext(c.Context(), "CREATE TABLE archive (note text, hidden vector(3)); "+dropBoth)
+			c.Assert(err, qt.IsNil)
+			release := lockTable(c, db, "archive")
+			retire := []string{"--spec", spec, "--db-url", withSetting(dbURL, test.setting, test.milliseconds), "--generation", generation}
 
-	_, refusal := runInferenceExpectingFailure(c, c.Context(), append([]string{"retire"}, retire...)...)
-	release()
-	planned, _ := retireWithApproval(c, retire...)
+			_, refusal := runInferenceExpectingFailure(c, c.Context(), append([]string{"retire"}, retire...)...)
+			release()
+			planned, _ := retireWithApproval(c, retire...)
 
-	c.Assert(refusal, qt.ErrorMatches, `(?s).*look for generation `+generation+` in archive: .*55P03.*`)
-	c.Assert(planned, qt.Contains, "(0 rows)")
+			c.Assert(refusal, qt.ErrorMatches, `(?s).*look for generation `+generation+` in archive: .*`+test.state+`.*`)
+			c.Assert(planned, qt.Contains, "(0 rows)")
+		})
+	}
 }
 
 // unreadNote is the note that names the tables Ptah did not search.
