@@ -61,7 +61,7 @@ func TestProviderInspectionRefusesContradictoryColumnFacts(t *testing.T) {
 			c := qt.New(t)
 			connection := observedConnection(c, host, name)
 			snapshot, err := connection.Reader().ReadSchema()
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, refusedByTheProvider)
 			c.Assert(snapshot, qt.IsNil)
 		})
 	}

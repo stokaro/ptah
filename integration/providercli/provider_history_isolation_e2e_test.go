@@ -72,7 +72,7 @@ func TestProviderHistoryIsolationRefusalsReleaseTheSession(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(conn.Writer().ExecuteSQL(c.Context(), "PRAGMA read_uncommitted=1;"), qt.IsNil)
 	_, err = owner.BeginHistoryTransaction(c.Context(), dbschema.HistoryIsolationSerializable)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider begin transaction failed \(Unknown\)`)
 	// Default isolation remains available, but cannot satisfy a serializable
 	// request. A refused begin must release its connection and fence its handle.
 	tx, err := owner.BeginHistoryTransaction(c.Context(), dbschema.HistoryIsolationDefault)

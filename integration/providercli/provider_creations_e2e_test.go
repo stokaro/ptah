@@ -103,7 +103,7 @@ func TestProviderCreationDiscardsInvalidSuffixAndCancellation(t *testing.T) {
 		Declaration: schemacapture.TableDeclaration{Table: schemamodel.Table{Name: "invalid"}, Fields: []schemamodel.Field{{Name: "id", Type: "INTEGER"}}}}
 	request.Tables = append(request.Tables, invalid)
 	result, err := runtime.ProjectTableCreations(c.Context(), request)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider project table creations failed \(Internal\)`)
 	c.Assert(result.Complete, qt.IsFalse)
 	c.Assert(result.Tables, qt.HasLen, 0)
 	ctx, cancel := context.WithCancel(c.Context())

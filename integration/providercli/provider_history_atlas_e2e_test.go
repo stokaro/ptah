@@ -258,12 +258,15 @@ func TestProviderAtlasHistoryDiscardsAFailureItsTransactionRolledBack(t *testing
 	c := qt.New(t)
 	host, _ := yamlProviderCommand(c, "transactions")
 	for _, test := range []struct {
-		name  string
-		fault string
-		body  string
+		name    string
+		fault   string
+		body    string
+		wantErr string
 	}{
-		{"a commit answered with ROLLED_BACK", "rollback-commit", "CREATE TABLE atlas_first (id INTEGER);"},
-		{"a statement after the first fails", "", "CREATE TABLE atlas_first (id INTEGER); CREATE TABLE atlas_first (id INTEGER);"},
+		{"a commit answered with ROLLED_BACK", "rollback-commit", "CREATE TABLE atlas_first (id INTEGER);",
+			"failed to commit transaction for migration 1: provider transaction outcome is ROLLED_BACK"},
+		{"a statement after the first fails", "", "CREATE TABLE atlas_first (id INTEGER); CREATE TABLE atlas_first (id INTEGER);",
+			`(?s)failed to apply migration 1: failed to execute SQL statement: provider execution failed \(0 of 1 units confirmed\): .*`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -276,7 +279,7 @@ func TestProviderAtlasHistoryDiscardsAFailureItsTransactionRolledBack(t *testing
 
 			err := runner.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{DiscardRolledBackFailure: true})
 
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err.Error(), qt.Not(qt.Contains), "discard rolled-back migration failure")
 			c.Assert(providerTablePresent(c, sql, "atlas_first"), qt.IsFalse)
 			rows, err := atlasHistoryRunner(sql).GetRevisions(c.Context())

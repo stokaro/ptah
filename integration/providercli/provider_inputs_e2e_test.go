@@ -51,13 +51,15 @@ func TestProviderInputValuesAreResolvedOnlyAtDispatch(t *testing.T) {
 }
 
 func TestProviderInputChangesRefuseTheWholeBatch(t *testing.T) {
+	const unapproved = ".*execution inputs: dispatch inputs differ from the approved references"
 	for _, test := range []struct {
 		name, mode string
 		change     func(*renderer.Fragment)
+		wantErr    string
 	}{
-		{"description changed", "changed", func(*renderer.Fragment) {}},
-		{"batch requests additional input", "batch-extra", func(*renderer.Fragment) {}},
-		{"approval stripped", "stable", func(fragment *renderer.Fragment) { fragment.Inputs = nil }},
+		{"description changed", "changed", func(*renderer.Fragment) {}, `provider execution input environment variable "UNAPPROVED_INPUT" is not set`},
+		{"batch requests additional input", "batch-extra", func(*renderer.Fragment) {}, unapproved},
+		{"approval stripped", "stable", func(fragment *renderer.Fragment) { fragment.Inputs = nil }, unapproved},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -67,7 +69,7 @@ func TestProviderInputChangesRefuseTheWholeBatch(t *testing.T) {
 			rendered := nativeExecutionPlanWithFeatures(c, runtime, conn, plangraph.TransactionForbidden, []string{provider.SensitiveInputsFeature, provider.HistoryFeature, provider.StatementsFeature}, "needs_input")
 			test.change(&rendered.Result.Fragments[1])
 			err := applyCapturedPlan(c.Context(), conn, migrator.MigrationTxModeNone, rendered)
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err.Error(), qt.Not(qt.Contains), "fixture-private-value")
 			c.Assert(providerTablePresent(c, conn, "common"), qt.IsFalse)
 			c.Assert(providerTablePresent(c, conn, "needs_input"), qt.IsFalse)
@@ -138,14 +140,14 @@ func TestProviderOperatorInputsUseOnlyApprovedWriteUnits(t *testing.T) {
 	c.Cleanup(func() { c.Check(closeOperator(), qt.IsNil) })
 	const sql = `CREATE TABLE "needs_input" ("id" INTEGER);`
 	_, err = operator.ExecContext(c.Context(), sql)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, ".*execution inputs: dispatch inputs differ from the approved references")
 	c.Assert(providerTablePresent(c, conn, "needs_input"), qt.IsFalse)
 	prepared, err := conn.Writer().(dbschema.UnitInputPreparer).PrepareUnitInputs(c.Context(), renderer.SQLFragments([]string{sql}))
 	c.Assert(err, qt.IsNil)
 	approved, err := inputapproval.With(c.Context(), "fixture", prepared)
 	c.Assert(err, qt.IsNil)
 	rows, err := operator.QueryContext(approved, sql) //nolint:rowserrcheck // A refused query must return no iterator to inspect or close.
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, ".*sensitive inputs for result-bearing, read-only, or parameterized statements")
 	c.Assert(rows, qt.IsNil)
 	c.Assert(providerTablePresent(c, conn, "needs_input"), qt.IsFalse)
 	_, err = operator.ExecContext(approved, sql)

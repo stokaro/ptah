@@ -119,22 +119,26 @@ func hclLimitRoundTrip(c *qt.C, runtime *engine.Runtime) (before, after schemaex
 
 func TestProviderSourceLimits_UnknownHeadersRefused(t *testing.T) {
 	_, runtime := yamlProviderEnvironment(qt.New(t), "hcl-claims", []string{"FIXTURE_SOURCE_LIMITS=1"})
-	for _, header := range []string{
-		`kind="unclaimed"`,
-		`kind="retention" reason="made-up"`,
-		`kind="retention" provenance="made-up"`,
+	for _, test := range []struct{ header, wantErr string }{
+		{`kind="unclaimed"`, `unknown coverage kind "unclaimed": valid kinds are .* on //ptah:schema:notdescribed at unclaimed`},
+		{`kind="retention" reason="made-up"`, `invalid not-described reason "made-up" on //ptah:schema:notdescribed at retention`},
+		{`kind="retention" provenance="made-up"`, `invalid not-described provenance "made-up" on //ptah:schema:notdescribed at retention`},
 	} {
-		t.Run(header, func(t *testing.T) {
+		t.Run(test.header, func(t *testing.T) {
 			c := qt.New(t)
-			_, err := goschema.ParseSource(runtime.Annotations(), "limits.go", "package models\n//ptah:schema:notdescribed "+header+"\ntype _ struct{}\n")
-			c.Assert(err, qt.IsNotNil)
+			_, err := goschema.ParseSource(runtime.Annotations(), "limits.go", "package models\n//ptah:schema:notdescribed "+test.header+"\ntype _ struct{}\n")
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
-	for _, header := range []string{"unclaimed", "retention reason=made-up", "retention provenance=made-up"} {
-		t.Run(header, func(t *testing.T) {
+	for _, test := range []struct{ header, wantErr string }{
+		{"unclaimed", `parse HCL schema schema.hcl: unknown coverage kind "unclaimed": valid kinds are .*`},
+		{"retention reason=made-up", `parse HCL schema schema.hcl: unknown coverage reason "made-up": valid reasons are .*`},
+		{"retention provenance=made-up", `parse HCL schema schema.hcl: unknown coverage provenance "made-up": valid provenances are .*`},
+	} {
+		t.Run(test.header, func(t *testing.T) {
 			c := qt.New(t)
-			_, err := atlashcl.ParseWithOptions(c.Context(), []byte("// ptah:not-described "+header+"\n"), "schema.hcl", atlashcl.Options{HCL: runtime.HCL()})
-			c.Assert(err, qt.IsNotNil)
+			_, err := atlashcl.ParseWithOptions(c.Context(), []byte("// ptah:not-described "+test.header+"\n"), "schema.hcl", atlashcl.Options{HCL: runtime.HCL()})
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
 }

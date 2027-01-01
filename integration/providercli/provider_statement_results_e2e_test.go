@@ -135,7 +135,7 @@ func TestProviderStatementTransactionIsolation_FailurePath(t *testing.T) {
 
 		_, err = operator.BeginTx(c.Context(), &sql.TxOptions{Isolation: sql.LevelSerializable})
 
-		c.Assert(err, qt.IsNotNil)
+		c.Assert(err, qt.ErrorMatches, `provider begin transaction failed \(Unknown\)`)
 		// The same connection begins one with the engine's default isolation.
 		tx, err := operator.BeginTx(c.Context(), nil)
 		c.Assert(err, qt.IsNil)

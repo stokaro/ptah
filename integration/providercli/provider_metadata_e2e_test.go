@@ -145,7 +145,7 @@ func TestProviderMetadataReaderSurvivesCallerCancellationForCleanup(t *testing.T
 	c.Assert(reader.Close(c.Context()), qt.IsNil)
 	c.Assert(reader.Close(ctx), qt.IsNil)
 	_, err = reader.Next(c.Context(), 1)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, "(?s)provider metadata reader is closed.*")
 }
 func TestProviderMetadataReaderClosesAfterTransactionFinish(t *testing.T) {
 	c := qt.New(t)
@@ -176,10 +176,13 @@ func TestProviderMetadataReaderClosesAfterSessionClose(t *testing.T) {
 func TestProviderMetadataReaderRejectsCrossPageCorruption(t *testing.T) {
 	c := qt.New(t)
 	host := metadataProvider(c)
-	for _, fault := range []string{"repeat-metadata-record", "change-metadata-existence"} {
-		t.Run(fault, func(t *testing.T) {
+	for _, test := range []struct{ fault, wantErr string }{
+		{"repeat-metadata-record", "provider metadata snapshot repeats a record identity"},
+		{"change-metadata-existence", "provider metadata snapshot changed its existence"},
+	} {
+		t.Run(test.fault, func(t *testing.T) {
 			c := qt.New(t)
-			conn, _ := transactionConnection(c, host, fault)
+			conn, _ := transactionConnection(c, host, test.fault)
 			store, err := conn.MigrationTagsStore()
 			c.Assert(err, qt.IsNil)
 			table := dbschema.MigrationMetadataTable{Schema: "main", Name: "tags"}
@@ -193,7 +196,7 @@ func TestProviderMetadataReaderRejectsCrossPageCorruption(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(first.Complete, qt.IsFalse)
 			second, err := reader.Next(c.Context(), 1)
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(second.Records, qt.IsNil)
 			c.Assert(reader.Close(c.Context()), qt.IsNil)
 		})
