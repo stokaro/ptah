@@ -3970,10 +3970,13 @@ CHECK comparison's held table.
 
 ## Provider-owned server advisories
 
-For an engine without a server to assess, list
-`security.vulnerability-scan-not-applicable` on both the provider and the
-engine. Ptah then reports `not_applicable`. Without a declaration it reports
-`unassessed`.
+For an engine without a server to assess, such as a library that runs inside the
+provider's process, list `security.vulnerability-scan-not-applicable`
+(`provider.VulnerabilityScanNotApplicableFeature`) on both the provider and the
+engine. Ptah then reports the scan as `not_applicable`. Where only one of the two
+lists it, or neither declares anything, Ptah reports `unassessed`, as it does for
+a server nobody assessed. Do not list it beside `security.vulnerability-scan`:
+an engine that lists both is read as one that has a server.
 
 For a server that supports assessment, list `security.vulnerability-scan`
 on both the provider and the engine. You can also list
