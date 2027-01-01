@@ -266,6 +266,7 @@ export const sidebar = [
       { slug: 'operate/vulnerability-scan' },
       { slug: 'operate/advisory-source' },
       { slug: 'operate/trace-migrations' },
+      { slug: 'operate/database-credentials' },
       { slug: 'operate/oci-registry', label: 'Use OCI registries' },
       { slug: 'operate/object-storage', label: 'Use object storage' },
       { slug: 'operate/git-sources', label: 'Pull from Git' },

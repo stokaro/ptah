@@ -1583,6 +1583,8 @@ Supported URL openers are `constant`, `file`, `http`, `https`, AWS Parameter Sto
 Secrets Manager, and Google Cloud Runtime Config and Secret Manager. The
 optional `timeout` query parameter overrides the 10-second default and is
 removed before the provider receives the URL.
+[Keep a database password out of the project file](../../operate/database-credentials/)
+has an example for each manager.
 
 ## Template directory data source
 

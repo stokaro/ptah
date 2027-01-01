@@ -466,6 +466,11 @@ Both files can be present at once, and are merged by the precedence above.
 [Adopting an Atlas project](../../atlas/adoption/) walks the path that uses
 this.
 
+Only `atlas.hcl` can refer to a secret. A `url` in `ptah.yaml` is literal text,
+so leave it out and set `PTAH_DB_URL`, or declare the environment in
+`atlas.hcl`. See
+[Keep a database password out of the project file](../../operate/database-credentials/).
+
 ## A minimal project config
 
 A native command selects an environment with `--env`, and reads it from either
