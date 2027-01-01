@@ -779,7 +779,27 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	if len(scope.schemas) == 0 {
 		return nil, nil
 	}
+	query, args := w.cleanupObjectsQuery(scope)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query schema objects: %w", err)
+	}
+	defer rows.Close()
+	objects, err := scanCleanupObjects(rows)
+	if err != nil {
+		return nil, err
+	}
+	// The default privileges are taken back after every drop.
+	privileges, err := w.collectDefaultPrivilegeStatements(ctx, tx, scope, capabilities)
+	if err != nil {
+		return nil, err
+	}
+	return append(objects, privileges...), nil
+}
 
+// cleanupObjectsQuery is the query that lists what collectAllObjects drops in
+// scope, each object with the statement that drops it, and its arguments.
+func (w *PostgreSQLWriter) cleanupObjectsQuery(scope postgresCleanupScope) (string, []any) {
 	extensionFilter := ""
 	args := stringsToAny(scope.schemas)
 	if len(scope.systemExtensions) > 0 {
@@ -1008,21 +1028,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	} else {
 		query = withoutExtensionOwnedFilters(query)
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query schema objects: %w", err)
-	}
-	defer rows.Close()
-	objects, err := scanCleanupObjects(rows)
-	if err != nil {
-		return nil, err
-	}
-	// The default privileges are taken back after every drop.
-	privileges, err := w.collectDefaultPrivilegeStatements(ctx, tx, scope, capabilities)
-	if err != nil {
-		return nil, err
-	}
-	return append(objects, privileges...), nil
+	return query, args
 }
 
 // scanCleanupObjects reads the objects the cleanup query lists, each with the

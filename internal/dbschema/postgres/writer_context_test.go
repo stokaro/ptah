@@ -1611,9 +1611,14 @@ const postgresGlobalDefaultACLMarker = "AS builtin"
 
 // postgresGlobalDefaultACLResult answers the read of the global default
 // privileges, one row per global pg_default_acl row: grantor, class keyword,
-// the ACL and the built-in ACL, each as array_to_json renders it.
+// the ACL and the built-in ACL, each as array_to_json renders it. The read
+// selects the empty schema of a global row before them.
 func postgresGlobalDefaultACLResult(rows [][]driver.Value) dbtest.QueryResult {
-	return dbtest.QueryResult{Columns: []string{"grantor", "object_type", "acl", "builtin"}, Rows: rows}
+	global := make([][]driver.Value, len(rows))
+	for i, row := range rows {
+		global[i] = append([]driver.Value{""}, row...)
+	}
+	return dbtest.QueryResult{Columns: []string{"nspname", "grantor", "object_type", "acl", "builtin"}, Rows: global}
 }
 
 // postgresRoleNamesMarker is the role list the CockroachDB cleanup reads to

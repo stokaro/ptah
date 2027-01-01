@@ -231,7 +231,7 @@ func ReadRevokes(ctx context.Context, q Querier, schemas []string) ([]Revoke, er
 				Grantor:   grantor,
 				Class:     class,
 				Grantee:   item.Grantee,
-				Statement: revokeStatement(schema, grantor, objectType, item.Grantee),
+				Statement: revokeAllStatement(rowKey{schema: schema, grantor: grantor, objectType: objectType}, item.Grantee),
 			})
 		}
 	}
@@ -409,7 +409,7 @@ func readShownRevokes(ctx context.Context, q Querier, statement, schema string) 
 			Grantor:   grantor,
 			Class:     class.class,
 			Grantee:   grantee,
-			Statement: revokeStatement(schema, grantor, class.keyword, grantee),
+			Statement: revokeAllStatement(rowKey{schema: schema, grantor: grantor, objectType: class.keyword}, grantee),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -427,25 +427,6 @@ func sortRevokes(revokes []Revoke) {
 			strings.Compare(a.Statement, b.Statement),
 		)
 	})
-}
-
-// revokeStatement spells ALTER DEFAULT PRIVILEGES ... REVOKE ALL for one
-// grantee. The grantor clause is FOR ALL ROLES for role 0, and the grantee is
-// the keyword PUBLIC for the empty grantee; a role named "PUBLIC" stays quoted,
-// so the statement cannot mistake it for the keyword.
-func revokeStatement(schema, grantor, objectType, grantee string) string {
-	grantorClause := "FOR ALL ROLES"
-	if grantor != "" {
-		grantorClause = "FOR ROLE " + quote(grantor)
-	}
-	granteeClause := Public
-	if grantee != "" {
-		granteeClause = quote(grantee)
-	}
-	return "ALTER DEFAULT PRIVILEGES " + grantorClause +
-		" IN SCHEMA " + quote(schema) +
-		" REVOKE ALL PRIVILEGES ON " + objectType +
-		" FROM " + granteeClause
 }
 
 // schemaPredicate matches the schemas by name, one schema with = and several
