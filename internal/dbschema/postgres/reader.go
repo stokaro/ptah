@@ -4093,12 +4093,16 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 }
 
 // sqlStandardBodiesQuery reads the SQL-standard body of every routine of a
-// schema, $1, that has one.
+// schema, $1, whose prosrc is empty, and the empty string for one that has none.
+// The body is NULL for a routine dropped after the statement began:
+// pg_get_function_sqlbody looks the routine up again and finds nothing.
 const sqlStandardBodiesQuery = `
-		SELECT p.oid::bigint AS oid, pg_get_function_sqlbody(p.oid) AS body
+		SELECT
+			p.oid::bigint AS oid,
+			CASE WHEN p.prosqlbody IS NULL THEN '' ELSE pg_get_function_sqlbody(p.oid) END AS body
 		FROM pg_proc p
 		JOIN pg_namespace n ON n.oid = p.pronamespace
-		WHERE n.nspname = $1 AND p.prosqlbody IS NOT NULL`
+		WHERE n.nspname = $1 AND p.prosrc = ''`
 
 // readSQLStandardBodies reads the body of every SQL routine in functions whose
 // pg_proc.prosrc is empty: one with a SQL-standard body, `BEGIN ATOMIC ...
@@ -4113,8 +4117,11 @@ const sqlStandardBodiesQuery = `
 // pg_get_function_sqlbody, because a query naming a function the server lacks
 // fails as a whole (42883 on PostgreSQL 13). Without it the body stays empty.
 //
-// A body read as the empty string reads nothing: a plan could not tell what
-// the routine depends on, and a rollback would create it with an empty one.
+// A body left empty for a routine that has one reads nothing: a plan could not
+// tell what the routine depends on, and a rollback would create it with an
+// empty one. So a routine the second statement does not answer for, because
+// another session dropped, moved or redefined it after the first, fails the
+// read.
 func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, functions []catalog.Function, oids []int64) error {
 	unread := make(map[int64]int)
 	for i, fn := range functions {
@@ -4139,13 +4146,20 @@ func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, f
 		if err := rows.Scan(&oid, &body); err != nil {
 			return err
 		}
-		if i, found := unread[oid]; found {
+		if i, found := unread[oid]; found && body.Valid {
 			functions[i].Body = strings.TrimSpace(body.String)
+			delete(unread, oid)
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("failed to read the SQL-standard bodies of schema %q: %w", schemaName, err)
+	}
+	for i, fn := range functions {
+		if _, missed := unread[oids[i]]; missed {
+			return fmt.Errorf("failed to read the body of %s %q of schema %q: another session dropped or changed it during the read",
+				fn.Kind, fn.Name, schemaName)
+		}
 	}
 	return nil
 }
