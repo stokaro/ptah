@@ -289,6 +289,35 @@ func TestSplitQualified(t *testing.T) {
 	}
 }
 
+func TestSplitQuoted(t *testing.T) {
+	const double, doubleAndBacktick, every = `"`, "\"`", "\"`["
+	tests := []struct {
+		name    string
+		openers string
+		in      string
+		want    []string
+	}{
+		{name: "a dot inside each style", openers: every, in: "\"a.b\".`c.d`.[e.f]", want: []string{`"a.b"`, "`c.d`", "[e.f]"}},
+		{name: "a style left out is part of the name", openers: double, in: "`a.b`.[c.d]", want: []string{"`a", "b`", "[c", "d]"}},
+		{name: "brackets left out are part of the name", openers: doubleAndBacktick, in: "`a.b`.[c.d]", want: []string{"`a.b`", "[c", "d]"}},
+		{name: "a backtick inside double quotes", openers: doubleAndBacktick, in: "\"a`b\".\"c\"", want: []string{"\"a`b\"", `"c"`}},
+		{name: "a double quote inside backticks", openers: doubleAndBacktick, in: "`a\"b`.`c`", want: []string{"`a\"b`", "`c`"}},
+		{name: "quotes inside brackets", openers: every, in: "[a\"`b].[c]", want: []string{"[a\"`b]", "[c]"}},
+		{name: "a bracket inside double quotes", openers: every, in: `"a[b"."c"`, want: []string{`"a[b"`, `"c"`}},
+		{name: "a doubled backtick does not end the part", openers: every, in: "`a``.b`.c", want: []string{"`a``.b`", "c"}},
+		{name: "a doubled bracket does not end the part", openers: every, in: "[a]].b].c", want: []string{"[a]].b]", "c"}},
+		{name: "a closing bracket outside a part", openers: every, in: "a].b", want: []string{"a]", "b"}},
+		{name: "an empty name is one part", openers: every, in: "", want: []string{""}},
+		{name: "non-ASCII bytes come back as they arrived", openers: every, in: "[Größe].Maß", want: []string{"[Größe]", "Maß"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlident.SplitQuoted(test.in, test.openers), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 func TestUnquoteDoubleQuoted(t *testing.T) {
 	tests := []struct {
 		name string
