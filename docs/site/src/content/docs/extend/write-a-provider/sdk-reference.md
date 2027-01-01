@@ -70,7 +70,7 @@ The README sections that apply to every service:
 | `ErrStartup` | `runtime` | A failed launch or bootstrap. |
 | `ErrProtocol`, `ErrIncomplete` | `provider` | A malformed exchange, and a read that is not complete. |
 | `ErrOutcomeUnknown`, `ErrExecution`, `ErrStatementTimeout` | `provider` | An unresolved outcome, a confirmed failure, and a stop at the statement timeout. |
-| `ExecutionError`, `TransactionError`, `LockError`, `HistoryError` | `provider` | The outcome and the provider's reason of a call that did not succeed. |
+| `ExecutionError`, `TransactionError`, `LockError`, `HistoryError`, `MetadataError`, `RepeatableError` | `provider` | The outcome and the provider's reason of a call that did not succeed. `MetadataError` also names the store, the migration log or the tags. |
 | `ErrLockBusy`, `ErrLockLost` | `provider` | A lock another session holds, and a lock that no longer establishes ownership. |
 | `CallTimeout`, `ProvisionTimeout`, `MaxMessageBytes`, `LargeMessageBytes` | `runtime` | The bound of a fixed-size call, of a dev database call, and of one message without and with `transport.large-messages`. |
 

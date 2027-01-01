@@ -1785,6 +1785,20 @@ provider execution: NOT_APPLIED (0 units confirmed applied): <reason>
 provider transaction outcome is ROLLED_BACK: <reason>
 ```
 
+A refused revision table, migration log, tag or record of repeatable migrations
+names the store, and the reason follows when the provider speaks contract 26.10
+or later:
+
+```text
+provider history outcome is REFUSED: <reason>
+provider migration log outcome is REJECTED: <reason>
+provider migration tag store outcome is REJECTED: <reason>
+provider repeatable migration record outcome is REFUSED: <reason>
+```
+
+Each of these outcomes confirms that the store did not change. Correct what the
+reason names and run the command again.
+
 A request or a reply larger than one message holds fails with
 `ResourceExhausted`. A message holds 4 MiB, or 64 MiB with a provider that lists
 `transport.large-messages`. With `models.references` the host and the provider
@@ -1795,7 +1809,7 @@ the list of coverage kinds that every table of a request repeats travels once
 per message.
 
 Ptah never prints the rest of a provider's error, or the message of an
-execution or transaction result: a driver's error can quote a connection
+execution, transaction or history result: a driver's error can quote a connection
 address, a credential or a statement with its values, so only text the
 provider wrote as a reason reaches the output. The JSON documents carry the
 same sentence in their error message, and the revision of a migration whose
