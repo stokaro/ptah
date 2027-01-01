@@ -62,7 +62,8 @@ func Remove(dir, version string, format migrationfile.DirFormat) (*Result, error
 
 // Rebased is one migration a rebase moved.
 type Rebased struct {
-	// Version is the version the migration had, as its file spelled it.
+	// Version is the version the migration had, as the caller named it. The file
+	// can spell it with leading zeros.
 	Version string
 	// NewVersion is the version it has now.
 	NewVersion int64
