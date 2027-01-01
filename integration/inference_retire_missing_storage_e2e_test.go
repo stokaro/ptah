@@ -85,13 +85,12 @@ func TestInferenceRetiresAGenerationWhoseStorageIsGoneE2E(t *testing.T) {
 
 // TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E is the control: the
 // storage or the source is not where the registry says it is, and every vector
-// is still there. The comments Ptah wrote say whose a table or a vector column
-// is, and where they are gone, the rows name their generation. The retirement
-// refuses before it prints a plan and names what it found. Once the name is the
+// is still there. The comment Ptah wrote says whose a table of its own is, and
+// every row names its generation. The retirement refuses before it prints a plan
+// and names what it found. Once the name is the
 // recorded one again, the generation retires with its three vectors.
 func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 	const columnsBack = `give the table and its columns their recorded names and schema back`
-	const vectorAt = `the column Ptah created for its vectors is `
 	for _, test := range []struct{ name, mode, layout, table, rename, wantErr, restore string }{
 		{
 			name: "a table of its own, renamed", mode: "outbox", layout: "own_table", table: ownedTargetTable,
@@ -103,20 +102,20 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 			name: "the columns of a table of its own, renamed", mode: "outbox", layout: "own_table", table: ownedTargetTable,
 			rename: "ALTER TABLE " + ownedTargetTable + " RENAME embedding TO kept; " +
 				"ALTER TABLE " + ownedTargetTable + " RENAME embedding_generation TO kept_generation",
-			wantErr: vectorAt + ownedTargetTable + `\.kept; ` + columnsBack,
+			wantErr: `rows of ` + ownedTargetTable + ` name it in column kept_generation beside its vector column kept; ` + columnsBack,
 			restore: "ALTER TABLE " + ownedTargetTable + " RENAME kept TO embedding; " +
 				"ALTER TABLE " + ownedTargetTable + " RENAME kept_generation TO embedding_generation",
 		},
 		{
 			name: "the source table with the vectors in it, renamed", mode: "immutable", layout: "source_columns", table: "articles",
 			rename:  "ALTER TABLE articles RENAME TO docs",
-			wantErr: vectorAt + `docs\.embedding; ` + columnsBack,
+			wantErr: `rows of docs name it in column embedding_generation beside its vector column embedding; ` + columnsBack,
 			restore: "ALTER TABLE docs RENAME TO articles",
 		},
 		{
 			name: "the source table with the vectors in it, in another schema", mode: "immutable", layout: "source_columns", table: "articles",
 			rename:  "CREATE SCHEMA attic; ALTER TABLE articles SET SCHEMA attic",
-			wantErr: vectorAt + `attic\.articles\.embedding; ` + columnsBack,
+			wantErr: `rows of attic\.articles name it in column embedding_generation beside its vector column embedding; ` + columnsBack,
 			restore: "ALTER TABLE attic.articles SET SCHEMA public",
 		},
 		{
@@ -128,7 +127,7 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 		{
 			name: "the vector columns, renamed", mode: "outbox", layout: "source_columns", table: "articles",
 			rename:  "ALTER TABLE articles RENAME embedding TO kept; ALTER TABLE articles RENAME embedding_generation TO kept_generation",
-			wantErr: vectorAt + `articles\.kept; ` + columnsBack,
+			wantErr: `rows of articles name it in column kept_generation beside its vector column kept; ` + columnsBack,
 			restore: "ALTER TABLE articles RENAME kept TO embedding; ALTER TABLE articles RENAME kept_generation TO embedding_generation",
 		},
 		{
@@ -141,7 +140,7 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 		{
 			name: "the vector column alone, renamed", mode: "outbox", layout: "source_columns", table: "articles",
 			rename:  "ALTER TABLE articles RENAME embedding TO kept",
-			wantErr: vectorAt + `articles\.kept; ` + columnsBack,
+			wantErr: `rows of articles name it in column embedding_generation beside its vector column kept; ` + columnsBack,
 			restore: "ALTER TABLE articles RENAME kept TO embedding",
 		},
 		{
@@ -174,6 +173,92 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 		})
 	}
 }
+
+// dropVectors and dropBoth are what somebody drops of a generation beside a copy.
+const (
+	dropVectors = "ALTER TABLE articles DROP COLUMN embedding"
+	dropBoth    = "ALTER TABLE articles DROP COLUMN embedding, DROP COLUMN embedding_generation"
+)
+
+// TestInferenceRetiresBesideACopyE2E drops the storage of a generation beside a
+// copy of its table that cannot be the storage: one that took the column
+// comments and no row, or one of the rows while the recorded ones still name the
+// generation. The retirement goes on, and says where it found a comment alone.
+func TestInferenceRetiresBesideACopyE2E(t *testing.T) {
+	const commentAlone = "the comment of bak.embedding names the generation and no row there does"
+	for _, test := range []struct{ name, copied, drop, rows, note string }{
+		{name: "the definition, vectors dropped", copied: "CREATE TABLE bak (LIKE articles INCLUDING ALL)", drop: dropVectors, rows: "(3 rows)", note: commentAlone},
+		{name: "the definition, both columns dropped", copied: "CREATE TABLE bak (LIKE articles INCLUDING ALL)", drop: dropBoth, rows: "(0 rows)", note: commentAlone},
+		{name: "the rows, vectors dropped", copied: "CREATE TABLE bak AS SELECT * FROM articles", drop: dropVectors, rows: "(3 rows)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, dbURL, spec, generation := preparedGeneration(c, "outbox", "public", "source_columns", "articles")
+			_, err := db.ExecContext(c.Context(), test.copied+"; "+test.drop)
+			c.Assert(err, qt.IsNil)
+
+			planned, retired := retireWithApproval(c, "--spec", spec, "--db-url", dbURL, "--generation", generation, "--drop-column")
+
+			c.Assert(planned, qt.Contains, test.rows)
+			c.Assert(commentNote.FindString(planned), qt.Equals, test.note)
+			c.Assert(commentNote.FindString(retired), qt.Equals, test.note)
+			c.Assert(retired, qt.Contains, "generation "+generation+" is gone")
+			c.Assert(columnExists(c, c.Context(), db, "bak", "embedding"), qt.IsTrue)
+		})
+	}
+}
+
+// TestInferenceRetiresBesideACopyOfTheRowsOnceItNamesNoGenerationE2E drops the
+// storage of a generation beside a copy that could be that storage under another
+// name. The retirement refuses, and its message says what to do with a copy:
+// without the column that names the generation, the copy stays and the
+// generation retires.
+func TestInferenceRetiresBesideACopyOfTheRowsOnceItNamesNoGenerationE2E(t *testing.T) {
+	for _, test := range []struct{ name, copied, drop, rows, beside string }{
+		{name: "the rows, both columns dropped", copied: "CREATE TABLE bak AS SELECT * FROM articles", drop: dropBoth, rows: "(0 rows)"},
+		{
+			name: "the definition and the rows, vectors dropped", drop: dropVectors, rows: "(3 rows)", beside: " beside its vector column embedding",
+			copied: "CREATE TABLE bak (LIKE articles INCLUDING ALL); INSERT INTO bak SELECT * FROM articles",
+		},
+		{
+			name: "the definition and the rows, both columns dropped", drop: dropBoth, rows: "(0 rows)", beside: " beside its vector column embedding",
+			copied: "CREATE TABLE bak (LIKE articles INCLUDING ALL); INSERT INTO bak SELECT * FROM articles",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, dbURL, spec, generation := preparedGeneration(c, "outbox", "public", "source_columns", "articles")
+			retire := []string{"--spec", spec, "--db-url", dbURL, "--generation", generation, "--drop-column"}
+			_, err := db.ExecContext(c.Context(), test.copied+"; "+test.drop)
+			c.Assert(err, qt.IsNil)
+
+			_, refusal := runInferenceExpectingFailure(c, c.Context(), append([]string{"retire"}, retire...)...)
+			_, err = db.ExecContext(c.Context(), "ALTER TABLE bak DROP COLUMN embedding_generation")
+			c.Assert(err, qt.IsNil)
+			planned, retired := retireWithApproval(c, retire...)
+
+			c.Assert(refusal, qt.ErrorMatches, `(?s).*rows of bak name it in column embedding_generation`+test.beside+
+				`; .* or drop that column of bak if the table is a copy you keep.*`)
+			c.Assert(planned, qt.Contains, test.rows)
+			c.Assert(retired, qt.Contains, "generation "+generation+" is gone")
+			c.Assert(rowsIn(c, c.Context(), db, "bak"), qt.Equals, 3)
+		})
+	}
+}
+
+// retireWithApproval plans a retirement, approves it, and returns the output of
+// both runs.
+func retireWithApproval(c *qt.C, flags ...string) (planned, retired string) {
+	c.Helper()
+	retire := append([]string{"retire"}, flags...)
+	planned, unapproved := runInferenceExpectingFailure(c, c.Context(), retire...)
+	c.Assert(unapproved, qt.ErrorMatches, "(?s).*retirement refused.*", qt.Commentf("%s", planned))
+	return planned, runInference(c, c.Context(), append(retire, "--approve", planDigestFrom(c, planned), "--approver", "an operator")...)
+}
+
+// commentNote is the note about a column comment in a table without a row of the
+// generation.
+var commentNote = regexp.MustCompile(`the comment of \S+ names the generation and no row there does`)
 
 // TestInferenceRetiresBesideTheVectorsOfOthersE2E drops the vector columns of a
 // generation in a database where another role has vectors of its own, and retires
@@ -232,12 +317,9 @@ func TestInferenceRetiresBesideTheVectorsOfOthersE2E(t *testing.T) {
 			})
 			retiring := must.Must(url.Parse(dbURL))
 			retiring.User = url.UserPassword(role, "retire")
-			retire := []string{"retire", "--spec", spec, "--db-url", retiring.String(), "--generation", generation}
 
-			planned, unapproved := runInferenceExpectingFailure(c, c.Context(), retire...)
-			retired := runInference(c, c.Context(), append(retire, "--approve", planDigestFrom(c, planned), "--approver", "an operator")...)
+			planned, retired := retireWithApproval(c, "--spec", spec, "--db-url", retiring.String(), "--generation", generation)
 
-			c.Assert(unapproved, qt.ErrorMatches, "(?s).*retirement refused.*")
 			c.Assert(planned, qt.Contains, "(0 rows)")
 			c.Assert(unreadNote.FindString(planned), qt.Equals, test.note)
 			c.Assert(unreadNote.FindString(retired), qt.Equals, test.note)

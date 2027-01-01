@@ -135,23 +135,28 @@ Storage that was renamed or moved to another schema is not gone. The retirement
 refuses before it prints a plan, and names what it found:
 
 - **With `layout: own_table`**, the table Ptah created is found by its comment.
-- **With both layouts**, a renamed vector column is found by the comment Ptah
-  writes on the column. With `layout: source_columns`, this also finds your source
-  table under another name or in another schema.
-- **Without these comments**, for example after a restore that left them out,
-  Ptah reads the text columns of every table that has a vector column. A row that
-  names the generation shows where the storage is. A table whose comments name
+- **With both layouts**, renamed columns and a renamed source table are found by
+  the rows. Every row Ptah writes names its generation, so Ptah reads the text
+  columns of every table that has a vector column. A table whose comments name
   another generation is left out.
-
-A table that the role cannot read completely does not stop the retirement. The
-plan names it, so you can look there before you approve.
+- **When only the vector column is missing**, the recorded rows still name the
+  generation, and the plan counts them. Ptah then looks for a vector column that
+  has the comment it writes, beside rows that name the generation.
 
 Give the table and its columns their recorded names and schema back, and retire
 again.
 
-A copy you made of the rows counts as storage of the generation too. If the copy
-stays after you drop the original, drop the `<column>_generation` column of the
-copy.
+A copy of the table can look like storage under another name:
+
+- **A copy with rows**, for example from `CREATE TABLE ... AS`, can stop the
+  retirement, because a text column in it names the generation. To keep such a
+  copy, drop its `<column>_generation` column.
+- **A copy without rows**, for example from `CREATE TABLE ... (LIKE ... INCLUDING
+  ALL)`, takes only the column comment along. It does not stop the retirement, and
+  the plan names the column.
+
+A table that the role cannot read completely does not stop the retirement. The
+plan names it, so you can look there before you approve.
 
 In outbox mode, the retirement of the last generation that reads a source removes
 the triggers on it. When somebody renamed or moved the source table, the triggers

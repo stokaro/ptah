@@ -58,71 +58,56 @@ func readGenerationStorage(
 		Scan(&vectors, &identities); err != nil {
 		return generationStorage{}, fmt.Errorf("read the columns of generation %s: %w", generation.Identity, err)
 	}
+	var storage generationStorage
 	if !vectors {
-		if err := refuseCommentedElsewhere(ctx, tx, generation); err != nil {
+		if err := refuseMovedTable(ctx, tx, generation); err != nil {
 			return generationStorage{}, err
 		}
-	}
-	if !vectors && !identities {
-		notes, err := refuseRowsElsewhere(ctx, tx, generation)
+		notes, err := refuseRowsElsewhere(ctx, tx, generation, identities)
 		if err != nil {
 			return generationStorage{}, err
 		}
-		return generationStorage{gone: true, notes: notes}, nil
+		storage = generationStorage{gone: !identities, notes: notes}
+	}
+	if storage.gone {
+		return storage, nil
 	}
 	// One of the two columns left behind is storage nobody can count when it is
 	// the vector column, and the statement then fails and names the other one.
 	// #nosec G201 -- relation and column names from the registry, through
 	// qualify and quoteIdentifier.
 	count := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = $1", table, quoteIdentifier(generation.TargetColumn+GenerationSuffix))
-	var storage generationStorage
 	if err := tx.QueryRowContext(ctx, count, generation.Identity).Scan(&storage.rows); err != nil {
 		return generationStorage{}, fmt.Errorf("count the rows of generation %s: %w", generation.Identity, err)
 	}
 	return storage, nil
 }
 
-// refuseCommentedElsewhere refuses a generation whose vector column is not where
-// the registry says while a comment Ptah wrote names it somewhere else. A
-// relation Ptah created for a generation says so in its comment and a vector
-// column in its own, and both comments stay when the object is renamed or moved
-// to another schema. The relation is found too when the registry recorded no
-// schema and the search_path of this connection does not reach it.
-func refuseCommentedElsewhere(ctx context.Context, db queryRower, generation embedstore.Generation) error {
-	const query = `SELECT c.oid::regclass::text, COALESCE(quote_ident(a.attname), '')
+// refuseMovedTable refuses a generation whose vector column is not where the
+// registry says while the relation Ptah created for it is somewhere else. Such a
+// relation says whose it is in its comment, which stays through a rename and a
+// move to another schema, and which no copy of the table takes along. The
+// relation is found too when the registry recorded no schema and the search_path
+// of this connection does not reach it.
+func refuseMovedTable(ctx context.Context, tx *sql.Tx, generation embedstore.Generation) error {
+	const query = `SELECT c.oid::regclass::text
 		FROM pg_catalog.pg_description d
 		JOIN pg_catalog.pg_class c ON c.oid = d.objoid AND c.relkind IN ('r', 'p')
-		LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0
-		WHERE d.classoid = 'pg_catalog.pg_class'::regclass
-			AND (d.objsubid = 0 AND d.description = $2 AND c.oid IS DISTINCT FROM to_regclass($1)
-				OR d.objsubid > 0 AND starts_with(d.description, $3))
-		ORDER BY d.objsubid, 1 LIMIT 1`
+		WHERE d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid = 0 AND d.description = $2
+			AND c.oid IS DISTINCT FROM to_regclass($1)
+		ORDER BY 1 LIMIT 1`
 	recorded := qualify(generation.TargetSchema, generation.TargetTable)
-	var table, column string
-	err := db.QueryRowContext(ctx, query, recorded, embedgen.TableComment(generation.Identity),
-		embedgen.ColumnCommentStart(generation.Identity)).Scan(&table, &column)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	var table string
+	err := tx.QueryRowContext(ctx, query, recorded, embedgen.TableComment(generation.Identity)).Scan(&table)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
-	case err != nil:
-		return fmt.Errorf("read the comments of generation %s: %w", generation.Identity, err)
-	case column == "":
-		return fmt.Errorf("%w: generation %s is recorded in %s, and the table Ptah created for it is %s; "+
-			"give the table its recorded name and schema back, or connect with a search_path that reaches it",
-			embedstore.ErrConflict, generation.Identity, recorded, table)
-	default:
-		return fmt.Errorf("%w: generation %s is recorded in %s, and the column Ptah created for its vectors is %s.%s; %s",
-			embedstore.ErrConflict, generation.Identity, recordedColumn(generation), table, column, columnRemedy)
 	}
-}
-
-// columnRemedy is how storage found under another name becomes a generation a
-// retirement can end.
-const columnRemedy = "give the table and its columns their recorded names and schema back, " +
-	"or connect with a search_path that reaches the table"
-
-func recordedColumn(generation embedstore.Generation) string {
-	return qualify(generation.TargetSchema, generation.TargetTable) + "." + quoteIdentifier(generation.TargetColumn)
+	if err != nil {
+		return fmt.Errorf("read the table comments of generation %s: %w", generation.Identity, err)
+	}
+	return fmt.Errorf("%w: generation %s is recorded in %s, and the table Ptah created for it is %s; "+
+		"give the table its recorded name and schema back, or connect with a search_path that reaches it",
+		embedstore.ErrConflict, generation.Identity, recorded, table)
 }
 
 // vectorTable is a table whose vector column may be a generation's under another
@@ -133,20 +118,29 @@ type vectorTable struct {
 	// search is the statement that answers which text column of the table names a
 	// generation in some row. It is "" when this role can read no such column.
 	search string
+	// commented is the vector column whose comment names the generation, and ""
+	// when the table has none.
+	commented string
 	// whole is whether this role reads every row of every text column.
 	whole bool
 }
 
-// refuseRowsElsewhere refuses a generation neither of whose recorded columns is
-// there while another column names it in its rows. Every row Ptah writes names
-// its generation, so this finds storage whose comments are gone, as after a
+// refuseRowsElsewhere refuses a generation whose recorded vector column is not
+// there while rows beside another vector column name it. Every row Ptah writes
+// names its generation, so this finds storage whose comments are gone, as after a
 // restore without them.
+//
+// The comment of a vector column alone refuses nothing, since CREATE TABLE ...
+// (LIKE ... INCLUDING ALL) copies it to a table that holds no vector. It does
+// decide where to look with onlyCommented, which a caller sets when the recorded
+// rows still name the generation: the vector column was dropped or renamed then,
+// and only a comment tells a renamed one from a copy of the rows.
 //
 // A table this role cannot read is somebody else's as a rule, and the operator
 // may have no way to change that. So it does not stop the retirement, and the
 // note names it.
-func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.Generation) (notes []string, err error) {
-	tables, err := vectorTables(ctx, tx, generation)
+func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.Generation, onlyCommented bool) (notes []string, err error) {
+	tables, err := vectorTables(ctx, tx, generation, onlyCommented)
 	if err != nil {
 		return nil, err
 	}
@@ -157,11 +151,14 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 			return nil, err
 		}
 		if column != "" {
-			return nil, fmt.Errorf("%w: generation %s is recorded in %s, which is not there, and rows of %s name it in column %s; %s",
-				embedstore.ErrConflict, generation.Identity, recordedColumn(generation), table.name, column, columnRemedy)
+			return nil, table.holds(generation, column)
 		}
-		if !table.whole {
+		switch {
+		case !table.whole:
 			unread = append(unread, table.name)
+		case table.commented != "":
+			notes = append(notes, fmt.Sprintf("the comment of %s.%s names the generation and no row there does, so Ptah does not count the column as its storage",
+				table.name, table.commented))
 		}
 	}
 	if len(unread) > 0 {
@@ -176,10 +173,11 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 // generation a table or a vector column is for, so what names another generation
 // is left out. A partition and a child table repeat their parent's columns, and
 // the parent answers for them.
-func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generation) ([]vectorTable, error) {
+func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generation, onlyCommented bool) ([]vectorTable, error) {
 	const query = `SELECT c.oid::regclass::text,
 			CASE WHEN has_schema_privilege(c.relnamespace, 'USAGE') AND texts.names IS NOT NULL THEN format(
 				'SELECT CASE $1::text %s END FROM %s WHERE $1::text IN (%s) LIMIT 1', texts.cases, c.oid::regclass, texts.names) ELSE '' END,
+			COALESCE(vectors.commented, ''),
 			has_schema_privilege(c.relnamespace, 'USAGE') AND texts.whole AND NOT row_security_active(c.oid)
 		FROM pg_catalog.pg_class c CROSS JOIN LATERAL (
 			SELECT string_agg(quote_ident(attname), ', ') FILTER (WHERE readable) AS names,
@@ -187,15 +185,18 @@ func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generat
 				COALESCE(bool_and(readable), true) AS whole
 			FROM (SELECT attname, has_column_privilege(attrelid, attnum, 'SELECT') AS readable FROM pg_catalog.pg_attribute
 				WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped AND atttypid = 'pg_catalog.text'::regtype) a) texts
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS possible, min(quote_ident(v.attname)) FILTER (WHERE starts_with(col_description(c.oid, v.attnum), $3)) AS commented
+			FROM pg_catalog.pg_attribute v JOIN pg_catalog.pg_type t ON t.oid = v.atttypid
+			WHERE v.attrelid = c.oid AND NOT v.attisdropped AND v.attinhcount = 0 AND t.typname IN ('vector', 'halfvec', 'sparsevec')
+				AND (starts_with(col_description(c.oid, v.attnum), $3)
+					OR NOT starts_with(COALESCE(col_description(c.oid, v.attnum), ''), $4))) vectors
 		WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't'
 			AND (obj_description(c.oid, 'pg_class') = $1 OR NOT starts_with(COALESCE(obj_description(c.oid, 'pg_class'), ''), $2))
-			AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute v JOIN pg_catalog.pg_type t ON t.oid = v.atttypid
-				WHERE v.attrelid = c.oid AND NOT v.attisdropped AND v.attinhcount = 0 AND t.typname IN ('vector', 'halfvec', 'sparsevec')
-					AND (starts_with(col_description(c.oid, v.attnum), $3)
-						OR NOT starts_with(COALESCE(col_description(c.oid, v.attnum), ''), $4)))
+			AND CASE WHEN $5 THEN vectors.commented IS NOT NULL ELSE vectors.possible > 0 END
 		ORDER BY 1`
 	rows, err := tx.QueryContext(ctx, query, embedgen.TableComment(generation.Identity), embedgen.TableComment(""),
-		embedgen.ColumnCommentStart(generation.Identity), embedgen.ColumnCommentPrefix)
+		embedgen.ColumnCommentStart(generation.Identity), embedgen.ColumnCommentPrefix, onlyCommented)
 	if err != nil {
 		return nil, fmt.Errorf("list the tables that hold vectors: %w", err)
 	}
@@ -203,7 +204,7 @@ func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generat
 	var tables []vectorTable
 	for rows.Next() {
 		var table vectorTable
-		if err := rows.Scan(&table.name, &table.search, &table.whole); err != nil {
+		if err := rows.Scan(&table.name, &table.search, &table.commented, &table.whole); err != nil {
 			return nil, fmt.Errorf("list the tables that hold vectors: %w", err)
 		}
 		tables = append(tables, table)
@@ -212,6 +213,23 @@ func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generat
 		return nil, fmt.Errorf("list the tables that hold vectors: %w", err)
 	}
 	return tables, nil
+}
+
+// recordedColumn is where the registry says the vectors of a generation are.
+func recordedColumn(generation embedstore.Generation) string {
+	return qualify(generation.TargetSchema, generation.TargetTable) + "." + quoteIdentifier(generation.TargetColumn)
+}
+
+// holds is the refusal of a generation whose rows column of the table names.
+func (t vectorTable) holds(generation embedstore.Generation, column string) error {
+	vectors := ""
+	if t.commented != "" {
+		vectors = " beside its vector column " + t.commented
+	}
+	return fmt.Errorf("%w: generation %s is recorded in %s, which is not there, and rows of %s name it in column %s%s; "+
+		"give the table and its columns their recorded names and schema back, or connect with a search_path that reaches the table, "+
+		"or drop that column of %s if the table is a copy you keep",
+		embedstore.ErrConflict, generation.Identity, recordedColumn(generation), t.name, column, vectors, t.name)
 }
 
 // namingColumn is the text column of table whose rows name the generation, and
