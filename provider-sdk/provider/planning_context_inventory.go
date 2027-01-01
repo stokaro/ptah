@@ -41,7 +41,8 @@ func engineContextKinds(engine *protocol.Engine) []string {
 // validateInspectedPlanningContext checks a snapshot's planning context: it is
 // negotiated, carried by a filtered read only, limited to the engine's context
 // kinds, and names only objects outside the requested scope, each covered
-// completely.
+// completely. The scope holds normalized names, so an object is placed by the
+// normalized subject of its coverage and not by the spelling of its source.
 func validateInspectedPlanningContext(description *protocol.Description, engine *protocol.Engine, request *protocol.InspectRequest, snapshot *protocol.Schema) error {
 	inventory := snapshot.GetPlanningContext()
 	if inventory == nil {
@@ -80,7 +81,7 @@ func validateInspectedPlanningContext(description *protocol.Description, engine 
 		switch {
 		case value == nil || value.GetOwner().GetKind() != value.GetKind() || !slices.Contains(kinds, value.GetKind()):
 			return contextInventoryError("an object must be of a context kind, named by its kind")
-		case withinInspectionScopes(scopes, value.GetOwner()):
+		case withinInspectionScopes(scopes, subjects.record(value).GetNormalizedSubject()):
 			return contextInventoryError("an object inside the requested scope belongs to the snapshot's native objects")
 		case !subjects.covered(value):
 			return contextInventoryError("an object lacks complete subject coverage")

@@ -81,6 +81,18 @@ func TestObservedIndexesRequireACompleteNegotiatedRecord(t *testing.T) {
 		{"empty key part", func(_ *protocol.Description, s *protocol.Schema) {
 			s.Tables[0].Indexes[0].Parts = []*protocol.CapturedIndexPart{{}}
 		}},
+		{"unknown key part column", func(_ *protocol.Description, s *protocol.Schema) {
+			s.Tables[0].Indexes[0].Columns, s.Tables[0].Indexes[0].Parts = nil, []*protocol.CapturedIndexPart{{Column: "missing"}}
+		}},
+		{"unknown key part column beside known columns", func(_ *protocol.Description, s *protocol.Schema) {
+			s.Tables[0].Indexes[0].Parts = []*protocol.CapturedIndexPart{{Column: "missing"}}
+		}},
+		{"repeated key part column", func(_ *protocol.Description, s *protocol.Schema) {
+			s.Tables[0].Indexes[1].Columns, s.Tables[0].Indexes[1].Parts = nil, []*protocol.CapturedIndexPart{{Column: "label"}, {Column: "label"}}
+		}},
+		{"covered key part column", func(_ *protocol.Description, s *protocol.Schema) {
+			s.Tables[0].Indexes[0].Columns, s.Tables[0].Indexes[0].Parts = nil, []*protocol.CapturedIndexPart{{Column: "id"}}
+		}},
 		{"negative shards", func(_ *protocol.Description, s *protocol.Schema) { s.Tables[0].Indexes[0].HashShardBuckets = -1 }},
 		{"invalid owner", func(_ *protocol.Description, s *protocol.Schema) {
 			s.Tables[0].Indexes[0].ManagedBy = &protocol.ComparisonIdentity{Kind: "constraint"}
@@ -94,6 +106,30 @@ func TestObservedIndexesRequireACompleteNegotiatedRecord(t *testing.T) {
 			test.mutate(d, snapshot)
 			_, err = provider.InspectionValues(d, request, snapshot)
 			c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+		})
+	}
+}
+
+// An index states its key as columns, as parts or as both, and a part may be
+// an expression over a column the key also names.
+func TestObservedIndexKeyParts_HappyPath(t *testing.T) {
+	t.Parallel()
+	label, lowered := &protocol.CapturedIndexPart{Column: "label"}, &protocol.CapturedIndexPart{Expression: "lower(label)"}
+	for _, test := range []struct {
+		name    string
+		columns []string
+		parts   []*protocol.CapturedIndexPart
+	}{
+		{name: "parts alone", parts: []*protocol.CapturedIndexPart{label}},
+		{name: "the same key as columns and as parts", columns: []string{"label"}, parts: []*protocol.CapturedIndexPart{label}},
+		{name: "a column and an expression over it", parts: []*protocol.CapturedIndexPart{label, lowered}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			d, request, snapshot := indexInspection()
+			snapshot.Tables[0].Indexes[0].Columns, snapshot.Tables[0].Indexes[0].Parts = test.columns, test.parts
+			_, err := provider.InspectionValues(d, request, snapshot)
+			c.Assert(err, qt.IsNil)
 		})
 	}
 }

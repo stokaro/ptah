@@ -3998,8 +3998,9 @@ The list is the whole set: with the feature negotiated, an index the list does
 not name is absent, so a host compares declared indexes with the held ones
 instead of finding every declared index missing. Each index has a name unique
 within its table and binds the table's exact name and schema. It names a key,
-as columns or parts, and every key and covered column is a known column named
-once. A part with neither a column nor an expression refuses. A primary key is
+as columns, parts or both, and every key and covered column is a known column
+named once, in the columns and in the parts alike. A part with neither a column
+nor an expression refuses. A primary key is
 not an index here: `Table.primary_key` records it. An index the common model
 cannot describe stays in the provider's native facets and is left out of the
 list rather than approximated. The list is inspection evidence, never a table
@@ -4391,8 +4392,9 @@ changed input, gets that proof from `Schema.planning_context`.
 
 The inventory holds the observed values of the engine's context kinds that the
 read leaves out of its scope, and their coverage, which may span the session's
-database. Each object lies outside the scope and has complete subject
-coverage. An unfiltered read carries none. `provider.PlanningContextValues`
+database. Each object has complete subject coverage, and the normalized
+subject of that coverage lies outside the scope, whatever spelling the source
+used. An unfiltered read carries none. `provider.PlanningContextValues`
 returns the values for the host to normalize.
 
 The host never compares the inventory. It passes it to the planning service
