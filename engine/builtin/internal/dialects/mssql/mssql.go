@@ -754,9 +754,10 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 }
 
 // omitSequenceOwner names the OWNED BY association of the sequence name, which
-// T-SQL has no clause for. It writes nothing for a sequence that declares none.
+// T-SQL has no clause for. It writes nothing for a sequence that has no owner,
+// which an ALTER that takes the owner away says with NONE.
 func (r *Renderer) omitSequenceOwner(name, owner string) {
-	if owner == "" {
+	if owner == "" || strings.EqualFold(owner, "NONE") {
 		return
 	}
 	r.omitf(renderdiag.Omission{Kind: "sequence", Name: name, Property: "OWNED BY", Detail: owner},

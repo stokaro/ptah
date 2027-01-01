@@ -232,7 +232,7 @@ type tableHandovers struct {
 	tables []string
 	// foreignKeys are the foreign key removals drops covers, for the removal
 	// phase to skip.
-	foreignKeys map[constraintHostKey]struct{}
+	foreignKeys map[difftypes.ConstraintIdentity]struct{}
 	// semantics is the identity rule a trigger's table is matched by.
 	semantics identifier.Semantics
 }
@@ -240,7 +240,7 @@ type tableHandovers struct {
 // planTableHandovers finds the table handovers of diff, dropping the foreign
 // keys the plan removes but those bracketDropped holds, which an earlier step
 // dropped already.
-func (p *Planner) planTableHandovers(diff *difftypes.SchemaDiff, bracketDropped map[constraintHostKey]struct{}) tableHandovers {
+func (p *Planner) planTableHandovers(diff *difftypes.SchemaDiff, bracketDropped map[difftypes.ConstraintIdentity]struct{}) tableHandovers {
 	var handovers tableHandovers
 	if diff == nil || !p.isMySQLFamily() {
 		return handovers
@@ -264,7 +264,7 @@ func (p *Planner) planTableHandovers(diff *difftypes.SchemaDiff, bracketDropped 
 	// A key the call skipped, because another step owns its drop, is skipped
 	// by the removal phase for the same reason, so every key it was handed
 	// is covered.
-	handovers.foreignKeys = make(map[constraintHostKey]struct{}, len(foreignKeysOnly.ConstraintsRemoved))
+	handovers.foreignKeys = make(map[difftypes.ConstraintIdentity]struct{}, len(foreignKeysOnly.ConstraintsRemoved))
 	for _, info := range foreignKeysOnly.ConstraintsRemoved {
 		handovers.foreignKeys[info.Identity] = struct{}{}
 	}

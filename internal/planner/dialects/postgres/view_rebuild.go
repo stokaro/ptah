@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/objectowner"
+	"ptah.run/internal/planner/changenode"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinebody"
 )
@@ -1235,7 +1236,7 @@ func grantPlanned(diff *difftypes.SchemaDiff, grant difftypes.GrantRef, semantic
 func grantNode(grant difftypes.GrantRef) ast.Node {
 	return ast.NewGrantPrivilege(grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege}).
 		SetArguments(grant.Arguments).
-		SetColumns(grantColumns(grant)).
+		SetColumns(changenode.GrantColumns(grant)).
 		SetWithOption(grant.WithOption)
 }
 

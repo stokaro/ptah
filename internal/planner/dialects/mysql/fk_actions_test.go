@@ -20,9 +20,8 @@ import (
 // the emitted ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY statement when
 // the MySQL planner is in play.
 //
-// Sibling to the postgres test of the same name — guards the parallel edits
-// in addRegularForeignKeys / addSelfReferencingForeignKeys / addNewTableColumns.
-// Regression test for issue #117.
+// It covers a created table, a key of a table on itself and an added column, as
+// the postgres test of the same name does (stokaro/ptah#117).
 func TestPlanner_FieldLevelForeignKeyActions(t *testing.T) {
 	tests := []struct {
 		name             string

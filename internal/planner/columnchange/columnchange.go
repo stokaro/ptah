@@ -98,3 +98,11 @@ func PreviousIdentity(colDiff difftypes.ColumnDiff) string {
 	}
 	return strings.TrimSpace(before)
 }
+
+// WasTrue reads the value a boolean property had from its change, such as
+// `true -> false` under "nullable" or "unique". It is false where nothing
+// changed.
+func WasTrue(change string) bool {
+	before, _, changed := difftypes.CutChange(change)
+	return changed && strings.TrimSpace(before) == "true"
+}
