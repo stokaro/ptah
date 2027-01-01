@@ -673,7 +673,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 // only native ptah reaches.
 var sqlRuleMeta = map[string]ruleMeta{
 	"correctness/index-on-undeclared-column": {
-		Summary: "an index names a column the schema does not declare",
+		Summary: "an index names a column its table does not have. Without a supplied schema, only tables the same file creates are known",
 	},
 	"naming/identifier-too-long": {
 		Summary: "a name longer than the identifier limit of a server that cuts long names, which stores the object under its first bytes",

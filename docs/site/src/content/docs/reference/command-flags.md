@@ -2286,11 +2286,15 @@ Read the columns as follows.
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
 | `--disable` | `stringArray` | `[]` | `PTAH_DISABLE` | — |
 | `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
+| `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
 | `--stdin` | `bool` | `false` | `PTAH_STDIN` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
 

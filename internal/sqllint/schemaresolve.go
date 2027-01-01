@@ -121,15 +121,24 @@ func plainNames(names []string) []string {
 	return plain
 }
 
-// schemaColumns maps each declared table to the columns it declares, as a
-// statement for dialect can read them ([schemaprep.ReadableColumns]).
+// schemaColumns maps each table of schema, which may be nil, to the columns it
+// declares, as a statement for dialect can read them
+// ([schemaprep.ReadableColumns]). A table whose columns come from somewhere
+// else, such as a partition, or that states none is left out: its declaration
+// cannot establish that a column is missing.
 func schemaColumns(schema *schemamodel.Database, dialect string) map[string]map[string]bool {
+	if schema == nil {
+		return nil
+	}
 	byStruct := make(map[string][]schemamodel.Field, len(schema.Tables))
 	for _, field := range schema.Fields {
 		byStruct[field.StructName] = append(byStruct[field.StructName], field)
 	}
 	tables := make(map[string]map[string]bool, len(schema.Tables))
 	for _, table := range schema.Tables {
+		if _, defined := schemaext.DefiningKind(table.Facets); defined || len(byStruct[table.StructName]) == 0 {
+			continue
+		}
 		columns := make(map[string]bool, len(byStruct[table.StructName]))
 		for _, column := range schemaprep.ReadableColumns(byStruct[table.StructName], dialect) {
 			columns[identifier.ForDialect(dialect).ColumnIdentityKey(column)] = true
@@ -139,20 +148,9 @@ func schemaColumns(schema *schemamodel.Database, dialect string) map[string]map[
 	return tables
 }
 
-// tableColumns resolves a table's columns, preferring the supplied schema and
-// falling back to what the same file declares.
-//
-// The file first would be wrong: a schema handed in is the state the SQL will
-// run against, and a CREATE TABLE earlier in the same file is a statement that
-// has not run yet. Where both know the table they agree, and where they differ
-// the schema is the one that decides whether the index will work.
+// tableColumns resolves the columns of an index's table, and reports false when
+// neither the supplied schema nor the file establishes them.
 func (c Context) tableColumns(index *ast.IndexNode) (map[string]bool, bool) {
-	if c.Schema != nil {
-		columns, ok := schemaColumns(c.Schema, c.Dialect)[identifier.ForDialect(c.Dialect).QualifiedTableIdentityKey(index.Table)]
-		if ok {
-			return columns, true
-		}
-	}
 	columns, ok := c.fileTables.atIndex[index]
 	return columns, ok
 }
@@ -164,13 +162,22 @@ type fileDeclarations struct {
 	keyAdded map[*ast.CreateTableNode]bool
 }
 type fileTable struct {
+	// create is nil for a table only the supplied schema states.
 	create  *ast.CreateTableNode
 	columns map[string]bool
 }
 
-func declaredTablesIn(items []sourceItem, dialect string) fileDeclarations {
+// declaredTablesIn follows the tables through the file, from those schema
+// declares. Where the schema and a CREATE TABLE of the file state one table, the
+// schema decides its columns: it is the schema the index has to fit. A later
+// ALTER TABLE of the file changes them in both cases.
+func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Database) fileDeclarations {
 	result := fileDeclarations{atIndex: make(map[*ast.IndexNode]map[string]bool), keyAdded: make(map[*ast.CreateTableNode]bool)}
-	tables := make(map[string]fileTable)
+	declared := schemaColumns(schema, dialect)
+	tables := make(map[string]fileTable, len(declared))
+	for name, columns := range declared {
+		tables[name] = fileTable{columns: columns}
+	}
 	key := identifier.ForDialect(dialect).QualifiedTableIdentityKey
 	for _, item := range items {
 		if item.findings != nil {
@@ -182,6 +189,10 @@ func declaredTablesIn(items []sourceItem, dialect string) fileDeclarations {
 		for _, node := range item.nodes {
 			switch n := node.(type) {
 			case *ast.CreateTableNode:
+				if columns, ok := declared[key(n.Name)]; ok {
+					tables[key(n.Name)] = fileTable{create: n, columns: columns}
+					continue
+				}
 				if _, defined := schemaext.DefiningKind(n.Facets); defined || n.SelectBody != "" {
 					delete(tables, key(n.Name))
 					continue

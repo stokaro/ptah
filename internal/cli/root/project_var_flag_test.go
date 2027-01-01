@@ -210,6 +210,7 @@ func TestNativeSchemaFileFlagsReachTheEvaluator(t *testing.T) {
 		"ptah schema test":         {},
 		"ptah migrations plan":     {"--db-url", "sqlite://live.db"},
 		"ptah migrations generate": {"--db-url", "sqlite://live.db", "--name", "accounts", "--migrations-dir", "migrations"},
+		"ptah sql lint":            {"--dialect", "sqlite", "index.sql"},
 		"ptah viz":                 {"--dialect", "sqlite"},
 	}
 	walkSourceCommands(root.NewRootCommand(), func(cmd *cobra.Command, env []string) {
@@ -239,6 +240,7 @@ func checkSourceFlags(t *testing.T, args []string, source string) {
           query: "SELECT 1"
           row_count: 1
 `), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("index.sql", []byte("CREATE INDEX i ON accounts (id);\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" { src = "file://schema.hcl" }
 `), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile("schema.hcl", []byte(`variable "required" {
