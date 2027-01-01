@@ -21,7 +21,7 @@ func TestRenderRefusesACyclicWithClause(t *testing.T) {
 
 	_, _, err := RenderSelect(stmt, "postgres")
 
-	c.Assert(err, qt.ErrorMatches, `renderer: statement nests deeper than \d+, which a cycle would do`)
+	c.Assert(err, qt.ErrorMatches, `query: statement nests deeper than \d+, which a cycle would do`)
 }
 
 func TestRenderRefusesAnUnnamedOrEmptyCTE(t *testing.T) {
@@ -37,10 +37,10 @@ func TestRenderRefusesAnUnnamedOrEmptyCTE(t *testing.T) {
 	_, _, err := RenderSelect(base(CommonTableExpression{
 		Query: &SelectStatement{From: "u", Columns: []ResultColumn{{Name: "id"}}},
 	}), "postgres")
-	c.Assert(err, qt.ErrorMatches, `renderer: common table expression requires a name`)
+	c.Assert(err, qt.ErrorMatches, `query: common table expression requires a name`)
 
 	_, _, err = RenderSelect(base(CommonTableExpression{Name: "x"}), "postgres")
-	c.Assert(err, qt.ErrorMatches, `renderer: common table expression "x" requires a query`)
+	c.Assert(err, qt.ErrorMatches, `query: common table expression "x" requires a query`)
 }
 
 func TestRenderRefusesInWithBothValuesAndSubquery(t *testing.T) {
@@ -60,7 +60,7 @@ func TestRenderRefusesInWithBothValuesAndSubquery(t *testing.T) {
 
 	_, _, err := RenderSelect(stmt, "postgres")
 
-	c.Assert(err, qt.ErrorMatches, `renderer: IN takes either values or a subquery, not both`)
+	c.Assert(err, qt.ErrorMatches, `query: IN takes either values or a subquery, not both`)
 }
 
 func TestRenderRefusesACyclicSubquery(t *testing.T) {
@@ -73,5 +73,5 @@ func TestRenderRefusesACyclicSubquery(t *testing.T) {
 
 	_, _, err := RenderSelect(stmt, "postgres")
 
-	c.Assert(err, qt.ErrorMatches, `renderer: statement nests deeper than \d+, which a cycle would do`)
+	c.Assert(err, qt.ErrorMatches, `query: statement nests deeper than \d+, which a cycle would do`)
 }

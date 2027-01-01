@@ -182,5 +182,5 @@ func TestClickHouseRenderedDMLExecutes(t *testing.T) {
 		Set:   []query.Assignment{{Column: "name", Value: &query.BoundValue{Value: "z"}}},
 		Where: dmlWhereID(1),
 	}, "clickhouse")
-	c.Assert(err, qt.ErrorMatches, `renderer: UPDATE is not a portable statement on ClickHouse.*`)
+	c.Assert(err, qt.ErrorMatches, `query: UPDATE is not a portable statement on ClickHouse.*`)
 }
