@@ -18,13 +18,19 @@ import (
 
 const notarySignature = "application/vnd.cncf.notary.signature"
 
-// startRegistry serves an empty registry that answers the referrers API, and
-// keeps the run away from the credentials of the machine.
-func startRegistry(c *qt.C) *ociregistrytest.Registry {
+// isolateCredentials keeps a run away from the registry credentials of the
+// machine.
+func isolateCredentials(c *qt.C) {
 	c.Helper()
 	c.Setenv("DOCKER_CONFIG", c.TempDir())
 	c.Setenv("PTAH_OCI_CONFIG", filepath.Join(c.TempDir(), "registries.json"))
 	c.Setenv("PTAH_OCI_CREDENTIAL_STORE", "file")
+}
+
+// startRegistry serves an empty registry that answers the referrers API.
+func startRegistry(c *qt.C) *ociregistrytest.Registry {
+	c.Helper()
+	isolateCredentials(c)
 	registry := ociregistrytest.Start(c, "team/app")
 	registry.EnableIndex()
 	return registry
