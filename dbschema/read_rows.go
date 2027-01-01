@@ -25,16 +25,12 @@ import (
 // keys of the returned maps: each returned row is a map[string]any keyed by the
 // requested column names, in the exact spelling passed in.
 //
-// A value from a binary column (bytea, binary, varbinary, blob, image or raw,
-// and YDB's String and Yson) is returned as []byte holding exactly the bytes
-// the database stores. Several drivers also scan character, numeric, date and
+// A value from a binary column (bytea, binary, varbinary, blob, image or raw)
+// is returned as []byte holding exactly the bytes the database stores. Several drivers also scan character, numeric, date and
 // JSON columns as []byte; those values are returned as string, so text
 // compares stably regardless of driver. MySQL BIT returns uint64, spatial
 // columns retain their bytes and SQL Server uniqueidentifier returns the
-// lowercase GUID string. On YDB a Decimal is returned as its
-// digits in a string and a moment as a time.Time in UTC, where the driver hands
-// over a type of its own and the local zone. All other values are returned as
-// scanned.
+// lowercase GUID string. All other values are returned as scanned.
 //
 // No ORDER BY is applied, so the returned row order is whatever the database
 // yields and must not be relied upon. This suits set-oriented callers such as
@@ -214,8 +210,7 @@ func newColumnValues(service connector.Service, columnTypes []*sql.ColumnType) c
 // A binary value keeps its bytes. Converted to string it reaches the renderer
 // as text, and a text literal is what a server refuses for a byte that is not
 // valid UTF-8, stores as a different value when a backslash reads as a bytea
-// escape, or refuses outright on SQL Server (stokaro/ptah#3297). On YDB the
-// driver's own Decimal and its local moments become plain values.
+// escape, or refuses outright on SQL Server (stokaro/ptah#3297).
 func (v columnValues) value(i int, scanned any) (any, error) {
 	value, err := v.service.RowValue(v.databaseTypes[i], scanned)
 	if err != nil {
