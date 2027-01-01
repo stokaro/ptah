@@ -166,13 +166,16 @@ type fileTable struct {
 	// create is nil for a table only the supplied schema states.
 	create  *ast.CreateTableNode
 	columns map[string]bool
+	// doubted reports that a statement nothing read can have dropped or renamed
+	// the table since.
+	doubted bool
 }
 
 // declaredTablesIn follows the tables through the file, from those schema
 // declares. Where the schema and a CREATE TABLE of the file state one table, the
 // schema decides its columns: it is the schema the index has to fit. That holds
 // while the table of the schema stands. Once the file drops or renames it, or
-// holds a statement nothing read, which can do either, the CREATE TABLE states a
+// holds a statement nothing read that can do either, the CREATE TABLE states a
 // table of its own. A later ALTER TABLE changes the columns in every case.
 func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Database) fileDeclarations {
 	result := fileDeclarations{atIndex: make(map[*ast.IndexNode]map[string]bool), keyAdded: make(map[*ast.CreateTableNode]bool)}
@@ -182,11 +185,18 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		tables[name] = fileTable{columns: columns}
 	}
 	key := identifier.ForDialect(dialect).QualifiedTableIdentityKey
-	unread := false
 	for _, item := range items {
-		unread = unread || item.unread(dialect)
+		if item.unread(dialect) && canReplaceTables(item.statement.sql, dialect) {
+			for name, table := range tables {
+				table.doubted = true
+				tables[name] = table
+			}
+		}
 		if item.findings != nil {
-			if name := unreadTable(item.statement.sql, dialect); name != "" {
+			// A refused CREATE TABLE leaves a table that stands as it is: the
+			// server refuses it too, or IF NOT EXISTS does nothing.
+			name, creates := unreadTable(item.statement.sql, dialect)
+			if name != "" && (!creates || tables[key(name)].doubted) {
 				delete(tables, key(name))
 			}
 			continue
@@ -194,7 +204,7 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		for _, node := range item.nodes {
 			switch n := node.(type) {
 			case *ast.CreateTableNode:
-				if standing, ok := tables[key(n.Name)]; ok && standing.create == nil && !unread {
+				if standing, ok := tables[key(n.Name)]; ok && standing.create == nil && !standing.doubted {
 					tables[key(n.Name)] = fileTable{create: n, columns: standing.columns}
 					continue
 				}
@@ -221,9 +231,8 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 	return result
 }
 
-// unread reports a statement whose effect on the tables nothing read: one the
-// parser refused or stepped over, and one whose body is SQL of its own, such as
-// a DO block.
+// unread reports a statement no rule read: one the parser refused or stepped
+// over, and one whose body is SQL of its own, such as a DO block.
 func (item sourceItem) unread(dialect string) bool {
 	if item.findings != nil || len(nodelessStatement(item)) > 0 {
 		return true
@@ -232,6 +241,43 @@ func (item sourceItem) unread(dialect string) bool {
 	return slices.ContainsFunc(item.nodes, func(node ast.Node) bool {
 		return len((unsupportedRoutineRule{}).CheckStatement(ctx, node)) > 0
 	})
+}
+
+// canReplaceTables reports whether running a statement nothing read can drop or
+// rename a table. It goes by the opening word: a call or a block of code can, and
+// a TRUNCATE, a LOCK TABLE or the definition of a routine cannot. A block the
+// server runs as written counts when it holds such a word itself.
+func canReplaceTables(sql, dialect string) bool {
+	// The second word is empty where a statement has one alone, as DO has before
+	// a quoted body.
+	words := append(identifierWords(sql, dialect), "", "")
+	switch object := words[1]; words[0] {
+	case "CALL", "DETACH", "DO", "EXCHANGE", "EXEC", "EXECUTE", "RENAME", "SOURCE":
+		return true
+	case "DROP":
+		return slices.Contains([]string{"DATABASE", "OWNED", "SCHEMA", "TABLE", "USER"}, object)
+	case "ALTER":
+		return object != "TABLE" && slices.Contains(words, "RENAME")
+	case "BEGIN", "DECLARE", "IF", "WHILE":
+		return slices.ContainsFunc(words, func(word string) bool {
+			return slices.Contains([]string{"CALL", "DROP", "EXEC", "EXECUTE", "RENAME"}, word)
+		})
+	default:
+		return false
+	}
+}
+
+// identifierWords lists the words of a statement in upper case, without what its
+// comments and strings hold.
+func identifierWords(sql, dialect string) []string {
+	scan := lexer.NewLexerWithOptions(sql, dialectlexer.Options(dialect))
+	var words []string
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		if token.Type == lexer.TokenIdentifier {
+			words = append(words, strings.ToUpper(token.Value))
+		}
+	}
+	return words
 }
 
 // createdTable is the table a CREATE TABLE states, and false for one whose
@@ -290,8 +336,9 @@ func (f fileDeclarations) alter(tables map[string]fileTable, alter *ast.AlterTab
 // unreadTable is the table an ALTER, CREATE, CREATE OR REPLACE or DROP TABLE
 // names, read from a statement the parser refused. It reads just enough to
 // invalidate the table, and keeps quoted names intact for the same identity rules
-// as a parsed name. Any other statement answers "".
-func unreadTable(sql, dialect string) string {
+// as a parsed name. Any other statement answers "". creates reports a CREATE
+// TABLE, which changes nothing about a table that exists.
+func unreadTable(sql, dialect string) (name string, creates bool) {
 	scan := lexer.NewLexerWithOptions(sql, dialectlexer.Options(dialect))
 	next := func() *lexer.Token {
 		for {
@@ -302,12 +349,13 @@ func unreadTable(sql, dialect string) string {
 		}
 	}
 	verb, token := next(), next()
+	creates = verb.MatchIdentifierValue("CREATE") && token.MatchIdentifierValue("TABLE")
 	if verb.MatchIdentifierValue("CREATE") && token.MatchIdentifierValue("OR") && next().MatchIdentifierValue("REPLACE") {
 		token = next()
 	}
 	known := slices.ContainsFunc([]string{"ALTER", "CREATE", "DROP"}, verb.MatchIdentifierValue)
 	if !known || !token.MatchIdentifierValue("TABLE") {
-		return ""
+		return "", false
 	}
 	token = next()
 	if token.MatchIdentifierValue("IF") {
@@ -318,13 +366,13 @@ func unreadTable(sql, dialect string) string {
 	if token.MatchIdentifierValue("ONLY") {
 		token = next()
 	}
-	var name strings.Builder
-	name.WriteString(token.Value)
+	var written strings.Builder
+	written.WriteString(token.Value)
 	for next().MatchOperatorValue(".") {
-		name.WriteByte('.')
-		name.WriteString(next().Value)
+		written.WriteByte('.')
+		written.WriteString(next().Value)
 	}
-	return name.String()
+	return written.String(), creates
 }
 
 func columnKey(dialect, name string) string {

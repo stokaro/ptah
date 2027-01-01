@@ -160,6 +160,36 @@ func TestLintSource_AnIndexOverAPartOfANestedColumn(t *testing.T) {
 	}
 }
 
+// A CREATE TABLE the parser refuses changes nothing about the table an earlier
+// statement of the file created, so an index after it is still checked. One that
+// replaces the table makes its columns unknown.
+func TestLintSource_ARefusedCreateTable(t *testing.T) {
+	const users = "CREATE TABLE users (id int PRIMARY KEY, nick text); "
+	for _, test := range []struct {
+		name    string
+		sql     string
+		missing bool
+	}{
+		{"if not exists", users + "CREATE TABLE IF NOT EXISTS users (nick text) WEIRD STUFF; CREATE INDEX i ON users (zzz);", true},
+		{"plain", users + "CREATE TABLE users (nick text) WEIRD STUFF; CREATE INDEX i ON users (zzz);", true},
+		{"after a block that ran before the table", "DO $$ BEGIN PERFORM 1; END $$; " + users + "CREATE TABLE IF NOT EXISTS users (nick text) WEIRD STUFF; CREATE INDEX i ON users (zzz);", true},
+		{"after a block that can drop the table", users + "DO $$ BEGIN DROP TABLE users; END $$; CREATE TABLE IF NOT EXISTS users (zzz text) WEIRD STUFF; CREATE INDEX i ON users (zzz);", false},
+		{"or replace", users + "CREATE OR REPLACE TABLE users (zzz text) WEIRD STUFF; CREATE INDEX i ON users (zzz);", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			findings, err := sqllint.LintSource(t.Context(), sqllint.Source{Name: "index.sql", SQL: test.sql}, sqllint.Options{
+				SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.Postgres,
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(slices.Contains(codesOf(findings), sqllint.RuleIndexNamesUnknownColumn), qt.Equals, test.missing,
+				qt.Commentf("%v", findings))
+		})
+	}
+}
+
 func TestIndexDeclarationIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		dialect, sql string
@@ -220,6 +250,7 @@ func TestPrimaryKeysAddedAfterCreate(t *testing.T) {
 // The supplied schema is where the file starts: a statement of the file changes
 // the columns an index after it can name.
 func TestLintSource_AFileChangesTheSuppliedSchema(t *testing.T) {
+	const createdAgain = "CREATE TABLE IF NOT EXISTS users (id int PRIMARY KEY, nick text); CREATE INDEX i ON users (nick);"
 	tests := []struct {
 		name    string
 		sql     string
@@ -240,6 +271,17 @@ func TestLintSource_AFileChangesTheSuppliedSchema(t *testing.T) {
 		{"a replaced table", "CREATE OR REPLACE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", false},
 		{"a drop with a clause nothing read", "DROP TABLE users CASCADE CONSTRAINTS; CREATE INDEX i ON users (nick);", false},
 		{"a statement nothing read beside an index", "DO $$ BEGIN PERFORM 1; END $$; CREATE INDEX i ON users (nick);", true},
+		{"a truncated table", "TRUNCATE orders; " + createdAgain, true},
+		{"a locked table", "LOCK TABLE orders; " + createdAgain, true},
+		{"a selected database", "USE shop; " + createdAgain, true},
+		{"a transaction", "BEGIN; " + createdAgain, true},
+		{"a routine whose body drops the table", "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ DROP TABLE users $$; " + createdAgain, true},
+		{"a dropped object of another kind nothing read", "DROP WEIRD users; " + createdAgain, true},
+		{"a call", "CALL rebuild(); " + createdAgain, false},
+		{"a renamed schema", "ALTER SCHEMA public RENAME TO old; " + createdAgain, false},
+		{"a block that drops the table", "BEGIN DROP TABLE users; END; " + createdAgain, false},
+		{"a refused second declaration", "CREATE TABLE IF NOT EXISTS users (nick text) WEIRD STUFF; CREATE INDEX i ON users (nick);", true},
+		{"a refused declaration after a call", "CALL rebuild(); CREATE TABLE users (nick text) WEIRD STUFF; CREATE INDEX i ON users (nick);", false},
 		{"a table without columns", "CREATE INDEX i ON bare (email);", false},
 	}
 	schema := usersSchema()
