@@ -186,19 +186,10 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 	}
 	key := identifier.ForDialect(dialect).QualifiedTableIdentityKey
 	for _, item := range items {
-		if item.unread(dialect) && canReplaceTables(item.statement.sql, dialect) {
-			for name, table := range tables {
-				table.doubted = true
-				tables[name] = table
-			}
+		if item.unread(dialect) {
+			doubtTables(tables, item, dialect)
 		}
 		if item.findings != nil {
-			// A refused CREATE TABLE leaves a table that stands as it is: the
-			// server refuses it too, or IF NOT EXISTS does nothing.
-			name, creates := unreadTable(item.statement.sql, dialect)
-			if name != "" && (!creates || tables[key(name)].doubted) {
-				delete(tables, key(name))
-			}
 			continue
 		}
 		for _, node := range item.nodes {
@@ -229,6 +220,26 @@ func declaredTablesIn(items []sourceItem, dialect string, schema *schemamodel.Da
 		}
 	}
 	return result
+}
+
+// doubtTables records what a statement nothing read can have done to the tables.
+func doubtTables(tables map[string]fileTable, item sourceItem, dialect string) {
+	if canReplaceTables(item.statement.sql, dialect) {
+		for name, table := range tables {
+			table.doubted = true
+			tables[name] = table
+		}
+	}
+	if item.findings == nil {
+		return
+	}
+	// A refused CREATE TABLE leaves a table that stands as it is: the server
+	// refuses it too, or IF NOT EXISTS does nothing.
+	name, creates := unreadTable(item.statement.sql, dialect)
+	name = identifier.ForDialect(dialect).QualifiedTableIdentityKey(name)
+	if !creates || tables[name].doubted {
+		delete(tables, name)
+	}
 }
 
 // unread reports a statement no rule read: one the parser refused or stepped
