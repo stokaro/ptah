@@ -135,6 +135,28 @@ func TestMySQLDumpHookE2E_TheHostNameIsLeftOut(t *testing.T) {
 	})
 }
 
+// TestMySQLDumpHookE2E_TheProgramPresentsTheClientCertificate writes a backup
+// through an account that needs a client certificate, where the URL verifies
+// nothing about the server.
+func TestMySQLDumpHookE2E_TheProgramPresentsTheClientCertificate(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	// The program's container gets a copy of this directory.
+	pair := server.requireClientCertificate(c, filepath.Dir(server.bundle))
+	installMySQLDump(c, server)
+	_, err := server.admin.ExecContext(c.Context(), "GRANT SHOW_ROUTINE ON *.* TO '"+tlsMySQLUser+"'@'%'")
+	c.Assert(err, qt.IsNil)
+
+	results, err := preflight.Runner{}.Execute(c.Context(),
+		mysqlDumpHook(server.url(server.host, "ssl-mode=REQUIRED&"+pair), c.TempDir()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(results, qt.HasLen, 1)
+	backup, err := os.ReadFile(results[0].Artifact)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(backup), qt.Contains, "CREATE TABLE `tls_probe`")
+}
+
 // TestMySQLDumpHookE2E_AnUnverifiedServerGetsNoBackup presents the hook with a
 // certificate the bundle did not sign, and then with one for another host.
 // mysqldump refuses both, and no file stays.

@@ -259,12 +259,16 @@ func TestConnect_VerifyCA_FailurePath_Certificate(t *testing.T) {
 // the server offers none.
 func TestConnect_SSLMode_FailurePath_Plaintext(t *testing.T) {
 	c := qt.New(t)
-	_, bundle := newAuthority(c, "mysqlconnect no TLS")
+	authority, bundle := newAuthority(c, "mysqlconnect no TLS")
+	client, err := authority.IssueClient("application")
+	c.Assert(err, qt.IsNil)
 	server := startPlaintextServer(c)
 	for _, test := range []struct{ name, query string }{
 		{name: "VERIFY_IDENTITY with the system's authorities", query: "ssl-mode=VERIFY_IDENTITY"},
 		{name: "VERIFY_IDENTITY with a bundle", query: "ssl-mode=VERIFY_IDENTITY&ssl-ca=" + url.QueryEscape(bundle)},
 		{name: "VERIFY_CA", query: "ssl-mode=VERIFY_CA&ssl-ca=" + url.QueryEscape(bundle)},
+		{name: "REQUIRED", query: "ssl-mode=REQUIRED"},
+		{name: "REQUIRED with a client certificate", query: "ssl-mode=REQUIRED&" + clientParams(c, client).Encode()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

@@ -29,7 +29,7 @@ func checkProviderAddress(address string) error {
 		return errors.New("the provider cannot apply ssl-cert and ssl-key. Use the built-in MySQL connector for client certificates")
 	}
 	if atlasurl.NamesMySQLTLSMode(address) {
-		return errors.New("the provider cannot apply ssl-mode. Use the built-in MySQL connector to verify the server's certificate")
+		return errors.New("the provider cannot apply ssl-mode. Use the built-in MySQL connector for a URL that sets it")
 	}
 	return nil
 }

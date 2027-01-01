@@ -1364,17 +1364,17 @@
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "unknown",
-    "note": "The pair supplies a client identity for accounts that require X509. Ptah verifies the server against the system authorities or the bundle in `ssl-ca`. Strict mode refuses the pair.",
+    "note": "The pair supplies a client identity for accounts that require X509. Ptah verifies the server against the system authorities or `ssl-ca`, unless `ssl-mode` asks for less. Strict mode refuses the pair.",
     "evidence": "MySQL 8.4.13 with REQUIRE X509 and a private CA. The pinned Atlas community binary v1.3.0 returned 1045 for schema inspect -u with ssl-cert and ssl-key. With tls=true and all three file paths it refused the server as an unknown authority. Ptah db read and ptah-compat schema inspect read the table on MySQL 8.4.13 and MariaDB 12.3.3 with the client pair and ssl-ca. The same account refused ssl-ca alone. See integration/mysql_ca_bundle_e2e_test.go and internal/connector/mysqlconnect/client_cert_test.go."
   },
   {
     "area": "Database engines",
-    "feature": "Server verification without the host name for MySQL and MariaDB (`ssl-mode`)",
+    "feature": "Level of server verification for MySQL and MariaDB (`ssl-mode`)",
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "unknown",
-    "note": "`ssl-mode=VERIFY_CA` checks the certificate against `ssl-ca` and leaves out the host name. The community binary sends it to the server as a variable; strict mode refuses it.",
-    "evidence": "Measured 2027-01-01 with the pinned community binary v1.4.0, `schema inspect -u` against MySQL 8.4.13 serving a certificate a private CA signed for another host: `ssl-mode=VERIFY_CA` fails with Error 1064 because the driver sends it as `SET ssl-mode=...`, and so does `ssl-mode=VERIFY_IDENTITY` beside `tls=skip-verify`; `ssl-mode=VERIFY_CA` with `ssl-ca` and `tls=true` fails the handshake with `x509: certificate signed by unknown authority`. Ptah db read reads the same server with `ssl-ca` and `ssl-mode=VERIFY_CA`, and MariaDB 12.3.3 and 10.11.20 in the same setup; it refuses them without `ssl-mode` and with VERIFY_IDENTITY for the host name, and with VERIFY_CA an unrelated CA, a self-signed certificate, an expired certificate and a server without TLS. See integration/mysql_ca_bundle_e2e_test.go and internal/connector/mysqlconnect/verify_ca_test.go."
+    "note": "`VERIFY_CA` checks the certificate against `ssl-ca` without the host name. `REQUIRED` encrypts and verifies nothing. The community binary sends it to the server; strict mode refuses it.",
+    "evidence": "Measured 2027-01-01 with the pinned community binary v1.4.0, `schema inspect -u` against MySQL 8.4.13 serving a certificate a private CA signed for another host: `ssl-mode=VERIFY_CA` fails with Error 1064 because the driver sends it as `SET ssl-mode=...`, and so does `ssl-mode=VERIFY_IDENTITY` beside `tls=skip-verify`; `ssl-mode=VERIFY_CA` with `ssl-ca` and `tls=true` fails the handshake with `x509: certificate signed by unknown authority`. Ptah db read reads the same server with `ssl-ca` and `ssl-mode=VERIFY_CA`, and MariaDB 12.3.3 and 10.11.20 in the same setup; it refuses them without `ssl-mode` and with VERIFY_IDENTITY for the host name, and with VERIFY_CA an unrelated CA, a self-signed certificate, an expired certificate and a server without TLS. With `ssl-mode=REQUIRED`, `ssl-cert` and `ssl-key`, Ptah applies a migration through an account with REQUIRE X509 on MariaDB 12.3.3 and 10.11.20 and MySQL 8.4.13 that present a self-signed certificate; the mode alone gets 1045, the pair alone refuses the server, and a server without TLS is refused. See integration/mysql_ca_bundle_e2e_test.go, internal/connector/mysqlconnect/verify_ca_test.go and internal/connector/mysqlconnect/ssl_required_test.go."
   },
   {
     "area": "Database engines",
