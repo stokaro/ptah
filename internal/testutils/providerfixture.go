@@ -35,7 +35,8 @@ type fixtureBuild struct {
 // fixture provider calls it in its TestMain:
 //
 //	func TestMain(m *testing.M) {
-//		defer testutils.KeepFixtureProviders()()
+//		remove := testutils.KeepFixtureProviders()
+//		defer remove()
 //		clirun.Main(m)
 //	}
 //

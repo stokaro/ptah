@@ -12,6 +12,7 @@ import (
 // TestMain removes the programs and the fixture providers the tests built when
 // they end.
 func TestMain(m *testing.M) {
-	defer testutils.KeepFixtureProviders()()
+	remove := testutils.KeepFixtureProviders()
+	defer remove()
 	clirun.Main(m)
 }
