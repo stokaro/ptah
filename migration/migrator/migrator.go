@@ -493,11 +493,13 @@ func (m *Migrator) WithObserver(observer Observer) *Migrator {
 	return &tmp
 }
 
-// WithSkipChecks returns a copy of the migrator with pre-migration check
-// enforcement configured: whether `-- +ptah check` assertions and Atlas txtar
-// checks.sql and checks/*.sql sections are evaluated before applying up
-// migrations. The default (false) enforces checks; pass true as an explicit
-// emergency bypass, mirroring --allow-destructive.
+// WithSkipChecks returns a copy of the migrator with check enforcement
+// configured: whether `-- +ptah check` assertions and Atlas txtar checks.sql
+// and checks/*.sql sections are evaluated. The setting covers both directions,
+// up and down, and both phases: the checks that run before a migration's body
+// and the `phase=after` checks that run after it. The default (false) enforces
+// checks; pass true as an explicit emergency bypass, mirroring
+// --allow-destructive.
 func (m *Migrator) WithSkipChecks(skip bool) *Migrator {
 	tmp := *m
 	tmp.skipChecks = skip
@@ -543,8 +545,8 @@ func (m *Migrator) WithValueRounding(rounding ValueRounding) *Migrator {
 // none: the checks refuse it.
 //
 // Every path that runs a body calls it, including a tx-mode all batch, which
-// evaluates no check outside a dry run: there the rounding check is the one a
-// waiver lets through, and nothing else would say that it was not read.
+// evaluates no check: there the rounding check is the one a waiver lets
+// through, and nothing else would say that it was not read.
 func (m *Migrator) warnWaivedChecks(ctx context.Context, migration *Migration, direction MigrationDirection) {
 	if !m.skipChecks && !m.valueRounding.Allowed {
 		return
@@ -3115,7 +3117,9 @@ func (m *Migrator) applyUpMigrations(ctx context.Context, migrations []*Migratio
 	}
 	switch m.txMode {
 	case MigrationTxModeAll:
-		return m.applyUpMigrationsInSingleTransaction(ctx, migrations)
+		// A batch evaluates no check, so it has none to defer: see
+		// [Migrator.rejectChecksUnderTxModeAll].
+		return nil, m.applyUpMigrationsInSingleTransaction(ctx, migrations)
 	default:
 		return m.applyUpMigrationsPerFile(ctx, migrations)
 	}
@@ -3267,9 +3271,13 @@ func upSQLTexts(migrations []*Migration) []string {
 	return texts
 }
 
-func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, migrations []*Migration) ([]int64, error) {
+// applyUpMigrationsInSingleTransaction runs every migration of the run in one
+// transaction. [Migrator.admitUpPlan] has validated the run, and among its
+// refusals is every check the run would evaluate, so what is left to say of a
+// check is the warning for one the run skips.
+func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, migrations []*Migration) error {
 	if len(migrations) == 0 {
-		return nil, nil
+		return nil
 	}
 	// The batch runs on a session the run pins and discards afterwards, so a
 	// setting a migration changes, which outlives the transaction's commit,
@@ -3278,20 +3286,12 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	// asked. An engine that keeps the pool's sessions runs the batch on them;
 	// see migratorext.Services.PoolSessions.
 	if m.runSession == nil && !m.conn.Writer().IsDryRun() && !m.services().PoolSessions {
-		var checksDeferred []int64
-		err := m.withRunSession(ctx, func(run *Migrator) error {
-			var err error
-			checksDeferred, err = run.applyUpMigrationsInSingleTransaction(ctx, migrations)
-			return err
+		return m.withRunSession(ctx, func(run *Migrator) error {
+			return run.applyUpMigrationsInSingleTransaction(ctx, migrations)
 		})
-		return checksDeferred, err
 	}
-	if err := m.validateUpTransactionMode(ctx, migrations); err != nil {
-		return nil, err
-	}
-	checksDeferred, err := m.runBatchPreMigrationChecks(ctx, migrations)
-	if err != nil {
-		return nil, err
+	for _, migration := range migrations {
+		m.warnWaivedChecks(ctx, migration, MigrationDirectionUp)
 	}
 
 	// Every revision row this batch touches is decided before the transaction
@@ -3301,13 +3301,13 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	for _, migration := range migrations {
 		plan, err := m.planUpRetry(ctx, migration)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		// Same reason the plans are read here: the probe queries the catalog, so
 		// it has to run before the batch transaction takes the connection. See
 		// [Migrator.refuseUpOverUnsafeIndex].
 		if err := m.refuseUpOverUnsafeIndex(ctx, migration, plan.resumeFrom, MigrationTxModeAll, ownTransactionRun{}); err != nil {
-			return nil, err
+			return err
 		}
 		plans[migration.RevisionVersion()] = plan
 	}
@@ -3329,19 +3329,19 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	if err != nil {
 		failure := fmt.Errorf("failed to begin tx-mode all transaction: %w", err)
 		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
-		return nil, failure
+		return failure
 	}
 	txConn := body.WithExecutor(tx)
 	transaction, err := m.markTransaction(ctx, body, txConn)
 	if err != nil {
 		failure := fmt.Errorf("failed to begin tx-mode all transaction: %w", errors.Join(err, tx.Rollback()))
 		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
-		return nil, failure
+		return failure
 	}
 	if err := m.runTransactionSQL(ctx, txConn, "after_begin", m.afterBegin); err != nil {
 		failure := errors.Join(err, tx.Rollback())
 		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
-		return nil, failure
+		return failure
 	}
 	startedAt := make(map[string]time.Time, len(migrations))
 	for index, migration := range migrations {
@@ -3357,21 +3357,21 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 			}
 			recorded := m.recordRolledBackBatchFailure(ctx, migration, startedAt[key], err, plan)
 			m.logBatchOutcome(ctx, started, MigrationLogFailed, recorded)
-			return nil, recorded
+			return recorded
 		}
 		if err := m.recordAppliedMigrationOn(ctx, txConn, migration, startedAt[key], plan); err != nil {
 			_ = tx.Rollback()
 			failure := fmt.Errorf(
 				"failed to record migration %d in tx-mode all transaction: %w", m.versionText(migration.Version), err)
 			m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
-			return nil, failure
+			return failure
 		}
 	}
 	last := migrations[len(migrations)-1]
 	if err := m.runTransactionSQL(ctx, txConn, "before_commit", m.beforeCommit); err != nil {
 		failure := errors.Join(err, tx.Rollback())
 		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
-		return nil, failure
+		return failure
 	}
 	lastKey := last.RevisionVersion()
 	// Read ahead of the commit, for the reason the per-file transaction reads it
@@ -3386,11 +3386,11 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 			failure = m.recordRolledBackBatchFailure(ctx, last, startedAt[lastKey], &rollbackLeftUnknownFailure{err: commitFailure}, plans[lastKey])
 		}
 		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
-		return nil, failure
+		return failure
 	}
 	m.logBatchOutcome(ctx, started, MigrationLogApplied, nil)
 	m.logger.Info("Applied migrations in one transaction", "count", len(migrations))
-	return checksDeferred, nil
+	return nil
 }
 
 // applyUpMigrationInBatch applies one migration of a batch in the batch's
@@ -3428,37 +3428,6 @@ func (m *Migrator) logBatchOutcome(
 	for _, migration := range started {
 		m.logMigrationEvent(ctx, "up", migration, state, failure)
 	}
-}
-
-// runBatchPreMigrationChecks evaluates pre-migration checks for a tx-mode all
-// run under the same rule as every other up path.
-//
-// It evaluates checks only in a dry run. A real batch never reaches here with
-// a check to run, because [Migrator.rejectChecksUnderTxModeAll] refuses a
-// checked directory before any migration is examined; a dry run is exempt from
-// that refusal, because it opens no batch transaction whose uncommitted state a
-// check could miss. What a real batch does reach here with is a check the run
-// skips, which that refusal lets through, so it warns of each check of kind
-// [CheckKindRoundedValues] the run skips, as [Migrator.runPreMigrationChecks]
-// does on every other up path.
-func (m *Migrator) runBatchPreMigrationChecks(ctx context.Context, migrations []*Migration) ([]int64, error) {
-	if !m.conn.Writer().IsDryRun() {
-		for _, migration := range migrations {
-			m.warnWaivedChecks(ctx, migration, MigrationDirectionUp)
-		}
-		return nil, nil
-	}
-	var checksDeferred []int64
-	for i, migration := range migrations {
-		deferred, err := m.runPreMigrationChecks(ctx, migration, MigrationDirectionUp, i == 0)
-		if err != nil {
-			return nil, err
-		}
-		if deferred {
-			checksDeferred = append(checksDeferred, migration.Version)
-		}
-	}
-	return checksDeferred, nil
 }
 
 func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*Migration) error {
