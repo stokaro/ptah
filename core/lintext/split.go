@@ -135,13 +135,15 @@ const (
 	// UNIQUE itself.
 	FactUniqueIndex Fact = "unique-index"
 	// FactRebuildDrop is a DROP TABLE of a table whose rows a table rebuild
-	// copied, and FactRebuildRename a rename that moves the replaced table
-	// aside or its copy into place: steps of a rebuild, not a drop or a rename
-	// of their own. Whether a copy keeps every column depends on what the old
-	// table holds, which an owner may know where a host does not, so a host
-	// that matches rebuilds itself takes the owner's answer where a split
-	// judged them. A split judges both or neither.
-	FactRebuildDrop   Fact = "rebuild-drop"
+	// copied: a step of a rebuild, not a drop of its own. Whether a copy keeps
+	// every column depends on what the old table holds, which an owner may
+	// know where a host does not, so a host that matches rebuilds itself takes
+	// the owner's answer where a split judged them. A split judges this fact
+	// and [FactRebuildRename], or neither.
+	FactRebuildDrop Fact = "rebuild-drop"
+	// FactRebuildRename is a rename that moves the replaced table of a rebuild
+	// aside or its copy into place, not a rename of its own. See
+	// [FactRebuildDrop].
 	FactRebuildRename Fact = "rebuild-rename"
 	// FactSafetyEffect is the owner's judgment of what a statement only it
 	// recognizes does to stored data or to running work, which a safety

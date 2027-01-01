@@ -6400,7 +6400,8 @@ CI runs four public API checks:
   ledgers to catch removed or reclassified packages. CI requires a final
   release tag and at least one package comparison.
 - `scripts/check-exported-docs.sh` fails when a package listed here carries an
-  exported function or type with no doc comment. Methods are exempt because an
+  exported function, type, constant or variable with no comment. A comment on
+  the group counts. Methods are exempt because an
   implementation of a documented interface repeats what the interface already
   says.
 - `scripts/check-public-api-docs-sync.sh` fails when the package table in the
