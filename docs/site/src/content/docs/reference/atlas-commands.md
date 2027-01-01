@@ -1125,7 +1125,7 @@ target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, 
 read. `--trust-replay-sql` is refused too, but `PTAH_TRUST_REPLAY_SQL=1` is
 read: it trusts the SQL the replay runs on the dev database, as it does on
 [`migrate down`](#ptah-compat-migrate-down) and
-[`migrate checkpoint`](#ptah-compat-migrate-checkpoint-name); see
+[`migrate checkpoint`](#ptah-compat-migrate-checkpoint-tag); see
 [SQL you trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust).
 
 ### `ptah-compat migrate diff`
@@ -1326,7 +1326,7 @@ the Atlas layout, then the target scheme, then the source checksum, then the
 target layout. A source directory that is not there
 is reported as missing rather than as a layout conflict.
 
-### `ptah-compat migrate checkpoint [name]`
+### `ptah-compat migrate checkpoint [tag]`
 
 Forwards to `ptah migrations checkpoint`, replaying the migration directory on
 the `--dev-url` dev database and writing a cumulative-schema checkpoint.
@@ -1334,13 +1334,18 @@ the `--dev-url` dev database and writing a cumulative-schema checkpoint.
 | Argument | Maps to |
 | --- | --- |
 | `--dir` | The native migrations directory. |
-| Positional name (optional) | The checkpoint description, used as the file-name stem. |
+| Positional tag (optional) | The native `--tag`: stored after the directive, as in `-- atlas:checkpoint v1.0`. The file keeps the name `<version>_checkpoint.sql`. |
 | `--dir-format=atlas` | Writes the Atlas single-file checkpoint (default). |
 | `--dir-format=ptah` | Writes the ptah reversible checkpoint pair. |
 | `-s, --schema` | The native `--schemas` allow-list; repeat the flag or pass one comma-separated value. |
 | `--qualifier` | The native `--qualifier`: prefixes every object the checkpoint creates with a schema qualifier. |
 | `--lock-timeout` | The native `--migration-lock-timeout`, bounding the wait for the dev database's migration lock during the replay. |
 | `--edit` | The native `--edit`: opens the written checkpoint files in `$VISUAL`, then `$EDITOR`, and refreshes the directory checksum afterwards. |
+
+A tag is one word of letters, digits and the characters `.`, `_`, `+`, `/` and
+`-`. Another value is refused, because the file would not read back as a
+checkpoint. The pair that `--dir-format=ptah` writes stores no tag, so there the
+argument is the description in the file names.
 
 `--edit` refuses before it replays anything when the session could not finish:
 with no editor configured, and when standard input is not a terminal. The second

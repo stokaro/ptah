@@ -488,12 +488,13 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 	return []atlasVerb{
 		{
 			use:                "checkpoint",
-			displayUse:         "checkpoint [flags] [name]",
+			displayUse:         "checkpoint [flags] [tag]",
 			short:              "Squash migration history into a cumulative-schema checkpoint",
 			native:             "migrations checkpoint",
 			factory:            atlasEnvOffTarget(migratecheckpoint.NewMigrateCheckpointCommand, "atlas-env", "env", "config"),
-			positionals:        []atlasPositionalArg{{name: "name", nativeName: "description"}},
+			positionals:        []atlasPositionalArg{{name: "tag", nativeName: "tag"}},
 			positionalOptional: true,
+			finishNativeArgs:   atlasCheckpointNativeArgs,
 			// This surface trusts replayed SQL through PTAH_TRUST_REPLAY_SQL
 			// alone, and names the dev database's revision table engine
 			// through PTAH_MIGRATIONS_ENGINE alone, which the target still
@@ -1433,6 +1434,21 @@ func atlasCheckpointDirFormatFlag() atlasargs.Flag {
 	)
 	flag.MapValue = atlasCheckpointDirFormatValue
 	return flag
+}
+
+// atlasCheckpointNativeArgs sends the positional argument where the selected
+// convention keeps a name. An Atlas checkpoint stores it as the tag of its
+// directive. Ptah's pair stores no tag, so there it is the description in the
+// file name.
+func atlasCheckpointNativeArgs(native []string) ([]string, error) {
+	if format, given := atlasNativeArgValue(native, "dir-format"); !given || format == atlasDirFormatDefault {
+		return native, nil
+	}
+	mapped := slices.Clone(native)
+	if index := slices.Index(mapped, "--tag"); index >= 0 {
+		mapped[index] = "--description"
+	}
+	return mapped, nil
 }
 
 func atlasCheckpointDirFormatValue(value string) (string, error) {

@@ -39,6 +39,7 @@ const (
 	shadowDBFlag             = "shadow-db"
 	dialectFlag              = "dialect"
 	descriptionFlag          = "description"
+	tagFlag                  = "tag"
 	versionFlag              = "version"
 	dryRunFlag               = "dry-run"
 	dirFormatFlag            = "dir-format"
@@ -57,6 +58,7 @@ type options struct {
 	replay               dbcli.ReplayFlags
 	dialect              string
 	description          string
+	tag                  string
 	version              string
 	dryRun               bool
 	dirFormat            string
@@ -90,7 +92,11 @@ history, while an already-migrated database ignores it.
   ptah   a reversible pair, NNNNNNNNNN_description.checkpoint.up.sql and
          .checkpoint.down.sql, with ptah.sum refreshed (default)
   atlas  a single up-only file, <version>_description.sql whose first line is
-         the "-- atlas:checkpoint" directive, with atlas.sum refreshed`,
+         the "-- atlas:checkpoint" directive, with atlas.sum refreshed
+
+--tag names an atlas checkpoint. The tag stands after the directive, as in
+"-- atlas:checkpoint v1.0", and the file name does not change. The ptah pair has
+no place for one.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return migrateCheckpointCommand(cmd, args, &opts)
 		},
@@ -108,6 +114,10 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringVar(&opts.dialect, dialectFlag, "", "Database dialect; inferred from the shadow database when omitted")
 	flags.StringVar(&opts.description, descriptionFlag, "checkpoint", "Checkpoint description used in the file name")
+	flags.StringVar(&opts.tag, tagFlag, "", "Tag stored after the checkpoint directive of an atlas-format checkpoint, such as v1.0")
+	// Explicit-only. PTAH_TAG names the tag of a pushed artifact, and a shell
+	// that exports it must not name every checkpoint after it.
+	_ = cmdflags.DisableEnvBinding(flags, tagFlag)
 	flags.StringVar(&opts.version, versionFlag, "", "Checkpoint version; defaults to one above the newest migration")
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Print the checkpoint SQL instead of writing files")
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
@@ -192,6 +202,9 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 			dirFormatFlag, migrationfile.DirFormatAuto,
 			migrationfile.DirFormatPtah, migrationfile.DirFormatAtlas,
 		))
+	}
+	if err := checkTag(opts.tag, dirFormat); err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	if err := checkIntegrityFileConflict(opts.migrationsDir, dirFormat); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -427,8 +440,12 @@ func writeAtlasCheckpoint(
 	upSQL string,
 	migrationsFS fs.FS,
 ) error {
+	writeOptions := generator.CheckpointWriteOptions{AuthorizedMigrationsFS: migrationsFS, Tag: opts.tag}
 	if opts.dryRun {
-		name, contents := generator.AtlasCheckpointArtifact(version, opts.description, upSQL)
+		name, contents, err := generator.RenderAtlasCheckpoint(version, opts.description, upSQL, writeOptions)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 		fmt.Fprintf(out, "-- checkpoint version %d (dry run, no files written)\n\n-- %s\n%s", version, name, contents)
 		return nil
 	}
@@ -438,7 +455,7 @@ func writeAtlasCheckpoint(
 		version,
 		opts.description,
 		upSQL,
-		generator.CheckpointWriteOptions{AuthorizedMigrationsFS: migrationsFS},
+		writeOptions,
 	)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -448,6 +465,20 @@ func writeAtlasCheckpoint(
 	}
 	fmt.Fprintf(out, "Wrote checkpoint version %d:\n  %s\n", version, written)
 	return nil
+}
+
+// checkTag refuses a tag the checkpoint cannot carry, before the history is
+// replayed.
+func checkTag(tag string, dirFormat migrationfile.DirFormat) error {
+	if tag == "" {
+		return nil
+	}
+	if dirFormat != migrationfile.DirFormatAtlas {
+		return fmt.Errorf("--%s needs --%s=%s: a %s checkpoint stores no tag; name it with --%s",
+			tagFlag, dirFormatFlag, migrationfile.DirFormatAtlas, dirFormat, descriptionFlag)
+	}
+	_, _, err := generator.RenderAtlasCheckpoint(0, "", "", generator.CheckpointWriteOptions{Tag: tag})
+	return err
 }
 
 // checkIntegrityFileConflict refuses to write a checkpoint whose convention

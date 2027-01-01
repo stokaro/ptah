@@ -357,14 +357,18 @@ func writeRootedAtlasCheckpoint(
 	outputDir string,
 	version int64,
 	description, upSQL string,
-	authorizedMigrationsFS fs.FS,
+	opts CheckpointWriteOptions,
 ) (path string, err error) {
+	name, contents, err := RenderAtlasCheckpoint(version, description, upSQL, opts)
+	if err != nil {
+		return "", err
+	}
 	writer, err := bindMigrationOutputDir(nil, outputDir)
 	if err != nil {
 		return "", fmt.Errorf("failed to create output directory: %w", err)
 	}
 	defer func() { err = errors.Join(err, writer.Close()) }()
-	authorized, err := bindAuthorizedMigrations(writer, authorizedMigrationsFS)
+	authorized, err := bindAuthorizedMigrations(writer, opts.AuthorizedMigrationsFS)
 	if err != nil {
 		return "", err
 	}
@@ -372,7 +376,6 @@ func writeRootedAtlasCheckpoint(
 		return "", fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	name, contents := AtlasCheckpointArtifact(version, description, upSQL)
 	notifyMigrationFileNamesChosen(name)
 	if writeErr := writer.WriteNew(name, contents); writeErr != nil {
 		if errors.Is(writeErr, fs.ErrExist) {

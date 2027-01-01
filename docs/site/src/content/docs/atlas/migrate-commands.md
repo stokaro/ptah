@@ -37,7 +37,7 @@ plus the flag translation rules are on the
 | `ptah-compat migrate set [version]` | Moves Atlas revision history to the selected version without executing migration SQL; accepts the directory's non-numeric versions, such as `R`; refuses an Atlas directory whose `atlas.sum` is missing or stale. |
 | `ptah-compat migrate diff` | Replays local migrations on `--dev-url`, diffs them against the desired state, and writes the selected layout with `atlas.sum` updated atomically. |
 | `ptah-compat migrate import` | Imports local `file://` migration directories from Atlas-supported formats into a separate Atlas single-file directory. |
-| `ptah-compat migrate checkpoint [name]` | Forwards to `ptah migrations checkpoint`; writes a cumulative-schema checkpoint, Atlas single-file format by default or the ptah pair under `--dir-format ptah`. |
+| `ptah-compat migrate checkpoint [tag]` | Forwards to `ptah migrations checkpoint`; writes a cumulative-schema checkpoint, Atlas single-file format by default or the ptah pair under `--dir-format ptah`. |
 | `ptah-compat migrate test [paths]` | Runs YAML and Atlas `.test.hcl` cases from files or directories through `ptah migrations test`. |
 | `ptah-compat migrate edit {name \| version}` | Forwards to `ptah migrations edit` and rewrites the directory checksum. |
 | `ptah-compat migrate rebase {name \| version}...` | Forwards to `ptah migrations rebase`; moves the migrations in the order given. |
