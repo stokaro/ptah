@@ -259,6 +259,15 @@ variable names, and pass the variable through `runtime.Options.Environment`
 in a test, or through the manifest entry's `environment` list under Ptah. The
 process receives no other variable from the command that starts it.
 
+A provider that exits before the handshake leaves no log of its services, and
+Ptah reports `provider startup failed`. Run the executable from a shell to see
+why. `runtime.Serve` prints the rule that the description or the services
+break, such as a listed feature without its service or a minimum contract that
+the SDK does not speak. An executable that prints `provider bootstrap requires
+authenticated transport` passed those checks. Then verify the path and the
+SHA-256 digest in the manifest. A provider in another language prints what its
+author wrote.
+
 ## Run the conformance suite
 
 The SDK's package `conformance` checks a provider against the contract Ptah

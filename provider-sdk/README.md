@@ -348,6 +348,19 @@ majors refuse each other during the handshake. They pair a contract 25
 host with a contract 26 provider and a contract 26 host with a contract 25
 provider.
 
+**A provider of another major.** The SDK server refuses the host's `Describe`
+with `FailedPrecondition` and its own version as a `ContractVersion` in the
+status details. The host compares the majors. For a newer provider it says to
+upgrade Ptah or to select an older release of the provider, and for an older
+one to update the provider. A provider that states no version is named only as
+one of another revision.
+
+**A provider that refuses a requirement.** The SDK's client sends the features
+its host requires in `Describe`. A refusal shows its code alone, because no
+reason is negotiated yet. So after a `FailedPrecondition` the client sends
+`Describe` once more without the requirements, and names the feature that the
+description lacks.
+
 ## Service contract
 
 | Operation | Required result |
@@ -700,6 +713,13 @@ failed it on a loaded runner. Every other service call is limited to thirty
 seconds (`runtime.CallTimeout`) or the caller's earlier deadline, and an
 execution with a statement timeout to thirty seconds plus that timeout for each
 unit.
+
+A provider that ends before the bootstrap completes is an
+`ErrStartup`, which cannot name the cause for the same reason. The cause is on
+the provider's standard error, so the operator runs the executable from a
+shell to read it. `runtime.Serve` validates the description and the services
+first, and its error names the rule they break. One that passes reports
+`provider bootstrap requires authenticated transport`.
 
 The context passed to `Start` bounds startup. The returned client owns the process
 until `Close`, which is safe to call repeatedly. Session handles become invalid
