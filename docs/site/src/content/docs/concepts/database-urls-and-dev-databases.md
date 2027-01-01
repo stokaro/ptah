@@ -66,7 +66,8 @@ connection then requires TLS and verifies the certificate and the host name
 against that file alone, for that URL only. `ssl-mode=VERIFY_CA` beside it leaves
 out the host name. For mutual TLS, set `ssl-cert`
 and `ssl-key` together. With this pair and no `ssl-ca`, Ptah verifies the
-server against the system authorities. A relative path is read from the
+server against the system authorities, unless `ssl-mode=REQUIRED` asks for
+encryption alone. A relative path is read from the
 directory the command runs in. The rules, the refused combinations and a
 local example are in
 [MySQL and MariaDB](../../databases/mysql/#tls-with-a-private-certificate-authority).

@@ -154,6 +154,14 @@ func TestMySQLDump_CarriesTheTLSOfTheAddress(t *testing.T) {
 			name: "encryption alone, MySQL", version: mysqlVersion, query: "?tls=skip-verify",
 			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED"},
 		},
+		{
+			name: "encryption alone by ssl-mode, MySQL", version: mysqlVersion, query: "?ssl-mode=REQUIRED",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED"},
+		},
+		{
+			name: "encryption alone with a client certificate, MySQL", version: mysqlVersion, query: "?ssl-mode=REQUIRED&ssl-cert=/c.pem&ssl-key=/k.pem",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED", "--ssl-cert", "/c.pem", "--ssl-key", "/k.pem"},
+		},
 		{name: "no demand, MariaDB", version: mariadbVersion},
 		{name: "no demand", version: mysqlVersion, query: "", want: []string{"--set-gtid-purged=OFF"}},
 		{name: "TLS where the server has it", version: mysqlVersion, query: "?tls=preferred", want: []string{"--set-gtid-purged=OFF"}},
@@ -207,7 +215,11 @@ func TestMySQLDump_RefusesATLSDemandItCannotCarry(t *testing.T) {
 		},
 		{
 			name: "encryption alone, MariaDB", version: mariadbVersion, query: "?tls=skip-verify",
-			wantErr: "the database URL refuses an unencrypted connection with tls=skip-verify, and the mysqldump on PATH is MariaDB's, .*",
+			wantErr: "the database URL refuses an unencrypted connection with tls=skip-verify or ssl-mode=REQUIRED, and the mysqldump on PATH is MariaDB's, .*",
+		},
+		{
+			name: "encryption alone with a client certificate, MariaDB", version: mariadbVersion, query: "?ssl-mode=REQUIRED&ssl-cert=/c.pem&ssl-key=/k.pem",
+			wantErr: "the database URL refuses an unencrypted connection with tls=skip-verify or ssl-mode=REQUIRED, and the mysqldump on PATH is MariaDB's, .*",
 		},
 	}
 	for _, test := range tests {

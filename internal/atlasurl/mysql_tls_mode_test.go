@@ -62,6 +62,24 @@ func TestParseMySQLURL_TLSMode_HappyPath(t *testing.T) {
 			wantRenamed: "maria://app@tcp(db:3306)/other?parseTime=true&ssl-ca=%2Fca.pem&ssl-cert=c.pem&ssl-key=k.pem&ssl-mode=VERIFY_CA",
 		},
 		{
+			name:        "REQUIRED",
+			rawURL:      "mysql://app@db:3306/shop?ssl-mode=REQUIRED",
+			want:        atlasurl.MySQLTLSEncrypted,
+			wantRenamed: "mysql://app@db:3306/other?ssl-mode=REQUIRED",
+		},
+		{
+			name:        "REQUIRED beside tls=skip-verify, the same level",
+			rawURL:      "mysql://app@:3306/shop?tls=skip-verify&ssl_mode=required",
+			want:        atlasurl.MySQLTLSEncrypted,
+			wantRenamed: "mysql://app@:3306/other?tls=skip-verify&ssl_mode=required",
+		},
+		{
+			name:        "REQUIRED and a client certificate in the driver form",
+			rawURL:      "mariadb://app@tcp(db:3306)/shop?ssl-cert=c.pem&ssl-key=k.pem&ssl-mode=REQUIRED",
+			want:        atlasurl.MySQLTLSEncrypted,
+			wantRenamed: "mariadb://app@tcp(db:3306)/other?ssl-cert=c.pem&ssl-key=k.pem&ssl-mode=REQUIRED",
+		},
+		{
 			name:        "VERIFY_CA and a port with no host",
 			rawURL:      "mysql://app@:3306/shop?ssl-ca=/ca.pem&ssl-mode=VERIFY_CA",
 			want:        atlasurl.MySQLTLSVerifiedCA,
@@ -85,6 +103,9 @@ func TestParseMySQLURL_TLSMode_HappyPath(t *testing.T) {
 				c.Assert(err, qt.IsNil)
 				c.Assert(again.TLS(), qt.Equals, test.want)
 				c.Assert(again.CAFile(), qt.Equals, got.CAFile())
+				wantCert, wantKey := got.ClientCertificate()
+				cert, key := again.ClientCertificate()
+				c.Assert([]string{cert, key}, qt.DeepEquals, []string{wantCert, wantKey})
 			}
 		})
 	}
@@ -121,22 +142,36 @@ func TestMySQLURL_OwnsTLS_DriverParameters(t *testing.T) {
 // refusal comes before a connection and repeats no part of the password.
 func TestParseMySQLURL_TLSMode_FailurePath(t *testing.T) {
 	const (
-		unknown  = `invalid mysql URL: the ssl-mode parameter takes VERIFY_CA or VERIFY_IDENTITY only; the tls parameter sets the other levels of encryption`
-		repeated = `invalid mysql URL: the ssl-mode parameter is given more than once; write one mode, VERIFY_CA or VERIFY_IDENTITY`
+		unknown  = `invalid mysql URL: the ssl-mode parameter takes REQUIRED, VERIFY_CA or VERIFY_IDENTITY only; the tls parameter sets the other levels of encryption`
+		repeated = `invalid mysql URL: the ssl-mode parameter is given more than once; write one mode, REQUIRED, VERIFY_CA or VERIFY_IDENTITY`
 		noBundle = `invalid mysql URL: ssl-mode=VERIFY_CA needs ssl-ca, because without the host name only a bundle of your own authorities tells the server from another one; ` +
 			`name the PEM file, as in \?ssl-ca=/etc/mysql/ca\.pem&ssl-mode=VERIFY_CA`
 		verified = ` asks for TLS with a verified server certificate, and `
+		required = `invalid mysql URL: ssl-mode=REQUIRED asks for TLS with any server certificate, and `
+		unread   = `invalid mysql URL: ssl-mode=REQUIRED does not verify the server's certificate, and ssl-ca names the authorities to verify it against; ` +
+			`remove ssl-ca, or verify the server with ssl-mode=VERIFY_CA or VERIFY_IDENTITY`
 	)
 	tests := []struct {
 		name    string
 		query   string
 		wantErr string
 	}{
-		{name: "empty", query: "ssl-ca=/ca.pem&ssl-mode=", wantErr: `invalid mysql URL: the ssl-mode parameter is empty; write VERIFY_CA or VERIFY_IDENTITY`},
+		{name: "empty", query: "ssl-ca=/ca.pem&ssl-mode=", wantErr: `invalid mysql URL: the ssl-mode parameter is empty; write REQUIRED, VERIFY_CA or VERIFY_IDENTITY`},
 		{name: "no value", query: "ssl-ca=/ca.pem&ssl-mode", wantErr: `invalid mysql URL: the ssl-mode parameter is empty; .*`},
 		{name: "twice", query: "ssl-ca=/ca.pem&ssl-mode=VERIFY_CA&ssl-mode=VERIFY_CA", wantErr: repeated},
 		{name: "twice in two spellings", query: "ssl-ca=/ca.pem&ssl-mode=VERIFY_CA&SSL_MODE=VERIFY_IDENTITY", wantErr: repeated},
-		{name: "a weaker mode of the client", query: "ssl-ca=/ca.pem&ssl-mode=REQUIRED", wantErr: unknown},
+		{name: "REQUIRED with a bundle it would not read", query: "ssl-ca=/ca.pem&ssl-mode=REQUIRED", wantErr: unread},
+		{name: "REQUIRED with a bundle and a client certificate", query: "ssl-mode=required&ssl-cert=c&ssl-key=k&ssl_ca=/ca.pem", wantErr: unread},
+		{name: "REQUIRED and half a client certificate", query: "ssl-mode=REQUIRED&ssl-cert=c", wantErr: `invalid mysql URL: ssl-cert and ssl-key must be given together`},
+		{name: "REQUIRED and tls=false", query: "ssl-mode=REQUIRED&tls=false", wantErr: required + `tls=false turns TLS off; remove one of the two parameters`},
+		{name: "REQUIRED and tls=preferred", query: "ssl-mode=REQUIRED&tls=preferred", wantErr: required + `tls=preferred continues unencrypted when the server has no TLS; .*`},
+		{name: "REQUIRED and allowFallbackToPlaintext", query: "ssl-mode=REQUIRED&allowFallbackToPlaintext=true",
+			wantErr: required + `allowFallbackToPlaintext=true continues unencrypted when the server has no TLS; .*`},
+		{name: "REQUIRED and allowFallbackToPlaintext beside tls=skip-verify", query: "ssl-mode=REQUIRED&tls=skip-verify&allowFallbackToPlaintext=true",
+			wantErr: required + `allowFallbackToPlaintext=true continues unencrypted when the server has no TLS; .*`},
+		{name: "REQUIRED and tls=true, which verifies the server", query: "ssl-mode=REQUIRED&tls=true", wantErr: required + `tls=true verifies the server's certificate; .*`},
+		{name: "a client certificate and tls=skip-verify without a mode", query: "ssl-cert=c&ssl-key=k&tls=skip-verify",
+			wantErr: `invalid mysql URL: ssl-cert` + verified + `tls=skip-verify does not verify the certificate; .*`},
 		{name: "PREFERRED", query: "ssl-mode=PREFERRED", wantErr: unknown},
 		{name: "DISABLED", query: "ssl-mode=DISABLED", wantErr: unknown},
 		{name: "the PostgreSQL spelling of every check", query: "ssl-ca=/ca.pem&ssl-mode=verify-full", wantErr: unknown},
@@ -184,6 +219,8 @@ func TestParseMySQLURL_TLSMode_FailurePath_Address(t *testing.T) {
 			wantErr: `invalid mysql\+unix URL: ` + socket},
 		{name: "VERIFY_CA over a socket in the driver form", rawURL: "mariadb://app@unix(/run/x.sock)/shop?ssl-ca=/ca.pem&ssl-mode=VERIFY_CA",
 			wantErr: `invalid mariadb URL: ` + socket},
+		{name: "REQUIRED over a socket", rawURL: "mysql+unix:///run/x.sock?database=shop&ssl-mode=REQUIRED",
+			wantErr: `invalid mysql\+unix URL: ssl-mode=REQUIRED applies to a TCP connection, and the URL names a socket address; connect over TCP to use ssl-mode`},
 		{name: "VERIFY_IDENTITY over a socket", rawURL: "mysql+unix:///run/x.sock?database=shop&ssl-mode=VERIFY_IDENTITY",
 			wantErr: `invalid mysql\+unix URL: ssl-mode verifies the server's certificate against the host .*a socket address names no host; .*`},
 		{name: "VERIFY_IDENTITY and a port with no host", rawURL: "mysql://app@:3306/shop?ssl-mode=VERIFY_IDENTITY",

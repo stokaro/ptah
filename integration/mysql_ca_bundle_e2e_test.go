@@ -188,6 +188,72 @@ func closeConnection(conn *dbschema.DatabaseConnection) {
 	}
 }
 
+// requireClientCertificate makes the account's login need a client certificate,
+// writes one into dir, and returns the query that names it.
+func (s *tlsMySQL) requireClientCertificate(c *qt.C, dir string) string {
+	c.Helper()
+	_, err := s.admin.ExecContext(c.Context(), "ALTER USER '"+tlsMySQLUser+"'@'%' REQUIRE X509")
+	c.Assert(err, qt.IsNil)
+	client, err := s.authority.IssueClient("Ptah client")
+	c.Assert(err, qt.IsNil)
+	cert, key := filepath.Join(dir, "client.pem"), filepath.Join(dir, "client-key.pem")
+	c.Assert(os.WriteFile(cert, client.CertificatePEM, 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(key, client.KeyPEM, 0o600), qt.IsNil)
+	return url.Values{"ssl-cert": {cert}, "ssl-key": {key}}.Encode()
+}
+
+// TestMySQLRequiredModeE2E logs in to an account that needs a client
+// certificate, on a server whose certificate the URL gives no way to verify.
+func TestMySQLRequiredModeE2E(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	server.present(c, "another-host", "mysql.invalid")
+	pair := server.requireClientCertificate(c, c.TempDir())
+	address := server.url(server.host, "ssl-mode=REQUIRED&"+pair)
+
+	t.Run("the connection is encrypted", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, address)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(encryption(c, conn), qt.Matches, `TLSv1\.[23]`)
+	})
+
+	t.Run("both commands read the protected table", func(t *testing.T) {
+		c := qt.New(t)
+		options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute}
+
+		native := clirun.Run(c, clirun.Ptah, options, "db", "read", "--db-url", address)
+		compat := clirun.Run(c, clirun.Compat, options, "schema", "inspect", "-u", address)
+
+		c.Assert(native.ExitCode, qt.Equals, 0, qt.Commentf("%s", native.Stderr))
+		c.Assert(native.Stdout, qt.Contains, "tls_probe")
+		c.Assert(compat.ExitCode, qt.Equals, 0, qt.Commentf("%s", compat.Stderr))
+		c.Assert(compat.Stdout, qt.Contains, `table "tls_probe"`)
+	})
+
+	t.Run("the mode alone does not admit the account", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, server.url(server.host, "ssl-mode=REQUIRED"))
+
+		var refused *mysqldriver.MySQLError
+		c.Assert(err, qt.ErrorAs, &refused)
+		c.Assert(refused.Number, qt.Equals, uint16(1045))
+		c.Assert(conn, qt.IsNil)
+	})
+
+	t.Run("the certificate alone verifies the server", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, server.url(server.host, pair))
+
+		c.Assert(err, qt.ErrorAs, new(*tls.CertificateVerificationError))
+		c.Assert(conn, qt.IsNil)
+	})
+}
+
 // verifyCA is the query that verifies the server against bundle and leaves out
 // its host name.
 func verifyCA(bundle string) string {
@@ -239,16 +305,9 @@ func TestMySQLVerifyCAE2E_HappyPath(t *testing.T) {
 
 	t.Run("with a client certificate", func(t *testing.T) {
 		c := qt.New(t)
-		_, err := server.admin.ExecContext(c.Context(), "ALTER USER '"+tlsMySQLUser+"'@'%' REQUIRE X509")
-		c.Assert(err, qt.IsNil)
-		client, err := server.authority.IssueClient("Ptah client")
-		c.Assert(err, qt.IsNil)
-		dir := c.TempDir()
-		cert, key := filepath.Join(dir, "client.pem"), filepath.Join(dir, "client-key.pem")
-		c.Assert(os.WriteFile(cert, client.CertificatePEM, 0o600), qt.IsNil)
-		c.Assert(os.WriteFile(key, client.KeyPEM, 0o600), qt.IsNil)
+		pair := server.requireClientCertificate(c, c.TempDir())
 
-		conn, err := connectTLS(c, address+"&"+url.Values{"ssl-cert": {cert}, "ssl-key": {key}}.Encode())
+		conn, err := connectTLS(c, address+"&"+pair)
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(encryption(c, conn), qt.Matches, `TLSv1\.[23]`)
