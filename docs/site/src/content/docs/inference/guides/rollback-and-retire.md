@@ -129,9 +129,30 @@ registry says the corpus is gone and the relation says it is not.
 
 On PostgreSQL you can also retire a generation whose table or vector columns
 somebody already dropped. The plan then counts 0 rows. The retirement records
-the end of the generation and releases its claim on the source's outbox. A table
-of the generation that was renamed or moved to another schema is not gone: the
-retirement refuses and names the table it found.
+the end of the generation and releases its claim on the source's outbox.
+
+Storage that was renamed or moved to another schema is not gone. The retirement
+refuses before it prints a plan, and names what it found:
+
+- **With `layout: own_table`**, the table Ptah created is found by its comment.
+- **With both layouts**, a renamed vector column is found by the comment Ptah
+  writes on the column. With `layout: source_columns`, this also finds your source
+  table under another name or in another schema.
+- **Without these comments**, for example after a restore that left them out,
+  Ptah reads the text columns of every table that has a vector column and that
+  the role can read. A row that names the generation shows where the storage is.
+
+Give the table and its columns their recorded names and schema back, and retire
+again.
+
+A copy you made of the rows counts as storage of the generation too. If the copy
+stays after you drop the original, drop the `<column>_generation` column of the
+copy.
+
+In outbox mode, the retirement of the last generation that reads a source removes
+the triggers on it. When somebody renamed or moved the source table, the triggers
+went with it. The retirement then refuses in the same way and names the table the
+triggers are on.
 
 ```bash
 ptah inference retire --spec spec.yaml --db-url "$DB" \

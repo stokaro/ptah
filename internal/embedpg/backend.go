@@ -172,9 +172,18 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 	return VerificationCorpus(ctx, b.db, spec)
 }
 
-// CountGenerationRows counts a registered generation's vectors.
+// CountGenerationRows counts a registered generation's vectors for a retirement
+// plan. A generation whose change capture the retirement could not remove is
+// refused here, before anybody approves the plan.
 func (b *Backend) CountGenerationRows(ctx context.Context, generation embedstore.Generation) (int, error) {
-	return CountGenerationRows(ctx, b.db, generation)
+	rows, err := CountGenerationRows(ctx, b.db, generation)
+	if err != nil {
+		return 0, err
+	}
+	if _, _, err := planOutboxRelease(ctx, b.db, b.db, generation); err != nil {
+		return 0, err
+	}
+	return rows, nil
 }
 
 // GenerationIndexExists asks the catalog for a registered generation's index.

@@ -92,7 +92,9 @@ type Backend interface {
 	ReadStructure(ctx context.Context, spec embedgen.Spec, activePointer string) (embedverify.Structure, error)
 	// VerificationCorpus walks both sides of the comparison in one read.
 	VerificationCorpus(ctx context.Context, spec embedgen.Spec) (embedverify.Corpus, error)
-	// CountGenerationRows counts the vectors a registered generation holds.
+	// CountGenerationRows counts the vectors a registered generation holds, for
+	// a retirement plan. An engine refuses here a generation whose storage or
+	// change capture it finds under another name than the registry has.
 	CountGenerationRows(ctx context.Context, generation embedstore.Generation) (int, error)
 	// GenerationIndexExists reports whether a registered generation's index
 	// is there.
