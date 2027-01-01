@@ -29,6 +29,8 @@ const (
 	MigrationArtifactType = "application/vnd.stokaro.ptah.migrations.v1"
 	// SchemaArtifactType identifies a Ptah desired-schema artifact.
 	SchemaArtifactType = "application/vnd.stokaro.ptah.schema.v1"
+	// ScriptArtifactType identifies a set of Atlas data scripts.
+	ScriptArtifactType = "application/vnd.stokaro.ptah.scripts.v1"
 	// LintArtifactType identifies lint or analysis results attached to an artifact.
 	LintArtifactType = "application/vnd.stokaro.ptah.lint.v1"
 	// PlanArtifactType identifies a pre-planned migration attached to an artifact.
@@ -52,6 +54,28 @@ const (
 	PlanLayerMediaType             = "application/vnd.stokaro.ptah.migration.plan.v1+json"
 	DeploymentReportLayerMediaType = "application/vnd.stokaro.ptah.deployment.report.v1+json"
 )
+
+// artifactKinds says in words what each artifact type holds.
+var artifactKinds = map[string]string{
+	MigrationArtifactType:  "a migration directory",
+	SchemaArtifactType:     "a desired schema",
+	ScriptArtifactType:     "data scripts",
+	LintArtifactType:       "a lint report",
+	PlanArtifactType:       "a migration plan",
+	DeploymentArtifactType: "a deployment report",
+}
+
+// unexpectedType is the refusal of an artifact whose type is not one of
+// expected. It names both in words, so that a reference to the wrong repository
+// reads as one.
+func unexpectedType(got string, expected []string) error {
+	err := fmt.Errorf("%w: %q", ErrUnexpectedArtifactType, got)
+	kind, known := artifactKinds[got]
+	if len(expected) != 1 || !known {
+		return err
+	}
+	return fmt.Errorf("%w holds %s, not %s", err, kind, artifactKinds[expected[0]])
+}
 
 // referrerLayerMediaTypes maps a referrer's artifact type to the layer media
 // type its payload carries.
@@ -289,7 +313,7 @@ func PullFrom(ctx context.Context, target oras.ReadOnlyTarget, selector string, 
 		return Artifact{}, fmt.Errorf("%w: descriptor media type %q", ErrUnexpectedArtifactType, descriptor.MediaType)
 	}
 	if !acceptedArtifactType(manifest.ArtifactType, opts.ExpectedArtifactTypes) {
-		return Artifact{}, fmt.Errorf("%w: %q", ErrUnexpectedArtifactType, manifest.ArtifactType)
+		return Artifact{}, unexpectedType(manifest.ArtifactType, opts.ExpectedArtifactTypes)
 	}
 	if manifest.Config.Digest != ocispec.DescriptorEmptyJSON.Digest ||
 		manifest.Config.Size != ocispec.DescriptorEmptyJSON.Size ||

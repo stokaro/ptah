@@ -224,7 +224,7 @@ them:
 | `schema stats` | Inspect database schema statistics in OpenMetrics format. | `ptah-compat schema stats inspect` resolves `--env`, `--url`, `--schema`, `--include` and `--exclude`. It counts objects as `ptah schema stats` does. Only OpenMetrics is supported. It refuses `--format`. |
 | `schema lint` | Check conventions on the desired schema. | Outside strict mode, `ptah-compat schema lint` uses the native schema lint runner with project inputs, naming and declared rules. Atlas `.rule.hcl` imports remain unsupported. |
 | `schema validate` | Check a schema definition for structural problems. | `ptah-compat schema validate` accepts `--env` or `--url` with `--dev-url` and native source and dialect flags. It uses the dev dialect without opening a database and exits 1 on structural errors. |
-| `script loop\|query\|exec\|test` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Outside strict mode, one regex match runs with project inputs, assertions, bound queries, masks and scheduled batches. Tests run on a dev database. [Script support](site/src/content/docs/reference/atlas-commands.md) lists the limits. |
+| `script loop\|query\|exec\|test\|push` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Outside strict mode, one regex match runs with project inputs, assertions, bound queries, masks and scheduled batches. Tests run on a dev database, and `script push` publishes the files to an OCI registry or a bucket. [Script support](site/src/content/docs/reference/atlas-commands.md) lists the limits. |
 | `cloud` | Manage registry repositories, databases and deployment history from the terminal. | A pointer, not a command group: `ptah-compat cloud` answers `unknown command` at exit 1 and names what Ptah has locally ([`stokaro/ptah#1018`](https://github.com/stokaro/ptah/issues/1018)). |
 
 ### Names in the Atlas documentation
@@ -283,7 +283,7 @@ compares the status of each command with the commands that `ptah-compat` has.
 | `script` | Command | Supported | Lists the four commands below. |
 | `script exec` | Command | Supported | Declared in HCL, as in Atlas. |
 | `script loop` | Command | Supported | Declared in HCL, as in Atlas. |
-| `script push` | Command | Planned | stokaro/ptah#8219 |
+| `script push` | Command | Supported | Writes an OCI registry or a bucket. The `repo` block of `script` names it. |
 | `script query` | Command | Supported | Declared in HCL, as in Atlas. |
 | `script test` | Command | Supported | Runs on a dev database. |
 | `security scan` | Command | Supported | Set `PTAH_ATLAS_SECURITY_SCAN=1`. Native: `ptah db vulnerabilities`. |

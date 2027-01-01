@@ -2965,6 +2965,20 @@ Read the columns as follows.
 
 </div>
 
+**`ptah-compat script push`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--config`, `-c` | `string` | `file://atlas.hcl` | `PTAH_CONFIG` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
+| `--file` | `stringArray` | `[]` | `PTAH_FILE` | — |
+| `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--var` | `<name>=<value>` | `[]` | `PTAH_VAR` | — |
+
+</div>
+
 **`ptah-compat script query`**
 
 <div class="ptah-wide-table">

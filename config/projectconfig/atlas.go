@@ -1394,7 +1394,7 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 		case "security":
 			return p.parseSecurity(block, cfg)
 		}
-		return p.parseScriptSources(block, cfg)
+		return p.parseScript(block, cfg)
 	case "check":
 		return p.parseCheck(block, cfg)
 	case "diff":

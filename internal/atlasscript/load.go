@@ -1,39 +1,97 @@
 package atlasscript
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/hcldiag"
 )
 
-// Load validates every requested document before selecting exactly one operation.
-// A file, unlike a directory entry, may carry a custom extension.
+// File is the text of one script file under the name its errors give.
+type File struct {
+	Name string
+	Data []byte
+}
+
+// Load reads the files paths name, as [ReadFiles] does, and selects one script
+// of them, as [LoadFiles] does.
 func Load(paths []string, kind Kind, run string, vars map[string]cty.Value) (Script, error) {
-	var scripts []Script
+	files, err := ReadFiles(paths)
+	if err != nil {
+		return Script{}, err
+	}
+	return LoadFiles(files, kind, run, vars)
+}
+
+// ReadFiles reads script files from disk: each of paths is a file, or a
+// directory whose `.script.hcl` files are read in name order. A file, unlike a
+// directory entry, may have another extension. A path may be a file:// URL.
+func ReadFiles(paths []string) ([]File, error) {
+	var read []File
 	for _, path := range paths {
-		files, err := scriptFiles(path)
+		names, err := scriptFiles(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				return nil, fmt.Errorf("read --file: %w", err)
+			}
+			read = append(read, File{Name: name, Data: data})
+		}
+	}
+	return read, nil
+}
+
+// LoadFiles parses files with vars and selects the one script of kind whose
+// name run matches.
+func LoadFiles(files []File, kind Kind, run string, vars map[string]cty.Value) (Script, error) {
+	var scripts []Script
+	for _, file := range files {
+		batch, err := ParseWithVariables(file.Data, file.Name, vars)
 		if err != nil {
 			return Script{}, err
 		}
-		for _, file := range files {
-			data, err := os.ReadFile(file)
-			if err != nil {
-				return Script{}, fmt.Errorf("read --file: %w", err)
-			}
-			batch, err := ParseWithVariables(data, file, vars)
-			if err != nil {
-				return Script{}, err
-			}
-			scripts = append(scripts, batch...)
-		}
+		scripts = append(scripts, batch...)
 	}
 	return selectScript(scripts, kind, run)
+}
+
+// CheckSyntax reports the first of files that is not HCL, and refuses files that
+// declare no script at all. It evaluates nothing, so a script whose variables
+// have no value yet passes: it is the check for publishing a script, which
+// happens before anybody runs it.
+func CheckSyntax(files []File) error {
+	declared := false
+	for _, file := range files {
+		if err := hcldiag.CheckNesting(file.Data, file.Name); err != nil {
+			return err
+		}
+		parsed, diags := hclsyntax.ParseConfig(file.Data, file.Name, hcl.Pos{Line: 1, Column: 1})
+		if diags.HasErrors() {
+			return &ParseError{Message: diags.Error()}
+		}
+		body, ok := parsed.Body.(*hclsyntax.Body)
+		if !ok {
+			return &ParseError{Message: "the document is not HCL native syntax"}
+		}
+		declared = declared || slices.ContainsFunc(body.Blocks, func(block *hclsyntax.Block) bool { return block.Type == "script" })
+	}
+	if !declared {
+		return errors.New("the files declare no script")
+	}
+	return nil
 }
 
 func scriptFiles(path string) ([]string, error) {

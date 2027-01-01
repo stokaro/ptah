@@ -325,6 +325,7 @@ var atlasOnlyProjectSettings = map[string]string{
 	"migration.exclude":  "use the native command's object selection when generating migrations",
 	"migration.repo":     "use the native storage URL for the migration directory",
 	"schema.repo":        "use the native storage URL for the desired schema",
+	"script.repo":        "data scripts run through ptah-compat script",
 	"security":           "pass the severity flags of ptah db vulnerabilities, --fail-severity and --min-severity",
 }
 

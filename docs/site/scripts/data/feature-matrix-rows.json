@@ -1076,7 +1076,7 @@
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "Outside strict mode, ptah-compat runs one matching script and tests it on a dev database. Native database tests also accept script steps. HTTP, mask groups and transaction mode overrides are refused.",
+    "note": "Outside strict mode, ptah-compat runs one matching script, tests it on a dev database and publishes scripts to a registry or bucket. HTTP, mask groups and transaction mode overrides are refused.",
     "evidence": "docs/site/src/content/docs/reference/atlas-commands.md"
   },
   {

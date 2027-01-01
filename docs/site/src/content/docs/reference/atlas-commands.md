@@ -107,6 +107,7 @@ listed.
 | `ptah-compat script` | Run a declared data operation | group |
 | `ptah-compat script exec` | Run a declared exec script | — |
 | `ptah-compat script loop` | Run a declared loop script | — |
+| `ptah-compat script push` | Publish script files to their configured repository | — |
 | `ptah-compat script query` | Run a declared query script | — |
 | `ptah-compat script test` | Run script tests against a dev database | — |
 | `ptah-compat security` | Security checks of connected databases | group, hidden |
@@ -129,12 +130,13 @@ rename.
 
 ## Push receipts
 
-On `migrate push` and `schema push`, pass `--format '{{ json . }}'` to write
-one JSON document after publication. The template accepts the report
+On `migrate push`, `schema push` and `script push`, pass `--format '{{ json . }}'`
+to write one JSON document after publication. The template accepts the report
 functions, including `upper`. `URL` pins the artifact by digest. `Slug` and
 `Name` identify the repository. `Link` is empty because an OCI registry
 offers no standard artifact page. `Tag`, `Digest` and `Version` identify the
-published content.
+published content. `script push` has no `Slug` and no `Version`. Its `Files` counts
+the published files, and `Backups` lists the backup repositories.
 
 ## Script commands
 
@@ -147,6 +149,38 @@ requires exactly one matching script of the requested kind to prevent an
 unintended write. Use `--var name=value` for inputs, `-q` for quiet mode
 and `--format '{{ json . }}'` for a structured report. Strict mode removes
 the group.
+
+`script push` publishes script files, so that a job runs them by name and carries
+no copy of them:
+
+```bash
+ptah-compat script push --env prod --file file://scripts db-monitors
+ptah-compat script query --env prod --file atlas://db-monitors --run '^pending_orders$'
+```
+
+The `repo` block of the env's `script` block says where the repository is kept. Its
+`url` is an `oci://` or `ecr://` registry or a bucket, `backup` lists mirrors, and
+`name` is the repository that a push without an argument writes:
+
+```hcl
+env "prod" {
+  url = getenv("DATABASE_URL")
+  script {
+    src = "file://scripts"
+    repo {
+      name = "db-monitors"
+      url  = "oci://ghcr.io/acme"
+    }
+  }
+}
+```
+
+Without a `url`, the repository is beneath `PTAH_ATLAS_REGISTRY`. A push writes the
+tag in its argument, such as `db-monitors:v2`, or `latest`. A published file keeps
+its base name, so two files with one base name are refused. `--file` and
+`script.src` also accept an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://`
+reference, and refuse an artifact that holds a migration directory or a desired
+schema.
 
 Ptah rejects unknown attributes and nested blocks with the file and line
 before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
@@ -395,6 +429,7 @@ the file name it was installed as.
 | `ptah-compat script` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script exec` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script loop` | unknown command | `1` | stderr | `ptah-compat script` |
+| `ptah-compat script push` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script query` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script test` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat security` | unknown command | `1` | stderr | `ptah-compat security` |

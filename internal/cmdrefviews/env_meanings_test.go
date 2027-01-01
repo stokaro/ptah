@@ -96,7 +96,7 @@ func TestVariableMeanings(t *testing.T) {
 		"PTAH_EXEC_ORDER":             "string:2",
 		"PTAH_EXIT_CODE":              "bool:3",
 		"PTAH_FAIL_ON":                "string:2",
-		"PTAH_FILE":                   "string:3, stringArray:1, stringSlice:1",
+		"PTAH_FILE":                   "string:3, stringArray:2, stringSlice:1",
 		"PTAH_FORCE":                  "bool:4",
 		"PTAH_FORMAT":                 "string:14",
 		"PTAH_FROM":                   "string:1, stringArray:1, stringSlice:2",

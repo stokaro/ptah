@@ -179,6 +179,7 @@ var projectSettingsByVerb = map[string]string{
 	"compat schema validate":      "env",
 	"compat script exec":          "env",
 	"compat script loop":          "env",
+	"compat script push":          "env",
 	"compat script query":         "env",
 	"compat script test":          "env",
 	"compat security":             "env",

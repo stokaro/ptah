@@ -204,8 +204,8 @@
       "note": "Declared in HCL, as in Atlas."
     },
     "script push": {
-      "status": "planned",
-      "note": "stokaro/ptah#8219"
+      "status": "supported",
+      "note": "Writes an OCI registry or a bucket. The `repo` block of `script` names it."
     },
     "script query": {
       "status": "supported",

@@ -1149,7 +1149,9 @@ test {
 Sources can be files or directories relative to the project. Missing files
 fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
 An environment's separate `script { src = "file://scripts" }` supplies the
-scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+scripts to execute with its `url`. Use `dev` for script tests. A `repo` block in it
+takes `name`, `url` and `backup`: the repository that `script push` writes and an
+`atlas://` script source is read from. Strict mode
 keeps the community behavior for `test`. It validates object values for
 `migrate` and `schema` but does not run cases.
 

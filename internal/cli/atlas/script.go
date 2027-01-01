@@ -12,6 +12,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasscript"
 	"ptah.run/internal/builtinconnectors"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -59,6 +60,7 @@ wrong rows quietly.`,
 	}
 
 	cmd.AddCommand(newAtlasScriptTestCommand())
+	cmd.AddCommand(newAtlasScriptPushCommand())
 	for _, kind := range []atlasscript.Kind{
 		atlasscript.KindLoop, atlasscript.KindQuery, atlasscript.KindExec,
 	} {
@@ -80,7 +82,8 @@ func newAtlasScriptKindCommand(kind atlasscript.Kind, opts *scriptOptions) *cobr
 	flags := cmd.Flags()
 	flags.StringVar(&opts.url, "url", "", "Database URL the script runs against")
 	registerAtlasProjectFlags(flags, &opts.project)
-	flags.StringArrayVar(&opts.files, "file", nil, "Local script file or directory of .script.hcl files (repeatable)")
+	flags.StringArrayVar(&opts.files, "file", nil,
+		"Script file, directory of .script.hcl files, or atlas:// reference to published scripts (repeatable)")
 	flags.StringVar(&opts.format, "format", "", "Render the execution report with a Go template")
 	flags.StringVar(&opts.run, "run", "", "Regular expression selecting exactly one script")
 	flags.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only the script's product, not the per-step report")
@@ -98,18 +101,21 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 		return failAtlasCommand(cmd, err)
 	}
 	defer closeAtlasProject(&project, &runErr)
-	files := opts.files
-	if !cmd.Flags().Changed("file") {
-		files, err = projectPaths(flags, project.ScriptSources)
-		if err != nil {
-			return failAtlasCommand(cmd, err)
-		}
+	paths, err := scriptSources(cmd, flags, project.Config, opts.files)
+	if err != nil {
+		return failAtlasCommand(cmd, err)
+	}
+	// Read on every run of the verb, so that a malformed value does not wait
+	// for a run that reads a registry.
+	plainHTTP, err := atlasregistry.PlainHTTP.Resolve()
+	if err != nil {
+		return failAtlasCommand(cmd, err)
 	}
 	url := opts.url
 	if !cmd.Flags().Changed("url") {
 		url = project.DatabaseURL
 	}
-	if len(files) == 0 {
+	if len(paths) == 0 {
 		return failAtlasCommand(cmd, fmt.Errorf(`required flag(s) "file" not set`))
 	}
 	if url == "" {
@@ -121,7 +127,11 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 		return failAtlasCommand(cmd, err)
 	}
 	maps.Copy(vars, project.SchemaVariables())
-	script, err := atlasscript.Load(files, kind, opts.run, vars)
+	files, err := readScriptSources(cmd.Context(), paths, project.ScriptRepo, plainHTTP)
+	if err != nil {
+		return failAtlasCommand(cmd, err)
+	}
+	script, err := atlasscript.LoadFiles(files, kind, opts.run, vars)
 	if err != nil {
 		return failAtlasCommand(cmd, err)
 	}
