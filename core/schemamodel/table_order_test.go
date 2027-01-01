@@ -67,12 +67,12 @@ func TestFinalize_OrdersAChainWithASelfReference(t *testing.T) {
 	c.Assert(tableNames(database), qt.DeepEquals, []string{"tenants", "users", "locations", "areas"})
 }
 
-// The planner creates the tables in the finalized order and adds every foreign
-// key after them, the self-reference included.
-func TestFinalize_ThePlanCreatesAChainInOrder(t *testing.T) {
+// The planner creates the tables of the chain in the order of their references
+// and adds every foreign key after them, the self-reference included. It orders
+// them itself, whatever order the diff lists them in.
+func TestPostgresPlan_CreatesAChainInOrder(t *testing.T) {
 	c := qt.New(t)
 	database := tenantChain()
-	schemamodel.Finalize(database)
 	diff := &difftypes.SchemaDiff{
 		TablesAdded: difftypes.TableCreationsFor(database, identifier.ForDialect("postgres"), tableNames(database)...),
 	}

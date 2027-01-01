@@ -702,11 +702,14 @@ func (p *Parser) readPathElement(start int) (pathElement, error) {
 	}
 }
 
-// isQuotedWith reports whether text opens and closes with quote. The lexer also
-// returns a token for a quote that the document never closes, which can be the
-// quote alone.
+// isQuotedWith reports whether text opens with quote and closes with it. The
+// lexer also returns a token for a quote that the document never closes: the
+// quote alone, or a text whose last quote is the second half of a doubled one.
 func isQuotedWith(text, quote string) bool {
-	return len(text) >= 2*len(quote) && strings.HasPrefix(text, quote) && strings.HasSuffix(text, quote)
+	if len(text) < 2*len(quote) || !strings.HasPrefix(text, quote) || !strings.HasSuffix(text, quote) {
+		return false
+	}
+	return !strings.Contains(strings.ReplaceAll(text[len(quote):len(text)-len(quote)], quote+quote, ""), quote)
 }
 
 // parseResetSearchPath reads RESET search_path and RESET ALL, which select

@@ -49,15 +49,32 @@ func Literals(dir string, containing ...string) ([]string, error) {
 	return slices.Compact(literals), nil
 }
 
-// MustLiterals is [Literals] for a fuzz target. It ends the test when it finds
-// no seed.
+// maxSeeds is the most seeds a target starts from. go test runs every seed
+// before it changes one, and counts that time against -fuzztime, so with
+// thousands of them a short run ends before it fuzzes.
+const maxSeeds = 300
+
+// MustLiterals is [Literals] for a fuzz target, thinned out evenly to a number
+// of seeds that a short run gets through. It ends the test when it finds none.
 func MustLiterals(tb testing.TB, dir string, containing ...string) []string {
 	tb.Helper()
 	literals, err := Literals(dir, containing...)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return literals
+	return thinned(literals, maxSeeds)
+}
+
+// thinned returns at most limit of the values, taken at even distances.
+func thinned(values []string, limit int) []string {
+	if len(values) <= limit {
+		return values
+	}
+	kept := make([]string, limit)
+	for i := range kept {
+		kept[i] = values[i*len(values)/limit]
+	}
+	return kept
 }
 
 func containsAll(text string, parts []string) bool {
