@@ -44,6 +44,17 @@ func TestLibSQLDriverConfigMatchesTheMeasuredTransports(t *testing.T) {
 		wantDSN:    "ws://127.0.0.1:8080",
 		wantRemote: true,
 	}, {
+		name:       "the websocket form over TLS",
+		url:        "libsql+wss://db.example.com?authToken=t",
+		wantDriver: "libsql",
+		wantDSN:    "wss://db.example.com?authToken=t",
+		wantRemote: true,
+	}, {
+		// The binary opens the file, so no server is reached for it.
+		name:       "the local file form",
+		url:        "libsql+file:///tmp/local.db",
+		wantRemote: false,
+	}, {
 		name:       "a local sqlite file is not a libsql url",
 		url:        "sqlite://local.db",
 		wantRemote: false,
@@ -74,6 +85,8 @@ func TestLibSQLResolvesToTheSQLiteDialect(t *testing.T) {
 	// and the binary's own errors on these URLs are prefixed `sqlite:`.
 	c.Assert(platform.NormalizeDialect("libsql"), qt.Equals, platform.SQLite)
 	c.Assert(platform.NormalizeDialect("libsql+ws"), qt.Equals, platform.SQLite)
+	c.Assert(platform.NormalizeDialect("libsql+wss"), qt.Equals, platform.SQLite)
+	c.Assert(platform.NormalizeDialect("libsql+file"), qt.Equals, platform.SQLite)
 	// Not a driver the binary has, so not a dialect Ptah invents.
 	c.Assert(platform.NormalizeDialect("libsql+http"), qt.Equals, "")
 }

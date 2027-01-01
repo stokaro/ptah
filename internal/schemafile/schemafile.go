@@ -160,7 +160,7 @@ type Options struct {
 	// [LoadSources] sets it per source, which is the whole point: the pinned
 	// Atlas community binary scopes a data source's vars to the files
 	// that data source selects and passes no `--var` into them at all.
-	VarValues map[string]string
+	VarValues map[string]cty.Value
 
 	// SchemaScope names the one schema this run is limited to. Empty means the
 	// run is realm-scoped and every schema the source declares is reachable.
@@ -995,7 +995,7 @@ type Source struct {
 	Path string
 	// VarValues are the variable values that apply to THIS source alone.
 	// Meaningful only when VarsScoped is set.
-	VarValues map[string]string
+	VarValues map[string]cty.Value
 	// VarsScoped reports that the source carries its own variable scope, so the
 	// load-wide [Options.Vars] and [Options.VarValues] must not reach it.
 	//

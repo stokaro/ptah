@@ -61,7 +61,7 @@ func (p atlasParser) parseTests(block *hclsyntax.Block, cfg *Config) error {
 		if err != nil {
 			return err
 		}
-		vars, err := p.hclSchemaVarsAttr(child.Body.Attributes["vars"])
+		vars, err := p.testVarsAttr(child.Body.Attributes["vars"])
 		if err != nil {
 			return err
 		}

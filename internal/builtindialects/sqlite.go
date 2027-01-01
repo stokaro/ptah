@@ -2,13 +2,15 @@ package builtindialects
 
 import "ptah.run/core/platform/descriptor"
 
-// sqlite is SQLite. libsql and libsql+ws reach a libSQL server, which keeps
-// SQLite's schema semantics over its own transport (#1615).
+// sqlite is SQLite. libsql, libsql+ws and libsql+wss reach a libSQL server,
+// which keeps SQLite's schema semantics over its own transport (#1615).
+// libsql+file names a local file, which Ptah opens with SQLite's own driver.
+// They are the four forms the Atlas community binary opens.
 func sqlite() descriptor.Dialect {
 	return descriptor.Dialect{
 		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true},
 		Name:          "sqlite",
-		Aliases:       []string{"sqlite3", "libsql", "libsql+ws"},
+		Aliases:       []string{"sqlite3", "libsql", "libsql+ws", "libsql+wss", "libsql+file"},
 		DefaultSchema: "main",
 		// Measured on sqlite3 3.54.0: after CREATE TABLE temp.t, TEMP.t,
 		// "temp".t or [TEMP].t, sqlite_schema is empty and sqlite_temp_schema
@@ -188,9 +190,9 @@ func sqlite() descriptor.Dialect {
 		},
 
 		// Database URLs and the Atlas contract: what internal/atlasurl, the
-		// Atlas reports and the Atlas HCL reader and writer read. A libsql URL
-		// names a server, so its schemes are no file schemes.
-		URLs: descriptor.URLs{FileSchemes: []string{"sqlite", "sqlite3", "file"}},
+		// Atlas reports and the Atlas HCL reader and writer read. The other
+		// libsql schemes name a server, so they are no file schemes.
+		URLs: descriptor.URLs{FileSchemes: []string{"sqlite", "sqlite3", "file", "libsql+file"}},
 		Atlas: descriptor.Atlas{
 			CatalogForm: descriptor.SQLiteCatalogForm,
 			Schema:      "main",

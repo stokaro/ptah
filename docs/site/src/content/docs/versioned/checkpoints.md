@@ -141,6 +141,7 @@ a routine, which the server does not record in `mysql.procs_priv`.
 | `--migrations-dir` | Directory to checkpoint (default `./migrations`). |
 | `--version` | Checkpoint version; defaults to one above the newest migration (`ptah` format) or a UTC timestamp raised to that bound when the bound is higher (`atlas` format). Must be positive and above every existing version; at most ten digits under `ptah`, and never exactly ten rendered digits under `atlas`. |
 | `--description` | Description used in the file name (default `checkpoint`). |
+| `--tag` | Tag stored after the directive of an Atlas-format checkpoint, such as `v1.0`. |
 | `--dialect` | Asserted dialect; inferred from the shadow database when omitted. |
 | `--schemas` | Comma-separated schemas to introspect. |
 | `--dir-format` | Checkpoint convention: `ptah` (default) or `atlas`. `auto` is refused. |
@@ -404,10 +405,9 @@ fast.
 
 ## Atlas-compatible surface
 
-The `ptah-compat` binary's `migrate checkpoint [name]` forwards to the native
+The `ptah-compat` binary's `migrate checkpoint [tag]` forwards to the native
 command for drop-in Atlas familiarity: `--dir` maps to the migrations directory, `--dev-url`
-to the shadow database, and the optional positional name to the checkpoint
-description.
+to the shadow database, and the optional positional tag to `--tag`.
 
 On the compat surface `--dir-format` defaults to `atlas`, matching the default
 Atlas registers, so an unflagged Atlas pipeline gets an Atlas-format checkpoint

@@ -72,6 +72,10 @@ func (r Report) Err() error {
 // Every requirement is evaluated, not just the first that fails. An operator
 // fixing a pipeline wants the whole list, because finding one violation per run
 // turns a five-minute fix into five deployments.
+//
+// The reference names an artifact in a registry or in an image layout. Every
+// requirement means the same for both; a layout cannot meet RequireDigestPin,
+// because its reference has no digest form.
 func Verify(
 	ctx context.Context,
 	client *ociartifact.Client,
@@ -84,29 +88,22 @@ func Verify(
 	if err := policy.Validate(); err != nil {
 		return Report{}, err
 	}
-	ref, err := ociartifact.ParseRef(reference)
-	if err != nil {
-		return Report{}, err
-	}
-	report := Report{Reference: ref.String()}
-
-	if policy.RequireDigestPin {
-		if !ref.IsDigest() {
-			report.Findings = append(report.Findings, Finding{
-				Requirement: "require_digest_pin",
-				Detail: "the reference names a tag, which is a pointer somebody else can move " +
-					"between the decision to trust this artifact and its application",
-			})
-		} else {
-			report.Satisfied = append(report.Satisfied, "require_digest_pin")
-		}
-	}
-
 	info, err := client.Inspect(ctx, reference)
 	if err != nil {
 		return Report{}, err
 	}
-	report.Digest = info.Descriptor.Digest.String()
+	report := Report{Reference: info.Reference.String(), Digest: info.Descriptor.Digest.String()}
+
+	if policy.RequireDigestPin {
+		if detail := digestPinRefusal(info.Reference); detail == "" {
+			report.Satisfied = append(report.Satisfied, "require_digest_pin")
+		} else {
+			report.Findings = append(report.Findings, Finding{
+				Requirement: "require_digest_pin",
+				Detail:      detail,
+			})
+		}
+	}
 
 	if len(policy.ArtifactTypes) > 0 {
 		if slices.Contains(policy.ArtifactTypes, info.ArtifactType) {
@@ -139,7 +136,7 @@ func Verify(
 
 	if policy.RequireSignature {
 		// A tag can move between reading the manifest and looking up its signatures.
-		_, discovered, err := client.DiscoverReferrers(ctx, ref.PinnedString(report.Digest), "")
+		discovered, err := client.DiscoverReferrersOf(ctx, reference, info.Descriptor, "")
 		if err != nil {
 			return Report{}, err
 		}
@@ -153,6 +150,24 @@ func Verify(
 		}
 	}
 	return report, nil
+}
+
+// digestPinRefusal says why a reference does not pin the artifact by digest, and
+// is empty for one that does.
+//
+// An image layout is refused like any other tag. Its reference has no digest
+// form, so the requirement can be met only after the artifact is in a registry.
+func digestPinRefusal(ref ociartifact.Reference) string {
+	switch {
+	case ref.IsDigest():
+		return ""
+	case ref.IsLayout():
+		return "an OCI image layout selects by tag only, so its reference cannot pin a digest; " +
+			"copy the artifact into a registry with `ptah oci copy` to pin it there"
+	default:
+		return "the reference names a tag, which is a pointer somebody else can move " +
+			"between the decision to trust this artifact and its application"
+	}
 }
 
 const sigstoreBundle = "application/vnd.dev.sigstore.bundle.v0.3+json"

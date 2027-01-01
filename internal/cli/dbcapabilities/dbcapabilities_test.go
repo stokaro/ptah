@@ -527,8 +527,15 @@ func TestWriteProfile_TextCarriesEveryValueTheJSONCarries(t *testing.T) {
 	// nothing would satisfy the loop below, and the census would pass by
 	// examining no value at all. Eighteen is what this profile carries — twelve
 	// strings across the four blocks, the identifier limit's number and unit,
-	// and one key per capability entry.
-	leaves := jsonLeaves(c, json.RawMessage(document.Bytes()))
+	// and one key per capability entry. The two fields that name the document and
+	// its version describe no server, so the text leaves them out.
+	var profile map[string]json.RawMessage
+	c.Assert(json.Unmarshal(document.Bytes(), &profile), qt.IsNil)
+	delete(profile, "contract_version")
+	delete(profile, "command")
+	body, err := json.Marshal(profile)
+	c.Assert(err, qt.IsNil)
+	leaves := jsonLeaves(c, json.RawMessage(body))
 	c.Assert(leaves, qt.HasLen, 18)
 	for _, leaf := range leaves {
 		c.Assert(text.String(), qt.Contains, leaf)
@@ -621,6 +628,8 @@ func TestCapabilitiesCommand_JSONNamesItsTopLevelKeys(t *testing.T) {
 		"capabilities",
 		"capability_preset",
 		"certification",
+		"command",
+		"contract_version",
 		"dialect",
 		"server",
 		"traits",
@@ -645,6 +654,8 @@ func TestWriteProfile_JSONNamesEveryKey(t *testing.T) {
 		"capabilities",
 		"capability_preset",
 		"certification",
+		"command",
+		"contract_version",
 		"dialect",
 		"server",
 		"traits",
@@ -705,9 +716,9 @@ func TestWriteProfile_FailurePath(t *testing.T) {
 			wantErr: `invalid --format value "": expected text or json`,
 		},
 		{
-			name:    "format that differs only in case",
-			format:  "JSON",
-			wantErr: `invalid --format value "JSON": expected text or json`,
+			name:    "a prefix of a format",
+			format:  "js",
+			wantErr: `invalid --format value "js": expected text or json`,
 		},
 	}
 

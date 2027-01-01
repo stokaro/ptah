@@ -35,22 +35,19 @@ type RegistryCapabilities struct {
 	Detail string
 }
 
-// Tags lists the tags of a reference's repository, in registry order.
+// Tags lists the tags of the repository or the image layout a reference names,
+// in the order the store returns them. The reference's own selector is not read.
 func (c *Client) Tags(ctx context.Context, rawRef string) ([]string, error) {
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	ref, err := ParseRef(rawRef)
-	if err != nil {
-		return nil, err
-	}
-	repository, err := c.repository(ref)
+	endpoint, err := c.attachmentEndpoint(ctx, rawRef, attachmentRead)
 	if err != nil {
 		return nil, err
 	}
 	var tags []string
 	limit := c.options.Limits.normalized().Referrers
-	err = repository.Tags(ctx, "", func(page []string) error {
+	err = endpoint.repository.Tags(ctx, "", func(page []string) error {
 		for _, tag := range page {
 			if len(tags) >= limit {
 				return fmt.Errorf("%w: more than %d tags", ErrArtifactLimit, limit)
@@ -60,7 +57,7 @@ func (c *Client) Tags(ctx context.Context, rawRef string) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list tags of %s: %w", ref, err)
+		return nil, fmt.Errorf("list tags of %s: %w", endpoint.display, err)
 	}
 	return tags, nil
 }
@@ -73,6 +70,9 @@ func (c *Client) Tags(ctx context.Context, rawRef string) ([]string, error) {
 // so promoting through it re-derives content that was already reviewed. Moving
 // the alias alone keeps the digest identical by construction, which is what
 // makes the promoted artifact the same artifact rather than an equal one.
+//
+// The reference names a registry repository or an image layout that exists. A
+// layout that is missing is an error: there is nothing in it to name.
 func (c *Client) Retag(ctx context.Context, rawRef string, tags []string) (ocispec.Descriptor, []string, error) {
 	tags, err := validatedTags(tags)
 	if err != nil {
@@ -85,17 +85,13 @@ func (c *Client) Retag(ctx context.Context, rawRef string, tags []string) (ocisp
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	ref, err := ParseRef(rawRef)
+	endpoint, err := c.attachmentEndpoint(ctx, rawRef, attachmentWrite)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, err
 	}
-	repository, err := c.repository(ref)
+	descriptor, err := endpoint.repository.Resolve(ctx, endpoint.selector)
 	if err != nil {
-		return ocispec.Descriptor{}, nil, err
-	}
-	descriptor, err := repository.Resolve(ctx, ref.Selector())
-	if err != nil {
-		return ocispec.Descriptor{}, nil, fmt.Errorf("resolve %s: %w", ref, err)
+		return ocispec.Descriptor{}, nil, fmt.Errorf("resolve %s: %w", endpoint.display, err)
 	}
 	// Aliases move one at a time and the applied ones are reported even when a
 	// later one fails, for the same reason a partial push reports what it did:
@@ -103,7 +99,7 @@ func (c *Client) Retag(ctx context.Context, rawRef string, tags []string) (ocisp
 	// registry to learn which environment now points at the new build.
 	var applied []string
 	for _, tag := range tags {
-		if err := repository.Tag(ctx, descriptor, tag); err != nil {
+		if err := endpoint.target.Tag(ctx, descriptor, tag); err != nil {
 			return descriptor, applied, &PartialPushError{
 				Descriptor:  descriptor,
 				AppliedTags: applied,
@@ -291,7 +287,13 @@ func (c *Client) CopyArtifact(
 // back to the tag schema, and a refusal that names the API as unsupported is
 // the registry saying no. Anything else is a failure to ask, which is reported
 // as such rather than folded into a no.
+//
+// An image layout is refused with [ErrRegistryRequired]: it has no server to
+// ask.
 func (c *Client) Capabilities(ctx context.Context, rawRef string) (RegistryCapabilities, error) {
+	if err := requireRegistry(rawRef, "a capability report"); err != nil {
+		return RegistryCapabilities{}, err
+	}
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 

@@ -34,9 +34,9 @@
 //   - MySQL and MariaDB, reached with one driver and told apart by the server
 //     itself.
 //   - SQLite: local file, URI, and in-memory databases with PRAGMA-backed
-//     introspection -- plus a remote libsql (Turso) server through libsql://
-//     and libsql+ws://, which serves the same SQLite schema surface over a
-//     different transport.
+//     introspection -- plus a remote libsql (Turso) server through libsql://,
+//     libsql+ws:// and libsql+wss://, which serves the same SQLite schema
+//     surface over a different transport.
 //   - ClickHouse: MergeTree-family subset with system catalog introspection.
 //   - SQL Server: T-SQL subset with schemas, IDENTITY, indexes, and core
 //     constraints.
@@ -141,7 +141,7 @@
 //   - Standard URLs: postgres://user:pass@host:port/database
 //   - MySQL TCP URLs: mysql://user:pass@tcp(host:port)/database
 //   - SQLite URLs: sqlite:///absolute/path.db, sqlite://relative.db, sqlite:///:memory:
-//   - Remote libsql URLs: libsql://host and libsql+ws://host
+//   - Remote libsql URLs: libsql://host, libsql+ws://host and libsql+wss://host
 //   - SQL Server URLs: sqlserver://user:pass@host:1433?database=name&encrypt=disable
 //   - Connection parameters: URLs with query parameters for SSL, charset, etc.
 //

@@ -1,7 +1,9 @@
 package migratetests_test
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -23,9 +25,12 @@ func TestCompatCommand_ATargetFlagTakesTheValueAfterIt(t *testing.T) {
 		"--dir", "file://"+migrationsDir, "--dev-url", devURL)
 
 	c.Assert(err, qt.IsNil)
-	written, err := filepath.Glob(filepath.Join(migrationsDir, "*_named.sql"))
+	written, err := filepath.Glob(filepath.Join(migrationsDir, "*_checkpoint.sql"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(written, qt.HasLen, 1)
+	contents, err := os.ReadFile(written[0])
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.HasPrefix(string(contents), "-- atlas:checkpoint named\n"), qt.IsTrue, qt.Commentf("%s", contents))
 }
 
 // TestCompatCommand_ATargetFlagReadsAlikeWithAndWithoutEquals runs each verb

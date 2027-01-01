@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/schemaload"
@@ -145,9 +146,8 @@ func validateExportSource(opts exportOptions) error {
 			exportFromFlag, exportSourceDB,
 		)
 	default:
-		return fmt.Errorf("unsupported --%s %q: expected %s, %s, %s, %s, or %s",
-			exportFromFlag, opts.from,
-			exportFormatGo, exportFormatYAML, exportFormatHCL, exportFormatSQL, exportFormatDBML)
+		_, err := flagvalue.OneOf(exportFromFlag, opts.from, exportSourceFormats...)
+		return err
 	}
 }
 

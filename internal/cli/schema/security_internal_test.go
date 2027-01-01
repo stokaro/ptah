@@ -84,26 +84,31 @@ func TestValidateSecurityFailOn(t *testing.T) {
 	tests := []struct {
 		name    string
 		failOn  string
+		want    string
 		wantErr string
 	}{
-		{name: "error", failOn: securityFailOnError, wantErr: ""},
-		{name: "any", failOn: securityFailOnAny, wantErr: ""},
-		{name: "none", failOn: securityFailOnNone, wantErr: ""},
+		{name: "error", failOn: securityFailOnError, want: securityFailOnError},
+		{name: "any", failOn: securityFailOnAny, want: securityFailOnAny},
+		{name: "none", failOn: securityFailOnNone, want: securityFailOnNone},
+		{name: "another letter case", failOn: "ANY", want: securityFailOnAny},
 		{
 			name:   "a threshold nothing understands",
 			failOn: "critical",
 			// The message names every accepted value, because an operator who
 			// guessed once will guess again without the list.
-			wantErr: `--fail-on must be error, any or none, got "critical"`,
+			wantErr: `invalid --fail-on value "critical": expected error, any, or none`,
 		},
-		{name: "the empty string", failOn: "", wantErr: `--fail-on must be error, any or none, got ""`},
+		{name: "the empty string", failOn: "", wantErr: `invalid --fail-on value "": expected error, any, or none`},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(errorMessage(validateSecurityFailOn(test.failOn)), qt.Equals, test.wantErr)
+			got, err := readSecurityFailOn(test.failOn)
+
+			c.Assert(errorMessage(err), qt.Equals, test.wantErr)
+			c.Assert(got, qt.Equals, test.want)
 		})
 	}
 }

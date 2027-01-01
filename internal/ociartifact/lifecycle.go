@@ -67,40 +67,38 @@ func LayerName(layer ocispec.Descriptor) string {
 // This is the first half of the pinning operation a CI pipeline needs: resolve
 // a mutable tag, record the digest, then plan and apply that digest rather than
 // the tag, so that a tag moved between the two steps cannot change what runs.
+//
+// The reference names a registry repository or an image layout. A layout
+// selects by tag only, so the returned reference has no pinned form
+// ([Reference.PinnedString]) and the descriptor's digest is the whole answer.
 func (c *Client) Resolve(ctx context.Context, rawRef string) (Reference, ocispec.Descriptor, error) {
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	ref, err := ParseRef(rawRef)
+	endpoint, err := c.attachmentEndpoint(ctx, rawRef, attachmentRead)
 	if err != nil {
 		return Reference{}, ocispec.Descriptor{}, err
 	}
-	repository, err := c.repository(ref)
+	descriptor, err := endpoint.repository.Resolve(ctx, endpoint.selector)
 	if err != nil {
-		return Reference{}, ocispec.Descriptor{}, err
+		return Reference{}, ocispec.Descriptor{}, fmt.Errorf("resolve %s: %w", endpoint.display, err)
 	}
-	descriptor, err := repository.Resolve(ctx, ref.Selector())
-	if err != nil {
-		return Reference{}, ocispec.Descriptor{}, fmt.Errorf("resolve %s: %w", ref, err)
-	}
-	return ref, descriptor, nil
+	return endpoint.reference, descriptor, nil
 }
 
-// Inspect reads one manifest and reports what it declares.
+// Inspect reads one manifest, in a registry or in an image layout, and reports
+// what it declares.
 func (c *Client) Inspect(ctx context.Context, rawRef string) (ManifestInfo, error) {
 	ctx, cancel := c.operationContext(ctx)
 	defer cancel()
 
-	ref, err := ParseRef(rawRef)
+	endpoint, err := c.attachmentEndpoint(ctx, rawRef, attachmentRead)
 	if err != nil {
 		return ManifestInfo{}, err
 	}
-	repository, err := c.repository(ref)
-	if err != nil {
-		return ManifestInfo{}, err
-	}
+	ref := endpoint.reference
 	limits := c.options.Limits.normalized()
-	descriptor, manifestBytes, err := oras.FetchBytes(ctx, repository, ref.Selector(), oras.FetchBytesOptions{
+	descriptor, manifestBytes, err := oras.FetchBytes(ctx, endpoint.repository, endpoint.selector, oras.FetchBytesOptions{
 		MaxBytes: limits.ManifestBytes,
 	})
 	if err != nil {
@@ -159,18 +157,50 @@ func (c *Client) DiscoverReferrers(
 	if err != nil {
 		return ocispec.Descriptor{}, nil, err
 	}
-	repository := endpoint.repository
-	ref := endpoint.reference
-	subject, err := repository.Resolve(ctx, endpoint.selector)
+	subject, err := endpoint.repository.Resolve(ctx, endpoint.selector)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, fmt.Errorf(
 			"resolve referrer subject %s: %w", endpoint.display, err)
 	}
-	discovered, err := DiscoverReferrersFrom(ctx, repository, subject, artifactType, c.options.Limits)
+	discovered, err := c.discoverAt(ctx, endpoint, subject, artifactType)
 	if err != nil {
-		return ocispec.Descriptor{}, nil, fmt.Errorf("list referrers for %s: %w", ref, err)
+		return ocispec.Descriptor{}, nil, err
 	}
 	return subject, discovered, nil
+}
+
+// DiscoverReferrersOf lists the referrers of a manifest the caller has already
+// read, in the store rawRef names.
+//
+// It takes the subject rather than resolving rawRef again. A tag can move
+// between the two reads, and the answer would then describe another manifest.
+func (c *Client) DiscoverReferrersOf(
+	ctx context.Context,
+	rawRef string,
+	subject ocispec.Descriptor,
+	artifactType string,
+) ([]DiscoveredReferrer, error) {
+	ctx, cancel := c.operationContext(ctx)
+	defer cancel()
+
+	endpoint, err := c.attachmentEndpoint(ctx, rawRef, attachmentRead)
+	if err != nil {
+		return nil, err
+	}
+	return c.discoverAt(ctx, endpoint, subject, artifactType)
+}
+
+func (c *Client) discoverAt(
+	ctx context.Context,
+	endpoint attachmentEndpoint,
+	subject ocispec.Descriptor,
+	artifactType string,
+) ([]DiscoveredReferrer, error) {
+	discovered, err := DiscoverReferrersFrom(ctx, endpoint.repository, subject, artifactType, c.options.Limits)
+	if err != nil {
+		return nil, fmt.Errorf("list referrers for %s: %w", endpoint.display, err)
+	}
+	return discovered, nil
 }
 
 // ReferrerRepository is the registry surface referrer discovery reads.

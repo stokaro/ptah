@@ -1,7 +1,9 @@
 // Package agenttarget carries the live databases an agent may be permitted to
 // inspect.
 //
-// A target is operator-configured and immutable for the life of the process.
+// A target is operator-configured, and the database it names is fixed for the
+// life of the process. Only its credentials may change, when the operator gave a
+// reference to the address instead of the address itself.
 // The model never supplies one: it may name a target by the identity the
 // operator gave it, and nothing else. That is the whole point of the package.
 //
@@ -52,9 +54,15 @@ type Target struct {
 	id      string
 	name    string
 	url     string
+	resolve func() (string, error)
 	class   agentpolicy.DatabaseClass
 	display string
 }
+
+// ErrMoved reports a reference that names another database than it named when
+// the process started.
+var ErrMoved = agentdiag.Sentinel(agentdiag.CodeInvalidDatabaseURL,
+	"the address no longer names the database this process was started with; restart it to use another one")
 
 // Config describes one target as the operator gave it.
 type Config struct {
@@ -64,6 +72,10 @@ type Config struct {
 	// URL is the connection string. It never leaves this package except to
 	// open a connection.
 	URL string
+	// Resolve reads the connection string again, for an operator who gave a
+	// reference to it. It is called for each connection, so a password or a
+	// token that changed after startup is used. Nil keeps URL.
+	Resolve func() (string, error)
 	// Class is the trust classification. It comes from the operator, never
 	// from the URL: see [Classify].
 	Class agentpolicy.DatabaseClass
@@ -94,6 +106,7 @@ func New(cfg Config) (*Target, error) {
 		id:      identify(name, cfg.URL),
 		name:    name,
 		url:     cfg.URL,
+		resolve: cfg.Resolve,
 		class:   class,
 		display: display(cfg.URL),
 	}, nil
@@ -118,9 +131,45 @@ func (t *Target) Class() agentpolicy.DatabaseClass { return t.class }
 // host and database name, and never a credential.
 func (t *Target) Display() string { return t.display }
 
-// URL is the connection string. It is for opening a connection and nothing
-// else: it is not shown, logged, recorded or returned.
-func (t *Target) URL() string { return t.url }
+// URL is the connection string for one connection. It is for opening it and
+// nothing else: it is not shown, logged, recorded or returned.
+//
+// A target configured with [Config.Resolve] reads it again on each call, and
+// refuses an address that names another server or database with [ErrMoved]. An
+// approval is bound to the database the process was started with, and whoever
+// can write the referenced file must not be able to move it.
+func (t *Target) URL() (string, error) {
+	if t.resolve == nil {
+		return t.url, nil
+	}
+	current, err := t.resolve()
+	if err != nil {
+		return "", fmt.Errorf("read the address of database target %q: %w", t.name, err)
+	}
+	if addressWithoutLogin(current) != addressWithoutLogin(t.url) {
+		return "", fmt.Errorf("database target %q: %w", t.name, ErrMoved)
+	}
+	return current, nil
+}
+
+// addressWithoutLogin is a connection string without its user, password and
+// secret parameters, which is everything that says which database it names and
+// how it is reached. A login a secret manager issues can change its user name
+// together with its password.
+func addressWithoutLogin(connectionURL string) string {
+	displayed, _ := dburldisplay.Layout(connectionURL)
+	if mysqlURL, err := atlasurl.ParseMySQLURL(displayed); err == nil {
+		rendered := mysqlURL.URL()
+		rendered.User = nil
+		return rendered.String()
+	}
+	parsed, err := url.Parse(displayed)
+	if err != nil {
+		return displayed
+	}
+	parsed.User = nil
+	return parsed.String()
+}
 
 // Set is the collection of targets one process was configured with.
 type Set struct {

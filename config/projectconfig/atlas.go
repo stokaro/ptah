@@ -87,6 +87,10 @@ type AtlasLoadOptions struct {
 	// option for its strict policy. The zero value mints the token when a
 	// selected value reaches the block.
 	RejectAzureDBToken bool
+	// RejectBareTxMode refuses `tx_mode = none` without quotes in a migration
+	// block, as the community binary does. The zero value reads the bare words
+	// none, file and all like the quoted ones.
+	RejectBareTxMode bool
 	// RejectDatabricksLakebaseToken rejects the declaration even if the
 	// selected environment never requests a credential.
 	RejectDatabricksLakebaseToken bool
@@ -329,6 +333,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
 	p.strictSensitiveMode = opts.StrictSensitiveMode
 	p.strictLint = opts.StrictLint
+	p.rejectBareTxMode = opts.RejectBareTxMode
 	p.resolveLintCheck = opts.ResolveLintCheck
 	p.ignoreTests = opts.IgnoreTests
 	p.rejectCloudDatabases = opts.RejectCloudDatabases
@@ -447,6 +452,7 @@ type atlasParser struct {
 	ignoreRepoStorage         bool
 	strictSensitiveMode       bool
 	strictLint                bool
+	rejectBareTxMode          bool
 	resolveLintCheck          func(string) []string
 	rejectCloudDatabases      bool
 	ignoreVersionedExtensions bool
@@ -535,7 +541,7 @@ type atlasParser struct {
 type hclSchemaVarScope struct {
 	// values is the decoded `vars` map, nil when the block declares none. A nil
 	// map still scopes: see [Config.SchemaSourceVars].
-	values map[string]string
+	values map[string]cty.Value
 	// urls are the file:// URLs this block put into data.hcl_schema.<name>.url.
 	urls []string
 }
@@ -1849,7 +1855,15 @@ func (p atlasParser) parseMigrationAttr(
 		migration.ExecOrder = strings.ReplaceAll(strings.ToLower(value), "_", "-")
 		cfg.presence.mark(fieldMigrationExecOrder)
 	case "tx_mode":
-		value, err := p.stringAttr(attrName, attr)
+		// The community binary declares no enum for this attribute and refuses
+		// a bare word as an unknown variable.
+		read := p.stringAttr
+		if !p.rejectBareTxMode {
+			read = func(name string, attr *hclsyntax.Attribute) (string, error) {
+				return p.bareWordOrStringAttr(name, attr, "none", "file", "all")
+			}
+		}
+		value, err := read(attrName, attr)
 		if err != nil {
 			return err
 		}
@@ -2573,6 +2587,7 @@ func (p atlasParser) parseMigrateFormat(block *hclsyntax.Block, cfg *Config) err
 		"apply":  {destination: &cfg.Format.Migrate.Apply, presence: fieldFormatMigrateApply},
 		"diff":   {destination: &cfg.Format.Migrate.Diff, presence: fieldFormatMigrateDiff},
 		"lint":   {destination: &cfg.Format.Migrate.Lint, presence: fieldFormatMigrateLint},
+		"down":   {destination: &cfg.Format.Migrate.Down, presence: fieldFormatMigrateDown},
 		"drift":  {destination: &cfg.Format.Migrate.Drift, presence: fieldFormatMigrateDrift},
 		"status": {destination: &cfg.Format.Migrate.Status, presence: fieldFormatMigrateStatus},
 	})
@@ -3087,9 +3102,6 @@ type externalSchemaDataSource struct {
 }
 
 func (p atlasParser) externalSchemaDataSource(block *hclsyntax.Block) (externalSchemaDataSource, error) {
-	if len(block.Body.Blocks) > 0 {
-		return externalSchemaDataSource{}, unsupportedBlock(block.Body.Blocks[0])
-	}
 	name := block.Labels[1]
 	source := externalSchemaDataSource{format: "sql"}
 	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
@@ -3097,15 +3109,11 @@ func (p atlasParser) externalSchemaDataSource(block *hclsyntax.Block) (externalS
 			return externalSchemaDataSource{}, err
 		}
 	}
-	if len(source.program) == 0 {
-		return externalSchemaDataSource{}, fmt.Errorf(
-			"atlas.hcl data.external_schema %q requires a non-empty program list at %s:%d",
-			name, block.TypeRange.Filename, block.TypeRange.Start.Line,
-		)
-	}
 	return source, nil
 }
 
+// parseExternalSchemaAttr reads one attribute into source. The names it can be
+// asked for are those [validateAtlasDataSourceShape] accepts.
 func (p atlasParser) parseExternalSchemaAttr(
 	name,
 	attrName string,
@@ -3152,9 +3160,8 @@ func (p atlasParser) parseExternalSchemaAttr(
 			return err
 		}
 		return applyExternalSchemaEnv(name, values, attr, source)
-	default:
-		return unsupportedAttr(attrName, attr)
 	}
+	return nil
 }
 
 func applyExternalSchemaFormat(
@@ -3296,16 +3303,6 @@ func (p atlasParser) resolveExternalSchemaWorkingDir(dir string) string {
 }
 
 func (p atlasParser) hclSchemaDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if len(block.Body.Blocks) > 0 {
-		return cty.NilVal, unsupportedBlock(block.Body.Blocks[0])
-	}
-	for attrName, attr := range attributesInSourceOrder(block.Body.Attributes) {
-		switch attrName {
-		case "path", "paths", "vars":
-		default:
-			return cty.NilVal, unsupportedAttr(attrName, attr)
-		}
-	}
 	values, err := p.hclSchemaVarsAttr(block.Body.Attributes["vars"])
 	if err != nil {
 		return cty.NilVal, err
@@ -3322,12 +3319,7 @@ func (p atlasParser) hclSchemaDataSource(block *hclsyntax.Block) (cty.Value, err
 // object an expression reads them through, returning both so the caller can
 // record the scope without re-deriving the list from the cty value.
 func (p atlasParser) hclSchemaDataSourceURLs(block *hclsyntax.Block) ([]string, cty.Value, error) {
-	pathAttr, hasPath := block.Body.Attributes["path"]
-	pathsAttr, hasPaths := block.Body.Attributes["paths"]
-	switch {
-	case hasPath && hasPaths:
-		return nil, cty.NilVal, unsupportedAttr("paths", pathsAttr)
-	case hasPath:
+	if pathAttr, hasPath := block.Body.Attributes["path"]; hasPath {
 		value, err := p.stringAttr("path", pathAttr)
 		if err != nil {
 			return nil, cty.NilVal, err
@@ -3339,26 +3331,23 @@ func (p atlasParser) hclSchemaDataSourceURLs(block *hclsyntax.Block) ([]string, 
 		return []string{url}, cty.ObjectVal(map[string]cty.Value{
 			"url": cty.StringVal(url),
 		}), nil
-	case hasPaths:
-		values, err := p.stringListAttr("paths", pathsAttr)
+	}
+	pathsAttr := block.Body.Attributes["paths"]
+	values, err := p.stringListAttr("paths", pathsAttr)
+	if err != nil {
+		return nil, cty.NilVal, err
+	}
+	urls := make([]string, 0, len(values))
+	for _, value := range values {
+		url, err := p.atlasLocalFileURL(value, pathsAttr)
 		if err != nil {
 			return nil, cty.NilVal, err
 		}
-		urls := make([]string, 0, len(values))
-		for _, value := range values {
-			url, err := p.atlasLocalFileURL(value, pathsAttr)
-			if err != nil {
-				return nil, cty.NilVal, err
-			}
-			urls = append(urls, url)
-		}
-		return urls, cty.ObjectVal(map[string]cty.Value{
-			"url": ctyStringList(urls),
-		}), nil
-	default:
-		return nil, cty.NilVal, fmt.Errorf("atlas.hcl data.hcl_schema %q requires path or paths at %s:%d",
-			block.Labels[1], block.TypeRange.Filename, block.TypeRange.Start.Line)
+		urls = append(urls, url)
 	}
+	return urls, cty.ObjectVal(map[string]cty.Value{
+		"url": ctyStringList(urls),
+	}), nil
 }
 
 // parseSchemaSources reads the desired-state sources of an env, from either
@@ -3415,19 +3404,19 @@ func (p atlasParser) parseSchemaSources(attr *hclsyntax.Attribute, cfg *Config) 
 func (p atlasParser) schemaSourceVarScopes(
 	attr *hclsyntax.Attribute,
 	urls []string,
-) (map[string]map[string]string, error) {
+) (map[string]map[string]cty.Value, error) {
 	referenced := p.hclSchemaReferences(attr.Expr)
 	if len(referenced) == 0 {
 		return nil, nil
 	}
 	minted := make(map[string]string)
-	scopes := make(map[string]map[string]string)
+	scopes := make(map[string]map[string]cty.Value)
 	// file records one spelling of one URL under the data source that minted
 	// it, and refuses when a block already filed that spelling with different
 	// values. reported is the URL the refusal names, which is always the
 	// project file's own spelling even when the key is the resolved one.
-	file := func(key, reported, owner string, values map[string]string) error {
-		if previous, taken := minted[key]; taken && !maps.Equal(p.hclSchemaScopes[previous].values, values) {
+	file := func(key, reported, owner string, values map[string]cty.Value) error {
+		if previous, taken := minted[key]; taken && !maps.EqualFunc(p.hclSchemaScopes[previous].values, values, cty.Value.RawEquals) {
 			return fmt.Errorf(
 				"atlas.hcl data.hcl_schema %q and %q both select %q with different vars at %s:%d",
 				previous, owner, reported, attr.NameRange.Filename, attr.NameRange.Start.Line,
@@ -3616,12 +3605,51 @@ func appendHCLSchemaTraversalNames(traversals []hcl.Traversal, names *[]string) 
 //	vars = { tenant = [1, 2] }                -> 1  variable "tenant": string
 //	                                                 required
 //
-// The last row is refused HERE rather than by the schema file, because Ptah
-// carries the value as text. That is exit 1 on both binaries for a string-typed
-// variable; for a variable declared `list(string)` the pinned binary may take a
-// list where Ptah does not, which is a narrower surface in the safe direction
-// and is not measured above.
-func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]string, error) {
+// A string, a number and a bool are carried as text, which the declared type of
+// the variable converts back. A list, a set and a map keep their type, so that
+// the schema file converts each element, and refuses a value that does not fit
+// with the name of its variable, as the last row does.
+func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]cty.Value, error) {
+	members, err := p.varsAttr(attr)
+	if members == nil || err != nil {
+		return nil, err
+	}
+	values := make(map[string]cty.Value, len(members))
+	for name, member := range members {
+		if collection := member.Type(); !collection.IsPrimitiveType() && member.CanIterateElements() {
+			values[name] = member
+			continue
+		}
+		text, err := convert.Convert(member, cty.String)
+		if err != nil || text.IsNull() {
+			return nil, wrongValueType("vars."+name, attr, "a string, a number, a bool, a list, a set, or a map")
+		}
+		values[name] = text
+	}
+	return values, nil
+}
+
+// testVarsAttr decodes the `vars` of a `test` block into text, the form in which
+// the test runner takes its variables. It has no form for a list or a map.
+func (p atlasParser) testVarsAttr(attr *hclsyntax.Attribute) (map[string]string, error) {
+	members, err := p.varsAttr(attr)
+	if members == nil || err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(members))
+	for name, member := range members {
+		text, err := convert.Convert(member, cty.String)
+		if err != nil || text.IsNull() {
+			return nil, wrongValueType("vars."+name, attr, "a string, a number, or a bool")
+		}
+		values[name] = text.AsString()
+	}
+	return values, nil
+}
+
+// varsAttr evaluates a `vars` map. An absent and a null attribute both yield a
+// nil map.
+func (p atlasParser) varsAttr(attr *hclsyntax.Attribute) (map[string]cty.Value, error) {
 	if attr == nil {
 		return nil, nil
 	}
@@ -3636,19 +3664,12 @@ func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]st
 	if !valueType.IsObjectType() && !valueType.IsMapType() {
 		return nil, wrongValueType("vars", attr, "a map of values")
 	}
-	values := make(map[string]string)
+	members := make(map[string]cty.Value, value.LengthInt())
 	for it := value.ElementIterator(); it.Next(); {
 		name, member := it.Element()
-		if member.IsNull() {
-			return nil, wrongValueType("vars."+name.AsString(), attr, "a string, a number, or a bool")
-		}
-		text, err := convert.Convert(member, cty.String)
-		if err != nil {
-			return nil, wrongValueType("vars."+name.AsString(), attr, "a string, a number, or a bool")
-		}
-		values[name.AsString()] = text.AsString()
+		members[name.AsString()] = member
 	}
-	return values, nil
+	return members, nil
 }
 
 // selectAtlasEnvBlocks returns the blocks a non-empty envName selects: the
@@ -3846,6 +3867,15 @@ func (p atlasParser) identifierOrStringAttr(name string, attr *hclsyntax.Attribu
 		return "", wrongValueType(name, attr, "a string or a bare identifier")
 	}
 	return root.Name, nil
+}
+
+// bareWordOrStringAttr reads a string attribute that may also hold one of words
+// without quotes. Every other expression is read, and refused, as a string.
+func (p atlasParser) bareWordOrStringAttr(name string, attr *hclsyntax.Attribute, words ...string) (string, error) {
+	if word := hcl.ExprAsKeyword(attr.Expr); slices.Contains(words, word) {
+		return word, nil
+	}
+	return p.stringAttr(name, attr)
 }
 
 func (p atlasParser) scopedEnumOrStringAttr(
@@ -4490,24 +4520,20 @@ func (p atlasParser) scrubSensitive(text string) string {
 }
 
 // invalidValue reports a known key whose value is of the right type but breaks a
-// rule this parser enforces -- an absolute path, a URL scheme it does not read.
-// The rule's own error is carried through because it names both the rule and the
-// offending value; "unsupported atlas.hcl construct" names neither, and blames
-// the key, which is supported.
+// rule this parser enforces -- an absolute path, an unsupported URL scheme, a
+// malformed duration. The rule's own error is carried through because it names
+// both the rule and the offending value; "unsupported atlas.hcl construct" names
+// neither, and blames the key, which is supported.
 //
-// The text is scrubbed for the same reason evaluationFailed scrubs it: the value
-// may have come from a `sensitive = true` variable, and the rule's error quotes
-// the value.
-// invalidValue reports a value that evaluated successfully and then failed a
-// Ptah rule -- an unsupported URL scheme, a malformed duration.
-//
-// It withholds only when the value was DERIVED from a sensitive variable, and
-// scrubs otherwise. The distinction is what keeps the message useful. A bare
-// `path = var.secret` reaches the error with the variable's own bytes, so
-// scrubbing replaces them and the operator still learns what was wrong with the
-// value. `path = upper(var.secret)` does not: it puts `S3://SECRET` in the
-// error while the scrubber looks for `s3://secret`, which is measured and is
-// the reason this branch exists (stokaro/ptah#1810).
+// The rule's error quotes the value, and the value may have come from a
+// `sensitive = true` variable. The error is withheld only when the value was
+// DERIVED from a sensitive variable, and scrubbed otherwise. The distinction is
+// what keeps the message useful. A bare `path = var.secret` reaches the error
+// with the variable's own bytes, so scrubbing replaces them and the operator
+// still learns what was wrong with the value. `path = upper(var.secret)` does
+// not: it puts `S3://SECRET` in the error while the scrubber looks for
+// `s3://secret`, which is measured and is the reason this branch exists
+// (stokaro/ptah#1810).
 //
 // [atlasParser.evaluationFailed] withholds for a bare reference too, and that
 // asymmetry is deliberate: an HCL diagnostic quotes whatever sub-expression it
@@ -4550,22 +4576,8 @@ func emptyValue(name string, attr *hclsyntax.Attribute) error {
 		name, attr.NameRange.Filename, attr.NameRange.Start.Line)
 }
 
-// atlasProjectFunctions is the function set an atlas.hcl is evaluated with.
-//
-// It is deliberately NOT the schema evaluator's set, and the reason is
-// disclosure rather than scope. A `sensitive = true` variable is redacted by
-// replacing its literal bytes in a diagnostic, so a function that PRESERVES
-// those bytes stays safe -- `file(format("%s-x", var.token))` reports
-// `(sensitive value)-x` -- while one that transforms them does not:
-// `file(upper(var.token))` reported the secret uppercased, which a CI log then
-// keeps.
-//
-// Every function here is byte-preserving for its argument. Widening the set to
-// match the schema evaluator needs the redaction to follow a value rather than
-// a string, which cty marks are for; until then the wider set would trade a
-// missing function name for a leaked credential (stokaro/ptah#1696).
-// atlasProjectFunctions is the schema evaluator's function set with the
-// names this file binds itself overlaid on top.
+// atlasProjectFunctions is the function set an atlas.hcl is evaluated with: the
+// schema evaluator's set with the names this file binds itself overlaid on top.
 //
 // Writing the set out here as a short list of names makes `atlas.hcl` refuse
 // expressions a schema file evaluates -- `join(",", var.schemas)` among them,
@@ -4576,6 +4588,11 @@ func emptyValue(name string, attr *hclsyntax.Attribute) error {
 // The overlay direction is load-bearing: `file` and `fileset` here read the
 // PROJECT filesystem, and a shared entry of either name would read some other
 // directory while looking entirely correct.
+//
+// The set holds functions that change the bytes of their argument, such as
+// upper, so replacing a secret's bytes in a diagnostic is not enough to hide it.
+// The error paths withhold the text of an expression that derives a value from a
+// sensitive variable; see [atlasParser.invalidValue].
 func atlasProjectFunctions(fsys fs.FS) map[string]function.Function {
 	return atlashcl.WithProjectBoundFunctions(
 		atlashcl.ProjectFunctions(),

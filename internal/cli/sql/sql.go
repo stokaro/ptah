@@ -14,16 +14,21 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/lintdialect"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/migrationlintreport"
+	"ptah.run/internal/schemaload"
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sqllint"
 	migrationlint "ptah.run/migration/lint"
@@ -63,6 +68,7 @@ func newSQLLintCommand() *cobra.Command {
 	var format string
 	var stdin bool
 	var disabled []string
+	var schema desiredSchema
 
 	cmd := &cobra.Command{
 		Use:   "lint [files...]",
@@ -75,6 +81,12 @@ splits each file and reports what every statement is, and the rules read that
 report instead of parsing the SQL. --dialect then names one of the provider's
 engines, and may be left out when it serves only one.
 
+The rules know the tables the file itself creates. --schema-file and --root-dir
+supply the declarations of the other tables, so an index on a column its table
+does not have is found in a file that holds only the CREATE INDEX:
+
+  ptah sql lint --dialect postgres --schema-file schema.sql index.sql
+
 This command is intentionally separate from ptah migrations lint, which is
 migration directory specific.`,
 		Args:          cobra.ArbitraryArgs,
@@ -86,6 +98,7 @@ migration directory specific.`,
 				format:   format,
 				stdin:    stdin,
 				disabled: disabled,
+				schema:   schema,
 				files:    args,
 			})
 		},
@@ -97,6 +110,12 @@ migration directory specific.`,
 	flags.StringVar(&format, "format", formatText, "Output format: text or json")
 	flags.BoolVar(&stdin, "stdin", false, "Read SQL from stdin")
 	flags.StringArrayVar(&disabled, "disable", nil, "Disable rules by Ptah rule name or category, for example design/no-primary-key or naming (repeatable)")
+	flags.StringArrayVar(&schema.files, "schema-file", nil,
+		"SQL, YAML, HCL, DBML, or OCI desired-schema source that declares the tables the files name (repeatable)")
+	flags.StringArrayVar(&schema.rootDirs, "root-dir", nil,
+		"Directory of annotated Go entities that declare the tables the files name (repeatable)")
+	dbcli.RegisterProjectVarFlag(flags)
+	dbcli.RegisterPlainHTTPFlag(flags, &schema.plainHTTP)
 	cmdutil.ConfigureCommandArgs(cmd, cobra.ArbitraryArgs)
 	return providercommand.Configure(cmd, func(cmd *cobra.Command, err error) error {
 		return writeSQLLintError(cmd, format, err.Error())
@@ -109,10 +128,41 @@ type sqlLintOptions struct {
 	format   string
 	stdin    bool
 	disabled []string
+	schema   desiredSchema
 	files    []string
 }
 
+// desiredSchema names the sources of the schema the linted SQL is read against.
+type desiredSchema struct {
+	files     []string
+	rootDirs  []string
+	plainHTTP bool
+}
+
+// load returns the declared schema, or nil when the run names no source.
+func (s desiredSchema) load(cmd *cobra.Command, dialect string) (*schemamodel.Database, error) {
+	if len(s.files) == 0 && len(s.rootDirs) == 0 {
+		return nil, nil
+	}
+	owners, err := engineruntime.Resolve(cmd.Context(), engineruntime.Dialect(dialect))
+	if err != nil {
+		return nil, err
+	}
+	opts, err := dbcli.SchemaSourceOptions(cmd, projectconfig.Config{}, dbcli.SchemaInputs{
+		RootDirs: s.rootDirs, SchemaFiles: s.files, Owners: owners, PlainHTTP: s.plainHTTP,
+	})
+	if err != nil {
+		return nil, err
+	}
+	opts.Dialect = dialect
+	return schemaload.LoadContext(cmd.Context(), opts)
+}
+
+// lintHeader names the JSON report and the version of its contract.
+var lintHeader = jsonreport.Header{ContractVersion: 1, Command: "sql lint"}
+
 type sqlLintReport struct {
+	jsonreport.Header
 	Failed bool `json:"failed"`
 	// Dialect and Version describe the target the findings below were
 	// produced against. Version is present only when it resolved: a value the
@@ -131,12 +181,16 @@ type sqlLintReport struct {
 }
 
 func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
+	format, err := flagvalue.OneOf("format", opts.format, formatText, formatJSON)
+	if err != nil {
+		return writeSQLLintError(cmd, formatText, err.Error())
+	}
+	opts.format = format
 	if err := validateSQLLintOptions(opts); err != nil {
 		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 	provider, provided := engineruntime.Selected(cmd.Context())
 	var normalizedDialect string
-	var err error
 	if provided {
 		normalizedDialect, err = providedDialect(provider, opts.dialect)
 	} else {
@@ -172,12 +226,18 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 
+	schema, err := opts.schema.load(cmd, normalizedDialect)
+	if err != nil {
+		return writeSQLLintError(cmd, opts.format, err.Error())
+	}
+
 	lintOpts := sqllint.Options{
 		Dialect:       normalizedDialect,
 		Version:       opts.version,
 		Capabilities:  target.Capabilities,
 		DisabledRules: opts.disabled,
 		Severities:    severities,
+		Schema:        schema,
 	}
 	if provided {
 		lintOpts.Owner = provider
@@ -234,9 +294,6 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 // dialect is read afterwards, by builtInDialect or, when a provider serves the
 // run, by providedDialect.
 func validateSQLLintOptions(opts sqlLintOptions) error {
-	if opts.format != formatText && opts.format != formatJSON {
-		return fmt.Errorf("invalid --format value %q: expected text or json", opts.format)
-	}
 	if opts.version != "" && opts.dialect == "" {
 		return fmt.Errorf("--%s requires --dialect", serverversion.FlagName)
 	}
@@ -312,6 +369,7 @@ func writeSQLLintReport(w io.Writer, format string, report sqlLintReport) error 
 	if format == formatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
+		report.Header = lintHeader
 		return encoder.Encode(report)
 	}
 	return writeSQLLintText(w, report)

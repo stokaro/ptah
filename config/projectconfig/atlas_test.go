@@ -321,8 +321,8 @@ func TestParseAtlasProjectConfigMigrationEnumIdentifiersFailurePath(t *testing.T
 			wantErr: `atlas\.hcl "exec_order" at atlas\.hcl:3 must be one of .*`,
 		},
 		{
-			name:    "bare transaction mode",
-			attr:    "tx_mode = file",
+			name:    "unknown transaction mode",
+			attr:    "tx_mode = files",
 			wantErr: `cannot evaluate atlas\.hcl "tx_mode" at atlas\.hcl:3: .*Unknown variable.*`,
 		},
 		{
@@ -362,6 +362,69 @@ func TestParseAtlasProjectConfigMigrationEnumIdentifiersFailurePath(t *testing.T
 			c.Assert(err, qt.ErrorMatches, tt.wantErr)
 		})
 	}
+}
+
+func TestParseAtlasProjectConfigBareTxMode_HappyPath(t *testing.T) {
+	for _, word := range []string{"none", "file", "all"} {
+		t.Run(word, func(t *testing.T) {
+			c := qt.New(t)
+			raw := fmt.Appendf(nil, `env "local" {
+  migration {
+    tx_mode = %s
+  }
+}
+`, word)
+
+			cfg, err := projectconfig.ParseAtlas(raw, "atlas.hcl", "local")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(cfg.StringValue(projectconfig.StringMigrationTxMode), qt.Equals,
+				projectconfig.Value[string]{Value: word, Present: true})
+		})
+	}
+}
+
+func TestParseAtlasProjectConfigBareTxMode_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	raw := []byte(`env "local" {
+  migration {
+    tx_mode = none
+  }
+}
+`)
+
+	_, err := projectconfig.ParseAtlasWithOptions(raw, "atlas.hcl", projectconfig.AtlasLoadOptions{
+		EnvName: "local", RejectBareTxMode: true,
+	})
+
+	c.Assert(err, qt.ErrorMatches, `cannot evaluate atlas\.hcl "tx_mode" at atlas\.hcl:3: .*Unknown variable.*`)
+}
+
+// The down template is read and merged like the template of every other migrate
+// command.
+func TestParseAtlasProjectConfigFormatMigrateDown(t *testing.T) {
+	c := qt.New(t)
+	raw := []byte(`env "own" {
+  format {
+    migrate {
+      down = "{{ .Target }}"
+    }
+  }
+}
+env "plain" {
+}
+`)
+
+	own, err := projectconfig.ParseAtlas(raw, "atlas.hcl", "own")
+	c.Assert(err, qt.IsNil)
+	plain, err := projectconfig.ParseAtlas(raw, "atlas.hcl", "plain")
+	c.Assert(err, qt.IsNil)
+
+	template := projectconfig.Value[string]{Value: "{{ .Target }}", Present: true}
+	c.Assert(own.StringValue(projectconfig.StringFormatMigrateDown), qt.Equals, template)
+	c.Assert(plain.StringValue(projectconfig.StringFormatMigrateDown), qt.Equals, projectconfig.Value[string]{})
+	c.Assert(projectconfig.Merge(own, plain).StringValue(projectconfig.StringFormatMigrateDown), qt.Equals, template)
+	c.Assert(projectconfig.Merge(plain, own).StringValue(projectconfig.StringFormatMigrateDown), qt.Equals, template)
 }
 
 func TestParseAtlasProjectConfigEnvLintGit(t *testing.T) {

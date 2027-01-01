@@ -123,7 +123,7 @@ type Source struct {
 	// VarValues and VarsScoped carry the variable scope an atlas.hcl
 	// `data "hcl_schema"` block puts around the files it selects. See
 	// [ptah.run/internal/schemafile.Source].
-	VarValues  map[string]string
+	VarValues  map[string]cty.Value
 	VarsScoped bool
 	// Composite holds the parts of a [KindCompositeSchema] source, in the
 	// order the block declares them, and is nil for every other kind.

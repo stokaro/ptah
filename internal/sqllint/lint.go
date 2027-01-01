@@ -98,11 +98,9 @@ type Options struct {
 	//
 	// Everything above is about the statement in front of the linter. This is
 	// the one input that is not: a CREATE INDEX names a table and columns that
-	// exist somewhere else, and without the schema the linter can only say the
-	// statement parses. A rule that reads it declares so through
-	// [Rule.NeedsSchema], because the failure mode of a missing schema is
-	// silence -- the rule runs, resolves nothing, reports less, and the run
-	// exits 0 (stokaro/ptah#1270, criterion 7).
+	// exist somewhere else. Without a schema the linter knows only the tables
+	// the same file creates, and [RuleIndexNamesUnknownColumn] says nothing
+	// about an index on any other table.
 	Schema *schemamodel.Database
 
 	// SQL are the owners whose syntax a file may carry beside the shared
@@ -160,9 +158,8 @@ type Context struct {
 	Dialect      string
 	Version      string
 	Capabilities capability.Capabilities
-	// Schema is what names in the statement are resolved against, nil when the
-	// run supplied none.
-	Schema     *schemamodel.Database
+	// fileTables holds the columns known at each index of the file, from the
+	// supplied schema and the statements before the index.
 	fileTables fileDeclarations
 	statement  sourceStatement
 	// bodies are the owner's readings of the routine bodies the file
@@ -236,7 +233,7 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 		findings = append(findings, *misread)
 	}
 	var unanalyzedKinds []string
-	fileTables := declaredTablesIn(items, opts.Dialect)
+	fileTables := declaredTablesIn(items, opts.Dialect, opts.Schema)
 	nameFindings, namesJudged := storedNameFindings(source, items, opts)
 	for i, item := range items {
 		if item.findings != nil {
@@ -547,7 +544,6 @@ func lintParsedStatement(
 		Dialect:      opts.Dialect,
 		Version:      opts.Version,
 		Capabilities: caps,
-		Schema:       opts.Schema,
 		fileTables:   fileTables,
 		bodies:       bodies,
 		namesJudged:  namesJudged,

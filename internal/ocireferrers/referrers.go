@@ -13,6 +13,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
 )
 
@@ -41,30 +42,23 @@ type Record struct {
 	Annotations  map[string]string `json:"annotations,omitempty"`
 }
 
-// ArtifactType converts a user-facing filter into its OCI artifact type.
+// ArtifactType converts the value of --type into its OCI artifact type, which
+// is empty for the filter that keeps every type.
 func ArtifactType(filter string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(filter)) {
-	case FilterAll:
-		return "", nil
-	case FilterLint:
-		return ociartifact.LintArtifactType, nil
-	case FilterPlan:
-		return ociartifact.PlanArtifactType, nil
-	case FilterDeployment:
-		return ociartifact.DeploymentArtifactType, nil
-	default:
-		return "", fmt.Errorf("unsupported referrer type %q: expected all, lint, plan, or deployment", filter)
+	name, err := flagvalue.OneOf("type", filter, FilterAll, FilterLint, FilterPlan, FilterDeployment)
+	if err != nil {
+		return "", err
 	}
+	return map[string]string{
+		FilterLint:       ociartifact.LintArtifactType,
+		FilterPlan:       ociartifact.PlanArtifactType,
+		FilterDeployment: ociartifact.DeploymentArtifactType,
+	}[name], nil
 }
 
-// ValidateFormat validates an output format.
-func ValidateFormat(format string) error {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case FormatText, FormatJSON:
-		return nil
-	default:
-		return fmt.Errorf("unsupported output format %q: expected text or json", format)
-	}
+// ParseFormat reads the value of --format.
+func ParseFormat(value string) (string, error) {
+	return flagvalue.OneOf("format", value, FormatText, FormatJSON)
 }
 
 // List returns sorted direct referrers for reference.
@@ -111,16 +105,14 @@ func NewRecords(descriptors []ocispec.Descriptor) []Record {
 
 // Write renders records in format.
 func Write(w io.Writer, format string, records []Record) error {
-	if err := ValidateFormat(format); err != nil {
+	format, err := ParseFormat(format)
+	if err != nil {
 		return err
 	}
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case FormatText:
-		return writeText(w, records)
-	case FormatJSON:
+	if format == FormatJSON {
 		return writeJSON(w, records)
 	}
-	return nil
+	return writeText(w, records)
 }
 
 func writeText(w io.Writer, records []Record) error {

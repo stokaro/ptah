@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/migrateread"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrateops"
 	"ptah.run/migration/migrationfile"
 )
@@ -93,14 +94,7 @@ func runShow(cmd *cobra.Command, opts *options) error {
 
 // parseDirection normalizes the --direction value.
 func parseDirection(value string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case directionUp:
-		return directionUp, nil
-	case directionDown:
-		return directionDown, nil
-	default:
-		return "", fmt.Errorf("unknown --direction %q: expected up or down", value)
-	}
+	return flagvalue.OneOf("direction", value, directionUp, directionDown)
 }
 
 // parseVersions parses the requested versions in the order they were given and

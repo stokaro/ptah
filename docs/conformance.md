@@ -156,7 +156,7 @@ language surface the first two claims had been standing in for.
 
 **Atlas CE.** Cannot run any of the three verbs; they abort with the community-version boundary.
 
-**Evidence.** Unit tests cover the forwards with hermetic editor scripts and assert `ptah migrations validate` passes on the mutated directory. Multi-version rebase and version ranges are rejected loudly (single-version forwarding only).
+**Evidence.** Unit tests cover the forwards with hermetic editor scripts and assert `ptah migrations validate` passes on the mutated directory. One `migrate rebase` run moves several versions in the order given. Version ranges are refused.
 
 
 ### Verified and reported rollback

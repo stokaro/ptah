@@ -178,3 +178,87 @@ func TestOCIOnlyFlags_RefusedOnAGitOrHTTPSReference(t *testing.T) {
 		})
 	}
 }
+
+const releaseChecks = "-- +ptah check name=users_exist\nSELECT COUNT(*) >= 0 FROM users;\n"
+
+// publishWithChecks pushes a schema artifact that carries release checks to
+// reference and returns its manifest digest.
+func publishWithChecks(c *qt.C, reference string) string {
+	c.Helper()
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true})
+	c.Assert(err, qt.IsNil)
+	pushed, err := client.Push(c.Context(), reference, fstest.MapFS{
+		schemaartifact.FileName:       {Data: []byte("schema \"public\" {}\n")},
+		schemaartifact.ChecksFileName: {Data: []byte(releaseChecks)},
+	}, ociartifact.PushOptions{
+		ArtifactType:    ociartifact.SchemaArtifactType,
+		LayerMediaType:  schemaartifact.LayerMediaType,
+		LayerMediaTypes: map[string]string{schemaartifact.ChecksFileName: schemaartifact.ChecksLayerMediaType},
+		Annotations:     map[string]string{"io.stokaro.ptah.schema-format": "hcl"},
+	})
+	c.Assert(err, qt.IsNil)
+	return pushed.Descriptor.Digest.String()
+}
+
+// The step that pulls is often the only one that reaches the registry, so its
+// receipt is where a person learns that approved checks exist.
+func TestPull_SaysThatItLeftTheReleaseChecksOut(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+	}{
+		{name: "parsed"},
+		{name: "unparsed", args: []string{"--skip-parse"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv("DOCKER_CONFIG", c.TempDir())
+			registry := ociregistrytest.Start(c, "acme/schema")
+			digest := publishWithChecks(c, registry.Reference("v1"))
+			pinned := "oci://" + registry.Host() + "/acme/schema@" + digest
+
+			text, err := runPull(c, append([]string{registry.Reference("v1"), "--plain-http",
+				"--out", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
+			c.Assert(err, qt.IsNil)
+			c.Assert(text, qt.Contains, "Not written: checks.sql, the release checks the artifact carries. "+
+				"Run them with ptah db verify --checks "+pinned+"\n")
+
+			out, err := runPull(c, append([]string{registry.Reference("v1"), "--plain-http", "--json",
+				"--out", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
+			c.Assert(err, qt.IsNil)
+			var report struct {
+				Unwritten []string `json:"unwritten"`
+			}
+			c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(report.Unwritten, qt.DeepEquals, []string{"checks.sql"})
+		})
+	}
+}
+
+// ptah db verify reads checks from a registry only, so the receipt of a layout
+// does not print a reference that command refuses.
+func TestPull_LayoutChecksNeedARegistry(t *testing.T) {
+	c := qt.New(t)
+	reference := ociartifact.LayoutScheme + filepath.Join(c.TempDir(), "layout") + ":v1"
+	publishWithChecks(c, reference)
+
+	text, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "Not written: checks.sql, the release checks the artifact carries. "+
+		"Copy the artifact into a registry with ptah oci copy")
+}
+
+// The control: an artifact without checks prints no notice and no field.
+func TestPull_SaysNothingWithoutReleaseChecks(t *testing.T) {
+	c := qt.New(t)
+	reference, _ := publishSchema(c, "schema \"public\" {}\n")
+
+	text, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http")
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Not(qt.Contains), "Not written")
+
+	out, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Not(qt.Contains), "unwritten")
+}

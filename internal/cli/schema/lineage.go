@@ -16,6 +16,8 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/schemaload"
@@ -106,10 +108,11 @@ read as one that reads nothing.`,
 }
 
 func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
-	if !lineageFormatIsKnown(opts.format) {
-		return cmdutil.Fail(cmd, fmt.Errorf("--%s must be table, json or dot, got %q",
-			lineageFormatFlag, opts.format))
+	format, err := flagvalue.OneOf(lineageFormatFlag, opts.format, lineageFormats...)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
+	opts.format = format
 	if opts.dbURL != "" {
 		return runSchemaLineageLive(cmd, opts)
 	}
@@ -148,21 +151,12 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 	return writeLineage(cmd.OutOrStdout(), opts.format, document)
 }
 
-// lineageFormatIsKnown reports whether the flag names a format this command
-// writes.
+// lineageFormats are the formats this command writes.
 //
-// It is a list rather than a chain of comparisons because the validation and
-// the dispatch below must agree: a format accepted here and unhandled there
-// would fall through to the table, which is the quiet way a new format ships
-// as a synonym for the old one.
-func lineageFormatIsKnown(format string) bool {
-	switch format {
-	case "table", "json", "dot":
-		return true
-	default:
-		return false
-	}
-}
+// The list and the dispatch below must agree: a format accepted here and
+// unhandled there would fall through to the table, which is the quiet way a new
+// format ships as a synonym for the old one.
+var lineageFormats = []string{"table", "json", "dot"}
 
 // writeLineage renders the document in the format the operator named.
 //
@@ -187,6 +181,7 @@ func writeLineage(w io.Writer, format string, document lineageDocument) error {
 // "undecided" keys stay where they have always been: routine lineage is a key
 // this document gained, not a rename of the keys a reader already parses.
 type lineageDocument struct {
+	jsonreport.Header
 	schemalineage.Result
 	Routines schemalineage.RoutineResult `json:"routines"`
 }
@@ -271,6 +266,7 @@ func withUnreadViews(result schemalineage.Result, unread []catalog.UnreadView) s
 }
 
 func writeLineageJSON(w io.Writer, document lineageDocument) error {
+	document.Header = jsonreport.Header{ContractVersion: 1, Command: "schema lineage"}
 	// Neither edge list is ever null in the document: a consumer iterating one
 	// should not have to special-case "no lineage" differently from "no views".
 	if document.Edges == nil {

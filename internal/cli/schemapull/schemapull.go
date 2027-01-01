@@ -5,6 +5,7 @@ package schemapull
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -79,7 +80,12 @@ with --path the name it is given) or an archive (tar.gz or zip, with --path the
 member to read). The file's bytes are written unchanged, and the download and
 content digests are reported; with --expect-digest, other content is refused.
 Basic authentication comes from PTAH_HTTPS_USERNAME and PTAH_HTTPS_PASSWORD, a
-Bearer token from PTAH_HTTPS_TOKEN.`,
+Bearer token from PTAH_HTTPS_TOKEN.
+
+An artifact can also carry the release checks that schema push --checks
+published. A pull writes the schema and the reference rows and leaves the checks
+in the artifact: the receipt says so, and --json names checks.sql under
+unwritten. ptah db verify --checks runs them from the pinned oci:// reference.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(cmd, args[0], opts)
 		},
@@ -124,7 +130,7 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		if err != nil {
 			return err
 		}
-		return printOCIReport(cmd, opts, pulledArtifact{artifact.Reference, artifact.Descriptor, artifact.Backup}, written)
+		return printOCIReport(cmd, opts, pulledArtifact{artifact.Reference, artifact.Descriptor, artifact.FileSystem, artifact.Backup}, written)
 	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
@@ -141,13 +147,14 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 	if err != nil {
 		return err
 	}
-	return printOCIReport(cmd, opts, pulledArtifact{artifact.Reference, artifact.Descriptor, artifact.Backup}, written)
+	return printOCIReport(cmd, opts, pulledArtifact{artifact.Reference, artifact.Descriptor, artifact.FileSystem, artifact.Backup}, written)
 }
 
 // pulledArtifact is what a receipt says about an artifact, parsed or not.
 type pulledArtifact struct {
 	reference  ociartifact.Reference
 	descriptor ocispec.Descriptor
+	files      fs.FS
 	backup     string
 }
 
@@ -182,12 +189,17 @@ func pullHTTPS(cmd *cobra.Command, reference string, opts *options) error {
 }
 
 func printOCIReport(cmd *cobra.Command, opts *options, pulled pulledArtifact, written []string) error {
+	unwritten, err := schemaartifact.UnwrittenLayers(pulled.files)
+	if err != nil {
+		return err
+	}
 	if opts.json {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(ociReport{
 			Source: pulled.reference.StoreKind(), Reference: pulled.reference.String(), Digest: pulled.descriptor.Digest.String(), Written: written,
-			Unparsed: opts.skipParse, ServedBy: dbcli.ServedBy(opts.backups, pulled.backup), Backup: pulled.backup,
+			Unwritten: unwritten,
+			Unparsed:  opts.skipParse, ServedBy: dbcli.ServedBy(opts.backups, pulled.backup), Backup: pulled.backup,
 		})
 	}
 	// Every path is printed, not only the one --out named. An artifact that
@@ -201,10 +213,26 @@ func printOCIReport(cmd *cobra.Command, opts *options, pulled pulledArtifact, wr
 		pulled.descriptor.Digest,
 	)
 	fmt.Fprint(cmd.OutOrStdout(), dbcli.ServedByLine(opts.backups, pulled.backup))
+	if len(unwritten) > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), "Not written: %s, the release checks the artifact carries. %s\n",
+			strings.Join(unwritten, ", "), runChecksHint(pulled))
+	}
 	if opts.skipParse {
 		fmt.Fprintln(cmd.OutOrStdout(), "Not parsed: the next command that reads the file reports what it cannot read.")
 	}
 	return nil
+}
+
+// runChecksHint says how to run the release checks a pull left in the artifact.
+//
+// ptah db verify reads checks from a registry. An artifact kept in an image
+// layout or in object storage has to be copied into one first.
+func runChecksHint(pulled pulledArtifact) string {
+	if pulled.reference.IsLayout() || pulled.reference.IsObjectStorage() {
+		return "Copy the artifact into a registry with ptah oci copy, and run them with ptah db verify --checks and its oci:// reference."
+	}
+	return "Run them with ptah db verify --checks " +
+		pulled.reference.PinnedString(pulled.descriptor.Digest.String())
 }
 
 // ociReport is the --json document of an OCI pull. Unparsed is present only on
@@ -214,6 +242,9 @@ type ociReport struct {
 	Reference string   `json:"reference"`
 	Digest    string   `json:"digest"`
 	Written   []string `json:"written"`
+	// Unwritten names the layers the artifact carries and the pull left out.
+	// It is absent when the pull wrote every layer.
+	Unwritten []string `json:"unwritten,omitempty"`
 	Unparsed  bool     `json:"unparsed,omitempty"`
 	// ServedBy is "primary" or "backup" when the pull named a backup, and
 	// Backup the backup repository that served it.

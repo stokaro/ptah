@@ -59,7 +59,7 @@ func newEvalContext(
 	// the more specific statement of the two, and it must not be appended to an
 	// existing entry the way a repeated --var occurrence is.
 	for name, value := range opts.VarValues {
-		overrides[name] = exactString(value)
+		overrides[name] = exactValue(value)
 	}
 	maps.Copy(overrides, opts.ProjectVars)
 	ctx := &hcl.EvalContext{

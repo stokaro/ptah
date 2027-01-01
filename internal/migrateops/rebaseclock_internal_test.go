@@ -66,9 +66,9 @@ func TestRebaseClockIsTheCalendarSecondOnAtlas(t *testing.T) {
 		"11_second.sql": "CREATE TABLE two (id int);\n",
 	})
 
-	version, _, err := Rebase(dir, "10", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
+	moved, _, err := Rebase(dir, []string{"10"}, migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
-	c.Assert(version, qt.Equals, int64(20260809094307))
+	c.Assert(moved[0].NewVersion, qt.Equals, int64(20260809094307))
 
 	_, statErr := os.Stat(filepath.Join(dir, "20260809094307_init.sql"))
 	c.Assert(statErr, qt.IsNil)
@@ -91,9 +91,9 @@ func TestRebaseClockIsTheEpochOnPtah(t *testing.T) {
 		"0000000002_second.down.sql": "DROP TABLE b;\n",
 	})
 
-	version, _, err := Rebase(dir, "1", migrationfile.DirFormatPtah, migrationfile.AtlasTemplateData{})
+	moved, _, err := Rebase(dir, []string{"1"}, migrationfile.DirFormatPtah, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
-	c.Assert(version, qt.Equals, int64(1786268587))
+	c.Assert(moved[0].NewVersion, qt.Equals, int64(1786268587))
 
 	_, statErr := os.Stat(filepath.Join(dir, "1786268587_first.up.sql"))
 	c.Assert(statErr, qt.IsNil)

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/embedreport"
+	"ptah.run/internal/flagvalue"
 )
 
 // newDescribeCommand returns "ptah inference describe".
@@ -49,6 +50,11 @@ is checked by the environment receiving it before anything there is touched.`,
 	return cmd
 }
 
+// readFormat reads the --format value of the verbs that print a report.
+func readFormat(value string) (string, error) {
+	return flagvalue.OneOf("format", value, "text", "json")
+}
+
 // runDescribe prints what the specification says.
 func runDescribe(
 	ctx context.Context, out io.Writer, options commonOptions, format string,
@@ -57,8 +63,9 @@ func runDescribe(
 	// the [specSource] contract asks argument checks to come first, and a run
 	// refused for a value the operator typed should not first fetch a mutable
 	// reference and print its resolution notice (stokaro/ptah#2648 finding 12).
-	if format != "text" && format != "json" {
-		return fmt.Errorf("invalid --format value %q: text or json", format)
+	format, err := readFormat(format)
+	if err != nil {
+		return err
 	}
 	loaded, err := options.spec.resolve(ctx)
 	if err != nil {

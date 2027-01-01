@@ -62,8 +62,8 @@ func (Service) Adopt(ctx context.Context, db *sql.DB, request connector.Request)
 	return pool, nil
 }
 
-// Open opens a libsql:// or libsql+ws:// URL on the libsql driver and every
-// other SQLite URL on the dialect's own. An in-memory database has no
+// Open opens a URL that names a libSQL server on the libsql driver and every
+// other SQLite URL, libsql+file:// among them, on the dialect's own. An in-memory database has no
 // existence apart from its connection, so its pool keeps one: every caller
 // shares that session, and closing it discards the database.
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
@@ -92,21 +92,28 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 	return pool, nil
 }
 
-// libSQLDriverConfig maps the two libsql spellings onto the transport the
-// pinned community binary v1.3.0 uses for each, measured against a live
-// libsql-server v0.24.32:
+// libSQLDriverConfig maps the libsql spellings that name a server onto the
+// transport the community binary uses for each:
 //
-//	libsql://host     -> POST https://host/v2/pipeline
-//	libsql+ws://host  -> a WebSocket dial
+//	libsql://host      -> POST https://host/v2/pipeline
+//	libsql+ws://host   -> a WebSocket dial
+//	libsql+wss://host  -> a WebSocket dial over TLS
 //
-// The client library spells the second `ws://`, and takes `libsql://` as it is.
-// Anything else is not a libsql URL and is left to the local SQLite driver.
+// The client library spells the last two `ws://` and `wss://`, and takes
+// `libsql://` as it is. Anything else names no server and is left to the local
+// SQLite driver.
 func libSQLDriverConfig(dbURL string) (driverName, dataSourceName string, remote bool) {
-	switch {
-	case strings.HasPrefix(strings.ToLower(dbURL), "libsql+ws://"):
-		return libSQLDriver, "ws://" + dbURL[len("libsql+ws://"):], true
-	case strings.HasPrefix(strings.ToLower(dbURL), "libsql://"):
+	scheme, rest, found := strings.Cut(dbURL, "://")
+	if !found {
+		return "", "", false
+	}
+	switch strings.ToLower(scheme) {
+	case "libsql":
 		return libSQLDriver, dbURL, true
+	case "libsql+ws":
+		return libSQLDriver, "ws://" + rest, true
+	case "libsql+wss":
+		return libSQLDriver, "wss://" + rest, true
 	}
 	return "", "", false
 }

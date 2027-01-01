@@ -100,7 +100,7 @@ func TestParsePtahProjectConfigRejectsUnknownKeys(t *testing.T) {
 urll: postgres://typo/db
 `), "ptah.yaml", "")
 
-	c.Assert(err, qt.ErrorMatches, `failed to parse ptah config ptah\.yaml: line 2: unknown ptah\.yaml key "urll"; supported keys are url, dev, schemas, exclude, ignore_extensions, migration, schema_apply, lint, migrate, online_ddl, diff, external_schema, env`)
+	c.Assert(err, qt.ErrorMatches, `failed to parse ptah config ptah\.yaml: line 2: unknown ptah\.yaml key "urll"; supported keys are url, dev, schemas, exclude, ignore_extensions, migration, schema_apply, lint, online_ddl, diff, external_schema, env`)
 	// The decoder reports rejected keys against the Go type it decodes into.
 	// That name is not a thing the user can look up or act on, so no
 	// diagnostic may carry it.
@@ -232,6 +232,18 @@ func TestParsePtahProjectConfigRejectsUnknownOnlineDDLKeys(t *testing.T) {
 `), "ptah.yaml", "prod")
 	c.Assert(err, qt.ErrorMatches, `failed to parse ptah config ptah\.yaml: line 4: unknown ptah\.yaml key "tooll" under online_ddl; supported keys are tool, threshold_rows, args, fallback`)
 	c.Assert(err.Error(), qt.Not(qt.Contains), "projectconfig")
+}
+
+// The dev database has one key, `dev`, at the root or in an env.
+func TestParsePtahProjectConfigRejectsAMigrateSection(t *testing.T) {
+	c := qt.New(t)
+
+	_, err := projectconfig.ParsePtah([]byte(`migrate:
+  generate:
+    shadow_db: sqlite://dev.db
+`), "ptah.yaml", "")
+
+	c.Assert(err, qt.ErrorMatches, `failed to parse ptah config ptah\.yaml: line 1: unknown ptah\.yaml key "migrate"; supported keys are url, dev, .*`)
 }
 
 func TestParsePtahProjectConfigRejectsUnknownMigrationPreflightKeys(t *testing.T) {

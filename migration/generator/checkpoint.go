@@ -20,6 +20,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/checkpointtag"
 	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/devclean"
@@ -207,6 +208,12 @@ type CheckpointWriteOptions struct {
 	// the checkpoint body. When non-nil, the writer refuses if the bound output
 	// directory no longer contains exactly that history before publication.
 	AuthorizedMigrationsFS fs.FS
+	// Tag names an Atlas-format checkpoint. It is stored after the key of the
+	// checkpoint directive, and the file name does not carry it. A tag is one
+	// word of letters, digits and the characters . _ + / -, and it begins and
+	// ends with a letter or a digit. The reversible pair has no place for a
+	// tag, so [WriteCheckpointFilesWithOptions] refuses one.
+	Tag string
 }
 
 // WriteCheckpointFilesWithOptions writes a reversible checkpoint migration
@@ -232,6 +239,9 @@ func WriteCheckpointFilesWithOptions(
 	description, upSQL, downSQL string,
 	opts CheckpointWriteOptions,
 ) (upPath, downPath string, err error) {
+	if opts.Tag != "" {
+		return "", "", fmt.Errorf("checkpoint tag %q: the reversible checkpoint pair stores no tag", opts.Tag)
+	}
 	return writeMigrationPairAuthorized(
 		outputDir,
 		version,
@@ -312,7 +322,7 @@ func writeAtlasCheckpointFile(outputDir string, version int64, description, upSQ
 }
 
 // WriteAtlasCheckpointFileWithOptions writes an Atlas-format checkpoint --
-// the exact file name and contents [AtlasCheckpointArtifact] renders, so a
+// the exact file name and contents [RenderAtlasCheckpoint] returns, so a
 // preview cannot drift from what is written -- into outputDir and rewrites the
 // directory's atlas.sum so the new file is integrity-protected. The Atlas
 // convention is up-only; a caller that needs a reversible checkpoint uses
@@ -335,14 +345,28 @@ func WriteAtlasCheckpointFileWithOptions(
 	if version <= 0 {
 		return "", fmt.Errorf("checkpoint version must be greater than zero, got %d", version)
 	}
-	return writeRootedAtlasCheckpoint(outputDir, version, description, upSQL, opts.AuthorizedMigrationsFS)
+	return writeRootedAtlasCheckpoint(outputDir, version, description, upSQL, opts)
 }
 
-// AtlasCheckpointArtifact returns the file name and contents that
-// [WriteAtlasCheckpointFileWithOptions] writes for the given version,
-// description and cumulative up body, without touching the filesystem. Dry
-// runs render it, and the writer uses it too, so the previewed artifact is
-// the written one.
+// RenderAtlasCheckpoint returns the file name and contents that
+// [WriteAtlasCheckpointFileWithOptions] writes with the same arguments, without
+// touching the filesystem. Dry runs render it, and the writer uses it too, so
+// the previewed artifact is the written one. It refuses a tag the migration
+// reader would not take for one.
+func RenderAtlasCheckpoint(version int64, description, upSQL string, opts CheckpointWriteOptions) (name, contents string, err error) {
+	name, contents = AtlasCheckpointArtifact(version, description, upSQL)
+	if opts.Tag == "" {
+		return name, contents, nil
+	}
+	if !checkpointtag.Valid(opts.Tag) {
+		return "", "", fmt.Errorf("invalid checkpoint tag %q: a tag is one word of letters, digits and . _ + / -, "+
+			"and begins and ends with a letter or a digit", opts.Tag)
+	}
+	return name, atlasCheckpointDirective + " " + opts.Tag + strings.TrimPrefix(contents, atlasCheckpointDirective), nil
+}
+
+// AtlasCheckpointArtifact is [RenderAtlasCheckpoint] for a checkpoint without a
+// tag.
 //
 // The name is <version>_<description>.sql; Atlas was measured to write
 // <version>_checkpoint.sql for an unnamed checkpoint, so an empty description

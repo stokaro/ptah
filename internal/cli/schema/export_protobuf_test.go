@@ -317,27 +317,27 @@ func TestSchemaExportProtobufRejectsInvalidConfiguration(t *testing.T) {
 		{
 			name:    "unknown type removal policy",
 			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-type-removal", "nuke"},
-			wantErr: `invalid --proto-type-removal "nuke": expected error, tombstone, or drop`,
+			wantErr: `invalid --proto-type-removal value "nuke": expected error, tombstone, or drop`,
 		},
 		{
 			name:    "unknown incompatible change policy",
 			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-on-incompatible-change", "shrug"},
-			wantErr: `invalid --proto-on-incompatible-change "shrug": expected error or renumber`,
+			wantErr: `invalid --proto-on-incompatible-change value "shrug": expected error or renumber`,
 		},
 		{
 			name:    "unknown name reuse policy",
 			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-on-name-reuse", "keep"},
-			wantErr: `invalid --proto-on-name-reuse "keep": expected error or release`,
+			wantErr: `invalid --proto-on-name-reuse value "keep": expected error or release`,
 		},
 		{
 			name:    "unknown field removal policy",
 			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-on-field-removal", "maybe"},
-			wantErr: `invalid --proto-on-field-removal "maybe": expected error or reserve`,
+			wantErr: `invalid --proto-on-field-removal value "maybe": expected error or reserve`,
 		},
 		{
 			name:    "unknown comment policy",
 			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-comments", "some"},
-			wantErr: `invalid --proto-comments "some": expected all or none`,
+			wantErr: `invalid --proto-comments value "some": expected all or none`,
 		},
 	}
 

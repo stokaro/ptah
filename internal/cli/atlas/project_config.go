@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasargs"
@@ -493,6 +496,7 @@ func atlasProjectLoadOptions(
 		StrictSensitiveMode:       policy.IsStrictCE(),
 		RejectCloudDatabases:      policy.IsStrictCE(),
 		StrictLint:                policy.IsStrictCE(),
+		RejectBareTxMode:          policy.IsStrictCE(),
 		ResolveLintCheck:          atlascodes.NamesFor,
 		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
@@ -1549,32 +1553,72 @@ func atlasTestNativeVarArgs(vars []string) []string {
 	return args
 }
 
-func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
-	vars, err := atlasSchemaTestScopedVars(values)
-	return atlasTestNativeVarArgs(vars), err
+// atlasSchemaTestScopedVarArgs spells the variables of a data source as the
+// native command's --var flags. A list or a set of scalars is one flag for each
+// element, which is how --var spells a list. The flag has no form for an empty
+// list, a map or a nested list, and the test would otherwise run against
+// another schema than the env names, so those are refused.
+func atlasSchemaTestScopedVarArgs(values map[string]cty.Value) ([]string, error) {
+	var vars []string
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		texts, ok := atlasVarTexts(values[name])
+		if !ok {
+			return nil, fmt.Errorf("atlas.hcl schema variable %q: schema test passes variables as --var flags, "+
+				"which have no form for an empty list, a map or a nested list", name)
+		}
+		for _, text := range texts {
+			encoded, err := atlasVarAssignment(name, text)
+			if err != nil {
+				return nil, err
+			}
+			vars = append(vars, encoded)
+		}
+	}
+	return atlasTestNativeVarArgs(vars), nil
+}
+
+// atlasVarTexts is the text of a scalar, or of each element of a list or a set
+// of scalars.
+func atlasVarTexts(value cty.Value) ([]string, bool) {
+	parts := []cty.Value{value}
+	if typ := value.Type(); typ.IsListType() || typ.IsSetType() || typ.IsTupleType() {
+		parts = value.AsValueSlice()
+	}
+	texts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		text, err := convert.Convert(part, cty.String)
+		if err != nil || text.IsNull() {
+			return nil, false
+		}
+		texts = append(texts, text.AsString())
+	}
+	return texts, len(texts) > 0
 }
 
 func atlasSchemaTestScopedVars(values map[string]string) ([]string, error) {
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	vars := make([]string, 0, len(names))
-	for _, name := range names {
-		var encoded strings.Builder
-		writer := csv.NewWriter(&encoded)
-		if err := writer.Write([]string{name + "=" + values[name]}); err != nil {
-			return nil, fmt.Errorf("encode atlas.hcl schema variable %q: %w", name, err)
+	vars := make([]string, 0, len(values))
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		encoded, err := atlasVarAssignment(name, values[name])
+		if err != nil {
+			return nil, err
 		}
-		writer.Flush()
-		if err := writer.Error(); err != nil {
-			return nil, fmt.Errorf("encode atlas.hcl schema variable %q: %w", name, err)
-		}
-		vars = append(vars, strings.TrimSuffix(encoded.String(), "\n"))
+		vars = append(vars, encoded)
 	}
 	return vars, nil
+}
+
+// atlasVarAssignment spells one assignment in the CSV grammar of --var.
+func atlasVarAssignment(name, value string) (string, error) {
+	var encoded strings.Builder
+	writer := csv.NewWriter(&encoded)
+	if err := writer.Write([]string{name + "=" + value}); err != nil {
+		return "", fmt.Errorf("encode atlas.hcl schema variable %q: %w", name, err)
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return "", fmt.Errorf("encode atlas.hcl schema variable %q: %w", name, err)
+	}
+	return strings.TrimSuffix(encoded.String(), "\n"), nil
 }
 
 // atlasExternalSchemaConfigured reports whether the loaded atlas.hcl env's
@@ -1747,7 +1791,7 @@ func atlasProjectSourceURLs(flag string, urls []string) map[string][]string {
 // [ptah.run/internal/atlassource.ClassifySet] -- where every other verb
 // picks the scope up -- is not on their path. The caller decides provenance by
 // where it calls this, exactly as it does for [atlasProjectSourceURLs].
-func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, scope func(string) (map[string]string, bool)) []schemafile.Source {
+func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, scope func(string) (map[string]cty.Value, bool)) []schemafile.Source {
 	projectVars := cfg.SchemaVariables()
 	if scope == nil && len(projectVars) == 0 {
 		return nil

@@ -307,7 +307,7 @@ env "local" {
 
 	_, _, err := runInspect(c, "inspect", "--atlas-config", path, "--env", "local", "--format", "yaml")
 
-	c.Assert(err, qt.ErrorMatches, `.*unsupported --format "yaml".*`)
+	c.Assert(err, qt.ErrorMatches, `.*invalid --format value "yaml".*`)
 }
 
 // TestProjectInspect_ReportsTheMigrationDirectory expects the reference the

@@ -29,6 +29,9 @@ construction, because nothing is built and nothing is uploaded.
     ptah oci tag oci://ghcr.io/acme/db@sha256:... staging
     ptah oci tag oci://ghcr.io/acme/db:staging production
 
+The reference can name an oci-layout:// directory that exists. The alias is then
+written to the layout's index.
+
 Aliases move one at a time. If a later one fails, the ones already applied are
 reported by name, because an operator told only that it failed still has to go
 and find out which environment now points at the new build.`,

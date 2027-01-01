@@ -102,7 +102,7 @@ func newSessionsListCommand() *cobra.Command {
 
 // runSessionsList prints the summaries.
 func runSessionsList(cmd *cobra.Command, opts *sessionsOptions) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	store, err := openStore(opts)
@@ -165,7 +165,7 @@ where that is visible.`,
 
 // runSessionsShow prints one conversation.
 func runSessionsShow(cmd *cobra.Command, opts *sessionsOptions, id string) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	store, err := openStore(opts)
@@ -235,7 +235,7 @@ func newSessionsDeleteCommand() *cobra.Command {
 // runSessionsDelete removes one conversation. The JSON document has the shape
 // prune prints, so a script reads what either of them removed the same way.
 func runSessionsDelete(cmd *cobra.Command, opts *sessionsOptions, id string) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	store, err := openStore(opts)
@@ -283,7 +283,7 @@ would be the wrong kind of tidy.`,
 
 // runSessionsPrune removes the old ones.
 func runSessionsPrune(cmd *cobra.Command, opts *sessionsOptions) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	if opts.olderThan <= 0 {

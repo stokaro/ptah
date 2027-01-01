@@ -53,18 +53,18 @@ func runCompatCheckpoint(c *qt.C, args ...string) (string, error) {
 }
 
 // assertAtlasCheckpointWritten asserts the Atlas artifact: exactly one new
-// single file whose FIRST line is the directive, covered by atlas.sum, with no
-// ptah-side output. It returns the checkpoint's base name.
-func assertAtlasCheckpointWritten(c *qt.C, migrationsDir, stem string) string {
+// single file with the default name whose FIRST line is directive, covered by
+// atlas.sum, with no ptah-side output. It returns the checkpoint's base name.
+func assertAtlasCheckpointWritten(c *qt.C, migrationsDir, directive string) string {
 	c.Helper()
-	written, err := filepath.Glob(filepath.Join(migrationsDir, "*_"+stem+".sql"))
+	written, err := filepath.Glob(filepath.Join(migrationsDir, "*_checkpoint.sql"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(written, qt.HasLen, 1)
 
 	body, err := os.ReadFile(written[0])
 	c.Assert(err, qt.IsNil)
 	firstLine, _, _ := strings.Cut(string(body), "\n")
-	c.Assert(firstLine, qt.Equals, "-- atlas:checkpoint")
+	c.Assert(firstLine, qt.Equals, directive)
 
 	name := filepath.Base(written[0])
 	sum, err := os.ReadFile(filepath.Join(migrationsDir, "atlas.sum"))
@@ -90,13 +90,13 @@ func TestCompatCommand_MigrateCheckpointDirFormatAtlasWrites(t *testing.T) {
 		"--dir", migrationsDir,
 		"--dev-url", "sqlite://"+filepath.Join(t.TempDir(), "shadow.db"),
 		"--dir-format", "atlas",
-		"snapshot",
+		"v1.0",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 
-	name := assertAtlasCheckpointWritten(c, migrationsDir, "snapshot")
-	// The positional [name] became the file-name stem, as Atlas's [tag] does.
-	c.Assert(strings.HasSuffix(name, "_snapshot.sql"), qt.IsTrue, qt.Commentf("name=%s", name))
+	// The positional [tag] is stored after the directive, where Atlas's directory
+	// format keeps it, and the file keeps the default name.
+	name := assertAtlasCheckpointWritten(c, migrationsDir, "-- atlas:checkpoint v1.0")
 
 	body, err := os.ReadFile(filepath.Join(migrationsDir, name))
 	c.Assert(err, qt.IsNil)
@@ -121,7 +121,7 @@ func TestCompatCommand_MigrateCheckpointDefaultsToAtlasFormat(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 
-	assertAtlasCheckpointWritten(c, migrationsDir, "checkpoint")
+	assertAtlasCheckpointWritten(c, migrationsDir, "-- atlas:checkpoint")
 }
 
 func TestCompatCommand_MigrateCheckpointEmptyDirFormatIsAtlas(t *testing.T) {
@@ -143,7 +143,7 @@ func TestCompatCommand_MigrateCheckpointEmptyDirFormatIsAtlas(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 
-	assertAtlasCheckpointWritten(c, migrationsDir, "checkpoint")
+	assertAtlasCheckpointWritten(c, migrationsDir, "-- atlas:checkpoint")
 }
 
 func TestCompatCommand_MigrateCheckpointAtlasVersionIsATimestamp(t *testing.T) {
@@ -159,7 +159,7 @@ func TestCompatCommand_MigrateCheckpointAtlasVersionIsATimestamp(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 
-	name := assertAtlasCheckpointWritten(c, migrationsDir, "checkpoint")
+	name := assertAtlasCheckpointWritten(c, migrationsDir, "-- atlas:checkpoint")
 	version, err := strconv.ParseInt(strings.TrimSuffix(name, "_checkpoint.sql"), 10, 64)
 	c.Assert(err, qt.IsNil)
 
@@ -222,7 +222,7 @@ func TestCompatCommand_MigrateCheckpointAtlasRoundTrip(t *testing.T) {
 		"--dir-format", "atlas",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	name := assertAtlasCheckpointWritten(c, dir, "checkpoint")
+	name := assertAtlasCheckpointWritten(c, dir, "-- atlas:checkpoint")
 	version := strings.TrimSuffix(name, "_checkpoint.sql")
 
 	// Fresh database: only the checkpoint runs, recorded as a single type=2
@@ -264,7 +264,7 @@ func TestCompatCommand_MigrateCheckpointAtlasSupersedesEarlierCheckpoint(t *test
 	devURL := "sqlite://" + filepath.Join(c.TempDir(), "shadow1.db")
 	out, err := runCompatCheckpoint(c, "migrate", "checkpoint", "--dir", dir, "--dev-url", devURL, "--dir-format", "atlas")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	first := assertAtlasCheckpointWritten(c, dir, "checkpoint")
+	first := assertAtlasCheckpointWritten(c, dir, "-- atlas:checkpoint")
 
 	// A migration dated far past any real timestamp, added after the first
 	// checkpoint.
@@ -361,7 +361,7 @@ func TestCompatCommand_MigrateCheckpointNestedMigrationIsNotHistory(t *testing.T
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 
-	name := assertAtlasCheckpointWritten(c, dir, "checkpoint")
+	name := assertAtlasCheckpointWritten(c, dir, "-- atlas:checkpoint")
 	version, err := strconv.ParseInt(strings.TrimSuffix(name, "_checkpoint.sql"), 10, 64)
 	c.Assert(err, qt.IsNil)
 	c.Assert(version < 29990101000000, qt.IsTrue, qt.Commentf("version=%d", version))
@@ -413,7 +413,7 @@ func TestCompatCommand_MigrateCheckpointNestedTieCannotCollide(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 
-	name := assertAtlasCheckpointWritten(c, dir, "checkpoint")
+	name := assertAtlasCheckpointWritten(c, dir, "-- atlas:checkpoint")
 	// One past the top-level history, which is now the whole history.
 	c.Assert(strings.TrimSuffix(name, "_checkpoint.sql"), qt.Equals, "29990101000001")
 
@@ -441,7 +441,7 @@ func TestCompatCommand_MigrateCheckpointDirFormatIsCaseFolded(t *testing.T) {
 		"--dir-format", "ATLAS",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	assertAtlasCheckpointWritten(c, dir, "checkpoint")
+	assertAtlasCheckpointWritten(c, dir, "-- atlas:checkpoint")
 }
 
 func TestCompatCommand_MigrateCheckpointRefusesUnhashedPtahDirectory(t *testing.T) {

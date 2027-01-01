@@ -42,6 +42,21 @@ func textOf(value cty.Value) string { return unescapeText(value.AsString()) }
 // same text.
 func exactString(text string) cty.Value { return cty.StringVal(escapeText(text)) }
 
+// exactValue is value with every string in it in the form of [exactString]. The
+// strings of a value another evaluator produced are plain text.
+func exactValue(value cty.Value) cty.Value {
+	exact, err := cty.Transform(value, func(_ cty.Path, part cty.Value) (cty.Value, error) {
+		if part.Type() != cty.String || part.IsNull() || !part.IsKnown() {
+			return part, nil
+		}
+		return exactString(part.AsString()), nil
+	})
+	if err != nil {
+		return value
+	}
+	return exact
+}
+
 // escapeText writes the characters of text that NFC would change as escapes.
 func escapeText(text string) string {
 	var escaped strings.Builder

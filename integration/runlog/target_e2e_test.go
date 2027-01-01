@@ -431,8 +431,11 @@ func (r *runLogTarget) readLogDocument(c *qt.C, revisions string) map[string]log
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 		"migrations", "log", "--json", "--db-url", r.url, "--migrations-table", revisions)
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))
-	var records []logRecord
-	c.Assert(json.Unmarshal([]byte(result.Stdout), &records), qt.IsNil, qt.Commentf("%s", result.Stdout))
+	var document struct {
+		Attempts []logRecord `json:"attempts"`
+	}
+	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("%s", result.Stdout))
+	records := document.Attempts
 	byReference := make(map[string]logRecord, len(records))
 	for _, record := range records {
 		byReference[record.RunReference] = record

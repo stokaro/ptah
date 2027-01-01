@@ -109,7 +109,7 @@ var declaredFieldPolicies = []FieldPolicy{FieldPolicyAll, FieldPolicyAllowlist}
 
 // ParseFieldPolicy resolves the --api-field-policy value.
 func ParseFieldPolicy(value string) (FieldPolicy, error) {
-	trimmed := FieldPolicy(strings.TrimSpace(value))
+	trimmed := FieldPolicy(strings.ToLower(strings.TrimSpace(value)))
 	if trimmed == "" {
 		return FieldPolicyAll, nil
 	}

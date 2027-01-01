@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/flagvalue"
 )
 
 const (
@@ -95,9 +96,11 @@ This command reads files and contacts no database.`,
 }
 
 func runInspect(cmd *cobra.Command, opts inspectOptions) error {
-	if opts.format != inspectFormatText && opts.format != inspectFormatJSON {
-		return cmdutil.Fail(cmd, fmt.Errorf("unsupported --format %q: use text or json", opts.format))
+	format, err := flagvalue.OneOf("format", opts.format, inspectFormatText, inspectFormatJSON)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
+	opts.format = format
 
 	vars, err := cmd.Flags().GetStringArray(dbcli.ProjectVarFlagName)
 	if err != nil {

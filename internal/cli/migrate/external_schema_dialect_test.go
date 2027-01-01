@@ -270,5 +270,5 @@ func TestMigrateGenerate_ValidatesReportFormatBeforeExternalSchema(t *testing.T)
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported safety report format "xml"`)
+	c.Assert(err, qt.ErrorMatches, `invalid --report value "xml": expected html or json`)
 }

@@ -42,7 +42,7 @@ type CompositeSchemaPart struct {
 	// `data "hcl_schema"` block that minted URL, with the meaning
 	// [Config.SchemaSourceVars] gives them. VarsScoped is false when no such
 	// block selected the URL.
-	VarValues  map[string]string
+	VarValues  map[string]cty.Value
 	VarsScoped bool
 	// ExternalSchema is the program a `data.external_schema.<name>.url` part
 	// runs, and nil for every other part.

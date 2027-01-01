@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrateops"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationname"
@@ -86,8 +87,8 @@ func NewMigrateGenerateCommand() *cobra.Command {
 		Short: "Generate migration files from schema differences",
 		Long: `Generate migration files from the difference between a desired schema and the current database schema.
 
-When --shadow-db is set, or migrate.generate.shadow_db is configured in ptah.yaml, Ptah verifies
-the generated candidate on the shadow database before writing files:
+When --shadow-db is set, or dev is configured in ptah.yaml or atlas.hcl, Ptah
+verifies the generated candidate on that database before writing files:
 it drops all shadow objects, replays existing migrations, applies the candidate, re-introspects the schema,
 and performs an up/down/up round-trip.
 
@@ -1153,8 +1154,8 @@ func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
 	if err != nil {
 		return generationSafety{}, err
 	}
-	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
-		return generationSafety{}, fmt.Errorf("unsupported safety report format %q", reportFormat)
+	if reportFormat, err = flagvalue.Optional(generateReportFormatFlag, reportFormat, "", "html", "json"); err != nil {
+		return generationSafety{}, err
 	}
 	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
 	if err != nil {

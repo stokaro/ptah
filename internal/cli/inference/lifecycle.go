@@ -290,9 +290,11 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 	if options.runID == "" {
 		return fmt.Errorf("--run-id is required")
 	}
-	if options.format != "text" && options.format != "json" {
-		return fmt.Errorf("invalid --format value %q: text or json", options.format)
+	format, err := readFormat(options.format)
+	if err != nil {
+		return err
 	}
+	options.format = format
 	opened, err := open(ctx, options.commonOptions)
 	if err != nil {
 		return err

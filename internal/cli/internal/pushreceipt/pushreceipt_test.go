@@ -57,13 +57,13 @@ func TestParseFormat_FailurePath(t *testing.T) {
 			name:        "unknown format",
 			value:       "yaml",
 			destination: registryDestination,
-			wantErr:     `unsupported output format "yaml": expected text, json, or reference`,
+			wantErr:     `invalid --format value "yaml": expected text, json, or reference`,
 		},
 		{
 			name:        "empty format",
 			value:       "",
 			destination: registryDestination,
-			wantErr:     `unsupported output format "": expected text, json, or reference`,
+			wantErr:     `invalid --format value "": expected text, json, or reference`,
 		},
 		{
 			name:        "json to a layout",
@@ -199,7 +199,7 @@ func TestWrite_FailurePath(t *testing.T) {
 	}{
 		{name: "reference", format: pushreceipt.FormatReference, wantErr: `an oci-layout:// destination has no pinned reference to print`},
 		{name: "json", format: pushreceipt.FormatJSON, wantErr: `an oci-layout:// destination has no pinned reference to print`},
-		{name: "unknown", format: pushreceipt.Format("yaml"), wantErr: `unsupported output format "yaml": expected text, json, or reference`},
+		{name: "unknown", format: pushreceipt.Format("yaml"), wantErr: `unsupported push receipt format "yaml"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -54,7 +54,7 @@ func TestCommandNamesEveryFormatItAccepts(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported visualization format "bogus": expected dot, mermaid, or svg`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "bogus": expected dot, mermaid, or svg`)
 	c.Assert(stdout.String(), qt.Equals, "")
 }
 

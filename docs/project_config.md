@@ -158,9 +158,6 @@ env:
 | `diff.materialized_lock_safe` | Build PostgreSQL materialized views and their indexes before the atomic swap |
 | `diff.online_alter` | Ask the server to apply the plan without blocking writes (MySQL/MariaDB `ALGORITHM`/`LOCK`, PostgreSQL `NOT VALID`; capability-gated) |
 
-`migrate.generate.shadow_db` is also accepted as the older spelling for `dev`.
-When both are present, `dev` wins.
-
 For `migration.pre_up_hook` or `migration.pre_down_hook` in a project file,
 native Ptah requires `--allow-config-exec` or `PTAH_ALLOW_CONFIG_EXEC=1`.
 Review the program first. A hook you supply directly with `--pre-up-hook`

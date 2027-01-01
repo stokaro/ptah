@@ -646,6 +646,91 @@ func TestCompatCommand_MigrateDownFormatUsesAtlasProjectConfig(t *testing.T) {
 	)
 }
 
+// writeMigrateDownTemplateProject writes an atlas.hcl into the current
+// directory whose env "local" rolls dbPath back and declares a report template,
+// with extra added to its migration block.
+func writeMigrateDownTemplateProject(c *qt.C, dbPath, extra string) {
+	c.Helper()
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" {
+  url = "sqlite://`+filepath.ToSlash(dbPath)+`"
+  dev = "sqlite://dev.db"
+  migration {
+    dir = "file://migrations"
+`+extra+`  }
+  format {
+    migrate {
+      down = "project {{ len .Planned }}"
+    }
+  }
+}
+env "plain" {
+  url = "sqlite://`+filepath.ToSlash(dbPath)+`"
+  migration {
+    dir = "file://migrations"
+  }
+}
+`), 0o600), qt.IsNil)
+}
+
+func TestCompatCommand_MigrateDownTemplateOfTheProject_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		env        string
+		extra      string
+		args       []string
+		wantOut    string
+		wantStderr string
+	}{
+		{name: "is the default of --format", env: "local", wantOut: "project 1"},
+		{
+			name: "gives way to the flag", env: "local",
+			args: []string{"--format", "flag {{ len .Planned }}"}, wantOut: "flag 1",
+		},
+		{
+			name: "of another env changes nothing", env: "plain",
+			wantOut: "=== MIGRATE DOWN ===(?s).*",
+		},
+		{
+			name: "is not used for a derived rollback", env: "local", args: []string{"--plan"},
+			wantOut:    "(?s).*MIGRATE DOWN.*",
+			wantStderr: "note: atlas.hcl format.migrate.down is not used: a derived rollback has no migration files for the report to name\n",
+		},
+		{
+			name: "is not used for a directory of another tool", env: "local", extra: "    format = goose\n",
+			wantOut: "(?s).*MIGRATE DOWN.*",
+			wantStderr: "note: atlas.hcl format.migrate.down is not used: migration.format: " +
+				"Atlas accepts --dir-format=goose, but Ptah does not implement that directory format yet\n",
+		},
+		{
+			name: "is not used beside a native flag", env: "local", args: []string{"--verbose"},
+			wantOut:    "(?s).*MIGRATE DOWN.*",
+			wantStderr: "note: atlas.hcl format.migrate.down is not used: atlas migrate down: unknown flag: --verbose\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			dbPath := filepath.Join(dir, "down.db")
+			writeMigrateDownFixture(c, filepath.Join(dir, "migrations"), dbPath)
+			writeMigrateDownTemplateProject(c, dbPath, test.extra)
+
+			cmd := atlas.NewCompatCommand("atlas")
+			var out, errOut bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs(append([]string{"migrate", "down", "--env", test.env}, test.args...))
+			err := cmd.Execute()
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stdout=%s stderr=%s", out.String(), errOut.String()))
+			c.Assert(out.String(), qt.Matches, test.wantOut)
+			c.Assert(errOut.String(), qt.Equals, test.wantStderr)
+			c.Assert(atlastest.SqliteTableCount(c, dbPath, "down_fmt_audit"), qt.Equals, 0)
+		})
+	}
+}
+
 func TestCompatCommand_MigrateDownFormatValidation(t *testing.T) {
 	tests := []struct {
 		name string

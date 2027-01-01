@@ -294,10 +294,10 @@ func TestRunContext_ReportsTextUnderARefusedLogFormat(t *testing.T) {
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
 
-	code := root.RunContext(c.Context(), cmd, "migrations", "status", "--config", "atlas.hcl", "--env", "local", "--log-format", "JSON")
+	code := root.RunContext(c.Context(), cmd, "migrations", "status", "--config", "atlas.hcl", "--env", "local", "--log-format", "logfmt")
 
 	c.Assert(code, qt.Not(qt.Equals), 0)
-	c.Assert(stderr.String(), qt.Contains, `invalid --log-format value "JSON"`)
+	c.Assert(stderr.String(), qt.Contains, `invalid --log-format value "logfmt"`)
 	c.Assert(warningLinesOf(stderr.String()), qt.DeepEquals, []string{
 		"warning: 2 atlas.hcl settings are ignored for Atlas compatibility and have no effect; PTAH_LOG_LEVEL=debug lists them",
 	})

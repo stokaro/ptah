@@ -283,6 +283,8 @@ Expected output includes:
 
 ```json
 {
+  "contract_version": 1,
+  "command": "schema lineage",
   "edges": [
     {
       "from_table": "orders",
@@ -311,7 +313,8 @@ Expected output includes:
 }
 ```
 
-`edges` is always present and is `[]` when there are no projected dependencies.
+`contract_version` is the version of the document, which a reader should refuse
+when it does not know it. `edges` is always present and is `[]` when there are no projected dependencies.
 `routines` is always present too and holds the `edges`, `reads` and `writes` of the
 routines, with an `undecided` list of its own when one was not fully resolved.
 `reads` appears when a clause reads a source column. `undecided` appears when
@@ -324,6 +327,8 @@ always parsed:
 
 ```json
 {
+  "contract_version": 1,
+  "command": "schema lineage",
   "edges": [],
   "routines": {
     "edges": [

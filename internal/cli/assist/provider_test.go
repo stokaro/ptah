@@ -235,7 +235,7 @@ func TestProviderTest_FailurePath(t *testing.T) {
 		{
 			name:    "an unknown output format",
 			args:    []string{"provider", "test", "--format", "yaml"},
-			wantErr: `--format: unknown format "yaml"; want text or json`,
+			wantErr: `invalid --format value "yaml": expected text or json`,
 		},
 	}
 

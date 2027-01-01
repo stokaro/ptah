@@ -35,6 +35,11 @@ which keeps a namespace's verbs together; which verb to reach for first is
 [Choose a workflow](../../start/choose-a-workflow/). Use `ptah <command> --help`
 for the exact flag set in an installed binary.
 
+A flag that takes one of a fixed set of words, such as `--format` or `--report`,
+ignores letter case and the space around the value. A word outside the set is
+refused with exit code `2`, and the message names the flag, the value and the
+accepted words.
+
 A row marked `group` is a namespace rather than an operation. Running one with
 no verb prints its help, with one exception: `ptah assist` on its own starts a
 conversation, which [A model of your own](#a-model-of-your-own) describes.
@@ -622,6 +627,18 @@ both lint verbs. Invalid command lines rejected before the run print only a
 diagnostic. See [Exit codes](../exit-codes/) for how to identify a target
 database failure.
 
+Check `contract_version` before you read a report. It is the version of that
+command's document, and a reader that does not know it should refuse the
+document. It rises when a field changes meaning or leaves, and a new field does
+not raise it. `command` names the command that defines the document. Both fields
+start the documents of these commands:
+
+- `migrations up`, `down`, `status`, `log`, `lint` and `drift`
+- `migrations rollout plan`, `run` and `resume`
+- `schema plan`, `apply`, `drift`, `lineage` and `security`
+- `db capabilities` and `db vulnerabilities`
+- `sql lint`
+
 Exit 1 keeps the result. `ptah schema drift --format json`
 writes its report to stdout and exits 1 when there is drift,
 `ptah migrations status --json --exit-code` writes its report to stdout and
@@ -1046,6 +1063,7 @@ named beside it:
 | `ptah schema test` | `--schema-file` | desired schema |
 | `ptah migrations plan` | `--schema-file` | desired schema |
 | `ptah migrations generate` | `--schema-file` | desired schema |
+| `ptah sql lint` | `--schema-file` | desired schema |
 | `ptah viz` | `--schema-file` | desired schema |
 
 `migrations lint` can attach its canonical report with `--attach`, and a plan
@@ -1091,7 +1109,9 @@ returns the payload.
 `ptah oci resolve <oci-reference>` prints the pinned reference a tag currently
 names, so a pipeline can record the digest once and pass it to every later step
 instead of resolving the tag again at each one. `--format json` adds the
-descriptor's media type and size.
+descriptor's media type and size. For an `oci-layout://` directory it prints the
+digest alone, because a layout reference selects by tag only, and the JSON
+document has no `pinned_reference`.
 
 `ptah oci inspect <oci-reference>` reads the manifest and stops there: artifact
 type, subject, annotations, and each file layer's name, media type, size, and
@@ -1099,7 +1119,8 @@ digest, without downloading the files. It also reports how each referrer was
 discovered. Ptah writes both the standard referrers index and its own
 content-derived durable tag, and a referrer reported as `durable-tag` was
 returned by the second mechanism alone — Ptah finds it and another OCI client
-may not. `--no-referrers` skips that lookup.
+may not. `--no-referrers` skips that lookup. It reads an `oci-layout://`
+directory the same way.
 
 `ptah oci fetch <oci-reference>` returns the bytes of an attached report, which
 is how Ptah reads back the lint, plan, and deployment reports Ptah published.
@@ -1111,7 +1132,8 @@ reference can name an `oci-layout://` directory, as it can for
 `ptah oci referrers`.
 
 `ptah oci tags <oci-reference>` lists the aliases a repository carries, which
-is the view that says which of them exist before a promotion moves one.
+is the view that says which of them exist before a promotion moves one. It also
+lists the tags of an `oci-layout://` directory.
 
 `ptah oci tag <oci-reference> <tag>...` moves an alias onto an artifact that
 already exists. Promotion through a push re-derives content that was already
@@ -1119,7 +1141,13 @@ reviewed, so what arrives in production is an artifact equal to the reviewed
 one rather than the same one; moving the alias keeps the manifest digest
 identical by construction, because nothing is built and nothing is uploaded.
 Aliases move one at a time, and the ones already applied are named when a later
-one fails.
+one fails. In an `oci-layout://` directory the alias is written to the layout's
+index.
+
+`ptah oci verify <oci-reference> --policy <file>` checks an artifact against a
+verification policy and exits nonzero when a requirement is not met. It reads an
+`oci-layout://` directory too. Such a reference cannot meet
+`require_digest_pin`, because a layout selects by tag only.
 
 `ptah oci copy <source> <destination>` copies an artifact between repositories
 with its digest preserved. `--recursive` carries the artifact's referrers with
@@ -1135,7 +1163,8 @@ discovery works whether or not the registry answers that API — and where the
 API is absent, a referrer Ptah published is one another OCI client may never
 find. The question is put with the client pinned to the API so a success cannot
 have come from the tag-schema fallback, and a failure to ask is reported as an
-error rather than folded into a no.
+error rather than folded into a no. An `oci-layout://` directory is refused, as
+it is by `ptah oci reindex`.
 
 The compatibility commands `migrate push` and `schema push` use the selected
 [atlas.hcl repository storage](../../atlas/project-config/#the-repo-block-names-the-storage)

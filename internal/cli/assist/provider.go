@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/flagvalue"
 )
 
 // Flag names, in one place because the help text and the diagnostics quote
@@ -120,30 +121,30 @@ It exits 1 when the profile cannot be used, so a script can branch on it.`,
 	return cmd
 }
 
-// validateFormat refuses an output format before any work happens.
-func validateFormat(cmd *cobra.Command, format string) error {
-	switch format {
-	case formatText, formatJSON:
-		return nil
-	}
-	return cmdutil.Fail(cmd, fmt.Errorf("--%s: unknown format %q; want %s or %s",
-		formatFlag, format, formatText, formatJSON))
+// readFormat normalizes an output format in place, and refuses an unknown one
+// before any work happens.
+func readFormat(cmd *cobra.Command, format *string) error {
+	return readFormatOf(cmd, format, formatText, formatJSON)
 }
 
-// validateConversationFormat refuses an output format for a surface that holds
-// a conversation.
+// readConversationFormat is [readFormat] for a surface that holds a
+// conversation.
 //
-// Separate from [validateFormat] because `jsonl` is the record stream of a
+// Separate from [readFormat] because `jsonl` is the record stream of a
 // conversation as it happens, and a listing has no conversation to stream. A
-// shared validator would accept it on `provider list` and then print a JSON
+// shared reader would accept it on `provider list` and then print a JSON
 // document anyway.
-func validateConversationFormat(cmd *cobra.Command, format string) error {
-	switch format {
-	case formatText, formatJSON, formatJSONL:
-		return nil
+func readConversationFormat(cmd *cobra.Command, format *string) error {
+	return readFormatOf(cmd, format, formatText, formatJSON, formatJSONL)
+}
+
+func readFormatOf(cmd *cobra.Command, format *string, accepted ...string) error {
+	value, err := flagvalue.OneOf(formatFlag, *format, accepted...)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
-	return cmdutil.Fail(cmd, fmt.Errorf("--%s: unknown format %q; want %s, %s or %s",
-		formatFlag, format, formatText, formatJSON, formatJSONL))
+	*format = value
+	return nil
 }
 
 // profileReport is one row of "provider list".
@@ -169,7 +170,7 @@ type listReport struct {
 
 // runList prints the configured profiles.
 func runList(cmd *cobra.Command, opts *providerOptions) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	config, err := assistconfig.Load(assistconfig.Options{})
@@ -275,7 +276,7 @@ type testReport struct {
 
 // runTest measures one profile.
 func runTest(cmd *cobra.Command, opts *providerOptions) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	loadOpts := providerOptionsFor(cmd)

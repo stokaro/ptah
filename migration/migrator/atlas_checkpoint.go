@@ -2,9 +2,9 @@ package migrator
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
+	"ptah.run/internal/checkpointtag"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -122,9 +122,5 @@ func isAtlasCheckpointDirectiveLine(trimmed string) bool {
 	if len(words) == 0 || words[0] != atlasCheckpointKey {
 		return false
 	}
-	return len(words) == 1 || len(words) == 2 && atlasCheckpointTag.MatchString(words[1])
+	return len(words) == 1 || len(words) == 2 && checkpointtag.Valid(words[1])
 }
-
-// atlasCheckpointTag is one word that names a checkpoint. It ends in a letter
-// or a digit, which the last word of a sentence with its period does not.
-var atlasCheckpointTag = regexp.MustCompile(`^[0-9A-Za-z](?:[0-9A-Za-z._+/-]*[0-9A-Za-z])?$`)

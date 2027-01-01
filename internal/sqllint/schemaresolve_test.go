@@ -216,3 +216,36 @@ func TestPrimaryKeysAddedAfterCreate(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(codesOf(findings), qt.Not(qt.Contains), sqllint.RuleTableWithoutPrimaryKey)
 }
+
+// The supplied schema is where the file starts: a statement of the file changes
+// the columns an index after it can name.
+func TestLintSource_AFileChangesTheSuppliedSchema(t *testing.T) {
+	tests := []struct {
+		name    string
+		sql     string
+		missing bool
+	}{
+		{"an added column", "ALTER TABLE users ADD nick text; CREATE INDEX i ON users (nick);", false},
+		{"an index before the addition", "CREATE INDEX i ON users (nick); ALTER TABLE users ADD nick text;", true},
+		{"a dropped column", "ALTER TABLE users DROP COLUMN email; CREATE INDEX i ON users (email);", true},
+		{"a renamed table", "ALTER TABLE users RENAME TO people; CREATE INDEX i ON people (nick);", true},
+		{"a schema-qualified name", "CREATE INDEX i ON public.users (nick);", true},
+		{"a table the file creates too", "CREATE TABLE users (nick text PRIMARY KEY); CREATE INDEX i ON users (nick);", true},
+		{"a table without columns", "CREATE INDEX i ON bare (email);", false},
+	}
+	schema := usersSchema()
+	schema.Tables = append(schema.Tables, schemamodel.Table{Name: "bare", StructName: "Bare"})
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			findings, err := sqllint.LintSource(t.Context(), sqllint.Source{Name: "index.sql", SQL: test.sql}, sqllint.Options{
+				SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.Postgres, Schema: schema,
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(slices.Contains(codesOf(findings), sqllint.RuleIndexNamesUnknownColumn), qt.Equals, test.missing,
+				qt.Commentf("%v", findings))
+		})
+	}
+}

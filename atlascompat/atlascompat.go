@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -92,7 +94,11 @@ func ParseAtlasHCLWithOptions(ctx context.Context, data []byte, filename string,
 	if !owners.Selected() {
 		owners = hclext.None()
 	}
-	return atlashcl.ParseWithOptions(ctx, data, filename, atlashcl.Options{HCL: owners, Dialect: opts.Dialect, VarValues: opts.Variables})
+	variables := make(map[string]cty.Value, len(opts.Variables))
+	for name, value := range opts.Variables {
+		variables[name] = cty.StringVal(value)
+	}
+	return atlashcl.ParseWithOptions(ctx, data, filename, atlashcl.Options{HCL: owners, Dialect: opts.Dialect, VarValues: variables})
 }
 
 // ParseSQLOptions configures ParseSQL.

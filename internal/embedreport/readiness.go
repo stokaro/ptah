@@ -320,7 +320,7 @@ func BuildCutoverPlan(
 			// the findings, the counts and the unmeasured layers, so an
 			// approval given for this plan stops applying when any of them do.
 			VerificationDigest: embedrelease.VerificationOf(
-				spec.Identity().Digest, report, nil, time.Time{}).MeasurementDigest(),
+				spec.Identity().Digest, report, time.Time{}).MeasurementDigest(),
 			VerificationPassed:   report.Passed(),
 			AcceptedFindings:     accepted,
 			UnacceptedFindings:   unaccepted,
