@@ -1,0 +1,57 @@
+name: Atlas documented names
+
+# Renovate moves the pinned Atlas community release, and that release has only a
+# part of the commands, data sources and directives that Atlas documents. This
+# reads the names in the Markdown that the Atlas repository publishes, and fails
+# on one that scripts/data/atlas-documented-names.json gives no status.
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-documented-names
+  cancel-in-progress: false
+
+jobs:
+  names:
+    name: Compare the documented names with the list
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check out the Atlas documentation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ariga/atlas
+          path: atlas-documentation
+          persist-credentials: false
+          sparse-checkout: |
+            skills
+            atlasexec
+      - name: Compare the names
+        run: |
+          node scripts/check-atlas-documented-names.mjs --selftest
+          node scripts/check-atlas-documented-names.mjs atlas-documentation
+
+  report-failure:
+    name: Report a failed scheduled run
+    # A canceled run is someone's decision and reports nothing. A job that ran
+    # out of time also reads as cancelled, and without canceling the run.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [names]
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It compares the names in the Atlas documentation with the list in this repository, so a new Atlas feature stays unnoticed until a run succeeds.
+      needs: ${{ toJSON(needs) }}

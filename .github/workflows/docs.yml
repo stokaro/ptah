@@ -329,6 +329,8 @@ jobs:
           node docs/site/scripts/check-limitations.mjs
           node docs/site/scripts/check-implementation-chronology.mjs --selftest
           node docs/site/scripts/check-implementation-chronology.mjs
+          node scripts/check-atlas-documented-names.mjs --selftest
+          node scripts/check-atlas-documented-names.mjs --table
           node docs/site/scripts/check-skill-suite.mjs --selftest
           node docs/site/scripts/check-skill-suite.mjs
           node docs/site/scripts/build-content-inventory.mjs --selftest
