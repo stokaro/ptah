@@ -107,6 +107,37 @@ run_mutation "the generate step no longer runs" \
 	'if false; then
 	mkdir -p '
 
+run_mutation "the environment reaches no command" \
+	'	project_args+=(--env "$INPUT_ENV")' \
+	'	:'
+run_mutation "the project file reaches no command" \
+	'	project_args+=(--config "$INPUT_CONFIG")' \
+	'	:'
+run_mutation "the variables reach no command" \
+	'	project_args+=(--var "$var")' \
+	'	:'
+run_mutation "lint gets no project settings" \
+	'			lint_project_args=("${project_args[@]}")' \
+	'			:'
+run_mutation "lint gets a project file where it takes a policy file" \
+	' || reads_project_file lint; then' \
+	' || true; then'
+run_mutation "lint-dev-url is dropped" \
+	'		lint_args+=(--dev-url "$INPUT_LINT_DEV_URL")' \
+	'		:'
+run_mutation "the commands stay in the checkout" \
+	'	cd "$working_directory"' \
+	'	:'
+run_mutation "the new files are listed from the working directory" \
+	'printf '"'%s\\n'"' "$path_prefix$1"' \
+	'printf '"'%s\\n'"' "$1"'
+run_mutation "a run without a database starts" \
+	'elif [[ -n "${INPUT_ENV:-}" && -z "${INPUT_DB_URL:-}" ]]; then' \
+	'elif [[ -z "${INPUT_DB_URL:-}" ]]; then'
+run_mutation "the job summary leaves the findings out" \
+	'node "$action_path/findings.js"' \
+	'true'
+
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-run-selftest: $failures mutation(s) were not refused" >&2
 	exit 1

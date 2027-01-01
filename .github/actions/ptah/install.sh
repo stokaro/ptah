@@ -2,6 +2,7 @@
 set -euo pipefail
 
 if [[ -n "${PTAH_BINARY_PATH:-}" ]]; then
+	cd "${PTAH_WORKING_DIRECTORY:-.}"
 	ptah_dir="$(cd "$(dirname "$PTAH_BINARY_PATH")" && pwd)"
 	ptah_bin="$ptah_dir/$(basename "$PTAH_BINARY_PATH")"
 	if [[ ! -x "$ptah_bin" ]]; then

@@ -14,6 +14,11 @@
 # unset repository variable or a list of them, it is refused before any command
 # runs, rather than read as left out.
 #
+# The project settings (`env`, `config`, `vars`) reach every command that reads
+# a project file, and lint only when the installed CLI takes a project file
+# there. With a working directory, every command runs in it, and the paths the
+# script reports still start at the checkout.
+#
 # PTAH_ACTION_RUN_SCRIPT aims the check at another copy of the script, which is
 # how check-action-run-selftest.sh proves this check can fail.
 set -euo pipefail
@@ -39,6 +44,11 @@ cat >"$fake" <<'FAKE'
 if [[ "$*" == "migrations lint --help" ]]; then
 	echo "$*" >>"$PTAH_ACTION_RUN_LOG.help"
 	echo "      --dir-format string      Format for --dir or --migrations-dir"
+	if [[ "${LINT_CONFIG:-project}" == project ]]; then
+		echo "      --config string          Path to a ptah.yaml config file, or an Atlas project config"
+	else
+		echo "      --config string          Path to a lint config file (default: <dir>/.ptah-lint.yaml)"
+	fi
 	case "${LINT_HELP:-current}" in
 		current) echo "      --migrations-dir string      Migration directory" ;;
 		released) echo "      --dir string                 Migration directory" ;;
@@ -48,9 +58,17 @@ if [[ "$*" == "migrations lint --help" ]]; then
 	exit 0
 fi
 (IFS=$'\t'; printf '%s\n' "$*") >>"$PTAH_ACTION_RUN_LOG"
+pwd -P >>"$PTAH_ACTION_RUN_LOG.cwd"
+if [[ "$2" == generate && -n "${GENERATE_FILE:-}" ]]; then
+	echo 'SELECT 1;' >"$GENERATE_FILE"
+fi
 if [[ "$2" == generate && -n "${GENERATE_FAILURE:-}" ]]; then
 	echo "invalid migration name" >&2
 	exit "$GENERATE_FAILURE"
+fi
+if [[ "$2" == lint && -n "${LINT_REPORT:-}" ]]; then
+	printf '%s\n' "$LINT_REPORT"
+	exit 0
 fi
 printf '{"destructive":false}\n'
 FAKE
@@ -180,6 +198,72 @@ run_refused comma-schemas "INPUT_SCHEMAS=,"
 run_refused blank-list-schemas "INPUT_SCHEMAS= , "
 # White space other than a space: a tab and a line break around the comma.
 run_refused tab-list-schemas "INPUT_SCHEMAS=$(printf '\t,\n')"
+
+# The project settings, in the order the script passes them.
+project=(INPUT_ENV=ci INPUT_CONFIG=ptah.yaml "INPUT_VARS=$(printf 'region=eu\n\n  tier = a b ')")
+run_case project "${project[@]}"
+run_case lint-policy "${project[@]}" LINT_CONFIG=policy
+run_case env-only INPUT_ENV=ci LINT_CONFIG=policy
+run_case env-database INPUT_ENV=ci INPUT_DB_URL=
+run_refused no-database INPUT_DB_URL=
+run_refused two-databases INPUT_ENV=ci INPUT_DEV_URL=sqlite://dev.db
+# with_project prints how many invocations of a command end in the settings.
+with_project() {
+	awk -F '\t' -v command="$2" -v want="$3" '
+		$1 " " $2 == command && index($0 "\t", "\t" want "\t") { n++ }
+		END { print n + 0 }
+	' "$1"
+}
+settings="$(printf -- '--config\tptah.yaml\t--env\tci\t--var\tregion=eu\t--var\ttier = a b')"
+expect "the project settings reach both plans" 2 "$(with_project "$work/project.log" "migrations plan" "$settings")"
+expect "the project settings reach generate" 1 "$(with_project "$work/project.log" "migrations generate" "$settings")"
+expect "the project settings reach lint" 1 "$(with_project "$work/project.log" "migrations lint" "$settings")"
+expect "a CLI whose lint takes a policy file there gets no project file" 0 \
+	"$(count_with "$work/lint-policy.log" "migrations lint" --config)"
+expect "nor an environment it cannot find" 0 "$(count_with "$work/lint-policy.log" "migrations lint" --env)"
+expect "and the log says so" 1 "$(grep -c '^::warning::.*cannot read the project file ptah.yaml' "$work/lint-policy.stdout")"
+expect "the plans still get it" 2 "$(with_project "$work/lint-policy.log" "migrations plan" "$settings")"
+expect "an environment of the default file reaches lint of every CLI" 1 \
+	"$(count_with "$work/env-only.log" "migrations lint" --env)"
+expect "the environment can name the database of the plans" 0 \
+	"$(count_with "$work/env-database.log" "migrations plan" --db-url)"
+expect "no input passes no project setting" 0 "$(grep -cE -- '--(config|env|var|dev-url)' "$work/default.log" || true)"
+
+run_case lint-replay INPUT_LINT_DEV_URL=sqlite://lint.db
+expect "lint-dev-url reaches lint" 1 "$(count_with "$work/lint-replay.log" "migrations lint" sqlite://lint.db)"
+expect "lint-dev-url stays away from the plans" 0 "$(count_with "$work/lint-replay.log" "migrations plan" --dev-url)"
+
+# A project in a subdirectory, as the checkout of a repository with several
+# services holds it. The script starts at the checkout.
+checkout="$work/checkout"
+mkdir -p "$checkout/services/api/migrations"
+touch "$checkout/services/api/migrations/ptah.sum"
+validate_dir="$work/validate-help"
+cat >"$validate_dir" <<FAKE
+#!/usr/bin/env bash
+if [[ "\$3" == --help && "\$2" != lint ]]; then
+	echo "      --migrations-dir string      Migration directory"
+	exit 0
+fi
+exec "$fake" "\$@"
+FAKE
+chmod +x "$validate_dir"
+(cd "$checkout" && run_case subdirectory PTAH_BIN="$validate_dir" INPUT_WORKING_DIRECTORY=services/api/ INPUT_MIGRATION_DIR=migrations \
+	INPUT_OUTPUT_DIR=reports GENERATE_FILE=migrations/2_b.up.sql && [ "$failures" -eq 0 ]) || fail "the subdirectory run"
+expect "every command runs in the working directory" "$(cd "$checkout/services/api" && pwd -P)" \
+	"$(sort -u "$work/subdirectory.log.cwd")"
+expect "the list of new files starts at the checkout" services/api/migrations/2_b.up.sql \
+	"$(cat "$checkout/services/api/reports/ptah-generated.txt")"
+expect "so does the integrity file" generated-sum-path=services/api/migrations/ptah.sum \
+	"$(grep '^generated-sum-path=' "$work/subdirectory.output")"
+expect "the reports are found from any directory" "$(cd "$checkout/services/api/reports" && pwd)/ptah-lint.json" \
+	"$(sed -n 's/^lint-path=//p' "$work/subdirectory.output")"
+run_refused missing-directory INPUT_WORKING_DIRECTORY=services/none
+
+# The job summary lists the findings.
+run_case summary GITHUB_STEP_SUMMARY="$work/summary.md" GITHUB_ACTION_PATH="$repo_root/.github/actions/ptah" \
+	LINT_REPORT='{"findings":[{"severity":"error","rule":"r1","file":"m/1.sql","line":2,"message":"why"}]}'
+expect "the job summary lists a finding" 1 "$(grep -cF '| error | <code>r1</code> | <code>m/1.sql:2</code> | why |' "$work/summary.md")"
 
 # Drive the comment, check run and last shell step with the outputs from run.sh.
 run_case refused GENERATE_FAILURE=2
