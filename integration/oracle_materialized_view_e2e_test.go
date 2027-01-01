@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -81,4 +82,39 @@ func TestOracleMaterializedViewConvergesE2E(t *testing.T) {
 			c.Assert(second, qt.DeepEquals, [][]string{{test.storedChanged}, test.columnsChanged, {test.indexes}})
 		})
 	}
+}
+
+// TestOracleMaterializedViewKeepsADeclaredIndexBesideTheRefreshIndexE2E applies
+// views that group their rows twice. Oracle creates a refresh index for each,
+// and the read leaves out that index alone: an index the schema declares on a
+// view is read and planned once, also when its name begins as Oracle's does.
+// Oracle cuts a long name after 116 bytes, which two of the views share, so the
+// second one's index ends in a number. The index I_SNAP$_TAKEN on a table takes
+// the name Oracle would give the index of the view TAKEN.
+func TestOracleMaterializedViewKeepsADeclaredIndexBesideTheRefreshIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	admin := connectDevDialect(c, dbtarget.URL(c, dbtarget.OracleAdmin))
+	_, target := oracleScratchAccount(c, c.Context(), admin, "mvindex")
+	long := strings.Repeat("LONG_NAME_", 12)
+	tables := "CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, amount NUMBER(10) NOT NULL, region NUMBER(10));\n" +
+		"CREATE INDEX I_SNAP$_TAKEN ON orders (region);\n"
+	schema := tables
+	for _, view := range []string{"order_totals", "taken", long, long + "B"} {
+		schema += "CREATE MATERIALIZED VIEW " + view + " AS SELECT region, COUNT(*) AS n FROM orders GROUP BY region;\n"
+	}
+	schema += "CREATE UNIQUE INDEX I_SNAP$_MINE ON order_totals (region, n);\nCREATE INDEX I_SNAP$_ORDER_TOTALS_N ON order_totals (n);\n"
+	apply := func(schema string) string {
+		return runPtahNative(c, "schema", "apply", "--db-url", target, "--auto-approve", "--schema-file", writeSchemaSQL(c, schema))
+	}
+
+	apply(tables)
+	created, settled := apply(schema), apply(schema)
+	read := runPtahNative(c, "db", "read", "--db-url", target)
+
+	c.Assert(strings.Count(created, "CREATE MATERIALIZED VIEW"), qt.Equals, 4, qt.Commentf("%s", created))
+	c.Assert(settled, qt.Contains, "Schema is synced, no changes to be made.")
+	c.Assert(catalogReadBack(c, target, []string{"SELECT index_name FROM user_indexes WHERE index_name LIKE 'I#_SNAP$#_%' ESCAPE '#'"}), qt.DeepEquals, [][]string{{
+		"I_SNAP$_" + long[:116], "I_SNAP$_" + long[:116] + "1", "I_SNAP$_MINE", "I_SNAP$_ORDER_TOTALS", "I_SNAP$_ORDER_TOTALS_N", "I_SNAP$_TAKEN", "I_SNAP$_TAKEN1",
+	}})
+	c.Assert(regexp.MustCompile(`I_SNAP\$_\w+`).FindAllString(read, -1), qt.ContentEquals, []string{"I_SNAP$_MINE", "I_SNAP$_ORDER_TOTALS_N", "I_SNAP$_TAKEN"})
 }
