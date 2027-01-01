@@ -64,11 +64,12 @@ function run(args, cwd) {
 // font package and 1002pt with font-dejavu present -- so pinning the package is
 // not enough and the environment has to be pinned whole (stokaro/ptah#2931).
 //
-// `docs/site/graphviz/Dockerfile` is that environment, and its base is pinned
-// by digest. Measured: two from-scratch builds of it produce byte-identical
-// SVGs, and its output differs from the host's -- 1002pt against 895pt on
-// Graphviz 14.1.5 -- so the pin decides the answer rather than agreeing with
-// whatever is installed.
+// The published image is that environment, and `docs/site/graphviz/Dockerfile`
+// builds it. The pin is the image and not the Dockerfile: its base is a tag and
+// its packages have no version, so a build on another day can bring another
+// Graphviz. Measured: the output of the image differs from the host's, 1002pt
+// against 895pt on Graphviz 14.1.5, so the pin decides the answer rather than
+// agreeing with whatever is installed.
 const GRAPHVIZ_IMAGE = process.env.PTAH_GRAPHVIZ_IMAGE || 'ghcr.io/stokaro/ptah-graphviz:1';
 
 // PTAH_DOCKER_CONTEXT follows check-inference-quick-start.sh, which is the

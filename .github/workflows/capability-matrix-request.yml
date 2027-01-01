@@ -38,8 +38,9 @@ name: Capability Matrix Request
 # a ref in this repository and a fork branch is not one; a LABEL is not a ref,
 # and what it starts is an ordinary `pull_request` run -- read-only token, no
 # secrets, which is the context a fork's code already runs in here. The matrix
-# reads no secret (`grep secrets. capability-matrix.yml` finds none), so there
-# is nothing for that run to leak.
+# reads the login of the Oracle registry from two secrets. GitHub gives a run of
+# a fork's pull request no secrets, so they are empty there and the run has
+# nothing to leak.
 #
 # The author check is applied again inside capability-matrix.yml rather than
 # trusted from here: a label can be added by anyone who can label.

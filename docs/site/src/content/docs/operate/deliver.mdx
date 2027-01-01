@@ -223,6 +223,50 @@ Neither controller reports whether the database converged. The Job's exit code
 does, and the verify step is still yours to run.
 
 </TabItem>
+<TabItem label="Terraform or OpenTofu">
+
+Ptah has no Terraform provider. Terraform can run the CLI, which fits a team
+that creates the database in the same configuration:
+
+```hcl
+variable "database_url" {
+  type      = string
+  sensitive = true
+}
+
+variable "migrations" {
+  type        = string
+  description = "OCI reference with a digest"
+}
+
+resource "terraform_data" "migrations" {
+  triggers_replace = var.migrations
+
+  provisioner "local-exec" {
+    command = "ptah migrations up"
+    environment = {
+      PTAH_DB_URL         = var.database_url
+      PTAH_MIGRATIONS_DIR = var.migrations
+    }
+  }
+}
+```
+
+A new digest replaces the resource, and the apply runs the pending migrations.
+A failed run ends the apply with Ptah's error and marks the resource, so the
+next apply runs again.
+
+`terraform plan` shows the new digest and not the SQL. Review the SQL in the
+pull request that publishes the digest, as on the other paths. Terraform hides
+the output of a successful run because the URL is sensitive, and it does not
+store the URL in its state. It also does not notice a change made to the
+database outside of it. Run `ptah migrations drift` on a schedule for that.
+
+The machine that runs Terraform needs `ptah` and a connection to the database.
+A remote runner has neither by default. In that case, apply from a CI job after
+Terraform has finished.
+
+</TabItem>
 </Tabs>
 
 ## Next steps
