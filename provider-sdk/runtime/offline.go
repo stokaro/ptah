@@ -38,7 +38,7 @@ func serveOffline[Q proto.Message, R proto.Message](
 		return zero, status.FromContextError(err).Err()
 	}
 	if err := validateOutput(description, request, result); err != nil {
-		return zero, status.Error(codes.Internal, err.Error())
+		return zero, invalidReply(err)
 	}
 	return result, nil
 }

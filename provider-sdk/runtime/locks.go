@@ -120,7 +120,7 @@ func (s *serverAdapter) lockCall(ctx context.Context, request *protocol.LockRequ
 	if err == nil {
 		result = negotiatedReceipt(s.negotiated(), result)
 		if failure := provider.ValidateLockResultReply(operation, request, result); failure != nil {
-			err = status.Error(codes.Internal, "provider returned an invalid lock receipt")
+			err = invalidReply(failure)
 		}
 	}
 	if operation == provider.LockTry && (err != nil || result.GetOutcome() == protocol.LockResult_UNKNOWN) {

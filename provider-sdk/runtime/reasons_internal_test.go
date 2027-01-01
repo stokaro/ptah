@@ -329,7 +329,7 @@ func TestLockServerReasons(t *testing.T) {
 		server := negotiatedServer(Server{Description: description, Locks: owner}, reasonsBoth...)
 		result, err := server.CheckLock(c.Context(), testLockRequest())
 		c.Assert(status.Code(err), qt.Equals, codes.Internal)
-		c.Assert(status.Convert(err).Message(), qt.Equals, "provider returned an invalid lock receipt")
+		c.Assert(status.Convert(err).Message(), qt.Equals, provider.ValidateDiagnostic(owner.result.GetDiagnostic()).Error())
 		c.Assert(result, qt.IsNil)
 	})
 }

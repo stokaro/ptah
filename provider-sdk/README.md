@@ -656,6 +656,12 @@ Both transport boundaries enforce the negotiation and the shape, each alone:
 A cancellation and a deadline stay the context's errors. Without the feature on
 both sides, the host's error is the operation and the code.
 
+The SDK server refuses a reply that breaks the contract with `Internal`, and its
+status message names the rule the reply broke, for an offline call and a
+session-bound one alike. A host does not show that message. The
+[conformance suite](#conformance-suite) does, and so does a test that reads the
+raw status.
+
 ## Trust and process lifetime
 
 `runtime.Start` requires an absolute executable path, its SHA-256 checksum, and
