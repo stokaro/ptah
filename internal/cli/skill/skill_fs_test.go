@@ -27,7 +27,7 @@ func TestList_HappyPath(t *testing.T) {
 	out, err := run(c, "list")
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(out, qt.Matches, `(?s)ptah-schema\n  Change a database schema in a project that uses Ptah\. .*\n`)
+	c.Assert(out, qt.Matches, `(?s)ptah-adopt\n  Bring an existing database under Ptah\. .*\nptah-schema\n  Change a database schema in a project that uses Ptah\. .*\n`)
 }
 
 func TestInstall_HappyPath(t *testing.T) {
@@ -50,7 +50,9 @@ func TestInstall_HappyPath(t *testing.T) {
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(out, qt.Equals,
-			"written "+filepath.Join(home, ".claude", "skills", "ptah-schema", "SKILL.md")+"\n"+
+			"written "+filepath.Join(home, ".claude", "skills", "ptah-adopt", "SKILL.md")+"\n"+
+				"written "+filepath.Join(home, ".claude", "skills", "ptah-schema", "SKILL.md")+"\n"+
+				"written "+filepath.Join(home, ".agents", "skills", "ptah-adopt", "SKILL.md")+"\n"+
 				"written "+filepath.Join(home, ".agents", "skills", "ptah-schema", "SKILL.md")+"\n")
 		for _, dir := range []string{".claude", ".agents"} {
 			_, statErr := os.Stat(filepath.Join(home, dir, "skills", "ptah-schema", "SKILL.md"))
@@ -88,7 +90,7 @@ func TestInstall_FailurePath(t *testing.T) {
 		{"unknown agent", []string{"install", "--agent", "windsurf"}, `--agent: unknown agent "windsurf"; use one of claude, codex, cursor, copilot`},
 		{"agent and directory", []string{"install", "--agent", "claude", "--skills-dir", "x"},
 			`if any flags in the group \[agent skills-dir\] are set none of the others can be; \[agent skills-dir\] were all set`},
-		{"unknown skill", []string{"install", "missing", "--skills-dir", "x"}, `unknown skill "missing"; Ptah ships ptah-schema`},
+		{"unknown skill", []string{"install", "missing", "--skills-dir", "x"}, `unknown skill "missing"; Ptah ships ptah-adopt, ptah-schema`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
