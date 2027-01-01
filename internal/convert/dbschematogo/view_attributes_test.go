@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -35,7 +35,7 @@ func TestConvertViews_CarriesTheAttributes(t *testing.T) {
 				Body:   "SELECT id FROM dbo.orders",
 			},
 		},
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Views, qt.HasLen, 2)
 	c.Assert(converted.Views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING"})

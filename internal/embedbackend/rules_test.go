@@ -134,14 +134,6 @@ func TestRecordedSpec_FailurePath(t *testing.T) {
 	c.Assert(loaded.Document, qt.IsNil)
 }
 
-func TestHasIndex(t *testing.T) {
-	c := qt.New(t)
-	spec := prepareSpec()
-	c.Assert(embedbackend.HasIndex(spec), qt.IsFalse)
-	spec.Target.IndexMethod = " vector_kmeans_tree "
-	c.Assert(embedbackend.HasIndex(spec), qt.IsTrue)
-}
-
 func TestRelation_String(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(embedbackend.Relation{Table: "articles"}.String(), qt.Equals, "articles")

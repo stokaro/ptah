@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 // splitRegionsSchema declares the rows of regions in two files.
@@ -34,7 +33,7 @@ func TestPreparePlanFile_TwoDeclarationsOfOneTableConverge_HappyPath(t *testing.
 
 	plan, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired: desired(),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.Statements, qt.HasLen, 0)
@@ -51,7 +50,7 @@ func TestPreparePlanFile_TwoDeclarationsOfOneRow_FailurePath(t *testing.T) {
 
 	_, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired: splitRegionsSchema(regionRow("NO", "Norway", 1), regionRow("NO", "Norge", 1)),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*regions\.yaml, more-regions\.yaml: datadiff: two desired rows declare the key code=NO`)
 }

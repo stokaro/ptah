@@ -129,10 +129,10 @@ func TestReadGlobalResets_ReturnsEachRowToTheBuiltInDefault(t *testing.T) {
 	db := dbtest.Open(c, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 		sent = append(sent, query)
 		return dbtest.QueryResult{
-			Columns: []string{"grantor", "object_type", "acl", "builtin"},
+			Columns: []string{"nspname", "grantor", "object_type", "acl", "builtin"},
 			Rows: [][]driver.Value{
-				{"o", "FUNCTIONS", `["o=X/o","\"PUBLIC\"=X/o"]`, `["=X/o","o=X/o"]`},
-				{"o", "TABLES", `["o=arwDxtm/o","r=r/o"]`, `["o=arwdDxtm/o"]`},
+				{"", "o", "FUNCTIONS", `["o=X/o","\"PUBLIC\"=X/o"]`, `["=X/o","o=X/o"]`},
+				{"", "o", "TABLES", `["o=arwDxtm/o","r=r/o"]`, `["o=arwdDxtm/o"]`},
 			},
 		}, nil
 	})
@@ -156,6 +156,11 @@ func TestReadGlobalResets_ReturnsEachRowToTheBuiltInDefault(t *testing.T) {
 	query := strings.Join(strings.Fields(sent[0]), " ")
 	c.Assert(query, qt.Contains, "acldefault(CASE d.defaclobjtype WHEN 'S' THEN 's' ELSE d.defaclobjtype END, d.defaclrole)")
 	c.Assert(query, qt.Contains, "d.defaclnamespace = 0 AND NOT")
+	// A cleanup resets the rows and then compares what is left with the rows
+	// it read before, so both come from one statement.
+	_, err = pgdefaultacl.ReadGlobalRows(c.Context(), db.SQL)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sent[1:], qt.DeepEquals, sent[:1])
 }
 
 // answerGlobalShow plays CockroachDB for [pgdefaultacl.ReadGlobalFromShow]:

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 	"golang.org/x/tools/go/packages"
 
 	"ptah.run/core/ast"
@@ -17,9 +16,9 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -266,7 +265,7 @@ func TestAssessRendered_NamesWhatEachRenderedStatementActsOn(t *testing.T) {
 			},
 		}}}, want: []string{"app.orders"}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.dialect+"/"+strings.Join(test.want, ","), func(t *testing.T) {
@@ -298,7 +297,7 @@ func TestAssessRendered_LeavesTheSubjectEmptyWhereTheStatementNamesNoObject(t *t
 		{dialect: "postgres", statement: "CREATE SCHEMA IF NOT EXISTS AUTHORIZATION bob"},
 		{dialect: "sqlite", statement: "SELECT 1"},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/ptaherr"
 	"ptah.run/dbschema"
 )
 
@@ -99,7 +100,18 @@ func TestConnectWithPool_FailurePath(t *testing.T) {
 
 		conn, err := dbschema.ConnectWithPool(context.Background(), pool, "nosuchdb")
 
-		c.Assert(err, qt.ErrorMatches, `unsupported dialect "nosuchdb"`)
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
+		c.Assert(err, qt.ErrorMatches, `unsupported database dialect: nosuchdb`)
+		c.Assert(conn, qt.IsNil)
+	})
+	t.Run("no dialect", func(t *testing.T) {
+		c := qt.New(t)
+		pool := openSQLite(c, ":memory:", 1)
+
+		conn, err := dbschema.ConnectWithPool(context.Background(), pool, "")
+
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
+		c.Assert(err, qt.ErrorMatches, `unsupported database dialect: ""`)
 		c.Assert(conn, qt.IsNil)
 	})
 	t.Run("a pool of another engine's driver", func(t *testing.T) {

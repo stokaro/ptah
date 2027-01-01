@@ -2563,6 +2563,11 @@ An Atlas `.plan.hcl` carries SQL without a dialect. The plan commands and
 `schema apply --plan` split that SQL using the connected session's quoting
 rules, including MySQL backslash escapes.
 
+On SQL Server, Ptah ends each statement of the file with a `GO` line. A routine
+body that is not one `BEGIN ... END` block runs to the end of its batch, so a file
+without the line could take the next statement into the body. An edited file that
+leaves the end of a routine open is refused with the place where `GO` belongs.
+
 `migrate apply` and `migrate down` read the rows only where the file asks them to.
 Each generated direction that converts such a column carries a
 `-- +ptah check kind=rounded-values`. The command evaluates it before the body

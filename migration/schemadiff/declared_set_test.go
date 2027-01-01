@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -27,7 +26,7 @@ func TestDeclaredSQLServerSetsRemoveOnlyMissingObjects(t *testing.T) {
 	desired.DefinedTypes = []schemaext.SQLServerType{alias}
 	desired.FullTextCatalogs = []schemaext.FullTextCatalog{search}
 	desired.FullTextIndexes = []schemaext.FullTextIndex{index}
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &held, platform.SQLServer, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &held, platform.SQLServer, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.DefinedTypes, qt.HasLen, 1)
 	c.Assert(diff.DefinedTypes[0].Before, qt.DeepEquals, removedType)
@@ -47,7 +46,7 @@ func TestDeclaredDictionarySetRemovesOnlyMissingDictionary(t *testing.T) {
 	desired := schemamodel.NewDatabase()
 	desired.Dictionaries = []schemaext.Dictionary{names}
 	held := catalog.Database{Dictionaries: []schemaext.Dictionary{names, removed}}
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &held, platform.ClickHouse, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &held, platform.ClickHouse, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.Dictionaries, qt.HasLen, 1)
 	c.Assert(diff.Dictionaries[0].Before, qt.DeepEquals, removed)

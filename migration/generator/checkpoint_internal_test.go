@@ -26,7 +26,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -157,7 +157,7 @@ func checkpointSampleSchema() *schemamodel.Database {
 func TestGenerateCheckpoint_UpCreatesAndDownDropsInDependencyOrder(t *testing.T) {
 	c := qt.New(t)
 
-	up, down, err := generateCheckpoint(t.Context(), must.Must(builtin.New()),
+	up, down, err := generateCheckpoint(t.Context(), builtintest.Runtime(),
 		checkpointSampleSchema(), "postgres")
 	c.Assert(err, qt.IsNil)
 
@@ -177,10 +177,10 @@ func TestGenerateCheckpoint_UpCreatesAndDownDropsInDependencyOrder(t *testing.T)
 func TestGenerateCheckpoint_DeterministicSchemaContent(t *testing.T) {
 	c := qt.New(t)
 
-	up1, down1, err := generateCheckpoint(t.Context(), must.Must(builtin.New()),
+	up1, down1, err := generateCheckpoint(t.Context(), builtintest.Runtime(),
 		checkpointSampleSchema(), "postgres")
 	c.Assert(err, qt.IsNil)
-	up2, down2, err := generateCheckpoint(t.Context(), must.Must(builtin.New()),
+	up2, down2, err := generateCheckpoint(t.Context(), builtintest.Runtime(),
 		checkpointSampleSchema(), "postgres")
 	c.Assert(err, qt.IsNil)
 
@@ -193,11 +193,11 @@ func TestGenerateCheckpoint_DeterministicSchemaContent(t *testing.T) {
 func TestGenerateCheckpoint_NilAndEmpty(t *testing.T) {
 	c := qt.New(t)
 
-	_, _, err := generateCheckpoint(t.Context(), must.Must(builtin.New()),
+	_, _, err := generateCheckpoint(t.Context(), builtintest.Runtime(),
 		nil, "postgres")
 	c.Assert(err, qt.ErrorMatches, `checkpoint schema is required`)
 
-	up, down, err := generateCheckpoint(t.Context(), must.Must(builtin.New()),
+	up, down, err := generateCheckpoint(t.Context(), builtintest.Runtime(),
 		&schemamodel.Database{}, "postgres")
 	c.Assert(err, qt.IsNil)
 	c.Assert(up, qt.Equals, "")
@@ -216,7 +216,7 @@ func TestGenerateCheckpoint_DoesNotTreatIncompleteFeatureSourceAsEmpty(t *testin
 		FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: ref,
 			Value: &chschema.DesiredRowPolicy{Filter: new("tenant = 1"), Roles: chschema.RoleSelection{All: true}}})),
 	}
-	up, down, err := generateCheckpoint(t.Context(), must.Must(builtin.New()), schema, "clickhouse")
+	up, down, err := generateCheckpoint(t.Context(), builtintest.Runtime(), schema, "clickhouse")
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*requires owner lowering for "unrepresentable" knowledge`)
 	c.Assert(up, qt.Equals, "")
@@ -237,7 +237,7 @@ func TestGenerateCheckpointWithDatabaseInfo_SQLServerCaseSensitiveVariants(t *te
 		})
 	schema := sqlServerCaseVariantIndexSchema()
 
-	up, down, err := generateCheckpointWithDatabaseInfo(t.Context(), must.Must(builtin.New()),
+	up, down, err := generateCheckpointWithDatabaseInfo(t.Context(), builtintest.Runtime(),
 		schema, catalog.ServerInfo{
 			Dialect:             "sqlserver",
 			Capabilities:        capability.SQLServer2022(),
@@ -254,7 +254,7 @@ func TestGenerateCheckpointWithDatabaseInfo_SQLServerCaseSensitiveVariants(t *te
 func TestGenerateCheckpoint_SQLServerUnknownRejectsCaseVariants(t *testing.T) {
 	c := qt.New(t)
 
-	_, _, err := generateCheckpoint(t.Context(), must.Must(builtin.New()),
+	_, _, err := generateCheckpoint(t.Context(), builtintest.Runtime(),
 		sqlServerCaseVariantIndexSchema(),
 		"sqlserver",
 	)
@@ -275,7 +275,7 @@ func TestGenerateCheckpointWithDatabaseInfo_SQLServerTableCollision_FailurePath(
 		{StructName: "LowerUser", Schema: "dbo", Name: "users"},
 	}}
 
-	up, down, err := generateCheckpointWithDatabaseInfo(t.Context(), must.Must(builtin.New()),
+	up, down, err := generateCheckpointWithDatabaseInfo(t.Context(), builtintest.Runtime(),
 		schema, catalog.ServerInfo{
 			Dialect:             "sqlserver",
 			Capabilities:        capability.SQLServer2022(),
@@ -298,7 +298,7 @@ func TestGenerateCheckpointWithDatabaseInfo_SQLServerIncompleteSnapshot_FailureP
 		{StructName: "User", Schema: "dbo", Name: "users"},
 	}}
 
-	up, down, err := generateCheckpointWithDatabaseInfo(t.Context(), must.Must(builtin.New()),
+	up, down, err := generateCheckpointWithDatabaseInfo(t.Context(), builtintest.Runtime(),
 		schema, catalog.ServerInfo{
 			Dialect:             "sqlserver",
 			Capabilities:        capability.SQLServer2022(),

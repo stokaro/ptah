@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -61,7 +60,7 @@ func TestGenerateSchemaDiffSQL_ForeignKeyColumnTypeChange_MySQLFamilyBrackets(t 
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, dialect,
 			)
 			c.Assert(err, qt.IsNil)
@@ -100,7 +99,7 @@ func TestGenerateSchemaDiffSQL_ForeignKeyColumnTypeChange_SQLServerBrackets(t *t
 	diff.IdentifierSemantics = &semantics
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLServer,
 	)
 	c.Assert(err, qt.IsNil)
@@ -124,7 +123,7 @@ func TestGenerateSchemaDiffSQL_ForeignKeyColumnTypeChange_PostgresUnchanged(t *t
 	diff, _ := fkColumnTypeChangeInputs()
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)

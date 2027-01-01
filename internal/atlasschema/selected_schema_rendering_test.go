@@ -8,14 +8,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/renderer"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 )
 
 type materializationRenderer struct {
@@ -37,7 +36,7 @@ func TestDiffMaterializationUsesSelectedSchemaRenderer(t *testing.T) {
 	target := seedSourceSQLite(t, "")
 	calls := 0
 	ctx := context.WithValue(t.Context(), materializationContextKey{}, "caller")
-	selected := materializationRenderer{Runtime: must.Must(builtin.New()), render: func(ctx context.Context, request renderer.SchemaRequest) (renderer.SchemaResult, error) {
+	selected := materializationRenderer{Runtime: builtintest.Runtime(), render: func(ctx context.Context, request renderer.SchemaRequest) (renderer.SchemaResult, error) {
 		calls++
 		c.Assert(ctx.Value(materializationContextKey{}), qt.Equals, "caller")
 		c.Assert(request.Target, qt.Equals, "sqlite")
@@ -63,7 +62,7 @@ func TestDiffMaterializationPropagatesSelectedRenderingFailure(t *testing.T) {
 	target := seedSourceSQLite(t, "")
 	failure := errors.New("materialization provider failed")
 	calls := 0
-	selected := materializationRenderer{Runtime: must.Must(builtin.New()), render: func(context.Context, renderer.SchemaRequest) (renderer.SchemaResult, error) {
+	selected := materializationRenderer{Runtime: builtintest.Runtime(), render: func(context.Context, renderer.SchemaRequest) (renderer.SchemaResult, error) {
 		calls++
 		return renderer.SchemaResult{Complete: true, Statements: []string{"CREATE TABLE unusable (id INTEGER PRIMARY KEY);"}}, failure
 	}}

@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -87,7 +86,7 @@ func TestPlannerRebuildRenamesBesideWhatNamesTheTable_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), usersRebuildBeside(test.dependents), platform.SQLite)
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), usersRebuildBeside(test.dependents), platform.SQLite)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sql, qt.Contains, legacyRename)
@@ -122,7 +121,7 @@ func TestPlannerRebuildRenamesAloneWhereNothingNamesTheTable(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), usersRebuildBeside(test.dependents), platform.SQLite)
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), usersRebuildBeside(test.dependents), platform.SQLite)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sql, qt.Contains, "INSERT INTO \"new_users\" (\"id\", \"email\") SELECT \"id\", \"email\" FROM \"users\";\n"+
@@ -169,7 +168,7 @@ func TestPlannerRebuildRenamesBesideWhatNamesTheTable_FailurePath(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), usersRebuildBeside(test.dependents), platform.SQLite)
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), usersRebuildBeside(test.dependents), platform.SQLite)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)

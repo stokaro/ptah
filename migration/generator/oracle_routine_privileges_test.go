@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
@@ -13,6 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -69,7 +69,7 @@ func TestPlanBidirectionalSchemaDiff_OracleRoutineReplacementKeepsPrivileges(t *
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := &catalog.Database{
 				NotDescribed: test.coverage, Grants: test.grants,
 				Functions: []catalog.Function{{

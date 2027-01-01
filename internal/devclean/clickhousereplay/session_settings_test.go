@@ -707,8 +707,8 @@ func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 // limit a mode cuts. Measured on both lines, max_estimated_execution_time does not run
 // under timeout_overflow_mode = 'break', and the statement stores every row,
 // as without the limit. The run trusts its SQL: on one that does not, the
-// type rule refuses a statement that sets an enumeration such as an overflow
-// mode.
+// type rule refuses a statement that sets an overflow mode to anything but
+// throw.
 func TestSessionGuardValidate_HappyPathCutStatement(t *testing.T) {
 	const readCut = "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'"
 	tests := []struct {

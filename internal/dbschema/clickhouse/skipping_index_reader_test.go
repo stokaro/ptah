@@ -10,14 +10,13 @@ import (
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
@@ -120,7 +119,7 @@ func TestSkippingIndexReaderAttachesOwnedSettings(t *testing.T) {
 	for _, name := range []string{"idx_value", "not_listed"} {
 		c.Assert(schema.FeatureCoverage.Lookup(chschema.IndexKind, identities.IndexParts("", "events", name)).State, qt.Equals, schemaext.Complete)
 	}
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "clickhouse", must.Must(builtin.New()))
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "clickhouse", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	declared, found, err := schemaext.FacetAs[*chschema.DesiredIndex](desired.Indexes[0].Facets, chschema.IndexKind)
 	c.Assert(err, qt.IsNil)

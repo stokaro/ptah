@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -32,8 +32,7 @@ func (r *relationCaptureRuntime) CompareFeatures(ctx context.Context, request sc
 // and materialized views. A relation only the database holds is not declared.
 func TestFeatureComparison_CapturesDeclaredRelations(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	recording := &relationCaptureRuntime{Runtime: runtime}
 	desired := &schemamodel.Database{
 		Tables:            []schemamodel.Table{{StructName: "Order", Name: "orders"}, {StructName: "Audit", Schema: "audit", Name: "events"}},
@@ -42,7 +41,7 @@ func TestFeatureComparison_CapturesDeclaredRelations(t *testing.T) {
 	}
 	current := &catalog.Database{Tables: []catalog.Table{{Name: "observed_only"}}}
 
-	_, err = schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", recording)
+	_, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", recording)
 
 	c.Assert(err, qt.IsNil)
 	builder := objectidentity.NewBuilder(identifier.ForDialect("postgres"))

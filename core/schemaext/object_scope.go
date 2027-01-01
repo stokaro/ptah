@@ -4,7 +4,7 @@ import "ptah.run/core/objectidentity"
 
 // HasTargetScopes reports whether any object carries a source binding.
 func (o Objects) HasTargetScopes() bool {
-	for _, object := range o.values {
+	for _, object := range o.entries() {
 		if len(object.Targets) != 0 {
 			return true
 		}
@@ -27,6 +27,7 @@ func (o Objects) ForTarget(target TargetSelection) (Objects, error) {
 		return Objects{}, err
 	}
 	return o.Select(func(ref objectidentity.ID) bool {
-		return target.Includes(o.values[ref.Key()].Targets)
+		object, _ := o.stored(ref.Key())
+		return target.Includes(object.Targets)
 	}), nil
 }

@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -47,7 +46,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerBareLength_FailurePath(t *test
 			desired := schemamodel.Field{Name: "ai", Type: test.declared, StructName: "Flag", Nullable: true, TypeIsDeclaredText: true}
 
 			got, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), narrowedColumn(desired, test.held), platform.SQLServer,
+				context.Background(), builtintest.Runtime(), narrowedColumn(desired, test.held), platform.SQLServer,
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -92,7 +91,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerStatedLength_HappyPath(t *test
 			diff := oneModifiedColumn(test.desired, map[string]string{"type": test.change})
 			diff.TablesModified[0].ColumnsModified[0].TypeNarrows = test.narrowed
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -169,7 +168,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerSilentCut_FailurePath(t *testi
 			diff := oneModifiedColumn(desired, map[string]string{"type": test.held + " -> " + test.declared})
 			diff.TablesModified[0].ColumnsModified[0].TypeNarrows = test.narrowed
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.want+`.*`)
@@ -223,7 +222,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerLoudOrFittingCut_HappyPath(t *
 			desired := schemamodel.Field{Name: "ai", Type: test.declared, StructName: "Flag", Nullable: true, TypeIsDeclaredText: true}
 			diff := oneModifiedColumn(desired, map[string]string{"type": test.held + " -> " + test.declared})
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -251,7 +250,7 @@ func foldedChange(declared, previous, folded string) *difftypes.SchemaDiff {
 func TestGenerateSchemaDiffSQLStatements_SQLServerFoldedCut_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
-	got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+	got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 		foldedChange("varchar(4)", "date", "date -> varchar"), platform.SQLServer)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -275,7 +274,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerFoldedCut_HappyPath(t *testing
 			diff := foldedChange(test.declared, test.previous, test.folded)
 			diff.TablesModified[0].ColumnsModified[0].TypeNarrows = true
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -404,7 +403,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 			diff := oneModifiedColumn(desired, map[string]string{"type": test.change})
 			diff.TablesModified[0].ColumnsModified[0].PreviousType = test.previous
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.want+`.*`)
@@ -449,7 +448,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_HappyPath(t *t
 			diff := oneModifiedColumn(desired, map[string]string{"type": test.change})
 			diff.TablesModified[0].ColumnsModified[0].PreviousType = test.previous
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -483,7 +482,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_FailureP
 			desired := schemamodel.Field{Name: "ai", Type: "rowversion", StructName: "Flag", Nullable: test.nullable, TypeIsDeclaredText: true}
 			diff := oneModifiedColumn(desired, map[string]string{"nullable": test.change})
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.want+`.*`)
@@ -499,7 +498,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_HappyPat
 	desired := schemamodel.Field{Name: "ai", Type: "binary(8)", StructName: "Flag", Nullable: true, TypeIsDeclaredText: true}
 	diff := oneModifiedColumn(desired, map[string]string{"nullable": "false -> true"})
 
-	got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+	got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.SQLServer)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.HasLen, 1)

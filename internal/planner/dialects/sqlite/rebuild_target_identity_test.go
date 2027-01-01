@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -66,7 +65,7 @@ func TestRebuildResolvesTheRetainedTableAcrossSchemaSpellings(t *testing.T) {
 			}}}
 			declared := identityRebuildSchema(test.tableSchema)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				declaringTheOnlyTable(diff, declared),
 
 				"sqlite",
@@ -162,7 +161,7 @@ func TestRebuiltTableDoesNotAlsoGetItsIndexAndTriggerRecreated(t *testing.T) {
 			}
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				declaringTheOnlyTable(diff, desired), "sqlite",
 			)
 			c.Assert(err, qt.IsNil)
@@ -188,7 +187,7 @@ func TestRebuildDoesNotResolveATableInAnotherSchema(t *testing.T) {
 		}},
 	}}}
 	_, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "sqlite",
 	)
 	c.Assert(err, qt.ErrorMatches, `(?s).*requires its desired definition, and the diff carries none for it.*`)
@@ -228,7 +227,7 @@ func TestPlannerRebuildsATableOnceForEverySpelling_HappyPath(t *testing.T) {
 			}
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(declaringTheOnlyTable(diff, identityRebuildSchema(test.tableSchema)), identityRebuildSchema(test.tableSchema)),
 				"sqlite",
 			)
@@ -267,7 +266,7 @@ func TestPlannerRebuildsEachTableOfAPlan_HappyPath(t *testing.T) {
 	}
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()), withDeclaredTable(diff, desired), "sqlite",
+		context.Background(), builtintest.Runtime(), withDeclaredTable(diff, desired), "sqlite",
 	)
 
 	c.Assert(err, qt.IsNil)

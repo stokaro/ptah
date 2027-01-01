@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -57,7 +57,7 @@ func TestCompare_AScopedObjectIsNotReportedAsAddedOnATargetItDoesNotName(t *test
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), scopedDesiredState(), &catalog.Database{}, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), scopedDesiredState(), &catalog.Database{}, test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.FunctionsAdded, qt.HasLen, test.added)
 			c.Assert(diff.RolesAdded, qt.HasLen, test.added)
@@ -75,7 +75,7 @@ func TestCompare_AnUnscopedObjectIsStillReportedAsAdded(t *testing.T) {
 	unscoped.Functions[0].Dialects = nil
 	unscoped.Roles[0].Dialects = nil
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), unscoped, &catalog.Database{}, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), unscoped, &catalog.Database{}, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.FunctionsAdded, qt.HasLen, 1)
 	c.Assert(diff.RolesAdded, qt.HasLen, 1)
@@ -91,7 +91,7 @@ func TestCompare_ADialectlessComparisonKeepsEveryScopedObject(t *testing.T) {
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = ""
 
-	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), scopedDesiredState(), &catalog.Database{}, opts, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), scopedDesiredState(), &catalog.Database{}, opts, builtintest.Runtime()))
 
 	c.Assert(diff.FunctionsAdded, qt.HasLen, 1)
 	c.Assert(diff.RolesAdded, qt.HasLen, 1)
@@ -128,7 +128,7 @@ func TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval(t *test
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), scopedFunctionDeclaredFor("mysql"),
 				databaseHoldingTheScopedFunction(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.FunctionsRemoved, qt.HasLen, 0)
@@ -149,7 +149,7 @@ func TestCompare_AnUndeclaredObjectIsStillRemovedOnAScopedTarget(t *testing.T) {
 	desired := scopedFunctionDeclaredFor("mysql")
 	desired.Functions[0].Name = "something_else_entirely"
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, databaseHoldingTheScopedFunction(), "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, databaseHoldingTheScopedFunction(), "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.FunctionsRemoved, qt.HasLen, 1)
 }
@@ -211,7 +211,7 @@ func TestCompare_AScopedAwayNameDoesNotSuppressAnotherSchemasObject(t *testing.T
 				Sequences: []catalog.Sequence{{Name: "tenant_seq", Schema: test.schema}},
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", builtintest.Runtime()))
 
 			c.Assert(diff.SequencesRemoved.Names(), qt.HasLen, test.removed)
 		})
@@ -231,7 +231,7 @@ func TestCompare_DialectScopeUsesTargetNames(t *testing.T) {
 			desired.Functions[0].Name = test.declared
 			desired.Functions[0].Parameters = "p BIGINT"
 			current := &catalog.Database{StoredNames: true, Functions: []catalog.Function{{Name: test.held, Parameters: "p bigint"}}}
-			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, test.dialect, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsRemoved, qt.HasLen, 0)
 		})
@@ -248,7 +248,7 @@ func TestCompare_ScopedViewsAndSequencesUseStoredNames(t *testing.T) {
 		StoredNames: true, Views: []catalog.View{{Name: "ORDER_REPORT", Body: "SELECT 1 AS n FROM dual"}},
 		Sequences: []catalog.Sequence{{Name: "ORDER_SEQ"}},
 	}
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "oracle", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "oracle", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsRemoved, qt.HasLen, 0)
 	c.Assert(diff.SequencesRemoved, qt.HasLen, 0)
@@ -272,7 +272,7 @@ func TestCompare_ScopedIdentityIncludesRoutineArgumentsTriggerOwnerAndGrantTarge
 			{Role: "reader", ObjectType: "TABLE", ObjectName: "report", Privilege: "SELECT"},
 		},
 	}
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsRemoved, qt.HasLen, 1)
 	c.Assert(diff.TriggersRemoved, qt.HasLen, 1)

@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -49,7 +49,7 @@ func TestViewAndTriggerLookupsDoNotCrossSchemas(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTable(test.diff, test.desired), "sqlite",
 			)
 			c.Assert(err, qt.IsNil)
@@ -89,7 +89,7 @@ func TestCompare_ATriggerFoldsACaseDifference(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", builtintest.Runtime()))
 
 	c.Assert(diff.TriggersAdded, qt.HasLen, 0,
 		qt.Commentf("the two spellings are one trigger, not one to add and one to drop"))
@@ -99,7 +99,7 @@ func TestCompare_ATriggerFoldsACaseDifference(t *testing.T) {
 		qt.Commentf("the entry carries the declaration as written, not the folded spelling"))
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), "sqlite",
 	)
 
@@ -125,14 +125,14 @@ func TestCompare_AModifiedViewResolvesACaseDifference(t *testing.T) {
 		Views: []catalog.View{{Name: "active_notes", Body: "SELECT id FROM notes"}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.SQLite, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.SQLite, builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Desired.Name, qt.Equals, "Active_Notes",
 		qt.Commentf("the comparison folded the case and resolved to the declaration"))
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 

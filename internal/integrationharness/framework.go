@@ -452,9 +452,9 @@ func (tr *TestRunner) runSingleTest(
 // lands in the failure arm.
 func applyScenarioOutcome(result *TestResult, err error) {
 	switch {
-	case errors.Is(err, ErrPreconditionUnavailable):
-		// A scenario that could not set up its own precondition has not found a
-		// defect. Reporting it as a failure is how the nightly capability
+	case errors.Is(err, ErrPreconditionUnavailable), errors.Is(err, ErrNotApplicable):
+		// A scenario that could not set up its own precondition, or whose
+		// question the engine does not have, has not found a defect. Reporting it as a failure is how the nightly capability
 		// matrix stayed red for weeks over a privilege the suite account is not
 		// meant to have (stokaro/ptah#1901).
 		//
@@ -486,6 +486,16 @@ func applyScenarioOutcome(result *TestResult, err error) {
 // Wrap rather than return it bare, so the reason travels into SkipReason and
 // the report says which precondition was missing.
 var ErrPreconditionUnavailable = errors.New("scenario precondition unavailable")
+
+// ErrNotApplicable marks a scenario that is written for other engines than the
+// one it was started on. The run reports it as skipped. A scenario that returned
+// no error there would count as passed without a check.
+var ErrNotApplicable = errors.New("scenario does not apply to this engine")
+
+// notApplicable is [ErrNotApplicable] with the reason the report shows.
+func notApplicable(reason string) error {
+	return fmt.Errorf("%w: %s", ErrNotApplicable, reason)
+}
 
 func isPostgresDistributedSQL(dialect string) bool {
 	switch platform.NormalizeDialect(dialect) {

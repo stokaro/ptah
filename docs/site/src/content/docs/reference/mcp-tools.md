@@ -115,7 +115,7 @@ The outcome of a write may be unknown. Inspect the files before retrying.
 | `artifact` | string | Required: `migrations`, `schema`, or `tests`. |
 | `path` | string | A file inside the configured directory; omit to list it. |
 
-In contract `2026-12-31`, `entries` appears only in a directory listing.
+`entries` appears only in a directory listing.
 A file response includes the path, content, content digest, artifact digest
 and notice. The 1 MiB file limit applies to agent content reads and writes.
 A listing includes larger files. If a listing fails, `describe_session`
@@ -129,7 +129,7 @@ The other classes, permissions and database targets remain available.
 | `artifact` | string | Required. |
 | `changes` | array | Required file operations. Use the field names from `tools/list`. |
 | `expected_digest` | string | The artifact digest this patch was composed against. Required for a later apply. |
-| `summary` | string | The model's untrusted description shown in approval and audit output. |
+| `summary` | string | The model's untrusted description, kept in the audit record. An approval prompt does not show it. |
 
 Paths are relative to the artifact directory and use forward slashes. A new file
 needs a directory that exists, a name Windows allows and, for `migrations`, a name

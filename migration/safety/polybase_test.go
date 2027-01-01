@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/dialect/mssql/mssqllint"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -33,7 +32,7 @@ func TestAssess_PolyBaseDropsOnSQLServer(t *testing.T) {
 			c := qt.New(t)
 
 			text := assessText(c, platform.SQLServer, test.statement)
-			rendered, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), []ast.Node{ast.NewRawSQL(test.statement + ";")}, platform.SQLServer)
+			rendered, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), []ast.Node{ast.NewRawSQL(test.statement + ";")}, platform.SQLServer)
 
 			c.Assert(text.Severity, qt.Equals, test.severity)
 			c.Assert(text.Reason, qt.Equals, test.reason)

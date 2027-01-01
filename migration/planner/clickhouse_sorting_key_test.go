@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -69,10 +69,10 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseSortingKey_HappyPath(t *testi
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareSchemas(t.Context(), keyedTable(test.overrides), liveTable(test.overrides, test.keys...), platform.ClickHouse, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareSchemas(t.Context(), keyedTable(test.overrides), liveTable(test.overrides, test.keys...), platform.ClickHouse, builtintest.Runtime()))
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 
@@ -114,8 +114,8 @@ func TestGenerateSchemaDiffSQLStatements_ClickHouseSortingKey_FailurePath(t *tes
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
-				must.Must(schemadiff.CompareSchemas(t.Context(), keyedTable(test.declared), liveTable(test.live, test.keys...), platform.ClickHouse, must.Must(builtin.New()))),
+				context.Background(), builtintest.Runtime(),
+				must.Must(schemadiff.CompareSchemas(t.Context(), keyedTable(test.declared), liveTable(test.live, test.keys...), platform.ClickHouse, builtintest.Runtime())),
 				platform.ClickHouse, planext.Options{Capabilities: capability.ClickHouse2411()},
 			)
 

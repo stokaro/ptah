@@ -42,17 +42,6 @@ func TestVerification_TheDigestSeparatesWhatWasFoundFromWhatWasNotAsked(t *testi
 	c.Assert(notAsked.Digest(), qt.Not(qt.Equals), found.Digest())
 }
 
-// TestVerification_AnAbsentRetrievalIsNotAZeroOne keeps an evaluation nobody ran
-// from reading as one that scored nothing.
-func TestVerification_AnAbsentRetrievalIsNotAZeroOne(t *testing.T) {
-	c := qt.New(t)
-	absent := embedrelease.Verification{Generation: "gen-1", MeasuredAt: at}
-	scoredZero := absent
-	scoredZero.Retrieval = &embedrelease.Retrieval{}
-
-	c.Assert(scoredZero.Digest(), qt.Not(qt.Equals), absent.Digest())
-}
-
 // TestVerification_TheDigestCoversEveryFieldSeparately is the ratchet on a
 // record somebody may one day sign.
 //
@@ -104,47 +93,6 @@ func TestVerification_TheDigestCoversEveryFieldSeparately(t *testing.T) {
 			c := qt.New(t)
 			changed := copyVerification(base)
 			test.change(&changed)
-
-			c.Assert(changed.Digest(), qt.Not(qt.Equals), base.Digest())
-		})
-	}
-}
-
-// TestVerification_TheRetrievalNumbersAreAllInTheDigest is the same ratchet for
-// the half a separate verb produces.
-func TestVerification_TheRetrievalNumbersAreAllInTheDigest(t *testing.T) {
-	tests := []struct {
-		name   string
-		change func(*embedrelease.Retrieval)
-	}{
-		{name: "the corpus", change: func(r *embedrelease.Retrieval) { r.CorpusDigest = "other" }},
-		{
-			name:   "the query parameters",
-			change: func(r *embedrelease.Retrieval) { r.QueryParameters = "ivfflat.probes=100" },
-		},
-		{name: "recall", change: func(r *embedrelease.Retrieval) { r.RecallAtK = 0.5 }},
-		{name: "MRR", change: func(r *embedrelease.Retrieval) { r.MRR = 0.5 }},
-		{name: "NDCG", change: func(r *embedrelease.Retrieval) { r.NDCG = 0.5 }},
-		{name: "exact agreement", change: func(r *embedrelease.Retrieval) { r.ExactAgreement = 0.5 }},
-		{name: "how many cases", change: func(r *embedrelease.Retrieval) { r.Cases = 7 }},
-		{name: "how many exact cases", change: func(r *embedrelease.Retrieval) { r.ExactCases = 7 }},
-		{
-			name:   "how many blockers",
-			change: func(r *embedrelease.Retrieval) { r.Blockers = []string{"recall is low"} },
-		},
-	}
-	base := aVerification()
-	base.Retrieval = &embedrelease.Retrieval{
-		CorpusDigest: "corpus-1", QueryParameters: "ivfflat.probes=1",
-		RecallAtK: 1, MRR: 1, NDCG: 1, ExactAgreement: 1, Cases: 3, ExactCases: 3,
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			changed := copyVerification(base)
-			retrieval := *base.Retrieval
-			changed.Retrieval = &retrieval
-			test.change(changed.Retrieval)
 
 			c.Assert(changed.Digest(), qt.Not(qt.Equals), base.Digest())
 		})

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -18,7 +17,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/exprkey"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -401,7 +400,7 @@ func TestColumnTypeChangeUnderChecksTheServerRespells_HappyPath(t *testing.T) {
 				exprkey.Check(semantics, "t", "t_s_check"):  {Expression: test.heldColumn, Resolved: true},
 				exprkey.Check(semantics, "t", "t_s_check1"): {Expression: test.heldTable, Resolved: true},
 			}}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, opts, runtime)
@@ -867,7 +866,7 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired, current := test.fixture()
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
@@ -995,7 +994,7 @@ func TestSameTypeColumnChangeUnderAKey_FailurePath(t *testing.T) {
 					StructName: "T", Table: "t", Name: constraint.Name, Type: constraint.Type, Columns: constraint.ColumnNames,
 				})
 			}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
@@ -1058,7 +1057,7 @@ func TestColumnTypeChangeUnderAnIndexOrAKey_FailurePath(t *testing.T) {
 					StructName: "T", Table: "t", Name: constraint.Name, Type: constraint.Type, Columns: constraint.ColumnNames,
 				})
 			}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
@@ -1135,7 +1134,7 @@ func TestColumnNullabilityChangeUnderAKey_FailurePath(t *testing.T) {
 			desired, current := columnSOfType("NVARCHAR(10)", test.declared, test.computed, test.indexes, nil)
 			desired.Fields[1].Nullable = test.nullable
 			current.Tables[0].Columns[1].IsNullable = test.held
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)

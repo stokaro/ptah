@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -28,7 +27,7 @@ func TestCompareWithDialect_SequenceCacheScope(t *testing.T) {
 		c := qt.New(t)
 		desired, held := cachedSequences(5, 5)
 
-		diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.CockroachDB, must.Must(builtin.New()))
+		diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.CockroachDB, builtintest.Runtime())
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.SequencesModified, qt.HasLen, 0)
@@ -37,7 +36,7 @@ func TestCompareWithDialect_SequenceCacheScope(t *testing.T) {
 		c := qt.New(t)
 		desired, held := cachedSequences(3, 5)
 
-		diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.CockroachDB, must.Must(builtin.New()))
+		diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.CockroachDB, builtintest.Runtime())
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.SequencesModified, qt.HasLen, 1)

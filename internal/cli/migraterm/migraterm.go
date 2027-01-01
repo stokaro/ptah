@@ -40,8 +40,8 @@ func runRm(cmd *cobra.Command, opts *migratemaint.Options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	dir, version, format := r.Dir, r.Version, r.Format
-	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format, migratemaint.RemoveOrRename); err != nil {
+	dir, version, format := r.Dir, r.Versions[0], r.Format
+	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), r.Versions, format, migratemaint.RemoveOrRename); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	res, err := migrateops.Remove(dir, version, format)

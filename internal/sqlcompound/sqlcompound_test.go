@@ -17,7 +17,6 @@ func TestNew_ReadsTheGrammarTheDescriptorNames(t *testing.T) {
 	transactSQL := []string{"CREATE", "PROCEDURE", "p", "AS"}
 	// The word after IS says it opens a body rather than a call spec.
 	plsql := []string{"CREATE", "FUNCTION", "f", "RETURN", "NUMBER", "IS", "x", "NUMBER"}
-	yql := []string{"DEFINE", "ACTION"}
 	tests := []struct {
 		name    string
 		dialect string
@@ -28,7 +27,6 @@ func TestNew_ReadsTheGrammarTheDescriptorNames(t *testing.T) {
 		{name: "PL/SQL opens a function body with IS", dialect: "oracledb", words: plsql, want: true},
 		{name: "AS opens nothing on PostgreSQL", dialect: "postgres", words: transactSQL, want: false},
 		{name: "IS opens nothing on SQL Server", dialect: "sqlserver", words: plsql, want: false},
-		{name: "DEFINE ACTION opens nothing on Oracle", dialect: "oracle", words: yql, want: false},
 		{name: "AS opens nothing for an unknown dialect", dialect: "nonesuch", words: transactSQL, want: false},
 		{name: "AS opens nothing for no dialect", dialect: "", words: transactSQL, want: false},
 	}
@@ -91,24 +89,4 @@ func TestState_ResetKeepsTheGrammar(t *testing.T) {
 		state.Word(word)
 	}
 	c.Assert(state.KeepSemicolonInsideStatement(), qt.IsTrue)
-}
-
-// TestState_SymbolReadsLambdaBracesInYQLAlone opens a brace after a YQL
-// lambda's arrow and on PostgreSQL, where a brace opens nothing.
-func TestState_SymbolReadsLambdaBracesInYQLAlone(t *testing.T) {
-	tests := []struct {
-		name    string
-		dialect string
-		want    bool
-	}{
-		{name: "PostgreSQL", dialect: "postgres", want: false},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			state := sqlcompound.New(test.dialect)
-			state.Symbol("{")
-			c.Assert(state.KeepSemicolonInsideStatement(), qt.Equals, test.want)
-		})
-	}
 }

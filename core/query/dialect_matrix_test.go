@@ -211,7 +211,7 @@ func clickhouseCells(dialect string) dmlMatrixRow {
 		// materialized _block_number column`, a per-table setting a statement
 		// cannot declare. The refusal is deliberately NOT the generic
 		// dialect-not-taught marker -- see TestDMLGenericRefusalCensus.
-		upd: dmlCell{err: "renderer: UPDATE is not a portable statement on ClickHouse: a plain UPDATE runs " +
+		upd: dmlCell{err: "query: UPDATE is not a portable statement on ClickHouse: a plain UPDATE runs " +
 			"only on a table with the materialized _block_number column, which a statement cannot declare; " +
 			"use ALTER TABLE … UPDATE, or enable enable_block_number_column on the table"},
 		del: dmlCell{sql: "DELETE FROM `users` WHERE `id` = ?", args: []any{int64(1)}},
@@ -321,7 +321,7 @@ func dmlGenericRefusalQuarantine() []string {
 // Remove a dialect's placeholder entry, yugabytedb's for example, and its four
 // cells stop at the first line of the cell check, printing
 //
-//	got:  `renderer: SELECT rendering is not supported for dialect "yugabytedb"`
+//	got:  `query: SELECT rendering is not supported for dialect "yugabytedb"`
 //	want: ""
 //
 // Change a rendering instead of removing one — a quote style, a placeholder, a
@@ -486,7 +486,7 @@ func assertRefusesButRebindKnows(c *qt.C, dialect, wantRebind string) {
 	c.Helper()
 	_, _, err := query.RenderInsert(onePlaceholderInsert(), dialect)
 	c.Assert(errorText(err), qt.Equals,
-		fmt.Sprintf("renderer: INSERT %s %q", genericRefusalMarker, dialect))
+		fmt.Sprintf("query: INSERT %s %q", genericRefusalMarker, dialect))
 	c.Assert(sqlutil.Rebind(dialect, "?"), qt.Equals, wantRebind)
 }
 
@@ -498,7 +498,7 @@ func assertRefusesButRebindKnows(c *qt.C, dialect, wantRebind string) {
 // prints
 //
 //	error: got non-nil error, want nil
-//	error message: renderer: INSERT rendering is not supported for dialect "yugabytedb"
+//	error message: query: INSERT rendering is not supported for dialect "yugabytedb"
 //
 // Give a dialect the wrong style — sqlserver with ?, say — and its row prints the
 // rendered SQL against the Rebind-derived string, `VALUES (?)` against

@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerdiagnostic"
 )
 
@@ -103,7 +104,7 @@ func reportProviderFailure(cmd *cobra.Command, err error) error {
 	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	format, _ := cmd.Flags().GetString("format")
-	if jsonOutput || format == "json" {
+	if jsonOutput || flagvalue.Is(format, "json") {
 		var report any
 		switch cmd.Name() {
 		case "plan":

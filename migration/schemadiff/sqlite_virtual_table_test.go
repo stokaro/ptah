@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/sqlite/sqlitetable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -86,7 +86,7 @@ func TestCompareDoesNotPlanColumnChangesForASQLiteVirtualTable(t *testing.T) {
 			}
 			database := &catalog.Database{Tables: []catalog.Table{tt.currentTable}}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", builtintest.Runtime()))
 
 			c.Assert(diff.TablesAdded, qt.HasLen, 0)
 			c.Assert(diff.TablesRemoved.Names(), qt.HasLen, 0)
@@ -164,7 +164,7 @@ func TestCompareRemovesALiveVirtualTableOnlyWhenTheDesiredSourceDescribesThem(t 
 			desired := &schemamodel.Database{FeatureCoverage: tt.coverage}
 			database := &catalog.Database{Tables: []catalog.Table{{Name: "docs", Type: "TABLE", Facets: tt.current}}}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", builtintest.Runtime()))
 
 			c.Assert(diff.TablesRemoved.Names(), qt.DeepEquals, tt.wantRemoved)
 		})

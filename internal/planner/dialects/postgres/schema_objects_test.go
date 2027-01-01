@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -68,7 +68,7 @@ func TestPlanner_GenerateMigrationAST_SchemaObjectsModified(t *testing.T) {
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -181,7 +181,7 @@ func TestPlanner_GenerateMigrationAST_ModifiedViewDropsWhenReplaceWouldBeRefused
 			}
 
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -334,7 +334,7 @@ func TestPlanner_GenerateMigrationAST_UndecidableViewBodyFollowsTheDirection(t *
 			}
 
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -430,7 +430,7 @@ func TestPlanner_GenerateMigrationAST_SameStarOverSameRelationsKeepsTheReplace(t
 			}
 
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -470,7 +470,7 @@ func TestPlanner_GenerateMigrationAST_ModifiedViewsDropInDependencyOrder(t *test
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -521,7 +521,7 @@ func TestPlanner_GenerateMigrationAST_DroppedViewRebuildsDeclaredDependents(t *t
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -585,7 +585,7 @@ func TestPlanner_GenerateMigrationAST_CascadeRebuildReadsCodeNotText(t *testing.
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -679,7 +679,7 @@ func TestPlanner_GenerateMigrationAST_QuotedRelationCaseIsNotFolded(t *testing.T
 			}
 
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -725,7 +725,7 @@ func TestPlanner_GenerateMigrationAST_DuplicateTriggerNamesUseDistinctFunctions(
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -760,7 +760,7 @@ func TestPlanner_GenerateMigrationAST_MaterializedViewPlansNoRefresh(t *testing.
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -800,7 +800,7 @@ func TestPlanner_GenerateMigrationAST_OrdersFunctionsByDependencies(t *testing.T
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -833,7 +833,7 @@ func TestPlanner_GenerateMigrationAST_OrdersViewLikeObjectsByDependencies(t *tes
 	}
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -874,7 +874,7 @@ func TestPlanner_GenerateMigrationAST_FunctionsWithoutAnOrderingAreStillCreated(
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 

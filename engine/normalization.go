@@ -64,7 +64,10 @@ func (r *Runtime) NormalizeObjects(ctx context.Context, request schemaext.Normal
 	}
 	owned := func(ref objectidentity.ID) bool { return slices.Contains(kinds, schemaext.Kind(ref.Kind)) }
 	if len(kinds) == 0 || !slices.ContainsFunc(request.Desired.Objects.Refs(), owned) {
-		return schemaext.NormalizationResult{Complete: true, Desired: request.Desired}, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return schemaext.NormalizationResult{}, err
+		}
+		return schemaext.NormalizationResult{Complete: true, Desired: request.Desired}, nil
 	}
 	desired, err := r.codecs.SnapshotObjectState(ctx, schemaext.Desired, schemaext.ObjectState{
 		Objects: request.Desired.Objects.Select(owned), Coverage: request.Desired.Coverage.SelectKinds(kinds),

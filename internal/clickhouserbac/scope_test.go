@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/convert/dbschematogo"
 )
@@ -318,7 +318,7 @@ func TestScopeOfLive_AgreesWithScopeOfAcrossTheBoundary(t *testing.T) {
 			// it while both assertions above still passed.
 			described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(
 				t.Context(), &catalog.Database{Grants: []catalog.Grant{test.live}},
-				"clickhouse", must.Must(builtin.New()),
+				"clickhouse", builtintest.Runtime(),
 			))
 			c.Assert(described.Grants, qt.HasLen, 1)
 			redeclared, err := clickhouserbac.ScopeOf(described.Grants[0], "")

@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/catalogspelling"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/oracle"
@@ -109,7 +108,7 @@ func TestReader_AKeyOracleNamedFollowsItsColumns_HappyPath(t *testing.T) {
 	spelled := catalogspelling.Spell(*read, platform.Oracle)
 	excluded := func(pattern string) *catalog.Database {
 		kept, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, atlasfilter.Scope{
-			Selections: must.Must(builtin.New()).Selections(), Exclude: []string{pattern}, Dialect: platform.Oracle,
+			Selections: builtintest.Runtime().Selections(), Exclude: []string{pattern}, Dialect: platform.Oracle,
 		})
 		c.Assert(err, qt.IsNil)
 		return kept

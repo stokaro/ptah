@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -94,7 +94,7 @@ func TestCompare_NotInspectedNeverBecomesAbsent(t *testing.T) {
 			// The control first: with nothing recorded, the object the desired
 			// description does not name IS a removal. A row whose control does
 			// not fire proves nothing about the row below it.
-			planned := must.Must(schemadiff.Compare(t.Context(), &schemamodel.Database{}, current, must.Must(builtin.New())))
+			planned := must.Must(schemadiff.Compare(t.Context(), &schemamodel.Database{}, current, builtintest.Runtime()))
 			c.Assert(test.removed(planned), qt.Not(qt.Equals), 0,
 				qt.Commentf("the inverse: an unlimited description does plan this removal"))
 
@@ -102,7 +102,7 @@ func TestCompare_NotInspectedNeverBecomesAbsent(t *testing.T) {
 			// it does not describe this kind, plans nothing.
 			desired := &schemamodel.Database{}
 			desired.NotDescribed = desired.NotDescribed.With(coverage.Refused(test.kind))
-			withheld := must.Must(schemadiff.Compare(t.Context(), desired, current, must.Must(builtin.New())))
+			withheld := must.Must(schemadiff.Compare(t.Context(), desired, current, builtintest.Runtime()))
 			c.Assert(test.removed(withheld), qt.Equals, 0,
 				qt.Commentf("a kind the description does not describe is not a kind to drop"))
 		})
@@ -129,7 +129,7 @@ func TestCompare_ScopedRelationPartOmissions(t *testing.T) {
 		},
 	}
 	planned, err := schemadiff.CompareWithOptions(t.Context(), desired, current,
-		&config.CompareOptions{Dialect: platform.Postgres}, must.Must(builtin.New()))
+		&config.CompareOptions{Dialect: platform.Postgres}, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(planned.TriggersRemoved, qt.DeepEquals, []difftypes.TriggerRef{
 		{TriggerName: "log", TableName: `app."items.today"`},

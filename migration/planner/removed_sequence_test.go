@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -22,7 +21,7 @@ import (
 // keeps the column and holds no default on it.
 func removedSequencePlan(c *qt.C, dialect, ownedBy string) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	held := styleHeldWith(func(h *catalog.Database) {
 		h.Tables[0].Columns[1].ColumnDefault = new("nextval('public.s'::REGCLASS)")
 		h.Sequences = []catalog.Sequence{{Name: "s", Schema: "public", DataType: "bigint", OwnedBy: ownedBy}}
@@ -61,7 +60,7 @@ func TestSequencePlan_DottedLeaf(t *testing.T) {
 		{platform.Oracle, "app", `app."x.y"`, `x.y`},
 	} {
 		t.Run(row.dialect+"/"+row.schema, func(t *testing.T) {
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			held := &catalog.Database{Sequences: []catalog.Sequence{{Schema: row.schema, Name: "x.y", Increment: new(int64(1))}, {Schema: "x", Name: "y", Increment: new(int64(1))}}}
 			kept := schemamodel.Sequence{Schema: "x", Name: "y", Increment: new(int64(1))}
 			target := schemamodel.Sequence{Schema: row.schema, Name: "x.y", Increment: new(int64(2))}

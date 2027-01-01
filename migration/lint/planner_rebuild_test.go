@@ -6,12 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/lint"
 	"ptah.run/migration/planner"
@@ -38,7 +36,7 @@ func itemsTable(fields ...schemamodel.Field) *schemamodel.Database {
 // items of current into the items of desired.
 func plannedChange(c *qt.C, current, desired *schemamodel.Database) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareSchemas(c.Context(), desired, current, platform.SQLite, runtime)
 	c.Assert(err, qt.IsNil)
 	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.SQLite)

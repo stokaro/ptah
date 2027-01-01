@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -121,7 +120,7 @@ func TestCompareWithDatabaseInfo_CaseSensitiveOracleNames_HappyPath(t *testing.T
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.desired, &catalog.Database{StoredNames: true, Tables: test.held},
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert([]string(diff.TablesRemoved.Names()), qt.DeepEquals, test.removed)
@@ -147,7 +146,7 @@ func TestCompareWithDatabaseInfo_CaseSensitiveOracleNames_ViewsAndSequences(t *t
 	}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredTable("keep_me"), database,
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsRemoved.Names(), qt.ContentEquals, []string{`APP."v1"`, "APP.V1"})
@@ -174,7 +173,7 @@ func TestCompareWithDatabaseInfo_CaseSensitiveOracleNames_PredictedSchema(t *tes
 	predicted := catalog.ServerInfo{Dialect: "oracle", Schema: "APP", IdentifierSemantics: semantics}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredTable("orders"),
-		&catalog.Database{Tables: []catalog.Table{heldTable("orders")}}, predicted, nil, must.Must(builtin.New()))
+		&catalog.Database{Tables: []catalog.Table{heldTable("orders")}}, predicted, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesRemoved, qt.HasLen, 0)
@@ -266,7 +265,7 @@ func TestCompareWithDatabaseInfo_CaseSensitiveOracleNames_FailurePath(t *testing
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.desired, test.database,
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorAs, new(*schemadiff.RefusalError))

@@ -24,8 +24,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devseed"
@@ -253,7 +253,7 @@ func TestRehearsalCoreNamesTheAddedObjectsAPlanFailsAgainst(t *testing.T) {
 	current.Tables = slices.DeleteFunc(slices.Clone(read.Tables), func(table catalog.Table) bool { return table.Name == "parents" })
 
 	err = rehearseStatementsOnDev(c.Context(), targetConn, devConn, devclean.Baseline{}, &current, targetHolding(read),
-		migrator.MigrationTxModeNone, []string{"INSERT INTO missing (id) VALUES (1)"}, must.Must(builtin.New()))
+		migrator.MigrationTxModeNone, []string{"INSERT INTO missing (id) VALUES (1)"}, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `(?s)dev database simulation failed during plan: .*no such table: missing.*; `+
 		`the rehearsal recreates these objects from outside the compared scope because the planned statements need them: table "parents"; `+
@@ -383,7 +383,7 @@ func TestSeedBaseline_CreatesAnOwnerRoleASelectionLeavesOut(t *testing.T) {
 				Roles:  []catalog.Role{{Name: "reporting"}},
 			}
 			current := must.Must(atlasfilter.ScopeDatabase(read, atlasfilter.Scope{
-				Selections: must.Must(builtin.New()).Selections(), Dialect: "postgres", DefaultSchema: "public",
+				Selections: builtintest.Runtime().Selections(), Dialect: "postgres", DefaultSchema: "public",
 				Exclude: test.exclude, Include: test.include,
 			}))
 			executor := &recordingExecutor{}

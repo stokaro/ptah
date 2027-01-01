@@ -11,6 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/sqlite"
 )
@@ -300,7 +301,7 @@ func readAndRenderSQLite(t *testing.T, db *sql.DB) []string {
 	if err != nil {
 		t.Fatalf("read schema: %v", err)
 	}
-	statements, err := builtin.GetOrderedCreateStatements(must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "sqlite", must.Must(builtin.New()))), "sqlite")
+	statements, err := builtin.GetOrderedCreateStatements(must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "sqlite", builtintest.Runtime())), "sqlite")
 	if err != nil {
 		t.Fatalf("render schema: %v", err)
 	}

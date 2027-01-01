@@ -4,10 +4,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -16,7 +15,7 @@ import (
 // plannedBetween plans the change from one ClickHouse schema file to another.
 func plannedBetween(c *qt.C, from, to string) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := func(text string) *schemamodel.Database {
 		database, _, err := sqlschema.ReadWith(c.Context(), []byte(text), "clickhouse", nil, sqlschema.Options{Owners: runtime.SQL()})
 		c.Assert(err, qt.IsNil)

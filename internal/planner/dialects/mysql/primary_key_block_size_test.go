@@ -14,6 +14,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/schemadiff"
@@ -32,7 +33,7 @@ type primaryKeyState struct {
 // table directive and a SQL file do.
 func planPrimaryKey(c *qt.C, dialect, rowFormat string, desired, current primaryKeyState) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t", PrimaryKey: desired.columns, PrimaryKeyComment: desired.comment,
 			PrimaryKeyFacets: must.Must(mysqlschema.WithIndexBlockSize(schemaext.Facets{}, desired.size))}},

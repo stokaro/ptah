@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -67,7 +66,7 @@ func TestAGuardedNonExtensionCreationSurvivesAReadThatDidNotLook(t *testing.T) {
 				coverage.Extension, coverage.Policy, coverage.Sequence,
 			)
 
-			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired(), database, nil, must.Must(builtin.New()))
+			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired(), database, nil, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 
 			c.Assert(test.read(diff), qt.DeepEquals, test.wantPlanned)
@@ -93,7 +92,7 @@ func TestAPolicyAdditionSurvivesAReadThatDidNotLook(t *testing.T) {
 	database := &catalog.Database{Tables: []catalog.Table{{Name: "guarded"}}}
 	database.NotDescribed = coverage.Set{}.WithKind(coverage.Policy)
 
-	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, must.Must(builtin.New()))
+	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(diff.RLSPoliciesAdded, qt.HasLen, 1)
@@ -153,7 +152,7 @@ func TestAnUnguardedCreationIsWithheldAndNamed(t *testing.T) {
 			database := &catalog.Database{}
 			database.NotDescribed = test.notDescribed
 
-			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired(), database, nil, must.Must(builtin.New()))
+			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired(), database, nil, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 
 			c.Assert(test.read(diff), qt.HasLen, 0)
@@ -204,7 +203,7 @@ func TestAnUndeclaredReadPlansEveryAdditionAndWithholdsNothing(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired(), &catalog.Database{}, nil, must.Must(builtin.New()))
+			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired(), &catalog.Database{}, nil, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 
 			c.Assert(test.read(diff), qt.DeepEquals, test.wantPlanned)
@@ -227,7 +226,7 @@ func TestWithheldAdditionsAreNotChanges(t *testing.T) {
 	database := &catalog.Database{}
 	database.NotDescribed = coverage.Set{}.WithKind(coverage.Sequence)
 
-	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, must.Must(builtin.New()))
+	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(undecided.Common, qt.HasLen, 1)
@@ -251,7 +250,7 @@ func TestWithheldAdditionsAreOrdered(t *testing.T) {
 	database := &catalog.Database{}
 	database.NotDescribed = coverage.Set{}.WithKind(coverage.Role, coverage.Sequence)
 
-	_, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, must.Must(builtin.New()))
+	_, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(undecided.Common, qt.DeepEquals, []coverage.Object{
@@ -273,7 +272,7 @@ func TestAGuardIsNotAnExcuseToIgnoreARemovalRecord(t *testing.T) {
 	desired.NotDescribed = coverage.Set{}.WithKind(coverage.Sequence)
 	database := &catalog.Database{Sequences: []catalog.Sequence{{Name: "s1", Schema: "public"}}}
 
-	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, must.Must(builtin.New()))
+	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(diff.SequencesRemoved.Names(), qt.HasLen, 0)

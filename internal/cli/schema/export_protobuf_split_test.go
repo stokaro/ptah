@@ -475,12 +475,12 @@ func TestSchemaExportProtobufSplitRejectsInvalidPolicyValues(t *testing.T) {
 		{
 			name:    "unknown split",
 			args:    []string{"--proto-split", "everything"},
-			wantErr: `invalid --proto-split "everything": expected none or table`,
+			wantErr: `invalid --proto-split value "everything": expected none or table`,
 		},
 		{
 			name:    "unknown type move policy",
 			args:    []string{"--proto-on-type-move", "shrug"},
-			wantErr: `invalid --proto-on-type-move "shrug": expected error or relocate`,
+			wantErr: `invalid --proto-on-type-move value "shrug": expected error or relocate`,
 		},
 	}
 

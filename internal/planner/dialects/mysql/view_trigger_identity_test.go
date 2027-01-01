@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -53,7 +53,7 @@ func TestViewAndTriggerLookupsDoNotCrossDatabases(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, "mysql",
 			)
 			c.Assert(err, qt.IsNil)
@@ -96,7 +96,7 @@ func TestCompare_ATriggerResolvesTheDatabaseQualifier(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, builtintest.Runtime()))
 
 	// One object. The body differs -- the reader reported none -- so it is a
 	// modification rather than nothing, and it carries the declaration it
@@ -108,7 +108,7 @@ func TestCompare_ATriggerResolvesTheDatabaseQualifier(t *testing.T) {
 		qt.Commentf("the change carries the declaration the comparison resolved to"))
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.MySQL,
 	)
 
@@ -133,14 +133,14 @@ func TestCompare_AModifiedViewResolvesTheDatabaseQualifier(t *testing.T) {
 		Views: []catalog.View{{Schema: "app", Name: "active_orders", Body: "SELECT id FROM orders"}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Desired.Name, qt.Equals, "active_orders",
 		qt.Commentf("the comparison resolved the qualified readback to the declaration"))
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.MySQL,
 	)
 

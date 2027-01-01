@@ -5,10 +5,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -76,7 +75,7 @@ func TestPlan_SQLServerColumnPermissions_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()), test.diff, "sqlserver",
+				context.Background(), builtintest.Runtime(), test.diff, "sqlserver",
 			)
 
 			c.Assert(err, qt.IsNil)

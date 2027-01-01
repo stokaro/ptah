@@ -4,13 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -98,7 +98,7 @@ func TestPlanner_AddedColumnComment_HappyPath(t *testing.T) {
 				}}},
 			}
 
-			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQLWithCapabilities(test.dialect, test.caps, nodes...)
 

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -19,7 +18,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationwrite"
 )
 
@@ -89,7 +88,7 @@ func TestPlanGeneratedMigrationSpecs_SkipDropIndexPreservesPostgresSchemaMove(t 
 		},
 	}
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		diff,
 		desired,
 		&catalog.Database{
@@ -307,7 +306,7 @@ func TestGenerateDownMigrationSQL_SQLServerPreservesFilteredIndexPredicate(t *te
 		},
 	}
 
-	sql, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	sql, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		diff,
 		desired,
 		database,

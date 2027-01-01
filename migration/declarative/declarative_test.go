@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/declarative"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
@@ -36,8 +36,7 @@ func TestSelectCompareAndApply(t *testing.T) {
 		for _, stmt := range []string{"CREATE TABLE users (id INTEGER PRIMARY KEY)", "CREATE TABLE legacy_audit (note TEXT UNIQUE)", "CREATE INDEX legacy_audit_note ON legacy_audit(note)", "CREATE VIEW legacy_v AS SELECT note FROM legacy_audit"} {
 			c.Assert(conn.Writer().ExecuteSQL(ctx, stmt), qt.IsNil)
 		}
-		runtime, err := builtin.New()
-		c.Assert(err, qt.IsNil)
+		runtime := builtintest.Runtime()
 		live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, nil)
 		c.Assert(err, qt.IsNil)
 		desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "users", StructName: "User"}},

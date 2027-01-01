@@ -144,6 +144,11 @@ database matches. An **Undecided** table below the counters names each object
 and the reason the read gave, for example an account that may not read the
 role catalog.
 
+A PostgreSQL URL that pins no `search_path` reaches every schema of the
+database. The tables of a schema the desired schema does not mention then count
+as removed. The page names each such schema and says how to keep its tables, as
+`ptah schema drift` does.
+
 Below the panel is the schema, rendered by the same code as
 [`ptah schema export --to html`](../document/): an entity diagram, then one
 section per table with its columns and indexes. The sidebar names the page, the

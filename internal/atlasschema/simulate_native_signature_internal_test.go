@@ -10,13 +10,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -91,7 +90,7 @@ func TestSameOperations_HappyPath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sameOperations(c.Context(), must.Must(builtin.New()), test.target, test.dev), qt.IsNil)
+			c.Assert(sameOperations(c.Context(), builtintest.Runtime(), test.target, test.dev), qt.IsNil)
 		})
 	}
 }
@@ -169,7 +168,7 @@ func TestSameOperations_FailurePath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sameOperations(c.Context(), must.Must(builtin.New()), test.target, test.dev), qt.ErrorMatches, test.want)
+			c.Assert(sameOperations(c.Context(), builtintest.Runtime(), test.target, test.dev), qt.ErrorMatches, test.want)
 		})
 	}
 }

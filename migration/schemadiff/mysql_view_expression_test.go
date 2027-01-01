@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -149,7 +148,7 @@ func TestMySQLViewExpression_HappyPath(t *testing.T) {
 				desired, held := mysqlLocalViewBodies(test.declared, engine.held)
 
 				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions(engine.dialect, "utf8mb4", "utf8mb4_general_ci"),
-					must.Must(builtin.New()))
+					builtintest.Runtime())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -281,7 +280,7 @@ func TestMySQLViewExpression_FailurePath(t *testing.T) {
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
 			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions(test.dialect, "utf8mb4", "utf8mb4_general_ci"),
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -296,7 +295,7 @@ func TestMySQLViewExpression_IsTheMySQLFamilysAlone(t *testing.T) {
 	c := qt.New(t)
 	desired, held := mysqlLocalViewBodies("SELECT id, ABS(-3) AS b FROM t", "SELECT t.id, abs(-(3)) AS b FROM t")
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("postgres"), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("postgres"), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -341,7 +340,7 @@ func TestMySQLStoredViewExpressions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlLocalViewBodies(test.declared, test.stored)
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.Equals, test.changed)
 		})
@@ -362,7 +361,7 @@ func TestMySQLStoredStarOverView(t *testing.T) {
 			const query = "SELECT id, UPPER(a) AS label FROM t"
 			desired.Views = append(desired.Views, schemamodel.View{Name: "inner_v", Body: query})
 			held.Views = append(held.Views, catalog.View{Name: "inner_v", Body: query})
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.Equals, test.changed)
 		})
@@ -382,7 +381,7 @@ func TestMySQLStoredStarOverAChainOfViews(t *testing.T) {
 			desired, held := mysqlLocalViewBodies("SELECT * FROM mid_v", "select mid_v.id AS id from mid_v")
 			desired.Views = append(desired.Views, test.first, test.second)
 			held.Views = append(held.Views, catalog.View{Name: "mid_v", Body: "select source_v.id AS id from source_v"}, catalog.View{Name: "source_v", Body: "SELECT id FROM t"})
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.IsFalse)
 		})

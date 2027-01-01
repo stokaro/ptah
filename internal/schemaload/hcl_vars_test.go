@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
@@ -83,7 +84,7 @@ func TestLoad_DeliversVariableValuesToAnHCLSchema(t *testing.T) {
 				return schemaload.Options{
 					Owners:      builtintest.Runtime(),
 					SchemaFiles: []string{path},
-					VarValues:   map[string]string{"tenant": "acme"},
+					VarValues:   map[string]cty.Value{"tenant": cty.StringVal("acme")},
 				}
 			},
 			want: "acme",

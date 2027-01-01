@@ -35,6 +35,12 @@ Ptah accepts these local configuration blocks:
 - `data "external"` for direct program output
 - `data "runtimevar"` for Go CDK runtime-variable URLs
 - `data "template_dir"` for rendered migration directories
+- `data "composite_schema"` for a desired schema
+  [assembled from parts](#composite-schema-data-source)
+- `data "remote_schema"` and `data "remote_dir"` for artifacts in a
+  [registry or object storage](#remote-schema-data-source)
+- the [cloud token sources](#cloud-database-tokens), such as
+  `data "aws_rds_token"`
 - top-level `dev` for a prepared PostgreSQL dev database
 - top-level `docker` for a dev database started from a container image; see
   [Docker dev database block](#docker-dev-database-block)
@@ -45,8 +51,8 @@ Ptah accepts these local configuration blocks:
 - env-local `check "migrate_apply"` holding a `drift` block; see
   [Pre-apply drift check](#pre-apply-drift-check)
 
-Referenced Atlas Cloud and remote-directory sources, registry constructs, and
-unsupported data-source types fail explicitly.
+An unknown data source type fails. A source that needs Atlas Cloud, such as
+`data "cloud_databases"`, fails when something refers to it.
 
 ## Example
 
@@ -154,6 +160,7 @@ that data block's `vars` scope.
 | `format.schema.diff` | Default `schema diff --format`. |
 | `format.migrate.apply` | Default `migrate apply --format`. |
 | `format.migrate.diff` | Default `migrate diff --format`. |
+| `format.migrate.down` | Default `migrate down --format`. A run with `--plan` or a native flag does not use it and says so. |
 | `format.migrate.lint` | Default `migrate lint --format`. |
 | `format.migrate.drift` | Default template for each target of `migrate drift` with `PTAH_ATLAS_MIGRATE_DRIFT=1`. |
 | `format.migrate.status` | Default `migrate status --format`. |
@@ -471,7 +478,8 @@ example, `" sql "` writes hex `20 73 71 6c 20`. Use `"{{ hcl . }}"`,
 `"{{ sql . }}"`, or `"{{ json . }}"` to render the inspected schema. Native
 `ptah schema inspect --format hcl|sql|json` keeps its rendered shorthands.
 
-`migration.tx_mode` accepts `file`, `all`, or `none`. A migration's leading
+`migration.tx_mode` accepts `file`, `all`, or `none`, with or without quotes.
+Strict mode refuses the bare word, as Atlas CE does. A migration's leading
 `atlas:txmode file` or `atlas:txmode none` header overrides global `file` or
 `none`; global `all` rejects every explicit file mode before the selected batch
 starts. An explicit file mode under global `none` restores a per-file
@@ -1065,10 +1073,16 @@ schema test's `--url` — keeps `--var` even when it is the very file a data
 source of the loaded env selects. For example, `schema apply --env local --to
 file://schema.hcl` reads `--var tenant=…` and fails without one.
 
-The map takes strings, numbers and bools; each is carried as the text of the
-literal, so `tenant = 42` reaches the file as `"42"`. A name the file does not
-declare is ignored. `vars = null` and `vars = {}` are both read as "no values
-given", and a value that is not a map — `vars = "acme"`, `vars = [1, 2]` — is
+A string, a number or a bool is carried as the text of the literal, so
+`tenant = 42` reaches the file as `"42"`. A list, a set or a map reaches a
+variable of a matching type, such as `list(string)`, and its elements are
+converted to the element type. A value that does not convert is refused with the
+name of the variable. `schema test` reads the schema file with the same values.
+Its `.test.hcl` files read the strings, numbers and bools under the same names,
+and no list, set or map.
+
+A name the file does not declare is ignored. `vars = null` and `vars = {}` are
+both read as "no values given", and a value that is not a map — `vars = "acme"`, `vars = [1, 2]` — is
 refused with `atlas.hcl "vars" at atlas.hcl:3 must be a map of values`.
 
 Two data sources may not both select the same file with different `vars` and
@@ -1575,6 +1589,8 @@ Supported URL openers are `constant`, `file`, `http`, `https`, AWS Parameter Sto
 Secrets Manager, and Google Cloud Runtime Config and Secret Manager. The
 optional `timeout` query parameter overrides the 10-second default and is
 removed before the provider receives the URL.
+[Keep a database password out of the project file](../../operate/database-credentials/)
+has an example for each manager.
 
 ## Template directory data source
 
@@ -1710,9 +1726,9 @@ supported.
 
 Parent-relative paths that resolve outside the project root, absolute paths
 outside it, and symbolic links that leave it fail as `outside allowed root`.
-Non-local URI schemes in `migration.dir` fail explicitly when a command needs
-that configured value; an explicit CLI path flag still wins before URI
-validation. A `schema.src` value with a scheme is classified as `--to
+A `migration.dir` with `oci://`, `s3://`, `gs://`, `azureblob://` or `atlas://`
+is read from that storage. Any other URI scheme fails when a command needs the
+value; an explicit CLI path flag still wins before URI validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails
 explicitly.
 
@@ -1862,7 +1878,7 @@ picks which one `--export` renders through:
 
 ```hcl
 exporter "markdown" {
-  template = "## Rollout\n{{ range .Changes }}- {{ .Cmd }}\n{{ end }}"
+  template = "## Rollout\n\n{{ sql . }}"
 }
 
 env "local" {
@@ -1873,9 +1889,13 @@ env "local" {
 ```
 
 ```bash
-ptah-compat schema diff --env local --from ... --to ... --export
+ptah-compat schema diff --env local --from file://schema.sql --to file://next.sql --export
 ptah-compat schema inspect --env local --export
 ```
+
+`{{ sql . }}` renders on both commands. Each command gives the template a report
+of its own, so a field of one report, such as `.Changes` of `schema diff`, fails
+on the other.
 
 An exporter is `--format` with the template kept in the project instead of in
 every invocation, over the same report that flag renders. That is the whole

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -21,7 +20,7 @@ import (
 // joined, so a row can state their order.
 func planSQLServerSchemas(c *qt.C, style planext.StatementStyle, diff *difftypes.SchemaDiff) (string, error) {
 	c.Helper()
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.SQLServer,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.SQLServer,
 		planext.Options{Capabilities: capability.ForDialect(platform.SQLServer), Statements: style})
 	return strings.Join(statements, "; "), err
 }

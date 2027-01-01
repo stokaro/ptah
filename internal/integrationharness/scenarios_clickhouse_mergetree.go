@@ -27,9 +27,7 @@ import (
 //     assert they match what the annotation promised.
 func testClickHouseMergeTreeEngine(ctx context.Context, conn *dbschema.DatabaseConnection, _ fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != "clickhouse" {
-		return recorder.RecordStep("Skip Non-ClickHouse", "MergeTree engine assertions read system.tables; ClickHouse-only", func() error {
-			return nil
-		})
+		return notApplicable("MergeTree engine assertions read system.tables; ClickHouse-only")
 	}
 	// dbtarget.Lookup rather than a direct read: the variable naming a live
 	// ClickHouse is declared once, in internal/dbtarget, and a value carrying
@@ -40,9 +38,7 @@ func testClickHouseMergeTreeEngine(ctx context.Context, conn *dbschema.DatabaseC
 		return err
 	}
 	if address == "" {
-		return recorder.RecordStep("Skip No CLICKHOUSE_URL", "CLICKHOUSE_URL not set; ClickHouse integration is opt-in", func() error {
-			return nil
-		})
+		return fmt.Errorf("%w: CLICKHOUSE_URL not set; ClickHouse integration is opt-in", ErrPreconditionUnavailable)
 	}
 
 	const tableName = "ptah_clickhouse_engine_scenario"

@@ -15,33 +15,24 @@ import (
 	"ptah.run/internal/dbschema/postgres"
 )
 
-// TestReadSchemaContext_ExclusionCoverageWithoutCatalogFunctions pins what a
-// read records for EXCLUDE constraints when the server cannot query
-// pg_constraint. CockroachDB holds none, so its namespace is described, and an
-// HCL export of it has no gap to refuse. PostgreSQL may hold some, so with the
-// same capabilities its namespace stays uninspected and cannot authorize a
-// drop.
-func TestReadSchemaContext_ExclusionCoverageWithoutCatalogFunctions(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		dialect string
-		want    schemaext.KnowledgeState
-	}{
-		{name: "CockroachDB holds no EXCLUDE constraint", dialect: platform.CockroachDB, want: schemaext.Complete},
-		{name: "PostgreSQL may hold one", dialect: platform.Postgres, want: schemaext.Uninspected},
-	} {
-		t.Run(test.name, func(t *testing.T) {
+// TestReadSchemaContext_ExclusionCoverage records that the read looked at every
+// EXCLUDE constraint, on a server that may hold one and on CockroachDB, which
+// holds none. Without the record a comparison could not plan the drop of one,
+// and an HCL export would report a gap.
+func TestReadSchemaContext_ExclusionCoverage(t *testing.T) {
+	for _, dialect := range []string{platform.Postgres, platform.CockroachDB} {
+		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(c, emptyCatalog)
-			reader := postgres.NewPostgreSQLWireReaderWithCapabilities(db.SQL, "public", test.dialect,
-				capability.Postgres16().With(capability.PostgresCatalogFunctions, false).With(capability.RoleManagement, false).With(capability.RoleMembership, false).With(capability.RoleMembershipAdmin, false).With(capability.RoleMembershipInheritSet, false))
+			reader := postgres.NewPostgreSQLWireReaderWithCapabilities(db.SQL, "public", dialect,
+				capability.Postgres16().With(capability.RoleManagement, false).With(capability.RoleMembership, false).With(capability.RoleMembershipAdmin, false).With(capability.RoleMembershipInheritSet, false))
 
 			database, err := reader.ReadSchemaContext(c.Context())
 
 			c.Assert(err, qt.IsNil)
 			records := database.FeatureCoverage.SelectKinds([]schemaext.Kind{pgtable.ExclusionKind}).KindRecords()
 			c.Assert(records, qt.HasLen, 1)
-			c.Assert(records[0].Knowledge.Unscoped().State, qt.Equals, test.want)
+			c.Assert(records[0].Knowledge.Unscoped().State, qt.Equals, schemaext.Complete)
 		})
 	}
 }

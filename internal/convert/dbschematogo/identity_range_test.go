@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -50,7 +50,7 @@ func identityField(c *qt.C, database *schemamodel.Database) schemamodel.Field {
 func TestConvert_CarriesTheIdentityRange(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), identitySchema("1000", "5"), "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), identitySchema("1000", "5"), "postgres", builtintest.Runtime()))
 
 	field := identityField(c, database)
 	c.Assert(field.AutoInc, qt.IsTrue)
@@ -63,7 +63,7 @@ func TestConvert_CarriesTheIdentityRange(t *testing.T) {
 func TestConvert_LeavesAnIdentityColumnWithoutARangeAlone(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), identitySchema("", ""), "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), identitySchema("", ""), "postgres", builtintest.Runtime()))
 
 	field := identityField(c, database)
 	c.Assert(field.AutoInc, qt.IsTrue)

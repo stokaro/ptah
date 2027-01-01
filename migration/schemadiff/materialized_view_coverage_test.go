@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -26,7 +26,7 @@ func TestMaterializedViewCoverageKeepsLocalLimits(t *testing.T) {
 		for _, schema := range []string{"", "analytics"} {
 			t.Run(string(kind)+"/"+schema, func(t *testing.T) {
 				c := qt.New(t)
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				models := runtime.Codecs().Definitions()
 				model := models[slices.IndexFunc(models, func(model schemaext.CodecIdentity) bool {
 					return model.Kind == kind && model.Representation == schemaext.Observed
@@ -64,7 +64,7 @@ func TestPlainViewCoverageKeepsLocalLimits(t *testing.T) {
 			}
 			desired := &schemamodel.Database{Views: []schemamodel.View{{Name: "recent", Body: "SELECT 2 AS c"}}}
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `.*view recent is replaced, and its ".*" could not be read \(unreadable\).*`)
@@ -121,7 +121,7 @@ func TestReplacingAViewThatKeepsItsRowsIsRefused(t *testing.T) {
 			current := clickHouseViewStorage(c, test.held, test.unread...)
 			desired := &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "daily", Body: "SELECT 2 AS c", Facets: test.desired}}}
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
@@ -147,7 +147,7 @@ func TestReplacingAViewWithNoStorageOfItsOwnIsPlanned(t *testing.T) {
 			current := clickHouseViewStorage(c, test.held)
 			desired := &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "daily", Body: "SELECT 2 AS c"}}}
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.MaterializedViewsModified, qt.HasLen, 1)

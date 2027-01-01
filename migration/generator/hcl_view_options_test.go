@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -81,7 +82,7 @@ view "v" {
 				Views:    []catalog.View{{Name: "v", Schema: "public", Body: "SELECT id FROM t", Options: []string{"security_invoker=on"}}},
 				MatViews: []catalog.MaterializedView{{Name: "m", Schema: "public", Body: "SELECT id, a FROM t", Options: []string{"fillfactor=70"}}},
 			}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, runtime))
 
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{

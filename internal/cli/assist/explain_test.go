@@ -249,7 +249,7 @@ func TestExplain_FailurePath(t *testing.T) {
 		{
 			name:    "an unknown output format",
 			args:    []string{"explain", "--format", "yaml", "hello"},
-			wantErr: `--format: unknown format "yaml"; want text, json or jsonl`,
+			wantErr: `invalid --format value "yaml": expected text, json, or jsonl`,
 		},
 		{
 			name:    "no tool calls",

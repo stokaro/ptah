@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/schemaexportloss"
 	"ptah.run/internal/schemastats"
@@ -39,7 +40,7 @@ func TestConvert_CarriesEveryClickHouseEngineClause(t *testing.T) {
 			facets := must.Must(schemaext.NewFacets(observed))
 			facets = must.Must(facets.WithTargetScope(chschema.TableKind, "clickhouse"))
 			source := engineTable(catalog.Table{Facets: facets})
-			database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "clickhouse", must.Must(builtin.New()))
+			database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "clickhouse", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(database.Tables, qt.HasLen, 1)
 			value, found, err := schemaext.FacetAs[*chschema.DesiredTable](database.Tables[0].Facets, chschema.TableKind)
@@ -74,7 +75,7 @@ func markedClickHouseProperties() *chschema.ObservedTable {
 
 func TestConvert_LeavesATableWithNoEngineFactsAlone(t *testing.T) {
 	c := qt.New(t)
-	database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), engineTable(catalog.Table{}), "clickhouse", must.Must(builtin.New()))
+	database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), engineTable(catalog.Table{}), "clickhouse", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(database.Tables, qt.HasLen, 1)
 	c.Assert(database.Tables[0].Overrides, qt.HasLen, 0)
@@ -84,7 +85,7 @@ func TestConvert_LeavesATableWithNoEngineFactsAlone(t *testing.T) {
 func TestConvertedClickHouseSettingsReachRenderingAndReports(t *testing.T) {
 	c := qt.New(t)
 	observed := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id"}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := engineTable(catalog.Table{Facets: must.Must(schemaext.NewFacets(observed))})
 	database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
@@ -108,7 +109,7 @@ func TestConvertedClickHouseSettingsReachRenderingAndReports(t *testing.T) {
 func TestConvertedClickHouseIndexSettingsReachRenderingAndReports(t *testing.T) {
 	c := qt.New(t)
 	observed := &chschema.ObservedIndex{IndexType: "set(100)", Granularity: 4}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := engineTable(catalog.Table{Facets: must.Must(schemaext.NewFacets(&chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id"}))})
 	source.Indexes = []catalog.Index{{
 		Name: "idx_id", TableName: "events", Columns: []string{"id"}, Parts: []catalog.IndexPart{{Expr: "id"}}, Facets: must.Must(schemaext.NewFacets(observed)),

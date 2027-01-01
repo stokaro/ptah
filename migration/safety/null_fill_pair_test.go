@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -136,7 +135,7 @@ func TestAssessRendered_NullFillPair(t *testing.T) {
 			c := qt.New(t)
 			node := &ast.AlterTableNode{Name: "flags", Operations: test.operations}
 
-			assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), []ast.Node{node}, platform.Postgres)
+			assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), []ast.Node{node}, platform.Postgres)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(judgedOf(assessments), qt.DeepEquals, test.want)
@@ -180,7 +179,7 @@ func TestAssessRendered_NullFillPairIsPostgreSQLOnly(t *testing.T) {
 			c := qt.New(t)
 			node := &ast.AlterTableNode{Name: "flags", Operations: test.operations}
 
-			assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), []ast.Node{node}, platform.MySQL)
+			assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), []ast.Node{node}, platform.MySQL)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(judgedOf(assessments), qt.DeepEquals, test.want)
@@ -208,7 +207,7 @@ func TestAssessSQL_AddNotNull(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			assessments, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), platform.Postgres, []string{test.sql})
+			assessments, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), platform.Postgres, []string{test.sql})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(assessments, qt.HasLen, 1)

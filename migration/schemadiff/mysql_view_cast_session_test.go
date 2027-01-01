@@ -4,9 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -49,7 +48,7 @@ func TestMySQLViewCastSessionCharacterSet_HappyPath(t *testing.T) {
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
 			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions(test.dialect, test.charset, test.collation),
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -96,7 +95,7 @@ func TestMySQLViewCastSessionCharacterSet_FailurePath(t *testing.T) {
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
 			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions(test.dialect, test.charset, test.collation),
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)

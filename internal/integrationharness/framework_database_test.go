@@ -3,6 +3,8 @@ package integrationharness_test
 import (
 	"context"
 	"io/fs"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,6 +58,43 @@ func TestRunnerReportsAPanicAndContinues(t *testing.T) {
 	c.Assert(report.Results[1].Error, qt.Contains, "framework_database_test.go")
 	c.Assert(report.Results[2].Success, qt.IsTrue)
 	c.Assert(report.Results[4].Name, qt.Equals, "broken_zeta")
+}
+
+// A scenario written for another engine is skipped with its reason. SQLite is
+// none of the engines these are written for, so each one has to decline.
+func TestRunnerSkipsAScenarioOfAnotherEngine(t *testing.T) {
+	c := qt.New(t)
+	names := []string{
+		"dynamic_clickhouse_mergetree_engine",
+		"dynamic_cockroachdb_common_subset",
+		"dynamic_yugabytedb_common_subset",
+		"dynamic_sqlserver_identity_schema_bracket_reserved_words",
+		"dynamic_field_check_constraint_evolution",
+		"dynamic_function_attribute_modification",
+		"dynamic_functions_modification",
+		"dynamic_rls_policy_modification",
+		"dynamic_rls_functions_basic",
+		"dynamic_roles_basic",
+		"dynamic_roles_advanced",
+		"dynamic_roles_modification",
+		"dynamic_roles_rollback",
+	}
+	runner := integrationharness.NewTestRunner(nil)
+	runner.AddDatabase("sqlite", "sqlite://:memory:")
+	for _, scenario := range slices.DeleteFunc(integrationharness.GetAllScenarios(), func(scenario integrationharness.TestScenario) bool {
+		return !slices.Contains(names, scenario.Name) && !strings.HasPrefix(scenario.Name, "dynamic_rls_functions_")
+	}) {
+		runner.AddScenario(scenario)
+	}
+
+	c.Assert(runner.RunAll(c.Context()), qt.IsNil)
+
+	report := runner.GetReport()
+	c.Assert(report.TotalTests, qt.Equals, 19)
+	c.Assert(report.SkippedTests, qt.Equals, 19)
+	for _, result := range report.Results {
+		c.Assert(result.SkipReason, qt.Contains, "scenario does not apply to this engine: ", qt.Commentf("%s", result.Name))
+	}
 }
 
 func successfulScenario(context.Context, *dbschema.DatabaseConnection, fs.FS) error { return nil }

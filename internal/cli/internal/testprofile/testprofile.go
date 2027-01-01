@@ -182,7 +182,7 @@ func parseRequire(values []string) ([]dbtest.ProfileMetric, error) {
 	}
 	for _, value := range values {
 		for name := range strings.SplitSeq(value, ",") {
-			name = strings.TrimSpace(name)
+			name = strings.ToLower(strings.TrimSpace(name))
 			if name == "all" {
 				for _, metric := range dbtest.ProfileMetrics() {
 					add(metric)
@@ -190,7 +190,7 @@ func parseRequire(values []string) ([]dbtest.ProfileMetric, error) {
 				continue
 			}
 			if !isMetric(name) {
-				return nil, fmt.Errorf("--%s: unknown metric %q: want %s or all", RequireFlag, name, metricNames())
+				return nil, fmt.Errorf("invalid --%s value %q: expected %s, or all", RequireFlag, name, metricNames())
 			}
 			add(dbtest.ProfileMetric(name))
 		}

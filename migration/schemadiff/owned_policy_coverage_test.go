@@ -9,8 +9,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -35,7 +35,7 @@ func TestCompare_OwnedPolicyHonorsTheDescriptionsLimits(t *testing.T) {
 			desired.NotDescribed = test.limited
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, ordersHoldingTenant("public", "public"),
-				pgConnection("public"), nil, must.Must(builtin.New()))
+				pgConnection("public"), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(featureChanges(diff), qt.HasLen, 0)
@@ -61,7 +61,7 @@ func TestCompare_OwnedPolicyLimitsStillPlanWhatTheyDoNotName(t *testing.T) {
 			desired.NotDescribed = test.limited
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, ordersHoldingTenant("public", "public"),
-				pgConnection("public"), nil, must.Must(builtin.New()))
+				pgConnection("public"), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			changes := featureChanges(diff)
@@ -88,7 +88,7 @@ func TestCompare_OwnedPolicyAdditionWaitsForARead(t *testing.T) {
 		c := qt.New(t)
 
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), ordersDeclaringPolicies(declared),
-			current(coverage.Set{}.With(coverage.Refused(coverage.Policy))), pgConnection("public"), nil, must.Must(builtin.New()))
+			current(coverage.Set{}.With(coverage.Refused(coverage.Policy))), pgConnection("public"), nil, builtintest.Runtime())
 
 		c.Assert(err, qt.ErrorIs, schemadiff.ErrIncompleteComparison)
 		c.Assert(diff, qt.IsNil)
@@ -98,7 +98,7 @@ func TestCompare_OwnedPolicyAdditionWaitsForARead(t *testing.T) {
 		c := qt.New(t)
 
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), ordersDeclaringPolicies(declared),
-			current(coverage.Set{}), pgConnection("public"), nil, must.Must(builtin.New()))
+			current(coverage.Set{}), pgConnection("public"), nil, builtintest.Runtime())
 
 		c.Assert(err, qt.IsNil)
 		changes := featureChanges(diff)

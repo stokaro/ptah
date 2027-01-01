@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -13,6 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -43,7 +43,7 @@ func TestPlanBidirectionalSchemaDiff_MySQLFamilyKeepsExistingGrantOption(t *test
 					GrantsAdded:         []difftypes.GrantRef{added},
 					CurrentGrants:       []difftypes.GrantRef{held},
 				}
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 
 				plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
 					Runtime: runtime, Diff: diff, DesiredSchema: &schemamodel.Database{}, CurrentSchema: &catalog.Database{},

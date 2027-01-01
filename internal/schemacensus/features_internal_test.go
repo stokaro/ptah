@@ -12,14 +12,13 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/pgsettings"
 )
 
 func TestFeatureCensusIncludesEveryBundledDesiredCodec(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	selected, err := schemaext.NewRegistry(featureCodecs()...)
 	c.Assert(err, qt.IsNil)
 	expected := slices.DeleteFunc(runtime.Codecs().Definitions(), func(definition schemaext.CodecIdentity) bool { return definition.Representation != schemaext.Desired })

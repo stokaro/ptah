@@ -15,7 +15,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -49,7 +49,7 @@ func TestGenerateMigration_ForeignKeyColumnTypeChange_UpDownInverse(t *testing.T
 			c := qt.New(t)
 
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				gen, dbSchema, tc.name, must.Must(builtin.New()),
+				gen, dbSchema, tc.name, builtintest.Runtime(),
 			))
 			c.Assert(upDiff.HasChanges(), qt.IsTrue)
 			// Only the referencing column changes type; the foreign key itself is
@@ -60,14 +60,14 @@ func TestGenerateMigration_ForeignKeyColumnTypeChange_UpDownInverse(t *testing.T
 			addStmt := "ALTER TABLE posts ADD CONSTRAINT fk_posts_user_slug FOREIGN KEY (user_slug) REFERENCES users(slug)"
 
 			up, err := upMigrationSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				upDiff, gen, tc.name,
 			)
 			c.Assert(err, qt.IsNil)
 			up = legacyRenderedSQL(up)
 			assertOrderedOnce(c, up, tc.drop, "ALTER TABLE posts MODIFY COLUMN user_slug VARCHAR(100) NOT NULL;", addStmt)
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, gen, dbSchema, tc.name)
 			c.Assert(err, qt.IsNil)
 			down = legacyRenderedSQL(down)
@@ -93,7 +93,7 @@ func TestGenerateMigration_ForeignKeyColumnTypeChange_CoincidentActionChange(t *
 			c := qt.New(t)
 
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				gen, dbSchema, tc.name, must.Must(builtin.New()),
+				gen, dbSchema, tc.name, builtintest.Runtime(),
 			))
 			c.Assert(upDiff.HasChanges(), qt.IsTrue)
 			// The FK definition change is recorded as a same-name add + remove.
@@ -101,7 +101,7 @@ func TestGenerateMigration_ForeignKeyColumnTypeChange_CoincidentActionChange(t *
 			c.Assert(upDiff.ConstraintsRemoved.Names(), qt.Contains, "fk_posts_user_slug")
 
 			up, err := upMigrationSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				upDiff, gen, tc.name,
 			)
 			c.Assert(err, qt.IsNil)
@@ -113,7 +113,7 @@ func TestGenerateMigration_ForeignKeyColumnTypeChange_CoincidentActionChange(t *
 				"ALTER TABLE posts MODIFY COLUMN user_slug VARCHAR(100);",
 				"ALTER TABLE posts ADD CONSTRAINT fk_posts_user_slug FOREIGN KEY (user_slug) REFERENCES users(slug) ON DELETE SET NULL;")
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, gen, dbSchema, tc.name)
 			c.Assert(err, qt.IsNil)
 			down = legacyRenderedSQL(down)

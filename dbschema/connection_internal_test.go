@@ -452,10 +452,10 @@ func TestDatabaseConnectionWithSession_MySQLRelaxationIsCallbackScoped(t *testin
 	c.Assert(conn.Info().Capabilities, qt.DeepEquals, baseline)
 }
 
-// A connection's refinement belongs to every session it pins. A YDB cluster's
-// feature flags are read once, at connect time, and a session that started
-// from the release line's preset again would plan a unique index on an
-// existing table as refused on a cluster that takes it.
+// A connection's refinement belongs to every session it pins. What the
+// server answered is read once, at connect time, and a session that started
+// from the release line's preset again would plan for another server than the
+// connection does.
 func TestDatabaseConnectionWithSession_KeepsTheConnectionRefinement(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {

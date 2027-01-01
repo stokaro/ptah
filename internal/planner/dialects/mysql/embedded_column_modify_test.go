@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/schemadiff"
 )
@@ -53,9 +54,9 @@ func TestPlanner_ModifiesAColumnDeclaredInsideAnEmbeddedStruct(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.MySQL, builtintest.Runtime()))
 	nodes, err := mysql.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)

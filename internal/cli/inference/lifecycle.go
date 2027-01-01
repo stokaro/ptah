@@ -290,9 +290,11 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 	if options.runID == "" {
 		return fmt.Errorf("--run-id is required")
 	}
-	if options.format != "text" && options.format != "json" {
-		return fmt.Errorf("invalid --format value %q: text or json", options.format)
+	format, err := readFormat(options.format)
+	if err != nil {
+		return err
 	}
+	options.format = format
 	opened, err := open(ctx, options.commonOptions)
 	if err != nil {
 		return err
@@ -413,8 +415,7 @@ func printStatus(out io.Writer, status embedreport.Status) error {
 		bullet(fmt.Sprintf("scanned %d, embedded %d, skipped %d, deleted %d",
 			status.Progress.RowsScanned, status.Progress.RowsEmbedded,
 			status.Progress.RowsSkipped, status.Progress.RowsDeleted)),
-		bullet(fmt.Sprintf("%d batches committed, %d retries since the last one",
-			status.Progress.BatchesCommitted, status.Progress.RetryCount)),
+		bullet(fmt.Sprintf("%d batches committed", status.Progress.BatchesCommitted)),
 		// The number an operator compares against an invoice, and the reason
 		// the capacity strategy page has a Cost section at all. It was
 		// recorded on the run and reachable only through --format json, while

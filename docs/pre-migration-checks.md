@@ -65,6 +65,9 @@ Keys:
   truthy spellings (`t`/`true`/`1`/`y`/`yes`, case-insensitive) and otherwise
   parses as a number. A `NULL` or unrecognized result **fails** the check — a
   precondition that cannot be shown to hold blocks the migration.
+  A MySQL or MariaDB `BIT` column arrives as the raw bytes it stores, which are
+  neither a word nor a number, so `SELECT b FROM a` fails the check even where
+  `b` holds 1. Write `SELECT b + 0 FROM a` or a comparison instead.
 - The `assert` value is double-quoted so it can contain spaces and `=`. A literal
   double quote inside the value is escaped by doubling it (`""`).
 - Multiple `-- +ptah check` lines per migration are allowed and run in file

@@ -42,7 +42,7 @@ func TestSchemaRenderingPreservesExcludedTableFacetBindings(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(statements, qt.HasLen, 1)
 			c.Assert(statements[0], qt.Contains, `CREATE TABLE "items"`)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			result, err := runtime.RenderSchema(t.Context(), renderer.SchemaRequest{Target: "postgresql", Schema: database})
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Statements, qt.DeepEquals, statements)
@@ -111,7 +111,7 @@ func TestGoExportRefusesUnrepresentableExcludedFacetBindings(t *testing.T) {
 	facets := scopedRenderFacets("mysql")
 	excluded := must.Must(facets.ForTarget(must.Must(schemaext.NewTargetSelection("postgres"))))
 	database := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "items", StructName: "Item", Facets: excluded}}}
-	files, err := goschematogo.Render(c.Context(), database, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: must.Must(builtin.New())})
+	files, err := goschematogo.Render(c.Context(), database, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: builtintest.Runtime()})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*has an excluded facet "example.org/facet".*`)
 	c.Assert(files, qt.IsNil)

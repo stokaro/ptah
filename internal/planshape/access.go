@@ -30,11 +30,15 @@ func (a access) conflicts(other access) bool {
 	return overlap(a.writes, other.writes) || overlap(a.writes, other.reads) || overlap(a.reads, other.writes)
 }
 
-// sharesAName reports that both give or free one name.
-func (a access) sharesAName(other access) bool {
-	return slices.ContainsFunc(a.writes, func(resource string) bool {
-		return strings.HasPrefix(resource, namePrefix) && slices.Contains(other.writes, resource)
-	})
+// names are the names it gives or frees.
+func (a access) names() []string {
+	var names []string
+	for _, resource := range a.writes {
+		if strings.HasPrefix(resource, namePrefix) {
+			names = append(names, resource)
+		}
+	}
+	return names
 }
 
 // conflictsBesidesNames is conflicts, leaving out the names both give or free.

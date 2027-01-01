@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -180,7 +179,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_AnEnumRebuildMakesNoGuardNec
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), enumRebuildDiff(), test.dialect,
+			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), enumRebuildDiff(), test.dialect,
 				planext.Options{Capabilities: capability.ForDialect(test.dialect), Statements: planext.StatementStyleExact})
 
 			c.Assert(err, qt.IsNil)
@@ -199,7 +198,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_ARawStatementBesideAnEnumReb
 	diff := enumRebuildDiff()
 	diff.ConstraintsRemoved = difftypes.ConstraintRemovals{{Name: "uq"}}
 
-	got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.Postgres,
+	got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.Postgres,
 		planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: planext.StatementStyleExact})
 
 	c.Assert(err, qt.IsNil)
@@ -234,7 +233,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_ACockroachDBKeyLeavingForRow
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), keyLeavingForRowIDDiff(test.table), platform.CockroachDB,
+			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), keyLeavingForRowIDDiff(test.table), platform.CockroachDB,
 				planext.Options{Capabilities: capability.ForDialect(platform.CockroachDB), Statements: planext.StatementStyleExact})
 
 			c.Assert(err, qt.IsNil)
@@ -257,7 +256,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_ARawStatementBesideAKeyLeavi
 	diff := keyLeavingForRowIDDiff("t")
 	diff.ConstraintsRemoved = append(diff.ConstraintsRemoved, difftypes.ConstraintRemovalInfo{Name: "uq"})
 
-	got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.CockroachDB,
+	got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.CockroachDB,
 		planext.Options{Capabilities: capability.ForDialect(platform.CockroachDB), Statements: planext.StatementStyleExact})
 
 	c.Assert(err, qt.IsNil)
@@ -279,7 +278,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_ExactStyleGuardsTheTriggerFu
 		FunctionsRemoved: difftypes.FunctionChanges{{Function: schemamodel.Function{Name: function}, Signature: new("")}},
 	}
 
-	got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.Postgres,
+	got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.Postgres,
 		planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: planext.StatementStyleExact})
 
 	c.Assert(err, qt.IsNil)

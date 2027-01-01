@@ -8,10 +8,10 @@ invocations in this document run the separate `ptah-compat` drop-in binary.
 
 ## Supported subset
 
-Ptah accepts top-level `variable`, `locals`, `data "hcl_schema"`,
-`data "external_schema"`, `data "composite_schema"`, `data "sql"`, `data "external"`,
-`data "runtimevar"`, `data "template_dir"`, `env`, `lint`, and `diff`
-blocks. `env` blocks may have either one label or no label:
+Ptah accepts top-level `variable`, `locals`, `data`, `env`, `dev`, `docker`,
+`lint`, `diff` and `exporter` blocks.
+[Project config](site/src/content/docs/atlas/project-config.md) lists the data
+sources. `env` blocks may have either one label or no label:
 
 ```hcl
 lint {
@@ -125,6 +125,7 @@ The supported attributes map to Ptah settings as follows:
 | `format.schema.diff` | `ptah-compat schema diff --format` default |
 | `format.migrate.apply` | `ptah-compat migrate apply --format` default |
 | `format.migrate.diff` | `ptah-compat migrate diff --format` default |
+| `format.migrate.down` | `ptah-compat migrate down --format` default |
 | `format.migrate.drift` | Template for each target of `ptah-compat migrate drift` when `PTAH_ATLAS_MIGRATE_DRIFT=1` |
 | `format.migrate.lint` | `ptah-compat migrate lint --format` default |
 | `format.migrate.status` | `ptah-compat migrate status --format` default |
@@ -309,13 +310,13 @@ community binary does, so strict mode refuses them as ignored names.
 
 `format` blocks configure the same Atlas Go-template output strings accepted by
 the matching commands. Ptah supports `schema.inspect`, `schema.apply`,
-`schema.diff`, `migrate.apply`, `migrate.diff`, `migrate.drift`, `migrate.lint`, and
-`migrate.status` for the command-specific output contracts documented in the
-Atlas-compatible command reference. Any other name inside `env.format.migrate`
-or `env.format.schema`, including a nested block, is accepted and reported as
-having no effect, because the community binary decodes only those template
-names and ignores the rest. The names Ptah does support are still type-checked
-there: `format { migrate { apply = { k = "v" } } }` fails with
+`schema.diff`, `migrate.apply`, `migrate.diff`, `migrate.down`,
+`migrate.drift`, `migrate.lint`, and `migrate.status` for the command-specific
+output contracts documented in the Atlas-compatible command reference. Any
+other name inside `env.format.migrate` or `env.format.schema`, including a
+nested block, is accepted and reported as having no effect, as the community
+binary ignores a name it does not know. The names Ptah does support are still
+type-checked there: `format { migrate { apply = { k = "v" } } }` fails with
 `atlas.hcl "apply" at atlas.hcl:5 must be a string`.
 
 `diff.skip.drop_table = true` removes table drops from `schema apply`,
@@ -476,7 +477,9 @@ with the rename. The
 has the report shape.
 
 `migration.tx_mode` accepts `file`, `all`, and `none`, matching
-`ptah-compat migrate apply --tx-mode`. A leading `-- atlas:txmode file` or
+`ptah-compat migrate apply --tx-mode`. The value is also read without quotes,
+as in `tx_mode = none`. Strict mode refuses that spelling, as the community
+binary does. A leading `-- atlas:txmode file` or
 `-- atlas:txmode none` header overrides global `file` or `none` for that file.
 `all` is limited to dialects where Ptah can safely wrap data definition
 language (DDL) in a single transaction and rejects every explicit file mode,
@@ -518,8 +521,12 @@ directories declared in `atlas.hcl` resolve relative to the directory containing
 that `atlas.hcl` file, not the process working directory. Both relative and
 absolute project values must resolve inside that directory after symbolic-link
 resolution. Explicit CLI `--dir` values keep CLI semantics and resolve relative
-to the process working directory unless they are absolute. Other URI schemes
-are rejected.
+to the process working directory unless they are absolute.
+
+A `migration.dir` can also name a remote directory. An `oci://`, `s3://`,
+`gs://` or `azureblob://` directory is pulled, and an `atlas://` directory is
+read from the storage that `env.migration.repo.url` or `PTAH_ATLAS_REGISTRY`
+names. Any other URI scheme is rejected.
 
 ## Expression evaluation
 
@@ -602,10 +609,16 @@ operator names on the command line: `--to`, `--from`, `--file`, and schema
 test's `--url` keep `--var` even when they name the very file a data source of
 the loaded env selects.
 
-The map takes strings, numbers and bools, each carried as the text of the
-literal, so `tenant = 42` reaches the file as `"42"`. A name the file does not
-declare is ignored. `vars = null` and `vars = {}` are both read as "no values
-given"; a value that is not a map is refused with
+A string, a number or a bool is carried as the text of the literal, so
+`tenant = 42` reaches the file as `"42"`. A list, a set or a map reaches a
+variable of a matching type, and its elements are converted to the element
+type. A value that does not convert is refused with the name of the variable.
+`schema test` reads the schema file with the same values. Its `.test.hcl` files
+read the strings, numbers and bools under the same names, and no list, set or
+map.
+
+A name the file does not declare is ignored. `vars = null` and `vars = {}` are
+both read as "no values given"; a value that is not a map is refused with
 `atlas.hcl "vars" at atlas.hcl:3 must be a map of values`. Two data sources may
 not both be selected by one `src` and select the same file with different
 `vars`: the parse refuses and names both blocks, including when the two blocks
@@ -1083,10 +1096,12 @@ sources. Ptah evaluates those references before reporting the ignored block.
 An undefined reference is still an error.
 
 The ignored category is limited to names that Atlas CE itself accepts without
-acting on. The CLI writes one warning per ignored source location:
+acting on. The CLI writes one warning line for a command. It names a single
+ignored setting, and it counts several:
 
 ```text
 warning: atlas.hcl attribute "project" at atlas.hcl:2 is ignored for Atlas compatibility and has no effect
+warning: 3 atlas.hcl settings are ignored for Atlas compatibility and have no effect; PTAH_LOG_LEVEL=debug lists them
 ```
 
 This distinction preserves Atlas CE's unknown-name behavior without hiding a

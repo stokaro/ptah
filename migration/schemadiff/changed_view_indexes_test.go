@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -48,7 +47,7 @@ func TestCompare_IndexOfAChangedView_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	desired, held := indexedViews("SELECT a, b, a + b AS c FROM dbo.t", "SELECT a, b FROM dbo.t")
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, sqlServerOptions(), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, sqlServerOptions(), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -62,7 +61,7 @@ func TestCompare_IndexOfAnUnchangedView_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	desired, held := indexedViews("SELECT a, b FROM dbo.t", "SELECT a, b FROM dbo.t")
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, sqlServerOptions(), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, sqlServerOptions(), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)

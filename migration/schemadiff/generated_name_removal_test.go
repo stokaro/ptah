@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -22,7 +21,7 @@ func TestCompare_GeneratedNameRemoval_HappyPath(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredTable("things"),
 		thingsHolding(catalog.Constraint{Name: "SYS_C008933", GeneratedName: true, CheckClause: new("id > 0"), Deferrable: true, Initially: "deferred"}),
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsRemoved, qt.DeepEquals, difftypes.ConstraintRemovals{{
@@ -40,7 +39,7 @@ func TestCompare_GeneratedNameRemoval_FailurePath(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredTable("things"),
 		thingsHolding(catalog.Constraint{Name: "ID_POS", CheckClause: new("id > 0"), Deferrable: true, Initially: "deferred"}),
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsRemoved, qt.DeepEquals, difftypes.ConstraintRemovals{{

@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -61,7 +61,7 @@ func TestCompareWithDatabase_ResolvesActiveFacetIdentifiers(t *testing.T) {
 			current = must.Must(current.WithTargetScope(identifierFacet{}.Kind(), test.scope...))
 			diff, err := schemadiff.CompareWithDatabase(c.Context(), conn,
 				&schemamodel.Database{Functions: []schemamodel.Function{{Name: "f", Facets: desired}}},
-				&catalog.Database{Functions: []catalog.Function{{Name: "f", Facets: current}}}, nil, must.Must(builtin.New()))
+				&catalog.Database{Functions: []catalog.Function{{Name: "f", Facets: current}}}, nil, builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, errNamesCaptured)
 			c.Assert(diff, qt.IsNil)
 			c.Assert(conn.names, qt.DeepEquals, test.want)

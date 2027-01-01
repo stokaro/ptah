@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
 )
 
@@ -27,7 +26,7 @@ func TestPlanner_OraclePlansAColumnCommentOnItsOwn(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := oracleplanner.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		columnCommentDiff("primary contact"),
 	)
 
@@ -43,7 +42,7 @@ func TestPlanner_OraclePlansAColumnCommentRemoval(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := oracleplanner.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		columnCommentDiff(""),
 	)
 
@@ -62,7 +61,7 @@ func TestPlanner_OracleStillModifiesAColumnThatChanged(t *testing.T) {
 	}
 
 	nodes, err := oracleplanner.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 

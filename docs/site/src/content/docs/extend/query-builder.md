@@ -133,7 +133,7 @@ refuses `INSERT OR IGNORE`, and its upsert is `UPSERT INTO`.
 One statement is refused, and for an engine reason rather than an untaught one:
 
 ```text
-renderer: UPDATE is not a portable statement on ClickHouse: a plain UPDATE runs
+query: UPDATE is not a portable statement on ClickHouse: a plain UPDATE runs
 only on a table with the materialized _block_number column, which a statement
 cannot declare; use ALTER TABLE … UPDATE, or enable enable_block_number_column
 on the table
@@ -160,7 +160,7 @@ They decide `RETURNING` on every dialect, and on YDB the constructs above.
 ```go
 stmt := query.Update("users").Set("plan", "paid").Where(query.Eq("id", int64(7))).Returning("id").Build()
 sql, args, err := query.RenderUpdateWithCapabilities(stmt, platform.MariaDB, capability.MariaDB1011())
-// err: renderer: RETURNING, which requires target capability returning_clause,
+// err: query: RETURNING, which requires target capability returning_clause,
 //      unavailable on this mariadb target
 ```
 
@@ -315,10 +315,10 @@ that fails at execution time against the database.
 
 - **SQLite** gained `RIGHT` and `FULL OUTER JOIN` only in version 3.39 (2022).
   Because Ptah targets a range of SQLite versions and cannot assume 3.39+, both
-  are rejected (`renderer: sqlite does not support RIGHT JOIN`).
+  are rejected (`query: sqlite does not support RIGHT JOIN`).
 - **MySQL and MariaDB** have no `FULL [OUTER] JOIN` in any version — it must be
   emulated with a `UNION` of a `LEFT` and a `RIGHT` join — so `FULL` is rejected
-  (`renderer: mysql does not support FULL OUTER JOIN`). `RIGHT` renders normally.
+  (`query: mysql does not support FULL OUTER JOIN`). `RIGHT` renders normally.
 - The **PostgreSQL family** (including CockroachDB and YugabyteDB),
   **SQL Server**, **Oracle**, **ClickHouse** and **YDB** support all four.
 - **YDB** joins only on equalities between columns of the two joined tables, or
@@ -522,7 +522,7 @@ explicit opt-in: call `.Unconditional()`. Without it, the renderer rejects a
 `WHERE`-less statement rather than run a whole-table mutation.
 
 ```go
-// Rejected: "renderer: delete without a WHERE clause must be marked unconditional"
+// Rejected: "query: delete without a WHERE clause must be marked unconditional"
 query.DeleteFrom("sessions").Build()
 
 // Deliberate whole-table delete — renders as DELETE FROM "sessions"
@@ -566,7 +566,7 @@ execution time.
 - **MySQL** has no `RETURNING` at all.
 - **MariaDB** supports `RETURNING` for `INSERT` and `DELETE` but not `UPDATE`. To
   keep one rule across all three write statements, Ptah treats MariaDB as
-  unsupported and rejects a non-empty `RETURNING` (`renderer: RETURNING, which
+  unsupported and rejects a non-empty `RETURNING` (`query: RETURNING, which
   requires target capability returning_clause, unavailable on this mariadb
   target`).
 - **SQLite** gained `RETURNING` in 3.35 (2021). `RenderInsert` emits it for the
@@ -638,6 +638,20 @@ the aggregate methods `.Count`/`.CountDistinct`/`.Sum`/`.Avg`/`.Min`/`.Max`.
 `query.RenderSelect(stmt, dialect)` returns `(sql string, args []any, err error)`.
 It returns an error for an unsupported dialect, a missing `FROM` table, an empty
 `IN` list, or a malformed statement.
+
+An error of any of the four renderers says which kind it is, so a program does
+not have to read its text:
+
+| Cause | `errors.Is` |
+|---|---|
+| A dialect Ptah does not know | `ptaherr.ErrUnsupportedDialect` |
+| A join, statement, or upsert the dialect cannot express | `ptaherr.ErrUnsupportedFeature` |
+| A malformed statement | neither |
+
+For a join and for an `UPDATE`, the dialect is checked first. A
+`FULL OUTER JOIN` without a condition on MySQL and an `UPDATE` without a `WHERE`
+clause on ClickHouse are malformed too, and match
+`ptaherr.ErrUnsupportedFeature`.
 
 ### OFFSET without LIMIT
 

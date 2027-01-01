@@ -201,8 +201,11 @@ func TestSumFileNamesDifferentialFuzzRealisticFlyway(t *testing.T) {
 	c := qt.New(t)
 
 	iterations := fuzzIterations(c, 200)
-	rng := newFuzzRNG(fuzzSeed(c, 20260803))
+	seed := fuzzSeed(c, 20260803)
+	rng := newFuzzRNG(seed)
 	imported := 0
+
+	t.Logf("differential fuzz of realistic layouts: reference=%s iterations=%d seed=%d", reference, iterations, seed)
 
 	for i := range iterations {
 		layout := randomRealisticFlywayLayout(rng)
@@ -267,8 +270,12 @@ func randomRealisticFlywayLayout(rng *rand.Rand) []string {
 // whose rule is a flat suffix filter, so a future change there is caught too.
 func TestSumFileNamesDifferentialFuzzOtherFormats(t *testing.T) {
 	reference := atlasreference.Require(t)
+	c := qt.New(t)
 
-	rng := newFuzzRNG(20260802)
+	seed := fuzzSeed(c, 20260802)
+	rng := newFuzzRNG(seed)
+
+	t.Logf("differential fuzz of the flat formats: reference=%s seed=%d", reference, seed)
 
 	formats := []atlasmigrateimport.Format{
 		atlasmigrateimport.FormatAtlas,
@@ -301,6 +308,9 @@ func fuzzIterations(c *qt.C, fallback int) int {
 	return parsed
 }
 
+// fuzzSeed returns the seed from PTAH_ATLAS_FUZZ_SEED, or the fixed one of the
+// test. Pull requests and pushes keep the fixed seeds, so a red result comes
+// from the change. The nightly run sets a new seed each time.
 func fuzzSeed(c *qt.C, fallback uint64) uint64 {
 	c.Helper()
 	raw := os.Getenv("PTAH_ATLAS_FUZZ_SEED")

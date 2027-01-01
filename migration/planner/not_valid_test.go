@@ -6,12 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -50,7 +49,7 @@ func TestPlan_AddsAConstraintTheDeclarationAllowsNotValid(t *testing.T) {
 				c := qt.New(t)
 
 				sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					&difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{test.constraint}},
 					"postgres",
 					planext.Options{Capabilities: capability.Postgres18(), OnlineAlter: online},
@@ -70,7 +69,7 @@ func TestPlan_ValidatesAConstraintTheDatabaseHoldsNotValid(t *testing.T) {
 	c := qt.New(t)
 
 	sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{ConstraintsValidated: []difftypes.ConstraintValidation{{TableName: "orders", Name: "ck_amount"}}},
 		"postgres",
 		planext.Options{Capabilities: capability.Postgres18()},

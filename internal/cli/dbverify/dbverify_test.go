@@ -235,7 +235,7 @@ func TestVerify_FailurePath(t *testing.T) {
 
 		_, err := runVerify(c, "--db-url", fixture(c, "free"), "--checks", c.TempDir(), "--format", "yaml")
 
-		c.Assert(err, qt.ErrorMatches, `unsupported --format "yaml" \(want text or json\)`)
+		c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 	})
 }
 

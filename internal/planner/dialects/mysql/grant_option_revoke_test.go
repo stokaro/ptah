@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -36,7 +35,7 @@ func TestPlan_MySQLFamilyRevokesEachGrantOptionOncePerObject(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				grantOptionsRevoked(), dialect,
 			)
 
@@ -55,7 +54,7 @@ func TestPlan_SQLServerRevokesTheGrantOptionPerPrivilege(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		grantOptionsRevoked(), "sqlserver",
 	)
 
@@ -74,7 +73,7 @@ func TestPlan_OracleRefusesToTakeOnlyTheGrantOption(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		grantOptionsRevoked(), "oracle",
 	)
 

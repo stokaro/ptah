@@ -9,8 +9,8 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -26,7 +26,7 @@ func TestToDBSchema_KeepsRangeAttributes(t *testing.T) {
 		FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: pgtype.Ref(pgtype.RangeKind, "app", "floatrange"), Value: &pgtype.DesiredRange{Subtype: "float8", SubtypeOpClass: "float8_ops", Collation: "C", Canonical: "app.floatrange_canonical", SubtypeDiff: "float8mi"}})),
 	}
 	schemamodel.Finalize(db)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	got, err := goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, runtime)
 	c.Assert(err, qt.IsNil)

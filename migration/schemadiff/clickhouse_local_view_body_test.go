@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -25,7 +24,7 @@ func TestClickHouseLocalViewBody_MatchesCurrentDatabase(t *testing.T) {
 			c := qt.New(t)
 			desired, held := localViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, liveOptions(), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, liveOptions(), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -47,7 +46,7 @@ func TestClickHouseLocalViewBody_KeepsDifferentQueries(t *testing.T) {
 			c := qt.New(t)
 			desired, held := localViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, liveOptions(), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, liveOptions(), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)

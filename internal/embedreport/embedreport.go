@@ -108,7 +108,6 @@ type Progress struct {
 	RowsSkipped      int64 `json:"rows_skipped"`
 	RowsDeleted      int64 `json:"rows_deleted"`
 	BatchesCommitted int64 `json:"batches_committed"`
-	RetryCount       int64 `json:"retry_count"`
 	// The token counts are what the provider reported, which is what a bill is
 	// read against.
 	ProviderPromptTokens int64 `json:"provider_prompt_tokens"`
@@ -436,7 +435,6 @@ func StatusOf(run embedrun.Run, mode embedcatchup.Mode) Status {
 			RowsScanned: run.Progress.RowsScanned, RowsEmbedded: run.Progress.RowsEmbedded,
 			RowsSkipped: run.Progress.RowsSkipped, RowsDeleted: run.Progress.RowsDeleted,
 			BatchesCommitted:     run.Progress.BatchesCommitted,
-			RetryCount:           int64(run.Progress.RetryCount),
 			ProviderPromptTokens: run.Progress.ProviderPromptTokens,
 			ProviderTotalTokens:  run.Progress.ProviderTotalTokens,
 			ProviderUsageBatches: run.Progress.ProviderUsageBatches,

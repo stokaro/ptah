@@ -130,8 +130,8 @@ Server owners read their statement boundaries, headers, and options and retain
 their refusal messages. The shared parser supplies its cursor and time budget
 and validates the owner claims after parsing.
 The shared SQL reader normalizes the destination name and adds its refusal
-sentinel to an owner's error. The service boundary is in-process; the public
-provider protocol remains part of #4204.
+sentinel to an owner's error. The service boundary is in-process and is not
+part of the provider protocol.
 
 The reader also imports dialect helpers under `internal/`. They are allowed,
 because each interprets an object of the common model that every reader of the
@@ -322,20 +322,11 @@ evaluates data sources and remote directories as part of loading a project.
 Requiring callers to supply clients would change that contract. A local
 planner can use the resolved settings without importing the loader.
 
-The SQL schema-source path still parses into AST before `internal/sqlschema`
-constructs the model, and that edge is still recorded.
-[#2725](https://github.com/stokaro/ptah/issues/2725) retired the general-purpose
-conversion package it used to be -- one purpose, one entry point, and nothing
-outside it reaching past `Read` -- but it did not remove the dependency, and the
-rule names `internal/sqlschema` so that the rename could not report otherwise.
-
-Removing the edge is a separate decision about where a SQL reader belongs.
-`core/goschema` and `core/yamlschema` are already readers that produce a
-`core/schemamodel.Database`, so a SQL reader beside them would end this edge by
-being core rather than by being hidden from the rule -- at the cost of a new
-entry in the public API ledger, which is a commitment this refactor did not make
-on its own. The `pipeline-builds-source-description` rule is enforced at zero: the
-four dialect planners no longer construct `schemamodel.Database` values.
+The SQL schema-source path parses into AST before `internal/sqlschema`
+constructs the model. No production package under `core` imports
+`internal/sqlschema`, and the `model-imports-pipeline` rule is enforced at zero.
+The `pipeline-builds-source-description` rule is enforced at zero too: a dialect
+planner constructs no `schemamodel.Database` value.
 
 ## Fields that stay in the common model
 
@@ -361,15 +352,15 @@ dialect reads moves to that dialect's owner.
 ## Information-loss boundaries
 
 The conversions where a fact can be dropped with nothing to notice, and the
-issue that owns each.
+issue that owns each. "None" means that no issue tracks the boundary.
 
 | Boundary | What is lost | Owner |
 | --- | --- | --- |
-| `schemamodel.Database` ↔ `types.DBSchema` | Two families are spelled differently and several exist on only one side; four packages under `internal/convert` move between them. [#1662](https://github.com/stokaro/ptah/issues/1662) closed with the boundary still here: it put the COLUMN family on the canonical model, not the conversion. | [#2315](https://github.com/stokaro/ptah/issues/2315) |
+| `schemamodel.Database` ↔ `catalog.Database` | Two families are spelled differently and several exist on only one side; four packages under `internal/convert` move between them. [#1662](https://github.com/stokaro/ptah/issues/1662) closed with the boundary still here: it put the COLUMN family on the canonical model, not the conversion. | None |
 | `difftypes.SchemaDiff` per-family name lists | Closed: a change carries its own operands. `GenerateSchemaDiffAST(ctx, runtime, diff, dialect)` receives context and service selection separately. `TablesRemoved` carries captured table observations and their owned feature state. The whole-target validation is `schemadiff.ValidateDesiredSchema`, made where the whole target is supplied. | closed |
 | Converted foreign migration layouts | The rebuilt directory carries no integrity file, so source checksums are dropped. Carried out of band ([#1209](https://github.com/stokaro/ptah/issues/1209)). | closed |
 | Routine overload identity | Closed: comparison pairs overloads on a signature normalized to agree with the catalog, consulted only where a name is overloaded. | closed |
-| Single-column uniqueness | Closed: `builtin.tableHasUniqueKey` accepts a primary key, a unique field, a unique constraint or a unique index, each compared as a whole column list, so a composite key is a key. The credit previously went to `schemastate.UniqueKey`, which never shipped. | closed |
+| Single-column uniqueness | Closed: `internal/referencedkey` accepts a primary key, a unique field, a unique constraint or a unique index, each compared as a whole column list, so a composite key is a key. | closed |
 
 ## The invariant set
 
@@ -378,12 +369,10 @@ control or a recorded mutation run — an invariant nobody has seen fail is not
 evidence.
 
 **Three of the seven lost their holder** when [ADR 0012](adr/0012-the-canonical-core-is-removed-and-the-shipping-pipeline-migrates-in-place.md)
-removed the core that held them. They are recorded here as unheld rather than
-quietly dropped: the mutation sweeps that killed 27 mutants between them
-measured a prototype, and a property measured only where the product does not
-run was never a property of the product. Establishing them on the shipping path
-is work #2315 carries, and all three are held there: the row for each names the
-test and the control that make it evidence.
+removed the core that held them. The mutation sweeps over that core measured a
+prototype, and a property measured only where the product does not run is no
+property of the product. All three are held on the shipping path: the row for
+each names the test and the control that make it evidence.
 
 | Property | Held by | Evidence |
 | --- | --- | --- |
@@ -406,7 +395,8 @@ test and the control that make it evidence.
 one nobody answered, so this property is about whether silence can reach a
 consumer at all. Measured rather than assumed:
 
-- All ten dialects Ptah knows answer all 52 registered keys. `ForDialect`
+- Every preset answers every key that `capability.All` lists, and
+  `TestPresets_AllValid_AndCoverEveryRegisteredCapability` holds it. `ForDialect`
   answers nothing only for an unrecognized dialect string.
 - Both entry points refuse such a string before planning. `ptah schema render
   --dialect nonsense` and `planner.GenerateSchemaDiffSQLStatements` each answer

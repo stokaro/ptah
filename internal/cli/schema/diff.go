@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -27,6 +26,7 @@ import (
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/featurejson"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerselect"
 )
 
@@ -165,13 +165,9 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		return err
 	}
 
-	format := strings.ToLower(strings.TrimSpace(opts.format))
-	switch format {
-	case "", "sql":
-		format = "sql"
-	case "json":
-	default:
-		return cmdutil.Fail(cmd, fmt.Errorf("unsupported --%s %q: expected sql or json", diffFormatFlag, opts.format))
+	format, err := flagvalue.Optional(diffFormatFlag, opts.format, "sql", "sql", "json")
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	runtime, err := engineruntime.Resolve(cmd.Context(), diffTargets(opts)...)
 	if err != nil {

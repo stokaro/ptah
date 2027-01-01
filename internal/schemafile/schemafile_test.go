@@ -14,7 +14,6 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlashclrender"
@@ -117,7 +116,7 @@ table "users" {
 	db, err := schemafile.Load(t.Context(), path, schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL()})
 	c.Assert(err, qt.IsNil)
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(got.Tables, qt.HasLen, 1)
 	c.Assert(got.Tables[0].Name, qt.Equals, "users")

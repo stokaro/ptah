@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -14,13 +13,13 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
 func TestTableCoverageBindingPreservesExplicitSchemasAndKnowledge(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	semantics := identifier.ForDialect("clickhouse")
 	semantics.DefaultSchema = "connection_database"
 	subject := objectidentity.NewBuilder(semantics).TableParts("other_database", "events")
@@ -48,7 +47,7 @@ func TestTableCoverageBindingRefusesCollidingClaims(t *testing.T) {
 	desired := &schemamodel.Database{FeatureCoverage: desiredTableCoverage(c, records), Tables: []schemamodel.Table{{Name: "events", StructName: "Event"}}}
 	semantics.DefaultSchema = "connection_database"
 	info := catalog.ServerInfo{Dialect: "clickhouse", IdentifierSemantics: semantics}
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, info, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, info, nil, builtintest.Runtime())
 	c.Assert(err, qt.ErrorIs, schemaext.ErrDuplicate)
 	c.Assert(diff, qt.IsNil)
 	c.Assert(desired.FeatureCoverage.SubjectRecords(), qt.HasLen, 2)
@@ -56,7 +55,7 @@ func TestTableCoverageBindingRefusesCollidingClaims(t *testing.T) {
 
 func desiredTableCoverage(c *qt.C, subjects []schemaext.SubjectCoverage) schemaext.Coverage {
 	c.Helper()
-	models := must.Must(builtin.New()).Codecs().Definitions()
+	models := builtintest.Runtime().Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Desired
 	})]
@@ -68,7 +67,7 @@ func desiredTableCoverage(c *qt.C, subjects []schemaext.SubjectCoverage) schemae
 
 func TestComparisonRetainsUnknownRelativeTableNamespace(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	model := desiredTableCoverage(c, nil).KindRecords()[0].Model
 	domain, err := schemaext.NewScopedKnowledge(schemaext.Knowledge{State: schemaext.Complete}, schemaext.NamespaceKnowledge{Scope: schemaext.NamespaceScope{SubjectKinds: []objectidentity.Kind{objectidentity.KindTable}, Database: &objectidentity.Part{}, Catalog: &objectidentity.Part{}, Schema: &objectidentity.Part{}, PathExact: true}, Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "relative namespace was not inspected"}})
 	c.Assert(err, qt.IsNil)

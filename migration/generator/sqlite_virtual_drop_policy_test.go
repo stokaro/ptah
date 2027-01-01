@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/dialect/sqlite/sqlitetable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -81,7 +81,7 @@ func TestGenerateMigrationCarriesTheDropPolicyIntoTheVirtualTableGuard(t *testin
 			_, err = conn.ExecContext(ctx, `CREATE VIRTUAL TABLE docs USING fts5(title, body)`)
 			c.Assert(err, qt.IsNil)
 
-			_, err = generator.GenerateMigration(ctx, generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), Generated: &schemamodel.Database{
+			_, err = generator.GenerateMigration(ctx, generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), Generated: &schemamodel.Database{
 				Tables: []schemamodel.Table{{StructName: "users", Name: "users"}},
 				Fields: []schemamodel.Field{
 					{StructName: "users", Name: "id", Type: "INTEGER", Primary: true},

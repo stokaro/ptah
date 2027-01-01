@@ -13,7 +13,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -26,9 +26,9 @@ func TestGenerateDownMigration_CarriesWhatItsStatementsLeaveOut(t *testing.T) {
 		Name: "t", Type: "TABLE", Comment: "audit log",
 		Columns: []catalog.Column{{Name: "id", DataType: "integer", IsNullable: "NO", IsPrimaryKey: true}},
 	}}}
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, current, "sqlite", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, current, "sqlite", builtintest.Runtime()))
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()), diff, nil, current, "sqlite")
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(), diff, nil, current, "sqlite")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(down, qt.Contains, "-- Direction: DOWN\n\n-- sqlite: table t: comment=audit log was skipped (unsupported)\n\n-- audit log\nCREATE TABLE")

@@ -18,7 +18,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -26,6 +25,7 @@ import (
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/mssqlstorage"
 	migrationlint "ptah.run/migration/lint"
@@ -98,171 +98,79 @@ func TestResolveStrictCERejectsMalformedExtensionEnvironment(t *testing.T) {
 		`invalid boolean value "yes" for PTAH_ATLAS_INSPECT_ALL_BLOCKS`)
 }
 
-func TestResolveStrictCERejectsPtahLogEnvironment(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-	t.Setenv("PTAH_LOG_FORMAT", "")
-
-	_, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.ErrorMatches,
-		`PTAH_ATLAS_STRICT_COMPAT does not allow PTAH_LOG_FORMAT`)
+// presenceGatedVariables are the non-boolean variables that change what a run
+// does and that the community binary has no setting for, each with a value a
+// user would give it. Strict mode refuses each of them by its name.
+var presenceGatedVariables = []struct{ name, value string }{
+	{name: "PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING", value: "auto"},
+	{name: "PTAH_LOG_FORMAT", value: "json"},
+	{name: "PTAH_LOG_LEVEL", value: "debug"},
+	{name: "PTAH_ATLAS_REGISTRY", value: "oci://registry.example/schemas"},
+	// A strict run that read it would create its revision table with an engine
+	// the community binary never uses.
+	{name: "PTAH_MIGRATIONS_ENGINE", value: "MyISAM"},
+	// The refusal reads no value, so it opens no manifest.
+	{name: "PTAH_PROVIDER_CONFIG", value: "providers.json"},
+	// The default runner's name is refused too, since the name alone decides.
+	{name: "PTAH_RUNNER", value: "ptah"},
+	{name: "PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE", value: "*[type=policy]"},
+	{name: "PTAH_ATLAS_MIGRATE_DIFF_INCLUDE", value: "public.tasks,public.tasks_v"},
 }
 
-func TestResolveStrictCERejectsTheRegistryNamespace(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-	// The community binary has no registry namespace setting, so a strict run
-	// that consumed this one would fetch from a backend the oracle never
-	// reaches. Presence alone is the refusal; the value is not read.
-	t.Setenv("PTAH_ATLAS_REGISTRY", "")
+// TestResolveStrictCERefusesAPresenceGatedVariable_FailurePath sets each
+// variable to nothing and to a value. Its presence is what changes the run, so
+// an empty one is refused like any other.
+func TestResolveStrictCERefusesAPresenceGatedVariable_FailurePath(t *testing.T) {
+	for _, variable := range presenceGatedVariables {
+		for _, value := range []string{"", variable.value} {
+			t.Run(variable.name+"="+value, func(t *testing.T) {
+				c := qt.New(t)
+				t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
+				t.Setenv(variable.name, value)
 
-	_, err := atlascompatpolicy.Resolve()
+				_, err := atlascompatpolicy.Resolve()
 
-	c.Assert(err, qt.ErrorMatches,
-		`PTAH_ATLAS_STRICT_COMPAT does not allow PTAH_ATLAS_REGISTRY`)
-}
-
-func TestResolveStrictCERejectsTheProviderManifestVariable_FailurePath(t *testing.T) {
-	for _, value := range []string{"", "providers.json"} {
-		t.Run("value "+value, func(t *testing.T) {
-			c := qt.New(t)
-			t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-			// The community binary has no provider concept. Presence alone is
-			// the refusal; the value is not read and no file is opened.
-			t.Setenv("PTAH_PROVIDER_CONFIG", value)
-
-			_, err := atlascompatpolicy.Resolve()
-
-			c.Assert(err, qt.ErrorMatches,
-				`PTAH_ATLAS_STRICT_COMPAT does not allow PTAH_PROVIDER_CONFIG`)
-		})
+				c.Assert(err, qt.ErrorMatches, `PTAH_ATLAS_STRICT_COMPAT does not allow `+variable.name)
+			})
+		}
 	}
 }
 
-func TestResolveStrictCERejectsTheRunnerVariable_FailurePath(t *testing.T) {
-	for _, value := range []string{"", "ptah", "golang-migrate"} {
-		t.Run("value "+value, func(t *testing.T) {
-			c := qt.New(t)
-			t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-			// The community binary wraps every file in a transaction of its own
-			// and has no runner to select. Presence alone is the refusal, so
-			// the default runner's name is refused too.
-			t.Setenv("PTAH_RUNNER", value)
+// TestResolveFullCompatibilityAcceptsAPresenceGatedVariable_HappyPath is the
+// control: full compatibility mode keeps every one of them.
+func TestResolveFullCompatibilityAcceptsAPresenceGatedVariable_HappyPath(t *testing.T) {
+	for _, variable := range presenceGatedVariables {
+		for _, value := range []string{"", variable.value} {
+			t.Run(variable.name+"="+value, func(t *testing.T) {
+				c := qt.New(t)
+				t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "false")
+				t.Setenv(variable.name, value)
 
-			_, err := atlascompatpolicy.Resolve()
+				policy, err := atlascompatpolicy.Resolve()
 
-			c.Assert(err, qt.ErrorMatches,
-				`PTAH_ATLAS_STRICT_COMPAT does not allow PTAH_RUNNER`)
-		})
+				c.Assert(err, qt.IsNil)
+				c.Assert(policy.IsStrictCE(), qt.IsFalse)
+			})
+		}
 	}
 }
 
-// TestResolveStrictCEDoesNotRefuseTheRunnerNameByPrefix is the control for the
-// refusal above: the variable is refused by its name, so a longer PTAH_RUNNER_*
-// name, which an atlas.hcl getenv may read, still resolves.
-func TestResolveStrictCEDoesNotRefuseTheRunnerNameByPrefix_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-	t.Setenv("PTAH_RUNNER_POOL", "x")
-
-	policy, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(policy.IsStrictCE(), qt.IsTrue)
-}
-
-func TestResolveFullCompatibilityAcceptsTheRunnerVariable_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "false")
-	t.Setenv("PTAH_RUNNER", "golang-migrate")
-
-	policy, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(policy.IsStrictCE(), qt.IsFalse)
-}
-
-func TestResolveStrictCERejectsTheMigrateDiffExcludeVariable_FailurePath(t *testing.T) {
-	for _, value := range []string{"", "manual", "*[type=policy]"} {
-		t.Run("value "+value, func(t *testing.T) {
+// TestResolveStrictCERefusesNoLongerName_HappyPath sets names that begin with a
+// refused one. An atlas.hcl may read any of them with getenv, so strict mode
+// refuses a variable by its whole name and never by a prefix.
+func TestResolveStrictCERefusesNoLongerName_HappyPath(t *testing.T) {
+	for _, name := range []string{"PTAH_RUNNER_POOL", "PTAH_PROVIDER_CONFIGURED_BY_USER"} {
+		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
 			t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-			// The community binary has no --exclude on `migrate diff` and no
-			// variable standing in for one. Presence alone is the refusal, so
-			// an empty value is refused too.
-			t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE", value)
+			t.Setenv(name, "x")
 
-			_, err := atlascompatpolicy.Resolve()
+			policy, err := atlascompatpolicy.Resolve()
 
-			c.Assert(err, qt.ErrorMatches,
-				`PTAH_ATLAS_STRICT_COMPAT does not allow PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE`)
+			c.Assert(err, qt.IsNil)
+			c.Assert(policy.IsStrictCE(), qt.IsTrue)
 		})
 	}
-}
-
-func TestResolveFullCompatibilityAcceptsTheMigrateDiffExcludeVariable_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "false")
-	t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE", "*[type=policy]")
-
-	policy, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(policy.IsStrictCE(), qt.IsFalse)
-}
-
-func TestResolveStrictCERejectsTheMigrateDiffIncludeVariable_FailurePath(t *testing.T) {
-	for _, value := range []string{"", "widgets", "public.tasks,public.tasks_v"} {
-		t.Run("value "+value, func(t *testing.T) {
-			c := qt.New(t)
-			t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-			// The community binary has no --include on `migrate diff` and no
-			// variable standing in for one. Presence alone is the refusal.
-			t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_INCLUDE", value)
-
-			_, err := atlascompatpolicy.Resolve()
-
-			c.Assert(err, qt.ErrorMatches,
-				`PTAH_ATLAS_STRICT_COMPAT does not allow PTAH_ATLAS_MIGRATE_DIFF_INCLUDE`)
-		})
-	}
-}
-
-func TestResolveFullCompatibilityAcceptsTheMigrateDiffIncludeVariable_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "false")
-	t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_INCLUDE", "widgets")
-
-	policy, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(policy.IsStrictCE(), qt.IsFalse)
-}
-
-// TestResolveStrictCEDoesNotRefuseTheProviderNamespaceByPrefix is the control
-// for the refusal above: the variable is refused by its name, so another
-// PTAH_PROVIDER_* name, which an atlas.hcl getenv may read, still resolves.
-func TestResolveStrictCEDoesNotRefuseTheProviderNamespaceByPrefix_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "1")
-	t.Setenv("PTAH_PROVIDER_CONFIGURED_BY_USER", "x")
-
-	policy, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(policy.IsStrictCE(), qt.IsTrue)
-}
-
-func TestResolveFullCompatibilityAcceptsTheProviderManifestVariable_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	t.Setenv(atlascompatpolicy.StrictCompatEnvVar, "false")
-	t.Setenv("PTAH_PROVIDER_CONFIG", "providers.json")
-
-	policy, err := atlascompatpolicy.Resolve()
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(policy.IsStrictCE(), qt.IsFalse)
 }
 
 func TestResolveFullCompatibilityDoesNotInspectExtensionEnvironment(t *testing.T) {
@@ -502,7 +410,7 @@ func TestStrictCEIgnoresOnlyInspectedSystemPlpgsqlExtension(t *testing.T) {
 // extension owner's object, and refuses one that holds another extension.
 func TestPrepareInspectedSchemaRemovesTheOwnedPlpgsqlBaseline(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := func(names ...string) *catalog.Database {
 		var objects []schemaext.Object
 		for _, name := range names {
@@ -571,8 +479,7 @@ func TestStrictCEIgnoresOnlyInspectedPostgresPublicUsageBaseline(t *testing.T) {
 
 func TestPrepareInspectedSchemaRemovesOnlyStrictPostgresBaselines(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	baseline := &catalog.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("plpgsql"),
 			pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.0"})))),
@@ -608,8 +515,7 @@ func TestPrepareInspectedSchemaRefusesTheUsageOfAnotherPublicSchema(t *testing.T
 	for _, schema := range []string{" public", "PUBLIC"} {
 		t.Run(schema, func(t *testing.T) {
 			c := qt.New(t)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			other := &catalog.Database{
 				Grants: []catalog.Grant{{
 					Role:       "PUBLIC",
@@ -1306,7 +1212,7 @@ func inspectedPublications(c *qt.C, names ...string) *catalog.Database {
 // planning loses it, so a live database on the desired side plans none.
 func TestStrictCEInspectedPublication_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := inspectedPublications(c, "supabase_realtime", "dbz_publication")
 	model := &schemamodel.Database{FeatureObjects: read.FeatureObjects}
 
@@ -1399,7 +1305,7 @@ func TestFullCompatibilityRetainsSQLServerStorage_HappyPath(t *testing.T) {
 func TestStrictCEAcceptsPostgresPublicDefaultsAfterUpgrade(t *testing.T) {
 	c := qt.New(t)
 	policy := atlascompatpolicy.StrictCE()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	snapshot := &catalog.Database{Grants: []catalog.Grant{
 		{Role: "PUBLIC", Privilege: "USAGE", ObjectName: "public", ObjectType: "SCHEMA"},
 		{Role: "PUBLIC", Privilege: "CREATE", ObjectName: "public", ObjectType: "SCHEMA"},

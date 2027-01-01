@@ -21,7 +21,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -71,7 +71,7 @@ func TestGenerateDownMigration_ContinuousAggregate(t *testing.T) {
 				Value:   &test.change,
 			}}}
 
-			sql, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			sql, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				diff, &schemamodel.Database{}, &catalog.Database{}, platform.Postgres, timescaleCapabilities())
 
 			c.Assert(err, qt.IsNil)
@@ -102,10 +102,10 @@ func TestGenerateDownMigration_ContinuousAggregateBodyComesFromTheComparison(t *
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
 	}
 
-	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 	c.Assert(upDiff.FeatureChanges, qt.HasLen, 1)
 
-	sql, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	sql, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, database, platform.Postgres, timescaleCapabilities())
 
 	c.Assert(err, qt.IsNil)
@@ -135,12 +135,12 @@ func TestGenerateDownMigration_ModifiedAggregateIsRecreatedFromThePriorDeclarati
 			tsschema.ObservedContinuousAggregate{Definition: priorDefinition, MaterializedOnly: new(false), HypertableSchema: "public", HypertableName: "readings"}))),
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
 	}
-	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 	c.Assert(upDiff.FeatureChanges, qt.HasLen, 1)
 
-	up, err := upMigrationSQL(context.Background(), must.Must(builtin.New()), upDiff, desired, platform.Postgres, timescaleCapabilities())
+	up, err := upMigrationSQL(context.Background(), builtintest.Runtime(), upDiff, desired, platform.Postgres, timescaleCapabilities())
 	c.Assert(err, qt.IsNil)
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(up, qt.Contains, "DROP MATERIALIZED VIEW IF EXISTS \"public\".\"hourly\";\nCREATE MATERIALIZED VIEW \"public\".\"hourly\" "+
@@ -167,11 +167,11 @@ func TestGenerateDownMigration_AnAggregateOptionIsSetInPlaceBothWays(t *testing.
 			tsschema.ObservedContinuousAggregate{Definition: "SELECT device FROM readings;", MaterializedOnly: new(true), HypertableSchema: "public", HypertableName: "readings"}))),
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
 	}
-	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 
-	up, err := upMigrationSQL(context.Background(), must.Must(builtin.New()), upDiff, desired, platform.Postgres, timescaleCapabilities())
+	up, err := upMigrationSQL(context.Background(), builtintest.Runtime(), upDiff, desired, platform.Postgres, timescaleCapabilities())
 	c.Assert(err, qt.IsNil)
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(up, qt.Contains, `ALTER MATERIALIZED VIEW "public"."hourly" SET (timescaledb.materialized_only = false);`)
@@ -196,10 +196,10 @@ func TestGenerateDownMigration_AHypertableHasNoRollback(t *testing.T) {
 		Tables:          []catalog.Table{{Name: "readings", Columns: []catalog.Column{{Name: "time", DataType: "timestamp with time zone", UDTName: "timestamptz"}}}},
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
 	}
-	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 	c.Assert(upDiff.TablesModified, qt.HasLen, 1)
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*readings is a hypertable and the desired schema does not declare one; TimescaleDB has no statement that turns a hypertable back into an ordinary table.*`)

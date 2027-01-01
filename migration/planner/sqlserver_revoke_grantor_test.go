@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
@@ -115,8 +114,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerRevokesEveryGrantor_HappyPath(
 			desired, _, err := sqlschema.ReadWith(t.Context(), []byte(test.declared), platform.SQLServer, nil,
 				sqlschema.Options{Owners: builtintest.Runtime().SQL()})
 			c.Assert(err, qt.IsNil)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{Grants: test.held}, platform.SQLServer, runtime)
 			c.Assert(err, qt.IsNil)
 
@@ -139,8 +137,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerHiddenGrantorCascades_FailureP
 	desired, _, err := sqlschema.ReadWith(t.Context(), []byte("REVOKE SELECT ON t1 FROM reader;"), platform.SQLServer, nil,
 		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
 	c.Assert(err, qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{Grants: []catalog.Grant{
 		sqlServerReadGrant("TABLE", "t1", "", "dbo", false),
 		sqlServerReadGrant("TABLE", "t1", "", "other", true),

@@ -18,7 +18,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
@@ -82,7 +82,7 @@ func TestGetPlanner(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			plannerInstance, err := must.Must(builtin.New()).MigrationPlanner(tt.dialect, planext.Options{})
+			plannerInstance, err := builtintest.Runtime().MigrationPlanner(tt.dialect, planext.Options{})
 			if tt.wantErr {
 				c.Assert(plannerInstance, qt.IsNil)
 				c.Assert(err, qt.ErrorMatches, "unsupported database dialect: "+tt.dialect)
@@ -97,7 +97,7 @@ func TestGetPlanner(t *testing.T) {
 func TestGetPlanner_MariaDBUsesMySQLPlanner(t *testing.T) {
 	c := qt.New(t)
 
-	plannerInstance, err := must.Must(builtin.New()).MigrationPlanner(platform.MariaDB, planext.Options{})
+	plannerInstance, err := builtintest.Runtime().MigrationPlanner(platform.MariaDB, planext.Options{})
 	c.Assert(err, qt.IsNil)
 	_, ok := plannerInstance.(*mysql.Planner)
 
@@ -139,7 +139,7 @@ func TestGenerateSchemaDiffSQL_UnsupportedDialectReturnsError(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{}, "db2",
 	)
 	c.Assert(nodes, qt.IsNil)
@@ -150,7 +150,7 @@ func TestGenerateSchemaDiffSQL_UnsupportedDialectReturnsError(t *testing.T) {
 	c.Assert(astPlanErr.Dialect, qt.Equals, "db2")
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{}, "db2",
 	)
 	c.Assert(sql, qt.Equals, "")
@@ -169,7 +169,7 @@ func TestGenerateSchemaDiffAST_WrapsPlannerFailures(t *testing.T) {
 	}}
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLite,
 	)
 
@@ -268,17 +268,17 @@ func TestGeneratedNarrowingTypeChangeIsDestructive(t *testing.T) {
 		},
 	}
 
-	diff := must.Must(schemadiff.Compare(t.Context(), desired, database, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.Compare(t.Context(), desired, database, builtintest.Runtime()))
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes["type"], qt.Equals, "VARCHAR(255) -> VARCHAR(100)")
 
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)
-	assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), nodes, platform.Postgres)
+	assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), nodes, platform.Postgres)
 	c.Assert(err, qt.IsNil)
 	c.Assert(safety.HasDestructiveAssessment(assessments), qt.IsTrue)
 }
@@ -333,7 +333,7 @@ func TestGenerateMigrationAST(t *testing.T) {
 			tt.diff.TablesAdded = difftypes.TableCreationsFor(tt.desired, identifier.ForDialect(tt.dialect), tt.tablesAdded...)
 
 			nodes, err := planner.GenerateSchemaDiffAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				tt.diff, tt.dialect,
 			)
 			c.Assert(err, qt.IsNil)

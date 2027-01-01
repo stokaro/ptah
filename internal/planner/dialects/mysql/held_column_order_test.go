@@ -4,13 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // heldOrderDiff changes the default collation of t, which holds its columns
@@ -62,7 +62,7 @@ func TestPlanner_MySQLFamilyPlansTheColumnsOfATableCollationInHeldOrder(t *testi
 			t.Run(row.name+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 
-				nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), heldOrderDiff(row.held))
+				nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), heldOrderDiff(row.held))
 				c.Assert(err, qt.IsNil)
 				rendered, err := builtin.RenderSQL(platform.MySQL, nodes...)
 

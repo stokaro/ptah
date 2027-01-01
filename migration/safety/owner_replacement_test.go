@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -39,7 +38,7 @@ func TestAssessRendered_RatesACoreReplacementAsAChange(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), test.nodes, "postgres")
+			assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), test.nodes, "postgres")
 			c.Assert(err, qt.IsNil)
 			c.Assert(severities(assessments), qt.DeepEquals, test.want)
 		})
@@ -91,7 +90,7 @@ func TestAssessRendered_RatesAnOwnerReplacementAsAChange(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), test.nodes, test.dialect)
+			assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), test.nodes, test.dialect)
 			c.Assert(err, qt.IsNil)
 			c.Assert(severities(assessments), qt.DeepEquals, test.want)
 		})

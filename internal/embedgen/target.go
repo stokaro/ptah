@@ -207,7 +207,14 @@ func ObjectName(prefix, identity, suffix string) string {
 // which generation a column holds. One derivation, so every engine writes the
 // same comment.
 func (s Spec) ColumnComment() string {
-	return fmt.Sprintf("%s%s (%s, %s)", ColumnCommentPrefix, s.Identity().Short(), s.Model.Identifier, s.Target.Metric)
+	return fmt.Sprintf("%s%s, %s)", ColumnCommentStart(s.Identity().Digest), s.Model.Identifier, s.Target.Metric)
+}
+
+// ColumnCommentStart is how the [Spec.ColumnComment] of the generation with this
+// identity begins. A retirement holds no specification of the generation it
+// ends, and looks for a renamed vector column by it.
+func ColumnCommentStart(identity string) string {
+	return ColumnCommentPrefix + embeddigest.Short(identity) + " ("
 }
 
 // ColumnCommentPrefix starts every [Spec.ColumnComment], so an engine can tell

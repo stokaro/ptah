@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -54,7 +54,7 @@ func TestReaderAndSchemaDiff_PreserveAttachedSchemaIndexIdentity(t *testing.T) {
 	}
 	target := attachedSchemaIndexTarget()
 
-	initialDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	initialDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(initialDiff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(initialDiff.IndexRemovals(), qt.HasLen, 0)
 
@@ -73,7 +73,7 @@ func TestReaderAndSchemaDiff_PreserveAttachedSchemaIndexIdentity(t *testing.T) {
 	live.Indexes = append(mainSchema.Indexes, tenantSchema.Indexes...)
 	c.Assert(live.Indexes, qt.DeepEquals, mainSchema.Indexes)
 
-	got := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	got := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(got.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_shared_email", TableName: "tenant.users"},
 	})
@@ -82,7 +82,7 @@ func TestReaderAndSchemaDiff_PreserveAttachedSchemaIndexIdentity(t *testing.T) {
 	indexOnlyAddition := &difftypes.SchemaDiff{}
 	indexOnlyAddition.SetIndexAdditions(got.IndexesAdded)
 	addStatements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		indexOnlyAddition, platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -94,12 +94,12 @@ func TestReaderAndSchemaDiff_PreserveAttachedSchemaIndexIdentity(t *testing.T) {
 	tenantSchema, err = sqlite.NewSQLiteReader(db, "tenant").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	live.Indexes = append(mainSchema.Indexes, tenantSchema.Indexes...)
-	restoredDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	restoredDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(restoredDiff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(restoredDiff.IndexRemovals(), qt.HasLen, 0)
 
 	target = attachedSchemaIndexTargetWithoutTenantIndex()
-	removalDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	removalDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(removalDiff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(removalDiff.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_shared_email", TableName: "tenant.users"},
@@ -107,7 +107,7 @@ func TestReaderAndSchemaDiff_PreserveAttachedSchemaIndexIdentity(t *testing.T) {
 	indexOnlyRemoval := &difftypes.SchemaDiff{}
 	indexOnlyRemoval.SetIndexRemovals(removalDiff.IndexRemovals())
 	removeStatements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		indexOnlyRemoval, platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -119,7 +119,7 @@ func TestReaderAndSchemaDiff_PreserveAttachedSchemaIndexIdentity(t *testing.T) {
 	tenantSchema, err = sqlite.NewSQLiteReader(db, "tenant").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	live.Indexes = append(mainSchema.Indexes, tenantSchema.Indexes...)
-	finalDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	finalDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(finalDiff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(finalDiff.IndexRemovals(), qt.HasLen, 0)
 }
@@ -146,7 +146,7 @@ func TestReaderAndSchemaDiff_MoveSameSchemaIndexWithoutNameCollision(t *testing.
 
 	live, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_shared", TableName: "orders"},
 	})
@@ -155,7 +155,7 @@ func TestReaderAndSchemaDiff_MoveSameSchemaIndexWithoutNameCollision(t *testing.
 	})
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.SQLite,
 	)
 	c.Assert(err, qt.IsNil)
@@ -168,7 +168,7 @@ func TestReaderAndSchemaDiff_MoveSameSchemaIndexWithoutNameCollision(t *testing.
 
 	live, err = sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	finalDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, must.Must(builtin.New())))
+	finalDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), target, live, platform.SQLite, builtintest.Runtime()))
 	c.Assert(finalDiff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(finalDiff.IndexRemovals(), qt.HasLen, 0)
 }

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -31,7 +30,7 @@ func disabledCheckAddition() *difftypes.SchemaDiff {
 func TestDisabledConstraintAddition_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), must.Must(builtin.New()), disabledCheckAddition(), platform.SQLServer)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(), disabledCheckAddition(), platform.SQLServer)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.DeepEquals, []string{
@@ -51,7 +50,7 @@ func TestDisabledConstraintAddition_FailurePath(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), must.Must(builtin.New()), disabledCheckAddition(), dialect)
+			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(), disabledCheckAddition(), dialect)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `.*the diff disables constraint "ck_n" of table "t", which requires target capability disabled_constraints.*`)

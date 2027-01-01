@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -182,7 +182,7 @@ func TestPlanner_FieldLevelForeignKeyActions(t *testing.T) {
 			}
 
 			nodes, err := mysql.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)

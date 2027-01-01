@@ -16,8 +16,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 type boundProvider struct {
@@ -102,8 +102,7 @@ func prepareBoundPlan(c *qt.C) (*boundProvider, *dbschema.DatabaseConnection, at
 	}
 	provider := &boundProvider{base: c.Context(), info: info, address: "sqlite://" + path}
 	conn := connectBoundProvider(c, provider)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{
 		Runtime: runtime,
 		Desired: &schemamodel.Database{
@@ -128,8 +127,7 @@ func TestSavedPlanPreservesAndVerifiesProviderBinding(t *testing.T) {
 	decoded, _, err := atlasschema.DecodePlanFile(encoded, "provider.plan.json")
 	c.Assert(err, qt.IsNil)
 	c.Assert(decoded.Provider, qt.DeepEquals, plan.Provider)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, decoded, runtime)), qt.IsNil)
 	_, err = atlasschema.MarshalPlanFileHCL(decoded)
 	c.Assert(err, qt.ErrorMatches, ".*cannot preserve provider identity.*")
@@ -156,8 +154,7 @@ func TestSavedPlanAcceptsAnotherBuildOfTheSameRelease(t *testing.T) {
 			provider, _, plan := prepareBoundPlan(c)
 			rebuilt := &boundProvider{base: c.Context(), info: provider.info, address: provider.address}
 			test.change(&rebuilt.info.Provider)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), connectBoundProvider(c, rebuilt), plan, runtime)), qt.IsNil)
 		})
 	}
@@ -195,8 +192,7 @@ func TestSavedPlanRefusesChangedProviderBeforeReadingTheTarget(t *testing.T) {
 			changed := &boundProvider{base: c.Context(), info: provider.info, address: provider.address}
 			test.change(&changed.info)
 			conn := connectBoundProvider(c, changed)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			c.Assert(targetErr(atlasschema.VerifyPlanTarget(c.Context(), conn, plan, runtime)), qt.ErrorMatches, test.want)
 			c.Assert(changed.reads.Load(), qt.Equals, int64(0))
 		})
@@ -206,8 +202,7 @@ func TestSavedPlanRefusesChangedProviderBeforeReadingTheTarget(t *testing.T) {
 func TestSavedPlanRefusesMissingProviderAndEmbeddedSubstitution(t *testing.T) {
 	c := qt.New(t)
 	provider, conn, plan := prepareBoundPlan(c)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	missing := plan
 	missing.Provider = nil
 	reads := provider.reads.Load()
@@ -226,8 +221,7 @@ func TestProviderTargetProjectionIgnoresIdentifierFactOrder(t *testing.T) {
 	provider, _, _ := prepareBoundPlan(c)
 	provider.info.IdentifierSemantics.ResolvedNames = []identifier.ResolvedName{{Name: "b", Key: "b"}, {Name: "a", Key: "a"}}
 	conn := connectBoundProvider(c, provider)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Runtime: runtime, Desired: &schemamodel.Database{}})
 	c.Assert(err, qt.IsNil)
 	changed := &boundProvider{base: c.Context(), info: provider.info, address: provider.address}
@@ -244,8 +238,7 @@ func TestProviderTargetProjectionHasVersionedGolden(t *testing.T) {
 		DefaultSchema: "main", IndexNamespace: identifier.IndexNamespaceSchema,
 		IndexNames: identifier.ComparisonExact, TableNames: identifier.ComparisonExact, ColumnNames: identifier.ComparisonExact,
 	}
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	plan, err := atlasschema.PreparePlanFile(c.Context(), connectBoundProvider(c, provider), atlasschema.PlanFileOptions{Runtime: runtime, Desired: &schemamodel.Database{}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.Provider.TargetSHA256, qt.Equals, "dffeecec025fab260fed741b6735304deb0641da4aa59e96f203636b9f4372b3")
@@ -280,8 +273,7 @@ func TestSavedPlanBindsBothDatabaseInterpretationRoots(t *testing.T) {
 			c := qt.New(t)
 			selected, _, _ := prepareBoundPlan(c)
 			selected.info.DatabaseContext = schemaext.DatabaseContext{Database: "/selected/realm", SourceDatabase: "/authored"}
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			conn := connectBoundProvider(c, selected)
 			plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Runtime: runtime, Desired: &schemamodel.Database{}})
 			c.Assert(err, qt.IsNil)

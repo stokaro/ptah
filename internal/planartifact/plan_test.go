@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/planartifact"
 	"ptah.run/migration/safety"
@@ -31,7 +31,7 @@ func TestNewFS_UsesStateBoundCanonicalJSON(t *testing.T) {
 		Size:      123,
 	}
 	report, err := planartifact.NewReport(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		subject,
 		&catalog.Database{},
 		"postgres",
@@ -70,7 +70,7 @@ func TestPublishTo_AttachesPlanToExactSubject(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	report, err := planartifact.NewReport(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		subject.Descriptor,
 		&catalog.Database{},
 		"postgres",
@@ -119,7 +119,7 @@ func TestPublishTo_RejectsDesiredDigestMismatch(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 	report, err := planartifact.NewReport(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		ocispec.Descriptor{
 			Digest:    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			MediaType: ocispec.MediaTypeImageManifest,
@@ -170,7 +170,7 @@ func sampleAssessments() []safety.StatementAssessment {
 // share a digest.
 func TestNewReport_FingerprintsOwnerDataThroughTheRuntime(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	subject := ocispec.Descriptor{
 		Digest:    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		MediaType: ocispec.MediaTypeImageManifest,

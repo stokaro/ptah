@@ -12,7 +12,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemacensus"
 )
 
@@ -240,7 +240,7 @@ func TestAlternate_SetsInstancesInTurn(t *testing.T) {
 
 // measuredRoundTrip runs the round trip once for the whole file.
 var measuredRoundTrip = sync.OnceValue(func() schemacensus.RoundTrip {
-	return must.Must(schemacensus.MeasureRoundTrip(context.Background(), must.Must(builtin.New())))
+	return must.Must(schemacensus.MeasureRoundTrip(context.Background(), builtintest.Runtime()))
 })
 
 func perturbFixture() schemamodel.Database {

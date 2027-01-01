@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/annotation"
@@ -13,8 +12,8 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlext"
 	"ptah.run/core/yamlschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbmlparse"
 	"ptah.run/migration/schemadiff"
 )
@@ -92,7 +91,7 @@ func TestCompareWithDatabase_SQLServerServerNamedCheckFormats_HappyPath(t *testi
 			desired, err := test.parse(test.source)
 			c.Assert(err, qt.IsNil)
 
-			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, desired, itemsServerNamedCheck(), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, desired, itemsServerNamedCheck(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -127,7 +126,7 @@ func TestCompareWithDatabase_SQLServerServerNamedCheckFormatsRenamed_HappyPath(t
 			desired, err := test.parse(test.source)
 			c.Assert(err, qt.IsNil)
 
-			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, desired, itemsServerNamedCheck(), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(t.Context(), caseInsensitiveDatabase, desired, itemsServerNamedCheck(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"items_n_check"})

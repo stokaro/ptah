@@ -772,6 +772,7 @@ Read the columns as follows.
 | `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--shadow-db` | `string` | — | `PTAH_SHADOW_DB` | — |
+| `--tag` | `string` | — | — | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 | `--version` | `string` | — | `PTAH_VERSION` | — |
@@ -1204,7 +1205,7 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
-| `--version` | `string` | — | `PTAH_VERSION` | — |
+| `--version` | `stringArray` | `[]` | `PTAH_VERSION` | — |
 
 </div>
 
@@ -2285,11 +2286,15 @@ Read the columns as follows.
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
 | `--disable` | `stringArray` | `[]` | `PTAH_DISABLE` | — |
 | `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
+| `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
 | `--stdin` | `bool` | `false` | `PTAH_STDIN` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
 

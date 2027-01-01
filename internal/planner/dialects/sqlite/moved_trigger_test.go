@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -58,7 +57,7 @@ func TestPlannerDropsATriggerBeforeItsNameMoves(t *testing.T) {
 				TriggersRemoved: []difftypes.TriggerRef{{TriggerName: test.removed, TableName: "t"}},
 			}
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "sqlite")
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "sqlite")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(statements, qt.DeepEquals, test.want)

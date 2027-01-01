@@ -58,6 +58,10 @@ Attestation bundles and standalone cosign 2 .sig tags do not count.
 Every requirement is evaluated rather than stopping at the first failure, so a
 pipeline being fixed gets the whole list instead of one violation per run.
 
+The reference can name an oci-layout:// directory. A layout selects by tag only,
+so require_digest_pin refuses it; every other requirement is checked as for a
+registry.
+
 Read require_signature for what it measures. Ptah checks that a signature is
 ATTACHED. It does not verify one: no key is loaded, no identity is checked, no
 cryptography runs. Signing and cryptographic verification stay with cosign or
@@ -80,7 +84,8 @@ func runVerify(cmd *cobra.Command, reference string, opts verifyOptions) error {
 	if strings.TrimSpace(opts.policy) == "" {
 		return fmt.Errorf("--%s is required: verification with no policy would check nothing", policyFlag)
 	}
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	policy, err := ociverify.LoadPolicy(opts.policy)
@@ -95,14 +100,14 @@ func runVerify(cmd *cobra.Command, reference string, opts verifyOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := writeVerify(cmd.OutOrStdout(), opts.format, report); err != nil {
+	if err := writeVerify(cmd.OutOrStdout(), format, report); err != nil {
 		return err
 	}
 	return report.Err()
 }
 
 func writeVerify(w io.Writer, format string, report ociverify.Report) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)

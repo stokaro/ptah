@@ -16,9 +16,9 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/pgtypeaccess"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -238,7 +238,7 @@ func TestGenerateSchemaDiffSQL_ConvertsAKeyTheServerConverts_HappyPath(t *testin
 // given, whose table has the index.
 func indexedLevelPlan(c *qt.C, dialect string, caps capability.Capabilities, index catalog.Index) (string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{Tables: []catalog.Table{heldLevel("t")}, Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}}, Indexes: []catalog.Index{index}}
 	diff, err := schemadiff.CompareWithDialect(c.Context(), declaredLevel([]string{"a", "b"}), current, dialect, runtime)
 	c.Assert(err, qt.IsNil)
@@ -308,7 +308,7 @@ func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 // plan says who owned an enum it cannot give back.
 func TestGenerateSchemaDiffSQL_NamesAnOwnerItCannotRestore_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{ConnectedRole: "deployer", Tables: []catalog.Table{heldLevel("t")},
 		Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}, Access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true}}}}
 	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), declaredLevel([]string{"a", "b"}), current, platform.Postgres, runtime))

@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/tableref"
@@ -51,21 +53,16 @@ func (p commonPlanner) namespaceSteps(diff *difftypes.SchemaDiff) (creations, re
 		return nil, nil
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.target)
-	held := make(map[string]bool, len(diff.HeldSchemas)+1)
+	held := heldSchemas{keys: make(map[string]bool, len(diff.HeldSchemas)+1), semantics: semantics}
 	for _, schema := range diff.HeldSchemas {
-		held[semantics.TableIdentityKey(schema)] = true
+		held.hold(schema)
 	}
-	held[semantics.TableIdentityKey(semantics.DefaultSchema)] = true
+	held.hold(semantics.DefaultSchema)
 	needed := make([]string, 0, len(diff.SchemasAdded))
-	// A schema keeps its bytes, since ` a` and `a` are two schemas; only a
-	// blank name needs nothing.
 	need := func(schema string) {
-		key := semantics.TableIdentityKey(schema)
-		if strings.TrimSpace(schema) == "" || held[key] {
-			return
+		if held.claim(schema) {
+			needed = append(needed, schema)
 		}
-		held[key] = true
-		needed = append(needed, schema)
 	}
 	for _, schema := range diff.SchemasAdded {
 		need(schema.Name)
@@ -188,6 +185,40 @@ func (t *target) refuseUncarriedSchemas(desired *schemamodel.Database, current *
 	return nil
 }
 
+// distinctSchemas are the declared schemas, each once under its first
+// spelling, in the order of their declarations. The engine's own rules decide
+// which names are one schema, as they do for the schemas a read lists, and a
+// caller has no say in it: a render without a session is handed the exact rules
+// of a dialect nobody knows. Two spellings that are not declared alike are
+// refused, since a render or a plan would leave out what one of them states,
+// such as its comment, without a word.
+func (t *target) distinctSchemas(declared []schemamodel.Schema) ([]schemamodel.Schema, error) {
+	if len(declared) == 0 {
+		return nil, nil
+	}
+	rules, err := identifierRules(t.engine.GetIdentifiers(), t.engine.GetDefaultSchema())
+	if err != nil {
+		return nil, err
+	}
+	distinct := make([]schemamodel.Schema, 0, len(declared))
+	positions := make(map[string]int, len(declared))
+	for _, schema := range declared {
+		key := rules.TableIdentityKey(schema.Name)
+		position, seen := positions[key]
+		if !seen {
+			positions[key] = len(distinct)
+			distinct = append(distinct, schema)
+			continue
+		}
+		known := distinct[position]
+		if known.Comment != schema.Comment || known.Charset != schema.Charset || known.Collate != schema.Collate || !known.Facets.Equal(schema.Facets) {
+			return nil, fmt.Errorf("%w: schemas %q and %q are one schema on the %s engine, and their declarations differ", schemaext.ErrDuplicate,
+				known.Name, schema.Name, t.engine.GetId())
+		}
+	}
+	return distinct, nil
+}
+
 // heldSchemas are the schemas that hold an object, keyed as the engine
 // compares the schema part of a table's name. On an engine whose schemas nest,
 // a schema holds what a schema below it holds.
@@ -211,6 +242,17 @@ func (h heldSchemas) hold(schema string) {
 
 func (h heldSchemas) holds(schema string) bool {
 	return h.keys[h.semantics.TableIdentityKey(schema)]
+}
+
+// claim holds schema and reports whether nothing held it before, which is
+// when a creation has to bring it. A schema keeps its bytes, since ` a` and
+// `a` are two schemas; only a blank name needs nothing.
+func (h heldSchemas) claim(schema string) bool {
+	if strings.TrimSpace(schema) == "" || h.holds(schema) {
+		return false
+	}
+	h.hold(schema)
+	return true
 }
 
 // declaration holds the schema of each table, view, materialized view,
@@ -255,14 +297,27 @@ func (h heldSchemas) read(current *catalog.Database) {
 // declaredNamespaceCreations creates the schemas a whole declaration needs,
 // for a render from nothing: each schema it declares other than the engine's
 // default one and, where the engine carries namespaces, each schema one of its
-// tables, views or sequences is in. A declared schema other than the default
-// on an engine without namespaces is refused, since nothing could create it.
+// tables, views or sequences is in. The engine's own rules decide which names
+// are one schema, so each schema is created once; see distinctSchemas. A schema
+// a session resolved as its default exists in that session's database and not in
+// the one a render starts from, so it is created as well. A declared schema
+// other than the engine's default on an engine without namespaces is refused,
+// since nothing could create it.
 func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast.Node, error) {
-	defaultSchema := t.engine.GetDefaultSchema()
-	created := map[string]bool{defaultSchema: true, "": true}
+	rules, err := identifierRules(t.engine.GetIdentifiers(), t.engine.GetDefaultSchema())
+	if err != nil {
+		return nil, err
+	}
+	schemas, err := t.distinctSchemas(source.Schemas)
+	if err != nil {
+		return nil, err
+	}
+	existing := heldSchemas{keys: make(map[string]bool), semantics: rules}
+	existing.hold(t.engine.GetDefaultSchema())
+	created := heldSchemas{keys: maps.Clone(existing.keys), semantics: rules}
 	var nodes []ast.Node
-	for _, namespace := range source.Schemas {
-		if namespace.Name == defaultSchema {
+	for _, namespace := range schemas {
+		if existing.holds(namespace.Name) {
 			if err := onlyFields(namespace, "Name"); err != nil {
 				return nil, err
 			}
@@ -274,8 +329,7 @@ func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast
 		if err := onlyFields(namespace, "Name", "Comment"); err != nil {
 			return nil, err
 		}
-		if !created[namespace.Name] {
-			created[namespace.Name] = true
+		if created.claim(namespace.Name) {
 			nodes = append(nodes, &ast.CreateSchemaNode{Name: namespace.Name, Comment: namespace.Comment})
 		}
 	}
@@ -295,12 +349,10 @@ func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast
 		}
 	}
 	slices.Sort(named)
-	for _, schema := range slices.Compact(named) {
-		if strings.TrimSpace(schema) == "" || created[schema] {
-			continue
+	for _, schema := range named {
+		if created.claim(schema) {
+			nodes = append(nodes, &ast.CreateSchemaNode{Name: schema})
 		}
-		created[schema] = true
-		nodes = append(nodes, &ast.CreateSchemaNode{Name: schema})
 	}
 	return nodes, nil
 }

@@ -8,15 +8,14 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/mysqlname"
 )
@@ -84,7 +83,7 @@ func TestDevCheckSpellings_AServerThatDiscardsChecks_HappyPath(t *testing.T) {
 			desired, diff := checkOnOldServer()
 			asked := server.QueryCount()
 
-			spellings, err := atlasschema.DevCheckSpellings(c.Context(), must.Must(builtin.New()), conn, desired, diff, nil)
+			spellings, err := atlasschema.DevCheckSpellings(c.Context(), builtintest.Runtime(), conn, desired, diff, nil)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(server.QueryCount(), qt.Equals, asked)
@@ -110,7 +109,7 @@ func TestDevCheckSpellings_AServerThatEnforcesChecks_FailurePath(t *testing.T) {
 			desired, diff := checkOnOldServer()
 			asked := server.QueryCount()
 
-			_, err := atlasschema.DevCheckSpellings(c.Context(), must.Must(builtin.New()), conn, desired, diff, nil)
+			_, err := atlasschema.DevCheckSpellings(c.Context(), builtintest.Runtime(), conn, desired, diff, nil)
 
 			c.Assert(err, qt.ErrorMatches, `(?s)read CHECK expressions on dev database: .*`)
 			c.Assert(server.QueryCount() > asked, qt.IsTrue)

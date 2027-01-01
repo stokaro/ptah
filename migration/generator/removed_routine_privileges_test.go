@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -108,7 +108,7 @@ func TestPlanBidirectionalSchemaDiff_RemovedRoutineRefusesUnreadPrivileges(t *te
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := &catalog.Database{
 				Functions:         []catalog.Function{{Name: "rt", Kind: "procedure", Language: "sql", Body: "SELECT 1"}},
 				RoutinePrivileges: catalog.RoutinePrivileges{Refused: true},
@@ -133,7 +133,7 @@ func TestPlanBidirectionalSchemaDiff_RemovedRoutineRefusesUnreadPrivileges(t *te
 // cannot grant its rows again. The migration is refused before it is written.
 func TestPlanBidirectionalSchemaDiff_RemovedRoutineRefusesUngrantablePrivileges(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Functions: []catalog.Function{{Name: "rt", Kind: "procedure", Language: "sql", Body: "SELECT 1"}},
 		RoutinePrivileges: catalog.RoutinePrivileges{Grants: []catalog.RoutineGrant{

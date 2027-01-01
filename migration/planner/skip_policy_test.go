@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -35,7 +34,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_SkipChangeKinds_HappyPath(t 
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				c.Context(), must.Must(builtin.New()), droppedLegacyTable(), dialect,
+				c.Context(), builtintest.Runtime(), droppedLegacyTable(), dialect,
 				planext.Options{SkipChangeKinds: []planext.ChangeKind{planext.DropTable}},
 			)
 
@@ -55,7 +54,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_NoSkipChangeKinds_HappyPath(
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := planner.GenerateSchemaDiffSQL(c.Context(), must.Must(builtin.New()), droppedLegacyTable(), dialect)
+			got, err := planner.GenerateSchemaDiffSQL(c.Context(), builtintest.Runtime(), droppedLegacyTable(), dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Contains, "DROP TABLE")

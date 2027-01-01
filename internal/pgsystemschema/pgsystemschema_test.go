@@ -6,41 +6,31 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgsystemschema"
 )
 
 // TestPostgresDescribedSchemasPredicate_DropsTheSchemasAnExtensionOwns pins the
-// arm and the gate on it.
-//
-// The extension arm reads pg_depend, so it may only be asked of a catalog that
-// has one: a server without it answers `relation "pg_depend" does not exist`
-// to the whole statement, which would turn every realm read there into a
-// failure rather than a narrower description.
+// arm that leaves out a schema an extension created, beside the system schemas
+// of each dialect.
 func TestPostgresDescribedSchemasPredicate_DropsTheSchemasAnExtensionOwns(t *testing.T) {
 	tests := []struct {
-		name       string
-		dialect    string
-		caps       capability.Capabilities
-		wantDepend bool
-		wantCrdb   bool
+		dialect  string
+		wantCrdb bool
 	}{
-		{name: "postgres reads pg_depend", dialect: "postgres", caps: capability.ForDialect("postgres"), wantDepend: true},
-		{name: "cockroachdb reads pg_depend", dialect: "cockroachdb", caps: capability.ForDialect("cockroachdb"), wantDepend: true, wantCrdb: true},
-		{name: "yugabytedb reads pg_depend", dialect: "yugabytedb", caps: capability.ForDialect("yugabytedb"), wantDepend: true},
-		{name: "a catalog without pg_depend", dialect: "postgres",
-			caps: capability.ForDialect("postgres").With(capability.CatalogDependencies, false), wantDepend: false},
+		{dialect: "postgres"},
+		{dialect: "cockroachdb", wantCrdb: true},
+		{dialect: "yugabytedb"},
 	}
 
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			predicate := pgsystemschema.PostgresDescribedSchemasPredicate(test.dialect, test.caps)
+			predicate := pgsystemschema.PostgresDescribedSchemasPredicate(test.dialect)
 
 			c.Assert(predicate, qt.Contains, "n.nspname <> 'information_schema'")
-			c.Assert(strings.Contains(predicate, "d.deptype = 'e'"), qt.Equals, test.wantDepend)
+			c.Assert(predicate, qt.Contains, "d.deptype = 'e'")
 			c.Assert(strings.Contains(predicate, "crdb_internal"), qt.Equals, test.wantCrdb)
 		})
 	}
@@ -52,8 +42,7 @@ func TestPostgresDescribedSchemasPredicate_DropsTheSchemasAnExtensionOwns(t *tes
 func TestPostgresDescribedSchemasPredicate_ExtendsRatherThanReplaces(t *testing.T) {
 	c := qt.New(t)
 	base := pgsystemschema.PostgresNonSystemSchemasPredicate("postgres")
-	described := pgsystemschema.PostgresDescribedSchemasPredicate(
-		"postgres", capability.ForDialect("postgres"))
+	described := pgsystemschema.PostgresDescribedSchemasPredicate("postgres")
 
 	c.Assert(described, qt.Contains, base)
 }

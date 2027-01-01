@@ -20,8 +20,8 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
 )
 
@@ -66,7 +66,7 @@ func prepareTransactionPlan(c *qt.C, requirement plangraph.Transaction, mode mig
 	c.Helper()
 	conn := connectSQLite(c, filepath.Join(c.TempDir(), "transactions.db"))
 	c.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
-	runtime := transactionRuntime{Runtime: must.Must(builtin.New()), requirement: requirement}
+	runtime := transactionRuntime{Runtime: builtintest.Runtime(), requirement: requirement}
 	plan, err := atlasschema.PrepareApply(c.Context(), conn, atlasschema.ApplyRuntimeOptions{
 		Runtime: runtime, TxMode: mode, Desired: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "planned"}}},
 	})
@@ -133,7 +133,7 @@ func TestSavedPlanRetainsOwnerRequirementsThroughJSON(t *testing.T) {
 	c := qt.New(t)
 	conn := connectSQLite(c, filepath.Join(c.TempDir(), "saved.db"))
 	c.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
-	runtime := transactionRuntime{Runtime: must.Must(builtin.New()), requirement: plangraph.TransactionRequired}
+	runtime := transactionRuntime{Runtime: builtintest.Runtime(), requirement: plangraph.TransactionRequired}
 	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{
 		Runtime: runtime, Desired: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "planned"}}},
 	})
@@ -170,7 +170,7 @@ func TestRehearsalRefusesOwnerRequirementsBeforeOpeningDev(t *testing.T) {
 	plan, conn := prepareTransactionPlan(c, plangraph.TransactionRequired, migrator.MigrationTxModeNone)
 	c.Assert(plan.SimulateOnDev(c.Context(), atlasschema.SimulateOptions{DevURL: "invalid://must-not-open"}), qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	err := atlasschema.RehearsePlanStatements(c.Context(), conn, must.Must(plan.Statements()), &schemamodel.Database{}, atlasschema.PlanRehearsalOptions{
-		Runtime: must.Must(builtin.New()), DevURL: "invalid://must-not-open", TxMode: migrator.MigrationTxModeNone,
+		Runtime: builtintest.Runtime(), DevURL: "invalid://must-not-open", TxMode: migrator.MigrationTxModeNone,
 		OwnerTransactions: [][]plangraph.Transaction{nil, {plangraph.TransactionRequired}},
 	})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

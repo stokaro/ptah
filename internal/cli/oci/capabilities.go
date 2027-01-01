@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -42,7 +41,9 @@ This asks the registry directly rather than inferring it. The question is put
 by making the request with the client pinned to the API, so it cannot quietly
 fall back to the tag schema and report a success that came from somewhere else.
 A refusal naming the API as unsupported is the registry saying no; anything
-else is a failure to ask, and is reported as an error rather than as a no.`,
+else is a failure to ask, and is reported as an error rather than as a no.
+
+It needs a registry: an oci-layout:// directory has no server to ask.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCapabilities(cmd, args[0], opts)
 		},
@@ -55,7 +56,8 @@ else is a failure to ask, and is reported as an error rather than as a no.`,
 }
 
 func runCapabilities(cmd *cobra.Command, reference string, opts capabilitiesOptions) error {
-	if err := ocireferrers.ValidateFormat(opts.format); err != nil {
+	format, err := ocireferrers.ParseFormat(opts.format)
+	if err != nil {
 		return err
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP})
@@ -71,11 +73,11 @@ func runCapabilities(cmd *cobra.Command, reference string, opts capabilitiesOpti
 		ReferrersAPI: capabilities.ReferrersAPI,
 		Detail:       capabilities.Detail,
 	}
-	return writeCapabilities(cmd.OutOrStdout(), opts.format, record)
+	return writeCapabilities(cmd.OutOrStdout(), format, record)
 }
 
 func writeCapabilities(w io.Writer, format string, record capabilitiesRecord) error {
-	if strings.EqualFold(strings.TrimSpace(format), ocireferrers.FormatJSON) {
+	if format == ocireferrers.FormatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(record)

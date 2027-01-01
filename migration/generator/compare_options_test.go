@@ -10,7 +10,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/config"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -49,7 +49,7 @@ func TestGenerateMigrationOptions_CompareOptions_Initialization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			opts := generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: "./testdata",
+			opts := generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), GoEntitiesDir: "./testdata",
 				DatabaseURL:    "memory://test",
 				MigrationName:  "test_migration",
 				OutputDir:      t.TempDir(),
@@ -71,7 +71,7 @@ func TestGenerateMigrationOptions_CompareOptions_NilHandling_DefaultBehavior(t *
 	database := holdingExtensions(installedExtension{"plpgsql", "pg_catalog", "1.0"}, installedExtension{"adminpack", "public", "2.1"})
 
 	// Without options the comparison uses the defaults, which ignore plpgsql.
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.DeepEquals, []string{"pg_trgm"})
@@ -89,7 +89,7 @@ func TestGenerateMigrationOptions_CompareOptions_NilHandling_CustomOptions(t *te
 	// Custom options ignore both plpgsql and adminpack.
 	compareOptions := config.WithIgnoredExtensions("plpgsql", "adminpack")
 	compareOptions.Dialect = "postgres"
-	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, compareOptions, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, compareOptions, builtintest.Runtime()))
 
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.DeepEquals, []string{"pg_trgm"})
@@ -162,7 +162,7 @@ func TestGenerateMigrationOptions_CompareOptions_ConfigurationValidation(t *test
 			options := *tt.compareOptions
 			options.Dialect = "postgres"
 
-			diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, &options, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, &options, builtintest.Runtime()))
 
 			added, removed := extensionChanges(diff)
 			c.Assert(added, qt.HasLen, tt.expectedAddedCount,
@@ -202,7 +202,7 @@ type TestTable struct {
 	c.Assert(err, qt.IsNil)
 
 	// Test with memory database and empty ignored extensions list
-	opts := generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: entitiesDir,
+	opts := generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), GoEntitiesDir: entitiesDir,
 		DatabaseURL:    "memory://test",
 		MigrationName:  "test_empty_ignored",
 		OutputDir:      migrationsDir,
@@ -248,7 +248,7 @@ type TestTable struct {
 	c.Assert(err, qt.IsNil)
 
 	// Test with memory database and duplicate ignored extensions
-	opts := generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: entitiesDir,
+	opts := generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), GoEntitiesDir: entitiesDir,
 		DatabaseURL:    "memory://test",
 		MigrationName:  "test_duplicate_ignored",
 		OutputDir:      migrationsDir,

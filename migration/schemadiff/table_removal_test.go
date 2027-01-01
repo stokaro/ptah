@@ -7,14 +7,13 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
 func TestRemovedSQLiteTablesCaptureOnlyTheirExactChildren(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Tables:      []catalog.Table{{Name: " docs "}, {Name: "docs"}},
 		Indexes:     []catalog.Index{{Name: "spaced_index", TableName: " docs "}, {Name: "plain_index", TableName: "docs"}},

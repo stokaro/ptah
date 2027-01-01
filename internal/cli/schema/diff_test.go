@@ -160,5 +160,5 @@ func TestSchemaDiffRejectsUnsupportedFormat(t *testing.T) {
 		"--format", "{{ sql . }}",
 	)
 
-	c.Assert(err, qt.ErrorMatches, `unsupported --format .*: expected sql or json`, qt.Commentf("%s", out))
+	c.Assert(err, qt.ErrorMatches, `invalid --format value .*: expected sql or json`, qt.Commentf("%s", out))
 }

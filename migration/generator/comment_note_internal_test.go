@@ -11,13 +11,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // Dropping a column ends the PostgreSQL plan on a note, a statement that is
@@ -35,7 +34,7 @@ func TestGenerateUpMigrationSQL_EndsANoteWithoutASemicolon(t *testing.T) {
 	}
 
 	sql, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, &schemamodel.Database{}, platform.Postgres,
 	)
 
@@ -53,7 +52,7 @@ func TestGeneratedExpressionNeedsManualMigration(t *testing.T) {
 	diff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{TableName: "users", ColumnsModified: []difftypes.ColumnDiff{{
 		ColumnName: "slug", Desired: column, Changes: map[string]string{"generated": "STORED upper(name) -> STORED lower(name)"},
 	}}}}}
-	sql, err := upMigrationSQL(t.Context(), must.Must(builtin.New()), diff, nil, platform.Postgres, capability.Postgres16())
+	sql, err := upMigrationSQL(t.Context(), builtintest.Runtime(), diff, nil, platform.Postgres, capability.Postgres16())
 	c.Assert(err, qt.ErrorMatches, "(?s).*Generated column users.slug.*manual migration required.*")
 	c.Assert(sql, qt.Equals, "")
 }

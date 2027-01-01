@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -17,6 +16,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -97,7 +97,7 @@ var searchCheck = catalog.Constraint{
 func planPrices(c *qt.C, dialect string, diff *difftypes.SchemaDiff) (string, error) {
 	c.Helper()
 	planner := postgres.NewForDialect(dialect, capability.Postgres18()).WithStatementStyle(planext.StatementStyleExact)
-	nodes, err := planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	if err != nil {
 		return "", err
 	}

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
@@ -16,8 +15,8 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/oracle"
@@ -104,7 +103,7 @@ func TestReader_NamesNoSchemaOnAViewOrARoutine(t *testing.T) {
 func generatedFromRead(c *qt.C, read *catalog.Database, desired *schemamodel.Database) (up, down []string) {
 	c.Helper()
 	ctx := context.Background()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(ctx, desired, read, platform.Oracle, runtime)
 	c.Assert(err, qt.IsNil)
 	plan, err := generator.PlanBidirectionalSchemaDiff(ctx, generator.BidirectionalSchemaPlanOptions{
@@ -124,7 +123,7 @@ func generatedFromRead(c *qt.C, read *catalog.Database, desired *schemamodel.Dat
 // generated from a database declares it.
 func desiredFromRead(c *qt.C, read *catalog.Database) *schemamodel.Database {
 	c.Helper()
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Oracle, must.Must(builtin.New()))
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Oracle, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return desired
 }
@@ -356,7 +355,7 @@ func TestRenderedRead_KeepsAKeyIntoAnotherAccount(t *testing.T) {
 	read := readAccountTables(c)
 	desired := desiredFromRead(c, read)
 
-	result, err := renderer.RenderSchema(t.Context(), must.Must(builtin.New()), renderer.SchemaRequest{
+	result, err := renderer.RenderSchema(t.Context(), builtintest.Runtime(), renderer.SchemaRequest{
 		Target: platform.Oracle, Schema: desired, Capabilities: capability.ForDialect(platform.Oracle),
 	})
 

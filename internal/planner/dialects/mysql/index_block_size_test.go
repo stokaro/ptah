@@ -14,6 +14,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/schemadiff"
@@ -30,7 +31,7 @@ type blockSizeIndex struct {
 // rowFormat, as the owner compares and plans it, and renders the plan.
 func planBlockSize(c *qt.C, dialect, rowFormat string, desired, current blockSizeIndex) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
 		Fields: []schemamodel.Field{

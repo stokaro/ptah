@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -86,6 +87,47 @@ func TestNoIntegrationTestReadsARegistryVariableDirectlySelfTest(t *testing.T) {
 	}
 }
 
+// An untagged test that reads a server's address is one no workflow sets up:
+// the unit contour has no server, so the test skips there on every run, and the
+// integration contour, which refuses a skip, never lists it. Files outside
+// integration/ name address variables for other reasons -- a configuration under
+// test, a table of documented names -- so only a read is reported here.
+func TestNoUntaggedTestReadsAnAddressVariable(t *testing.T) {
+	c := qt.New(t)
+	files := untaggedTestFiles(c)
+	c.Assert(len(files) > 1000, qt.IsTrue, qt.Commentf("scanned %d files", len(files)))
+
+	offenders := readsAddressVariable(c, files, registryVariables())
+
+	c.Assert(offenders, qt.HasLen, 0)
+}
+
+func TestNoUntaggedTestReadsAnAddressVariableSelfTest(t *testing.T) {
+	for _, test := range []struct {
+		name, source  string
+		wantOffenders int
+	}{
+		{name: "an address through Getenv", source: `func f() { _ = os.Getenv("PTAH_VULNERABILITY_POSTGRES_URL") }`, wantOffenders: 1},
+		{name: "an address through LookupEnv", source: `func f() { _, _ = os.LookupEnv("ANOTHER_TEST_DSN") }`, wantOffenders: 1},
+		{name: "a registry variable", source: `func f() { _ = os.Getenv("POSTGRES_TEST_DSN") }`, wantOffenders: 1},
+		{name: "an address through a constant", source: "const live = \"PTAH_LIVE_URL\"\nfunc f() { _ = os.Getenv(live) }", wantOffenders: 1},
+		{name: "a call split over lines", source: "func f() { _ = os.Getenv(\n\t\"PTAH_LIVE_URL\",\n) }", wantOffenders: 1},
+		{name: "a variable that names no address", source: `func f() { _ = os.Getenv("PATH") }`, wantOffenders: 0},
+		{name: "a variable set for the code under test", source: `func f(t *testing.T) { t.Setenv("PTAH_DB_URL", "sqlite://x") }`, wantOffenders: 0},
+		{name: "a name in a table", source: `var documented = []string{"PTAH_DB_URL"}`, wantOffenders: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			planted := filepath.Join(c.TempDir(), "planted_test.go")
+			c.Assert(os.WriteFile(planted, []byte("package x\n\n"+test.source+"\n"), 0o600), qt.IsNil)
+
+			offenders := readsAddressVariable(c, []string{planted}, registryVariables())
+
+			c.Assert(offenders, qt.HasLen, test.wantOffenders, qt.Commentf("offenders: %v", offenders))
+		})
+	}
+}
+
 // Every engine the package declares is one Engines returns, so the gates that
 // enumerate engines know every variable. The engines are numbered from zero
 // without a gap, and the first number with no variable is past the last one.
@@ -157,6 +199,80 @@ func namesAddressVariable(c *qt.C, files, registry, allowed []string) []string {
 	return offenders
 }
 
+// readsAddressVariable reports every Getenv or LookupEnv call in files whose
+// argument names an address variable: one the registry declares, or one whose
+// name ends in _URL or _DSN. The argument is a literal, or a constant the same
+// file declares.
+func readsAddressVariable(c *qt.C, files, registry []string) []string {
+	c.Helper()
+	var offenders []string
+	positions := token.NewFileSet()
+	for _, path := range files {
+		file, err := parser.ParseFile(positions, path, nil, parser.SkipObjectResolution)
+		c.Assert(err, qt.IsNil)
+		constants := stringConstants(file)
+		ast.Inspect(file, func(node ast.Node) bool {
+			name, ok := environmentRead(node, constants)
+			if ok && (slices.Contains(registry, name) || addressName.MatchString(name)) {
+				offenders = append(offenders, fmt.Sprintf("%s: %s", positions.Position(node.Pos()), name))
+			}
+			return true
+		})
+	}
+	return offenders
+}
+
+// environmentRead returns the variable node reads, when node is a Getenv or
+// LookupEnv call whose argument the file itself spells.
+func environmentRead(node ast.Node, constants map[string]string) (string, bool) {
+	call, ok := node.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv" {
+		return "", false
+	}
+	switch argument := call.Args[0].(type) {
+	case *ast.BasicLit:
+		name, err := strconv.Unquote(argument.Value)
+		return name, err == nil
+	case *ast.Ident:
+		name, declared := constants[argument.Name]
+		return name, declared
+	}
+	return "", false
+}
+
+// stringConstants returns the values of the constants file declares with a
+// string literal, at any level.
+func stringConstants(file *ast.File) map[string]string {
+	constants := make(map[string]string)
+	ast.Inspect(file, func(node ast.Node) bool {
+		declaration, ok := node.(*ast.GenDecl)
+		if !ok || declaration.Tok != token.CONST {
+			return true
+		}
+		for _, spec := range declaration.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || len(value.Values) != len(value.Names) {
+				continue
+			}
+			for i, name := range value.Names {
+				literal, ok := value.Values[i].(*ast.BasicLit)
+				if !ok {
+					continue
+				}
+				if text, err := strconv.Unquote(literal.Value); err == nil {
+					constants[name.Name] = text
+				}
+			}
+		}
+		return true
+	})
+	return constants
+}
+
 // settingArguments returns the literal each Setenv or Unsetenv call in file
 // names its variable with, whichever value the call is made on: os, a
 // *testing.T, or a quicktest checker.
@@ -200,6 +316,26 @@ func integrationTestFiles(c *qt.C) []string {
 		return nil
 	})
 	c.Assert(err, qt.IsNil)
+	return files
+}
+
+// untaggedTestFiles lists the test sources outside integration/, which is where
+// the tests that need a server live. It asks Git rather than walking the
+// repository, so a linked worktree parked under it adds no file.
+func untaggedTestFiles(c *qt.C) []string {
+	c.Helper()
+	root := repositoryRoot(c)
+	listed, err := exec.CommandContext(c.Context(), "git", "-C", root,
+		"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*_test.go").Output()
+	c.Assert(err, qt.IsNil)
+	var files []string
+	for path := range strings.SplitSeq(strings.TrimSuffix(string(listed), "\x00"), "\x00") {
+		_, err := os.Stat(filepath.Join(root, path))
+		if strings.HasPrefix(path, "integration/") || err != nil {
+			continue
+		}
+		files = append(files, filepath.Join(root, path))
+	}
 	return files
 }
 

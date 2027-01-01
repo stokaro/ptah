@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/internal/tableref"
 )
@@ -37,7 +37,7 @@ func TestPlanner_GenerateMigrationAST_MultiSchemaTablesAndFKs(t *testing.T) {
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -73,7 +73,7 @@ func TestPlanner_GenerateMigrationAST_TrimsSchemaPreconditions(t *testing.T) {
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -109,7 +109,7 @@ func TestPlanner_GenerateMigrationAST_DoesNotQualifyAmbiguousLeafFK(t *testing.T
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -181,7 +181,7 @@ func TestPlanner_SchemaPreconditionsSkipTheConnectedSchema(t *testing.T) {
 
 			nodes, err := postgres.NewForDialect(test.dialect, capability.Capabilities{}).
 				GenerateMigrationAST(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					withDeclaredObjects(diff, desired),
 				)
 			c.Assert(err, qt.IsNil)
@@ -234,7 +234,7 @@ func TestPlanner_SchemaPreconditionsSkipTheNamesATargetOwns(t *testing.T) {
 
 			nodes, err := postgres.NewForDialect(test.dialect, capability.Capabilities{}).
 				GenerateMigrationAST(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					withDeclaredObjects(diff, desired),
 				)
 			c.Assert(err, qt.IsNil)

@@ -133,7 +133,12 @@ type Policy struct {
 type StatementStyle uint8
 
 const (
+	// StatementStyleAnnotated asks for comments that describe a statement and
+	// for guards such as IF EXISTS. It is the zero value.
 	StatementStyleAnnotated StatementStyle = iota
+	// StatementStyleExact asks for the statement alone, with IF EXISTS or
+	// CASCADE only where an earlier statement of the plan makes it necessary.
+	// A comment that reports what the plan cannot do stays.
 	StatementStyleExact
 )
 

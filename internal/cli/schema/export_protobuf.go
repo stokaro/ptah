@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/protobufrender"
@@ -78,75 +79,33 @@ func validateProtobufExportOptions(opts exportOptions) error {
 }
 
 func parseRemovalPolicy(value string) (protobufrender.RemovalPolicy, error) {
-	switch policy := protobufrender.RemovalPolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.RemovalError:
-		return protobufrender.RemovalError, nil
-	case protobufrender.RemovalTombstone, protobufrender.RemovalDrop:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s, %s, or %s", protoTypeRemovalFlag, value,
-			protobufrender.RemovalError, protobufrender.RemovalTombstone, protobufrender.RemovalDrop)
-	}
+	return flagvalue.Optional(protoTypeRemovalFlag, value, protobufrender.RemovalError,
+		protobufrender.RemovalError, protobufrender.RemovalTombstone, protobufrender.RemovalDrop)
 }
 
 func parseChangePolicy(value string) (protobufrender.ChangePolicy, error) {
-	switch policy := protobufrender.ChangePolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.ChangeError:
-		return protobufrender.ChangeError, nil
-	case protobufrender.ChangeRenumber:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s or %s", protoOnIncompatibleChangeFlag, value,
-			protobufrender.ChangeError, protobufrender.ChangeRenumber)
-	}
+	return flagvalue.Optional(protoOnIncompatibleChangeFlag, value, protobufrender.ChangeError,
+		protobufrender.ChangeError, protobufrender.ChangeRenumber)
 }
 
 func parseNameReusePolicy(value string) (protobufrender.NameReusePolicy, error) {
-	switch policy := protobufrender.NameReusePolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.NameReuseError:
-		return protobufrender.NameReuseError, nil
-	case protobufrender.NameReuseRelease:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s or %s", protoOnNameReuseFlag, value,
-			protobufrender.NameReuseError, protobufrender.NameReuseRelease)
-	}
+	return flagvalue.Optional(protoOnNameReuseFlag, value, protobufrender.NameReuseError,
+		protobufrender.NameReuseError, protobufrender.NameReuseRelease)
 }
 
 func parseFieldRemovalPolicy(value string) (protobufrender.FieldRemovalPolicy, error) {
-	switch policy := protobufrender.FieldRemovalPolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.FieldRemovalError:
-		return protobufrender.FieldRemovalError, nil
-	case protobufrender.FieldRemovalReserve:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s or %s", protoOnFieldRemovalFlag, value,
-			protobufrender.FieldRemovalError, protobufrender.FieldRemovalReserve)
-	}
+	return flagvalue.Optional(protoOnFieldRemovalFlag, value, protobufrender.FieldRemovalError,
+		protobufrender.FieldRemovalError, protobufrender.FieldRemovalReserve)
 }
 
 func parseSplitPolicy(value string) (protobufrender.SplitPolicy, error) {
-	switch policy := protobufrender.SplitPolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.SplitNone:
-		return protobufrender.SplitNone, nil
-	case protobufrender.SplitTable:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s or %s", protoSplitFlag, value,
-			protobufrender.SplitNone, protobufrender.SplitTable)
-	}
+	return flagvalue.Optional(protoSplitFlag, value, protobufrender.SplitNone,
+		protobufrender.SplitNone, protobufrender.SplitTable)
 }
 
 func parseMovePolicy(value string) (protobufrender.MovePolicy, error) {
-	switch policy := protobufrender.MovePolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.MoveError:
-		return protobufrender.MoveError, nil
-	case protobufrender.MoveRelocate:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s or %s", protoOnTypeMoveFlag, value,
-			protobufrender.MoveError, protobufrender.MoveRelocate)
-	}
+	return flagvalue.Optional(protoOnTypeMoveFlag, value, protobufrender.MoveError,
+		protobufrender.MoveError, protobufrender.MoveRelocate)
 }
 
 // parseCommentPolicy resolves --proto-comments. Suppression is all-or-nothing:
@@ -155,15 +114,8 @@ func parseMovePolicy(value string) (protobufrender.MovePolicy, error) {
 // have. The value is enumerated rather than a boolean so a future policy can be
 // added without renaming the flag.
 func parseCommentPolicy(value string) (protobufrender.CommentPolicy, error) {
-	switch policy := protobufrender.CommentPolicy(strings.TrimSpace(value)); policy {
-	case "", protobufrender.CommentsNone:
-		return protobufrender.CommentsNone, nil
-	case protobufrender.CommentsAll:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: expected %s or %s", protoCommentsFlag, value,
-			protobufrender.CommentsAll, protobufrender.CommentsNone)
-	}
+	return flagvalue.Optional(protoCommentsFlag, value, protobufrender.CommentsNone,
+		protobufrender.CommentsAll, protobufrender.CommentsNone)
 }
 
 // runProtobufExport renders the schema and replaces the output atomically. A

@@ -9,11 +9,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemacompare"
 )
 
@@ -68,7 +67,7 @@ func TestScopeInspectSchema_TakesThePatternScopeFromTheURL(t *testing.T) {
 			info := catalog.ServerInfo{Dialect: "postgres", Schema: "public", URL: test.url}
 
 			got, _, err := scopeInspectSchema(t.Context(),
-				patternScopeFixture(), info, InspectOptions{Exclude: []string{"public.users.name"}, Runtime: must.Must(builtin.New())})
+				patternScopeFixture(), info, InspectOptions{Exclude: []string{"public.users.name"}, Runtime: builtintest.Runtime()})
 
 			c.Assert(patternScopeError(err), qt.Equals, test.wantErr)
 			c.Assert(patternScopeColumns(got), qt.DeepEquals, test.wantColumns)

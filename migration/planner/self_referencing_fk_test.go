@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -48,9 +48,9 @@ func selfReferenceTable(columns, foreignColumns []string, foreignTable string) *
 // key, which is the number the object should appear as.
 func countForeignKeyStatements(c *qt.C, desired *schemamodel.Database, dialect string) (int, string) {
 	c.Helper()
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, &catalog.Database{}, dialect, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, &catalog.Database{}, dialect, builtintest.Runtime()))
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	c.Assert(err, qt.IsNil)

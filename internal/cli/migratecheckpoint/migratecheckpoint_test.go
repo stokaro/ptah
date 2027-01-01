@@ -841,3 +841,42 @@ func TestCheckpointAfterShortAtlasNames(t *testing.T) {
 	c.Assert(files[1].Name(), qt.Equals, "3_b.sql")
 	c.Assert(files[2].Name(), qt.Matches, "[0-9]+_checkpoint.sql")
 }
+
+// --tag names an Atlas checkpoint without changing the file name, and
+// --description names the file without tagging the checkpoint.
+func TestMigrateCheckpointCommand_TagIsStoredInTheDirective(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	seedAtlasMigrations(c, dir)
+
+	out, err := runCheckpoint("--shadow-db", "sqlite://"+filepath.Join(t.TempDir(), "shadow.db"), "--migrations-dir", dir,
+		"--dir-format", "atlas", "--tag", "v1.0", "--description", "snapshot")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	written, err := filepath.Glob(filepath.Join(dir, "*_snapshot.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(written, qt.HasLen, 1)
+	body, err := os.ReadFile(written[0])
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.HasPrefix(string(body), "-- atlas:checkpoint v1.0\n"), qt.IsTrue, qt.Commentf("%s", body))
+}
+
+func TestMigrateCheckpointCommand_TagFailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "the ptah pair", args: []string{"--tag", "v1"}, want: `--tag needs --dir-format=atlas: a ptah checkpoint stores no tag; name it with --description`},
+		{name: "two words", args: []string{"--dir-format", "atlas", "--tag", "two words"}, want: `invalid checkpoint tag "two words": .*`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+
+			_, err := runCheckpoint(append([]string{"--shadow-db", "sqlite://:memory:", "--migrations-dir", dir}, test.args...)...)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+		})
+	}
+}

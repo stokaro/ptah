@@ -896,6 +896,8 @@ func TestNamesAFile(t *testing.T) {
 		{url: "sqlite://file?mode=memory", want: true},
 		{url: "libsql://db.example.com", want: false},
 		{url: "libsql+ws://db.example.com", want: false},
+		{url: "libsql+wss://db.example.com", want: false},
+		{url: "libsql+file:///srv/app.db", want: true},
 		{url: "postgres://localhost/dev", want: false},
 		{url: "docker://postgres/18/dev", want: false},
 	}

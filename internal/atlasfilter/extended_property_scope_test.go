@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featureselect"
 	"ptah.run/migration/schemadiff"
 )
@@ -24,7 +24,7 @@ import (
 // nothing for them.
 func TestScope_AnExcludedTableTakesItsPropertiesOffBothSides(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	properties := []mssqlproperty.Property{
 		{Schema: "dbo", Table: "orders", Name: "retention", Value: "90d"},
 		{Schema: "dbo", Table: "lines", Name: "retention", Value: "30d"},
@@ -62,7 +62,7 @@ func TestScope_AnExcludedTableTakesItsPropertiesOffBothSides(t *testing.T) {
 // schema, and a property on the database by its name alone, outside every
 // schema.
 func TestScope_NamesAPropertyByItsType(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	properties := []mssqlproperty.Property{
 		{Schema: "dbo", Name: "owner", Value: "a"},
 		{Schema: "app", Name: "owner", Value: "b"},

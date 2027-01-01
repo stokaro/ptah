@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -12,7 +11,6 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
@@ -52,7 +50,7 @@ func compareDefinerAfterExclude(t *testing.T, dialect, definer string) (*difftyp
 
 	return schemadiff.CompareWithDatabaseInfo(
 		t.Context(), mysqlDefinerDesired("RETURN 2", "DEFINER"), filtered,
-		mysqlDefinerInfo(dialect), nil, must.Must(builtin.New()),
+		mysqlDefinerInfo(dialect), nil, builtintest.Runtime(),
 	)
 }
 
@@ -85,7 +83,7 @@ func TestCompareWithDatabaseInfoRefusesAForeignDefinerReplacement(t *testing.T) 
 				t.Context(), mysqlDefinerDesired("RETURN 2", test.security),
 				mysqlDefinerCurrent("RETURN 1", "DEFINER", "owner_a@%", "migrator_a@%"),
 				mysqlDefinerInfo(test.dialect),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -110,7 +108,7 @@ func TestCompareWithDatabaseInfoRefusesAForeignDefinerJavaScriptReplacement(t *t
 	current.Functions[0].Language = "javascript"
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(
-		t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()),
+		t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -141,7 +139,7 @@ func TestCompareWithDatabaseInfoNamesTheKindOfARefusedReplacement(t *testing.T) 
 			}}}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil,
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, test.want)
@@ -175,7 +173,7 @@ func TestCompareWithDatabaseInfoRefusesAReplacementWithoutOwnershipFacts(t *test
 				t.Context(), mysqlDefinerDesired("RETURN 2", "DEFINER"),
 				mysqlDefinerCurrent("RETURN 1", "DEFINER", test.definer, test.currentAccount),
 				mysqlDefinerInfo("mysql"),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -197,7 +195,7 @@ func TestCompareWithDatabaseInfoGatesDefinerReplacementOnTheCapability(t *testin
 	diff, err := schemadiff.CompareWithDatabaseInfo(
 		t.Context(), mysqlDefinerDesired("RETURN 2", "DEFINER"),
 		mysqlDefinerCurrent("RETURN 1", "DEFINER", "owner_a", "migrator_a"),
-		postgres, nil, must.Must(builtin.New()),
+		postgres, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -223,7 +221,7 @@ func TestCompareWithDatabaseInfoAllowsDefinerReplacementWithoutTheCapability(t *
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), mysqlDefinerDesired("RETURN 2", "DEFINER"),
 				mysqlDefinerCurrent("RETURN 1", "DEFINER", "owner_a", "migrator_a"),
-				test.info, nil, must.Must(builtin.New()),
+				test.info, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -253,7 +251,7 @@ func TestCompareWithDatabaseInfoAllowsAForeignDefinerLanguageThisTargetSkips(t *
 		t.Context(), desired,
 		mysqlDefinerCurrent("RETURN 1", "DEFINER", "owner_a@%", "migrator_a@%"),
 		mysqlDefinerInfo("mysql"),
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -324,7 +322,7 @@ func TestCompareWithDatabaseInfoAllowsSafeFunctionChanges(t *testing.T) {
 					test.currentAccount,
 				),
 				mysqlDefinerInfo("mysql"),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -376,7 +374,7 @@ func TestCompareWithDatabaseInfoAllowsAForeignDefinerCharacteristicChange(t *tes
 			}}}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo(dialect), nil,
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsModified, qt.HasLen, 1)
@@ -402,7 +400,7 @@ func TestCompareWithDatabaseInfoRefusesAForeignDefinerBodyAndCharacteristicChang
 	}}}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil,
-		must.Must(builtin.New()))
+		builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql procedure "p" with SQL SECURITY DEFINER: catalog definer "owner_a@%".*`)
 	c.Assert(diff, qt.IsNil)
@@ -423,7 +421,7 @@ func mysqlDefinerPair(functionOwner, procedureComment string) (*schemamodel.Data
 func TestCompareWithDatabaseInfoKeepsUnchangedProcedureOfSameName(t *testing.T) {
 	c := qt.New(t)
 	desired, current := mysqlDefinerPair("deploy@%", "")
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsModified, qt.HasLen, 1)
 }
@@ -431,7 +429,7 @@ func TestCompareWithDatabaseInfoKeepsUnchangedProcedureOfSameName(t *testing.T) 
 func TestCompareWithDatabaseInfoRefusesFunctionDespiteProcedureAlter(t *testing.T) {
 	c := qt.New(t)
 	desired, current := mysqlDefinerPair("owner@%", "changed")
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, builtintest.Runtime())
 	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql function "f" with SQL SECURITY DEFINER: catalog definer "owner@%".*`)
 	c.Assert(diff, qt.IsNil)
 }
@@ -451,7 +449,7 @@ func TestCompareMySQLTriggerDefiners(t *testing.T) {
 				{Name: "first", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 1", Definer: test.first},
 				{Name: "second", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 3", Definer: test.second, Follows: "first"},
 			}}
-			_, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+			_, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, builtintest.Runtime())
 			c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql trigger "`+test.want+`" with catalog definer "owner@%".*`)
 		})
 	}
@@ -461,6 +459,6 @@ func TestCompareMySQLCreateForeignSourceDefiner(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{Views: []schemamodel.View{{Name: "v", Body: "SELECT 1", SourceDefiner: "owner@%"}}}
 	current := &catalog.Database{CurrentAccount: "deploy@%"}
-	_, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+	_, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, builtintest.Runtime())
 	c.Assert(err, qt.ErrorMatches, `.*cannot create view "v" with source DEFINER "owner@%" as connected account "deploy@%".*`)
 }

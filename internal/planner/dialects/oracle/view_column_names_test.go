@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
 )
 
@@ -46,7 +45,7 @@ func TestPlanner_RefusesAViewWithoutColumnNames(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), test.diff)
+			nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), test.diff)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(nodes, qt.IsNil)
@@ -74,7 +73,7 @@ func TestPlanner_PlansAViewWhoseColumnsHaveNames(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), test.diff)
+			nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), test.diff)
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodes, qt.HasLen, 1)
 		})

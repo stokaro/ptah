@@ -225,9 +225,9 @@ async function verify(name, code, enabled) {
   }
   process.env = original;
   const title = "Fail on Ptah errors";
-  const script = step(title).split("      run: |\n")[1];
-  assert.ok(script);
-  assert.equal(spawnSync("bash", ["-ec", script], { env: env(title) }).status, code);
+  const script = step(title).match(/^ {6}run: "\$GITHUB_ACTION_PATH\/([\w-]+\.sh)"$/m);
+  assert.ok(script, title + " runs a script of the action");
+  assert.equal(spawnSync("bash", [action + script[1]], { env: { PATH: original.PATH, ...env(title) } }).status, code);
 }
 async function verifyUnits() {
   const comment = require(action + "comment.js");

@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -70,7 +70,7 @@ func TestCompareWithDialect_ASQLServerRoutinesPrincipalIsCompared(t *testing.T) 
 			c := qt.New(t)
 			desired, current := principalRoutines(test.declared, test.held, "BEGIN RETURN 1; END")
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), describingPrincipals(desired), current, "sqlserver", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), describingPrincipals(desired), current, "sqlserver", builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			var got []*mssqldiff.RoutineOptions
@@ -93,7 +93,7 @@ func TestCompareWithDialect_ARoutineIsNotReplacedWithoutThePrincipalItRunsAs(t *
 	c := qt.New(t)
 	desired, current := principalRoutines("", "auditor", "BEGIN RETURN 2; END")
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "sqlserver", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "sqlserver", builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*function dbo.f is replaced, and it holds "ptah.run/mssql/routine-options", which the declaration's source has no way to state.*`)
@@ -108,7 +108,7 @@ func TestCompareReportingUndecidedAdditions_ARoutineKeepsAPrincipalItsSourceCann
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = "sqlserver"
 
-	diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, opts, must.Must(builtin.New()))
+	diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, opts, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsModified, qt.HasLen, 0)
@@ -124,7 +124,7 @@ func TestCompareWithDialect_ARoutineWithNewParametersIsNotReplacedWithoutItsPrin
 	desired, current := principalRoutines("", "auditor", "BEGIN RETURN 1; END")
 	desired.Functions[0].Parameters = "@a int"
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "sqlserver", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "sqlserver", builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*function dbo.f is replaced, and it holds "ptah.run/mssql/routine-options".*`)

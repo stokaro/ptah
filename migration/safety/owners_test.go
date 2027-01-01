@@ -16,7 +16,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -24,7 +24,7 @@ import (
 // owners; an empty target asks every annotator.
 func assessText(c *qt.C, target, statement string) safety.StatementAssessment {
 	c.Helper()
-	assessments, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), target, []string{statement})
+	assessments, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), target, []string{statement})
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessments, qt.HasLen, 1)
 	return assessments[0]
@@ -337,7 +337,7 @@ func TestAssessSQL_FailurePath(t *testing.T) {
 		wantErr string
 	}{
 		{name: "no runtime", wantIs: schemaext.ErrInvalidValue, wantErr: `.*a context and selected feature runtime are required`},
-		{name: "a target without a splitter", runtime: must.Must(builtin.New()), target: "nowhere",
+		{name: "a target without a splitter", runtime: builtintest.Runtime(), target: "nowhere",
 			wantIs: ptaherr.ErrUnsupportedDialect, wantErr: `.*no statement splitter for target "nowhere"`},
 		{name: "a failing splitter", runtime: failingOwners{err: failure}, target: "ledger", wantIs: failure, wantErr: `owner failed`},
 		{name: "a failing annotator", runtime: failingOwners{err: failure}, wantIs: failure, wantErr: `owner failed`},

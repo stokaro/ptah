@@ -54,6 +54,9 @@ type Registry struct {
 	// repointed holds the tags RepointReads fixed, which a PUT no longer moves.
 	repointed map[string]bool
 	refused   map[string]bool
+	// unindexed holds the manifests the referrers API leaves out. A PUT of the
+	// manifest restores the entry unless the value is true.
+	unindexed map[digest.Digest]bool
 	uploadID  int
 }
 
@@ -74,6 +77,7 @@ func Start(c *qt.C, repository string) *Registry {
 		tags:       make(map[string]digest.Digest),
 		repointed:  make(map[string]bool),
 		refused:    make(map[string]bool),
+		unindexed:  make(map[digest.Digest]bool),
 	}
 	prefix := "/v2/" + repository
 	mux := http.NewServeMux()
@@ -268,6 +272,9 @@ func (r *Registry) storeManifest(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 	r.manifests[dgst] = storedManifest{mediaType: request.Header.Get("Content-Type"), body: body}
+	if permanent := r.unindexed[dgst]; !permanent {
+		delete(r.unindexed, dgst)
+	}
 	if !byDigest {
 		r.written[reference] = dgst
 		if !r.repointed[reference] {
@@ -323,6 +330,24 @@ func (r *Registry) EnableIndex() {
 	r.indexEnabled.Store(true)
 }
 
+// ForgetReferrer makes the referrers API leave out the manifest dgst until it
+// is stored again. That is an attachment published before the registry had the
+// index, and a repair by republishing works.
+func (r *Registry) ForgetReferrer(dgst digest.Digest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unindexed[dgst] = false
+}
+
+// NeverIndexReferrer makes the referrers API leave out the manifest dgst
+// whatever is stored later. That is a registry that accepts a republished
+// attachment and builds no entry for it.
+func (r *Registry) NeverIndexReferrer(dgst digest.Digest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unindexed[dgst] = true
+}
+
 func (r *Registry) referrers(w http.ResponseWriter, request *http.Request) {
 	if !r.indexEnabled.Load() {
 		http.NotFound(w, request)
@@ -332,6 +357,9 @@ func (r *Registry) referrers(w http.ResponseWriter, request *http.Request) {
 	index.SchemaVersion = 2
 	r.mu.Lock()
 	for dgst, stored := range r.manifests {
+		if _, missing := r.unindexed[dgst]; missing {
+			continue
+		}
 		var m ocispec.Manifest
 		if json.Unmarshal(stored.body, &m) != nil || m.Subject == nil || m.Subject.Digest.String() != request.PathValue("digest") {
 			continue

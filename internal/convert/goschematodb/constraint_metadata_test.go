@@ -7,15 +7,14 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
 func TestConstraintConversionOwnsOptionalValuesAndDependencies(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{Constraints: []schemamodel.Constraint{{
 		Table: "items", Name: "key", Type: "UNIQUE", Columns: []string{"id"},
 		NullsDistinct: new(false), Requires: []objectidentity.ID{pgextension.Subject(pgextension.Ref("dependency"))},

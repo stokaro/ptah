@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mssql"
 )
 
@@ -36,7 +36,7 @@ func changedIndexedView() *difftypes.SchemaDiff {
 // leaves the view with no index, and a DROP INDEX after it answers Msg 3701.
 func TestChangingAnIndexedViewDropsNoIndex(t *testing.T) {
 	c := qt.New(t)
-	engine := must.Must(builtin.New())
+	engine := builtintest.Runtime()
 
 	nodes, err := mssql.New().GenerateMigrationAST(context.Background(), engine, changedIndexedView())
 
@@ -52,7 +52,7 @@ func TestChangingAnIndexedViewDropsNoIndex(t *testing.T) {
 // dropped.
 func TestRemovingAnIndexOfAnUnchangedViewDropsIt(t *testing.T) {
 	c := qt.New(t)
-	engine := must.Must(builtin.New())
+	engine := builtintest.Runtime()
 	diff := &difftypes.SchemaDiff{IndexesRemoved: []difftypes.IndexRef{{Name: "v_b", TableName: "dbo.v"}}}
 
 	nodes, err := mssql.New().GenerateMigrationAST(context.Background(), engine, diff)

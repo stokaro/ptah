@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -69,7 +68,7 @@ func TestCompareWithDatabaseInfo_ComparesAFunctionsDataAccessAsTheTargetWritesIt
 				&catalog.Database{Functions: []catalog.Function{{
 					Name: "f", Kind: "function", Returns: "int", Volatility: "VOLATILE", Security: "INVOKER", DataAccess: test.held, Body: "RETURN 1",
 				}}},
-				info, opts, must.Must(builtin.New()),
+				info, opts, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -59,7 +58,7 @@ func styleHeld() *catalog.Database {
 // stylePlan plans the change from held to declared in style.
 func stylePlan(c *qt.C, declared *schemamodel.Database, held *catalog.Database, opts planext.Options) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), declared, held,
 		catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public"}, nil, runtime)
 	c.Assert(err, qt.IsNil)
@@ -286,7 +285,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_AnnotatedStyle_HappyPath(t *
 // own spelling of a drop, guard included, since it settles no guard.
 func TestGenerateSchemaDiffSQLStatementsWithOptions_ExactStyleOnMySQL_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "Owner", Name: "owners"}},
 		Fields: []schemamodel.Field{
@@ -346,7 +345,7 @@ func TestPlanner_ExactStyleCreatesNoSchemaTheDatabaseHolds(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(c.Context(), declared(), &catalog.Database{Schemas: test.held}, test.dialect, runtime)
 			c.Assert(err, qt.IsNil)
 

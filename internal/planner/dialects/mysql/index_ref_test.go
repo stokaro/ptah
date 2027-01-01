@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -14,7 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -46,7 +45,7 @@ func TestPlanner_IndexRefs_MySQLFamilyRoutesDuplicateAdditions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -78,7 +77,7 @@ func TestPlanner_IndexRefs_MySQLFamilyRoutesDuplicateRemovals(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff,
 			)
 			c.Assert(err, qt.IsNil)
@@ -112,7 +111,7 @@ func TestPlanner_IndexRefs_MySQLFamilyReplacesOnlyExactRef(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -145,7 +144,7 @@ func TestPlanner_IndexRefs_MySQLFamilyPreservesReplacementAddition(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -176,7 +175,7 @@ func TestPlanner_IndexRefs_MySQLFamilyCaseInsensitiveReplacementDropsFirst(t *te
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(diff, desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -215,7 +214,7 @@ func TestPlanner_IndexRefs_SQLServerSharedPlannerRoutesDuplicateAdditions(t *tes
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, capability.SQLServer2022()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 	c.Assert(err, qt.IsNil)
@@ -250,7 +249,7 @@ func TestPlanner_IndexRefs_SQLServerPreservesIndexPartDirection(t *testing.T) {
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, capability.SQLServer2022()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 
@@ -283,7 +282,7 @@ func TestPlanner_IndexRefs_SQLServerPreservesFilteredIndexPredicate(t *testing.T
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, capability.SQLServer2022()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 
@@ -313,7 +312,7 @@ func TestPlanner_IndexRefs_SQLServerUnknownCollationOrdersPotentialReplacementSa
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, capability.SQLServer2022()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 	c.Assert(err, qt.IsNil)
@@ -348,7 +347,7 @@ func TestPlanner_IndexRefs_SQLServerCaseInsensitiveReplacementDropsFirst(t *test
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, capability.SQLServer2022()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 	c.Assert(err, qt.IsNil)
@@ -384,7 +383,7 @@ func TestPlanner_IndexRefs_SQLServerCaseSensitiveVariantsRemainIndependent(t *te
 
 	nodes, err := mysql.NewForDialect(platform.SQLServer, capability.SQLServer2022()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 	c.Assert(err, qt.IsNil)

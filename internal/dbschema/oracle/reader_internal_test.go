@@ -233,6 +233,7 @@ func TestQueriesExcludeTheRecycleBin(t *testing.T) {
 		{name: "referenced keys exclude recycled tables", query: referencedKeyQuery, want: "c.table_name NOT LIKE 'BIN$%'"},
 		{name: "indexes exclude recycled tables", query: indexQuery, want: "i.table_name NOT LIKE 'BIN$%'"},
 		{name: "indexes exclude recycled indexes", query: indexQuery, want: "i.index_name NOT LIKE 'BIN$%'"},
+		{name: "indexes exclude the refresh index of a materialized view", query: indexQuery, want: `'I_SNAP$_' || RTRIM(SUBSTRB(mview_name, 1, 116)) AS refresh_index`},
 	}
 
 	for _, tt := range tests {

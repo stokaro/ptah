@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/generator"
+	"ptah.run/migration/migrator"
 )
 
 func TestAtlasCheckpointArtifact_DirectiveIsTheFirstLine(t *testing.T) {
@@ -153,4 +154,64 @@ func TestResolveAtlasCheckpointVersion_UsesTimestampOnOrdinaryHistory(t *testing
 	// 14 digits is the Atlas timestamp width, and specifically not the 10-digit
 	// ptah width that format auto-detection refuses to read as Atlas.
 	c.Assert(strconv.FormatInt(version, 10), qt.HasLen, 14)
+}
+
+// The tag stands on the line of the directive, and a directive that follows it
+// keeps its place. The migration reader takes the file for a checkpoint, which
+// is what the accepted words are for.
+func TestRenderAtlasCheckpoint_StoresTheTag(t *testing.T) {
+	tests := []struct {
+		name  string
+		tag   string
+		upSQL string
+		want  string
+	}{
+		{name: "no tag", upSQL: "SELECT 1;", want: "-- atlas:checkpoint\n\nSELECT 1;\n"},
+		{name: "a version", tag: "v1.0", upSQL: "SELECT 1;", want: "-- atlas:checkpoint v1.0\n\nSELECT 1;\n"},
+		{name: "a path", tag: "release/2026-11", upSQL: "SELECT 1;", want: "-- atlas:checkpoint release/2026-11\n\nSELECT 1;\n"},
+		{name: "with a transaction mode", tag: "v1", upSQL: "-- +ptah no_transaction\nSELECT 1;",
+			want: "-- atlas:checkpoint v1\n-- atlas:txmode none\n\nSELECT 1;\n"},
+		{name: "an empty body", tag: "v1", want: "-- atlas:checkpoint v1\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			name, contents, err := generator.RenderAtlasCheckpoint(7, "", tt.upSQL, generator.CheckpointWriteOptions{Tag: tt.tag})
+			c.Assert(err, qt.IsNil)
+			checkpoint, err := migrator.AtlasCheckpointFromSQL(name, contents)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(name, qt.Equals, "7_checkpoint.sql")
+			c.Assert(contents, qt.Equals, tt.want)
+			c.Assert(checkpoint, qt.IsTrue)
+		})
+	}
+}
+
+// A word the reader would not take for a tag would turn the written file into an
+// ordinary migration, so nothing is written for one.
+func TestCheckpointTag_FailurePath(t *testing.T) {
+	for _, tag := range []string{"two words", "v1.", "-v1", "v1\nDROP TABLE users", "версия"} {
+		t.Run(strconv.Quote(tag), func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+
+			_, err := generator.WriteAtlasCheckpointFileWithOptions(dir, 7, "", "SELECT 1;", generator.CheckpointWriteOptions{Tag: tag})
+
+			c.Assert(err, qt.ErrorMatches, `invalid checkpoint tag .*: a tag is one word .*`)
+			entries, err := os.ReadDir(dir)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 0)
+		})
+	}
+
+	t.Run("the reversible pair", func(t *testing.T) {
+		c := qt.New(t)
+
+		_, _, err := generator.WriteCheckpointFilesWithOptions(c.TempDir(), 7, "cp", "SELECT 1;", "SELECT 2;", generator.CheckpointWriteOptions{Tag: "v1"})
+
+		c.Assert(err, qt.ErrorMatches, `checkpoint tag "v1": the reversible checkpoint pair stores no tag`)
+	})
 }

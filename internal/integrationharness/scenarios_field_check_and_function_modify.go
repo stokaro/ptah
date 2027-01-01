@@ -19,9 +19,7 @@ import (
 //   - get_current_tenant_id: volatility tightens from STABLE to IMMUTABLE.
 func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "Function attribute modification reads pg_proc; PostgreSQL-only", func() error {
-			return nil
-		})
+		return notApplicable("Function attribute modification reads pg_proc; PostgreSQL-only")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -101,9 +99,7 @@ func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschem
 // additions, renames, removals and a changed expression under the same name.
 func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "Field-level CHECK lifecycle reads pg_constraint; PostgreSQL-only", func() error {
-			return nil
-		})
+		return notApplicable("Field-level CHECK lifecycle reads pg_constraint; PostgreSQL-only")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)

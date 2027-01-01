@@ -70,8 +70,9 @@ It returns 1 when a check fails, so a pipeline can gate on it.`,
 func runProbe(
 	ctx context.Context, out io.Writer, options commonOptions, format string, timeout time.Duration,
 ) error {
-	if format != "text" && format != "json" {
-		return fmt.Errorf("invalid --format value %q: text or json", format)
+	format, err := readFormat(format)
+	if err != nil {
+		return err
 	}
 	loaded, err := options.spec.resolve(ctx)
 	if err != nil {

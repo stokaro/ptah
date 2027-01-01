@@ -23,7 +23,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/migration/schemadiff"
 )
@@ -118,7 +118,7 @@ func TestCompare_DomainColumnSelfDiffPlansNothing(t *testing.T) {
 			}
 
 			diff := must.Must(schemadiff.CompareWithDialect(
-				t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", must.Must(builtin.New()))), database, "postgres", must.Must(builtin.New()),
+				t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", builtintest.Runtime())), database, "postgres", builtintest.Runtime(),
 			))
 
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
@@ -178,7 +178,7 @@ func TestCompare_NonDomainColumnSelfDiffPlansNothing(t *testing.T) {
 			}
 
 			diff := must.Must(schemadiff.CompareWithDialect(
-				t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", must.Must(builtin.New()))), database, "postgres", must.Must(builtin.New()),
+				t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", builtintest.Runtime())), database, "postgres", builtintest.Runtime(),
 			))
 
 			c.Assert(diff.TablesModified, qt.HasLen, 0)

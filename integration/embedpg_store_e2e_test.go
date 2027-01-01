@@ -756,7 +756,7 @@ func assertRetirementIsTerminal(
 ) {
 	c.Helper()
 	_, err := db.ExecContext(ctx, `CREATE TABLE public.retire_articles (
-		id BIGINT PRIMARY KEY, embedding_old_generation TEXT)`)
+		id BIGINT PRIMARY KEY, embedding_old TEXT, embedding_old_generation TEXT)`)
 	c.Assert(err, qt.IsNil)
 	_, err = store.RegisterGeneration(ctx, embedstore.Generation{
 		Identity: "gen-retire", SpecDigest: "spec-1", Reproducibility: "full", Dimension: 8,
@@ -960,7 +960,7 @@ func assertRetirementRecountsAfterAnInFlightTargetWrite(
 	c.Assert(stored, qt.DeepEquals, run)
 	rows, readErr := embedpg.CountGenerationRows(ctx, db, generation)
 	c.Assert(readErr, qt.IsNil)
-	c.Assert(rows, qt.Equals, 1)
+	c.Assert(rows.Count, qt.Equals, 1)
 }
 
 func assertRetirementKeepsAnOutboxForAnOrphanReader(

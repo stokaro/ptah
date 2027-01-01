@@ -30,6 +30,11 @@ func TestGuardValidate_HappyPathSettingType(t *testing.T) {
 		{name: "a fraction with no leading digit", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS max_execution_time = .5e1, mutations_sync = 1"},
 		{name: "a setting with no value", statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS optimize_on_insert, max_threads = 2"},
 		{name: "an INSERT's settings before its rows", statement: "INSERT INTO ptah_dev.t SETTINGS async_insert = 0, wait_for_async_insert = 1 VALUES (1)"},
+		{
+			name: "overflow modes set to throw",
+			statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS " +
+				"read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw'",
+		},
 		{name: "the allowed DDL output mode", statement: "SET distributed_ddl_output_mode = 'none'"},
 		{name: "the allowed join algorithm", statement: "INSERT INTO ptah_dev.t SELECT a.x FROM ptah_dev.a JOIN ptah_dev.b ON a.x = b.x SETTINGS join_algorithm = 'hash'"},
 		{name: "the allowed DateTime input format", statement: "SET date_time_input_format = 'best_effort'"},
@@ -102,7 +107,7 @@ func TestGuardValidate_FailurePathSettingType(t *testing.T) {
 				"format_schema = 'SELECT throwIf(1, ''ran'')', format_schema_message_name = 'M' FORMAT Protobuf",
 			wantErr: `clickhouse migration replay rejects format_schema_source setting because its type on the server is String, ` +
 				`and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, ` +
-				`or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: ` +
+				`an overflow mode set to throw, or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: ` +
 				`a setting of text can make the server run SQL ` +
 				`or write a file that no clause of the statement names; leave the setting out of the migration`,
 		},
@@ -131,6 +136,21 @@ func TestGuardValidate_FailurePathSettingType(t *testing.T) {
 			name:      "an enumeration",
 			statement: "SET dialect = 'clickhouse'",
 			wantErr:   `.* rejects dialect setting because its type on the server is Dialect, .*`,
+		},
+		{
+			name:      "an overflow mode that cuts a result short",
+			statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS read_overflow_mode = 'break'",
+			wantErr:   `.* rejects read_overflow_mode setting because its type on the server is OverflowMode, .*`,
+		},
+		{
+			name:      "an overflow mode with no value",
+			statement: "INSERT INTO ptah_dev.t SELECT x FROM ptah_dev.a SETTINGS max_threads = 2, timeout_overflow_mode",
+			wantErr:   `.* rejects timeout_overflow_mode setting because its type on the server is OverflowMode, .*`,
+		},
+		{
+			name:      "a setting after an overflow mode set to throw",
+			statement: "INSERT INTO ptah_dev.s SELECT x FROM ptah_dev.a SETTINGS read_overflow_mode = 'throw', format_schema_source = 'query'",
+			wantErr:   `.* rejects format_schema_source setting because .*`,
 		},
 		{
 			name:      "a name in another letter case",

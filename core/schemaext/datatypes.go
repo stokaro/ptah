@@ -71,10 +71,8 @@ type TypeRebuilder interface {
 // it, so a host reads the types without a refusal of its own to handle.
 func DefinedTypes(objects Objects) []DefinedType {
 	var result []DefinedType
-	for _, ref := range objects.Refs() {
-		if definer, ok := objects.values[ref.Key()].Value.(TypeDefiner); ok {
-			result = append(result, definer.DefinedType(ref).Clone())
-		}
+	for _, object := range objects.orderedWhere(implements[TypeDefiner]) {
+		result = append(result, object.Value.(TypeDefiner).DefinedType(object.Ref).Clone())
 	}
 	return result
 }

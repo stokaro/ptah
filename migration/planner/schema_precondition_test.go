@@ -14,8 +14,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -293,11 +293,11 @@ func planForDialect(
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = dialect
 	opts.IdentifierSemantics = &semantics
-	diff := must.Must(schemadiff.CompareWithOptions(c.Context(), declared, live, opts, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithOptions(c.Context(), declared, live, opts, builtintest.Runtime()))
 	diff.IdentifierSemantics = &semantics
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	c.Assert(err, qt.IsNil)

@@ -18,10 +18,10 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 )
 
@@ -92,8 +92,7 @@ func TestAtlasInspectRefusedBlockGate(t *testing.T) {
 			omit, gateErr := atlasInspectOmitsRefusedBlocks()
 			c.Assert(gateErr, qt.IsNil)
 			var diagnostics bytes.Buffer
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			report, err := atlasreport.NewSchemaInspectReport(c.Context(),
 				refusedBlockGateDatabase(),
 				&catalog.Database{},
@@ -162,8 +161,7 @@ func TestAtlasInspectKeepsAReferencedBlockInEitherState(t *testing.T) {
 				Type:        "integer",
 				DefaultExpr: "nextval('lonely_seq'::regclass)",
 			})
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			report, err := atlasreport.NewSchemaInspectReport(c.Context(),
 				db,
 				&catalog.Database{},

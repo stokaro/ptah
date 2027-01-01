@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -29,7 +28,7 @@ func nestedSource(tags schemamodel.Field) *schemamodel.Database {
 // nestedDatabase holds the table events with columns beside its key, read in
 // full.
 func nestedDatabase(c *qt.C, columns []catalog.Column) *catalog.Database {
-	models := must.Must(builtin.New()).Codecs().Definitions()
+	models := builtintest.Runtime().Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
 	})]
@@ -98,7 +97,7 @@ func TestClickHouseNestedColumn(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := nestedSource(test.tags)
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, nestedDatabase(c, test.held), "clickhouse", runtime)
@@ -115,7 +114,7 @@ func TestClickHouseNestedColumn(t *testing.T) {
 // Tables of one name in two databases each keep the shape they have.
 func TestClickHouseNestedColumn_ReadsTheTableOfItsDatabase(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const pairs = "Nested(name String, value UInt32)"
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Schema: "a", Name: "events", StructName: "A"}, {Schema: "b", Name: "events", StructName: "B"}},

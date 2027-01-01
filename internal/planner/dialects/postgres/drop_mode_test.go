@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -26,7 +26,7 @@ func planColumnRemoval(c *qt.C, dialect string, caps capability.Capabilities) []
 		}},
 	}
 	nodes, err := postgres.NewForDialect(dialect, caps).
-		GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	return renderedStatements(c, nodes, caps, dialect)
 }
@@ -47,7 +47,7 @@ func TestPlanner_DropsAPostgresColumnWithCascade(t *testing.T) {
 func planRemovalStatements(c *qt.C, dialect string, caps capability.Capabilities, diff *difftypes.SchemaDiff) []string {
 	c.Helper()
 	nodes, err := postgres.NewForDialect(dialect, caps).
-		GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	var statements []string
 	for _, node := range nodes {

@@ -32,7 +32,7 @@ func (h *Host) goCoverage(limits []coverage.Object) (schemaext.Coverage, error) 
 	}
 	var combined schemaext.Coverage
 	for _, engine := range h.description.GetEngines() {
-		if len(engine.GetGoSourceDirectives()) == 0 {
+		if !readsGoSource(engine) {
 			continue
 		}
 		var selected []coverage.Object

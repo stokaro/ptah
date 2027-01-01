@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -33,7 +33,7 @@ func TestConvertDBSchemaToGoSchema_DescribesADenyAsDenied(t *testing.T) {
 				IsPartialRevoke: true, Denied: true, GrantedBy: "dbo",
 			},
 		},
-	}, "sqlserver", must.Must(builtin.New())))
+	}, "sqlserver", builtintest.Runtime()))
 
 	c.Assert(privilegeTargets(converted.Grants), qt.DeepEquals, []string{"SELECT TABLE dbo.t"})
 	c.Assert(privilegeTargets(converted.DeniedGrants), qt.DeepEquals, []string{"UPDATE TABLE dbo.t", "SELECT TABLE dbo.t (secret)"})

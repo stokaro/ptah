@@ -1000,42 +1000,16 @@ func publicationCommitMarkerName(w *WriterDir) string {
 }
 
 func writePublicationJournal(w *WriterDir, journal publicationJournal) error {
-	return writePublicationJournalWithPublisher(
-		w,
-		journal,
-		func(tempName, journalName string) error {
-			mode, err := detectPublicationMode(w.parent, tempName)
-			if err != nil {
-				return err
-			}
-			return publishStagedFile(w.parent, tempName, journalName, mode)
-		},
-	)
+	return writePublicationJournalWithModeDetector(w, journal, detectPublicationMode)
 }
 
-func writePublicationJournalWithLink(
+// writePublicationJournalWithModeDetector stages the journal next to the
+// migration directory and publishes it in the mode detectMode answers: by hard
+// link, or by an exclusive copy where the filesystem has no links.
+func writePublicationJournalWithModeDetector(
 	w *WriterDir,
 	journal publicationJournal,
-	link func(string, string) error,
-) error {
-	return writePublicationJournalWithPublisher(
-		w,
-		journal,
-		func(tempName, journalName string) error {
-			if err := link(tempName, journalName); err != nil {
-				if copyErr := copyFileExclusive(w.parent, tempName, journalName); copyErr != nil {
-					return errors.Join(err, copyErr)
-				}
-			}
-			return nil
-		},
-	)
-}
-
-func writePublicationJournalWithPublisher(
-	w *WriterDir,
-	journal publicationJournal,
-	publish func(string, string) error,
+	detectMode func(*pathguard.OpenedDirectory, string) (publicationMode, error),
 ) error {
 	contents, err := json.Marshal(journal)
 	if err != nil {
@@ -1046,7 +1020,11 @@ func writePublicationJournalWithPublisher(
 	if err != nil {
 		return err
 	}
-	if err := publish(tempName, journalName); err != nil {
+	mode, err := detectMode(w.parent, tempName)
+	if err == nil {
+		err = publishStagedFile(w.parent, tempName, journalName, mode)
+	}
+	if err != nil {
 		return errors.Join(err, removeRootedFiles(w.parent, []string{tempName}))
 	}
 	return w.parent.Sync()
@@ -1376,45 +1354,6 @@ func stageArtifactBatch(
 	}
 	batch.mode = mode
 	return batch, nil
-}
-
-func stageMigrationBatch(
-	w *WriterDir,
-	name string,
-	contents []MigrationFileContent,
-) (migrationBatch, error) {
-	if len(contents) == 0 {
-		return migrationBatch{}, errors.New("migration SQL is empty")
-	}
-	for _, content := range contents {
-		if strings.TrimSpace(content.SQL) == "" {
-			return migrationBatch{}, errors.New("migration SQL is empty")
-		}
-	}
-	fsys, err := w.FS()
-	if err != nil {
-		return migrationBatch{}, err
-	}
-	version, err := nextMigrationVersionFS(fsys, len(contents))
-	if err != nil {
-		return migrationBatch{}, err
-	}
-	return stageMigrationBatchAt(w, name, version, contents)
-}
-
-func stageMigrationBatchAt(
-	w *WriterDir,
-	name string,
-	version int64,
-	contents []MigrationFileContent,
-) (migrationBatch, error) {
-	return stageMigrationBatchAtInFormat(
-		w,
-		name,
-		consecutiveVersions(version, len(contents)),
-		contents,
-		atlasmigrateimport.FormatAtlas,
-	)
 }
 
 func stageMigrationBatchAtInFormat(

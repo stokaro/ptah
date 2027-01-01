@@ -6,7 +6,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 )
 
 // readColumnDependents records the policies and the triggers that read a column
@@ -19,7 +18,7 @@ import (
 // CockroachDB keeps no such rows, and the description then says that the read
 // did not look.
 func (r *Reader) readColumnDependents(ctx context.Context, schema *catalog.Database) error {
-	if r.dialect == platform.CockroachDB || !r.caps.Has(capability.PostgresCatalogFunctions) {
+	if r.dialect == platform.CockroachDB {
 		return nil
 	}
 	const query = `

@@ -190,7 +190,7 @@ func configure(o options, getenv func(string) string) (conformance.Config, error
 		config.Live = &conformance.Live{Address: address}
 		if loaded != nil {
 			config.Live.Schemas, config.Live.LockName, config.Live.InProcessLocks = loaded.schemas, loaded.lockName, loaded.inProcessLocks
-			config.Live.Changes, config.Live.Refused = loaded.changes, loaded.refused
+			config.Live.Changes, config.Live.Refused, config.Live.Calls = loaded.changes, loaded.refused, loaded.liveCalls
 		}
 	}
 	return config, nil
@@ -221,7 +221,11 @@ func printJSON(stdout, stderr io.Writer, value any) int {
 
 func printText(stdout io.Writer, report *conformance.Report) {
 	labels := map[conformance.Status]string{conformance.Passed: "PASS", conformance.Failed: "FAIL", conformance.NotApplicable: "N/A "}
+	skipped := 0
 	for _, result := range report.Results {
+		if result.Status == conformance.NotApplicable {
+			skipped++
+		}
 		line := labels[result.Status] + " " + result.ID
 		if result.Detail != "" {
 			line += ": " + strings.ReplaceAll(result.Detail, "\n", "\n      ")
@@ -229,6 +233,7 @@ func printText(stdout io.Writer, report *conformance.Report) {
 		fmt.Fprintln(stdout, line)
 	}
 	if report.Provider != nil {
-		fmt.Fprintf(stdout, "%s %s against contract %s: %d failed\n", report.Provider.ID, report.Provider.Version, report.Contract, len(report.Failures()))
+		fmt.Fprintf(stdout, "%s %s against contract %s: %d failed, %d not applicable\n", report.Provider.ID, report.Provider.Version, report.Contract,
+			len(report.Failures()), skipped)
 	}
 }

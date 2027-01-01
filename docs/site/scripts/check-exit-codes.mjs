@@ -29,9 +29,12 @@ function tableRows(source) {
     .filter((line) => line.startsWith('|') && !separatorRow.test(line));
 }
 
-// missingRows returns the reference rows the site page does not reproduce.
-function missingRows(source, site) {
-  return tableRows(source).filter((row) => !site.includes(row));
+// missingRows returns the table rows of one page that the other does not
+// reproduce. Ask it both ways: a row that only the site has is a command the
+// reference never received, and comparing in one direction cannot see it.
+function missingRows(from, to) {
+  const present = new Set(tableRows(to));
+  return tableRows(from).filter((row) => !present.has(row));
 }
 
 function assert(condition, message) {
@@ -86,6 +89,13 @@ function selftest() {
     'a dropped code-span row must still be caught',
   );
 
+  const siteOnlyRow = '| `1` | Negative result. |';
+  const withSiteOnlyRow = `${mirrored}\n${siteOnlyRow}`;
+  assert(
+    missingRows(withSiteOnlyRow, source).includes(siteOnlyRow),
+    'a row that only the site has must be caught',
+  );
+
   console.log('check-exit-codes.mjs --selftest: OK');
 }
 
@@ -97,12 +107,17 @@ function main() {
 
   const source = readFileSync(sourcePath, 'utf8');
   const site = readFileSync(sitePath, 'utf8');
-  const missing = missingRows(source, site);
+  const gaps = [
+    { page: sitePath, rows: missingRows(source, site) },
+    { page: sourcePath, rows: missingRows(site, source) },
+  ].filter((gap) => gap.rows.length > 0);
 
-  if (missing.length > 0) {
-    console.error(`${sitePath} is missing ${missing.length} exit-code reference row(s):`);
-    for (const row of missing) {
-      console.error(`- ${row}`);
+  if (gaps.length > 0) {
+    for (const { page, rows } of gaps) {
+      console.error(`${page} is missing ${rows.length} exit-code reference row(s):`);
+      for (const row of rows) {
+        console.error(`- ${row}`);
+      }
     }
     process.exitCode = 1;
     return;

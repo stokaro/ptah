@@ -715,27 +715,19 @@ func (m *Migrator) writeMigrationLogEntry(ctx context.Context, entry MigrationLo
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.migrationLogTable()))
 	return entry, executeSQLOn(ctx, m.conn, query,
 		entry.RunID, entry.Seq, entry.Operation, entry.Version, string(entry.State),
-		m.nullableText(entry.Actor), string(entry.ActorSource), m.nullableText(entry.Checksum),
-		entry.At, m.nullableText(entry.Error), m.nullableText(entry.RunReference), m.nullableText(entry.ActorOrigin),
-		m.nullableText(entry.Repeatable))
+		nullableText(entry.Actor), string(entry.ActorSource), nullableText(entry.Checksum),
+		entry.At, nullableText(entry.Error), nullableText(entry.RunReference), nullableText(entry.ActorOrigin),
+		nullableText(entry.Repeatable))
 }
 
 // nullableText writes an empty string as NULL, because Oracle reads one back
 // that way whatever was sent and a column that means "nothing here" should not
 // mean two different things depending on the engine.
-//
-// The NULL carries its type on YDB, which binds every value with a type and
-// refuses an untyped one: measured on 26.2.1.14, a nil argument for a Utf8
-// column answers `Failed to convert 'txt': Void to Optional<Utf8>`, and a nil
-// *string is accepted.
-func (m *Migrator) nullableText(value string) any {
-	if value != "" {
-		return value
+func nullableText(value string) any {
+	if value == "" {
+		return nil
 	}
-	if m.revisionTable().TypedNulls {
-		return (*string)(nil)
-	}
-	return nil
+	return value
 }
 
 func (m *Migrator) nextMigrationLogSeq() int64 {

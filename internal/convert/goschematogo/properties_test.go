@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematogo"
 )
@@ -41,7 +40,7 @@ func TestRender_PreservesTableProperties(t *testing.T) {
 
 func TestRender_EncodesSelectedOwnedTableFacets(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	facets := must.Must(schemaext.NewFacets(&chschema.DesiredTable{
 		Engine:     chschema.Setting{State: chschema.Explicit, Value: "MergeTree"},
 		OrderBy:    chschema.Setting{State: chschema.Default},
@@ -89,7 +88,7 @@ func TestRender_RefusesConflictingOwnedProperties(t *testing.T) {
 	db := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "events", StructName: "Events", Overrides: map[string]map[string]string{
 		"clickhouse": {"engine": "Memory", "engine.state": "default"},
 	}}}}
-	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "clickhouse", Runtime: must.Must(builtin.New())})
+	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "clickhouse", Runtime: builtintest.Runtime()})
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(files, qt.IsNil)
 	c.Assert(db.Tables[0].Overrides["clickhouse"], qt.HasLen, 2)

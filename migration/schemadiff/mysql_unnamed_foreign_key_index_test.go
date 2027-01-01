@@ -11,7 +11,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -65,7 +65,7 @@ func indexOn(name string, columns ...string) catalog.Index {
 func removedIndexes(dialect string, desired *schemamodel.Database, current *catalog.Database) []string {
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = dialect
-	return removedIndexNames(must.Must(schemadiff.CompareWithOptions(context.Background(), desired, current, opts, must.Must(builtin.New()))))
+	return removedIndexNames(must.Must(schemadiff.CompareWithOptions(context.Background(), desired, current, opts, builtintest.Runtime())))
 }
 
 // TestCompare_TheIndexMySQLBuildsForAnUnnamedKeyIsTheKeys covers the

@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
@@ -53,7 +52,7 @@ func keyPlan(c *qt.C, dialect, held, desired, boundTo string, also ...catalog.Co
 	current.Constraints = append(current.Constraints, also...)
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &desiredSchema, current, dialect, runtime)
 	c.Assert(err, qt.IsNil)
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, dialect,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, dialect,
 		planext.Options{Capabilities: capability.ForDialect(dialect), Statements: planext.StatementStyleExact})
 	c.Assert(err, qt.IsNil)
 	return statements
@@ -208,9 +207,9 @@ func TestReplacedKeyUnderAForeignKeySpelledInAnotherCase(t *testing.T) {
 			t.Run(dialect+"/"+referenced, func(t *testing.T) {
 				c := qt.New(t)
 				diff := must.Must(schemadiff.CompareSchemas(t.Context(),
-					schema("uk2", referenced), schema("uk1", referenced), dialect, must.Must(builtin.New())))
+					schema("uk2", referenced), schema("uk1", referenced), dialect, builtintest.Runtime()))
 				c.Assert(diff.ConstraintsRemoved, qt.HasLen, 2)
-				plan, err := planner.GenerateSchemaDiffSQL(t.Context(), must.Must(builtin.New()), diff, dialect)
+				plan, err := planner.GenerateSchemaDiffSQL(t.Context(), builtintest.Runtime(), diff, dialect)
 				c.Assert(err, qt.IsNil)
 				c.Assert(plan, qt.Matches, `(?si).*DROP CONSTRAINT[^;]*fk.*DROP CONSTRAINT[^;]*uk1.*ADD CONSTRAINT[^;]*uk2.*ADD CONSTRAINT[^;]*fk.*`)
 			})

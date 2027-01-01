@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -86,7 +85,7 @@ func TestComposite_BareAndDefaultSchemaTableCompared_FailurePath(t *testing.T) {
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), database, &catalog.Database{}, catalog.ServerInfo{
 		Dialect:             platform.Postgres,
 		IdentifierSemantics: identifier.ForDialect(platform.Postgres),
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*table "accounts" is declared twice.*`)
 	c.Assert(diff, qt.IsNil)
@@ -104,7 +103,7 @@ func TestComposite_BareAndDefaultSchemaTableOnAnotherSearchPath_HappyPath(t *tes
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), database, &catalog.Database{}, catalog.ServerInfo{
 		Dialect:             platform.Postgres,
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesAdded, qt.HasLen, 2)

@@ -9,7 +9,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
@@ -53,9 +52,9 @@ func TestGenerateSchemaDiffSQLStatements_TakesADeclaredGrantOption_HappyPath(t *
 			database := &catalog.Database{Grants: []catalog.Grant{
 				{Role: "u48", Privilege: "SELECT", ObjectType: "TABLE", Schema: test.schema, ObjectName: strings.TrimPrefix(test.table, test.schema+"."), WithOption: true},
 			}}
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, database, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, database, test.dialect, builtintest.Runtime()))
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, test.dialect)
+			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(statements, qt.DeepEquals, test.want)
@@ -73,9 +72,9 @@ func TestGenerateSchemaDiffSQLStatements_TakesADeclaredGrantOption_FailurePath(t
 	database := &catalog.Database{Grants: []catalog.Grant{
 		{Role: "u48", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "t48", WithOption: true},
 	}}
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, database, platform.SQLite, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, database, platform.SQLite, builtintest.Runtime()))
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, platform.SQLite)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), diff, platform.SQLite)
 
 	c.Assert(err, qt.ErrorMatches, `sqlite: roles and grants are not supported: u48`)
 	c.Assert(statements, qt.IsNil)

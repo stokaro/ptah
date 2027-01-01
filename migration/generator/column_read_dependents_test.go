@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -81,7 +80,7 @@ func TestColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 			desired.Fields[1].Nullable = !test.notNull
 			current.ColumnDependents = []catalog.ColumnDependent{test.dependent}
 			current.Views, desired.Views = test.views, test.declaredViews
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)

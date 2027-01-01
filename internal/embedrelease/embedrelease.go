@@ -89,8 +89,6 @@ type Verification struct {
 	// A record that listed only findings would read the same whether a layer
 	// passed or was never asked, and those are different facts.
 	Unmeasured []string `json:"unmeasured,omitempty"`
-	// Retrieval is what an evaluation found, when one ran.
-	Retrieval *Retrieval `json:"retrieval,omitempty"`
 	// MeasuredAt is when.
 	MeasuredAt time.Time `json:"measured_at"`
 }
@@ -101,26 +99,6 @@ type Finding struct {
 	Severity string `json:"severity"`
 	Summary  string `json:"summary"`
 	Count    int    `json:"count,omitempty"`
-}
-
-// Retrieval is what an evaluation measured.
-type Retrieval struct {
-	// CorpusDigest is what it was measured against.
-	CorpusDigest string `json:"corpus_digest"`
-	// QueryParameters are the settings it was measured under.
-	//
-	// Without them the numbers below are not comparable to any others, which
-	// is ADR 0010's measurement and the reason this field is not optional.
-	QueryParameters string `json:"query_parameters"`
-	// The numbers.
-	RecallAtK      float64 `json:"recall_at_k"`
-	MRR            float64 `json:"mrr"`
-	NDCG           float64 `json:"ndcg"`
-	ExactAgreement float64 `json:"exact_agreement"`
-	Cases          int     `json:"cases"`
-	ExactCases     int     `json:"exact_cases"`
-	// Blockers are what it refused for, empty when nothing did.
-	Blockers []string `json:"blockers,omitempty"`
 }
 
 // Cutover is what was done.
@@ -341,12 +319,6 @@ func (v Verification) components(timeComponents []string) []string {
 		"source_rows", strconv.Itoa(v.SourceRows), "target_rows", strconv.Itoa(v.TargetRows),
 	}
 	components = append(components, timeComponents...)
-	// The retrieval block comes before the two lists because it is the last
-	// fixed-length part: an absent one renders two components and a present one
-	// eleven, and both begin with a literal that says which, so nothing after
-	// the header can be mistaken for it.
-	components = append(components, v.Retrieval.components()...)
-
 	// One count, on the first of the two adjacent variable-length lists. The
 	// second needs none because nothing follows it, and a second count would
 	// answer the same question -- which is how both come to be unmeasurable:
@@ -361,23 +333,6 @@ func (v Verification) components(timeComponents []string) []string {
 			finding.Layer, finding.Severity, finding.Summary, strconv.Itoa(finding.Count))
 	}
 	return append(components, sortedCopy(v.Unmeasured)...)
-}
-
-// components renders the retrieval half of a verification digest.
-func (r *Retrieval) components() []string {
-	if r == nil {
-		// Absent and present-with-zeroes are different records: one is an
-		// evaluation nobody ran, the other is one that found nothing.
-		return []string{"retrieval", "none"}
-	}
-	return []string{
-		"retrieval", "present",
-		"corpus", r.CorpusDigest, "parameters", r.QueryParameters,
-		"recall", formatNumber(r.RecallAtK), "mrr", formatNumber(r.MRR),
-		"ndcg", formatNumber(r.NDCG), "exact_agreement", formatNumber(r.ExactAgreement),
-		"cases", strconv.Itoa(r.Cases), "exact_cases", strconv.Itoa(r.ExactCases),
-		"blockers", strconv.Itoa(len(r.Blockers)),
-	}
 }
 
 // Digest is the cutover's content address.
@@ -412,11 +367,6 @@ func sortedCopy(values []string) []string {
 	ordered := append([]string(nil), values...)
 	sort.Strings(ordered)
 	return ordered
-}
-
-// formatNumber renders a measurement the same way every time.
-func formatNumber(value float64) string {
-	return strconv.FormatFloat(value, 'f', 6, 64)
 }
 
 // formatTime renders an optional instant, including its absence.

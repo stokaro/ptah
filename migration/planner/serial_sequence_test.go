@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -23,7 +22,7 @@ import (
 // nothing and report the column synced.
 func TestEveryBuiltInPlannerRefusesSerialSequenceChanges(t *testing.T) {
 	c := qt.New(t)
-	dialects := must.Must(builtin.New()).Targets()
+	dialects := builtintest.Runtime().Targets()
 	c.Assert(len(dialects) >= 8, qt.IsTrue, qt.Commentf("registered dialects: %v", dialects))
 
 	id := schemamodel.Field{StructName: "User", Name: "id", Type: "BIGSERIAL", Primary: true, AutoInc: true,
@@ -41,7 +40,7 @@ func TestEveryBuiltInPlannerRefusesSerialSequenceChanges(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := planner.GenerateSchemaDiffAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, dialect,
 			)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

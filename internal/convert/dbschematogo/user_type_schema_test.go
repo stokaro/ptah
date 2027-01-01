@@ -10,8 +10,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -117,7 +117,7 @@ func TestConvertDBSchemaToGoSchema_NamesTheSchemaOfATypeWithANamesake(t *testing
 				Tables: []catalog.Table{{Schema: "b", Name: "t", Columns: []catalog.Column{column}}},
 			}
 
-			converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Postgres, must.Must(builtin.New()))
+			converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Postgres, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(converted.Fields, qt.HasLen, 1)
@@ -141,7 +141,7 @@ func TestConvertDBSchemaToGoSchema_NamesTheSchemaOfACompositeTypeWithANamesake(t
 		}}},
 	}
 
-	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Postgres, must.Must(builtin.New()))
+	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Postgres, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(converted.Fields, qt.HasLen, 1)

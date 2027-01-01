@@ -330,6 +330,7 @@ func classifiedSentinels() map[string]error {
 		"agentapi.ErrNoWorkspace":              agentapi.ErrNoWorkspace,
 		"agentapi.ErrSourceNotLocal":           agentapi.ErrSourceNotLocal,
 		"agentapi.ErrSourceOutsideScope":       agentapi.ErrSourceOutsideScope,
+		"agenttarget.ErrMoved":                 agenttarget.ErrMoved,
 		"agenttarget.ErrNoneConfigured":        agenttarget.ErrNoneConfigured,
 		"agenttarget.ErrUnknown":               agenttarget.ErrUnknown,
 		"agentapi.ErrUnknownPreview":           agentapi.ErrUnknownPreview,

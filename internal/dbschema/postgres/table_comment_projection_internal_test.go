@@ -1,7 +1,7 @@
 package postgres
 
-// White-box testing required: tableCommentExpr builds one expression of a
-// shared query string, and the property under test is what that string
+// White-box testing required: tableCommentExpr is one expression of a shared
+// query string, and the property under test is what that string
 // contains. Reaching it from outside the package would mean a live server.
 
 import (
@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-
-	"ptah.run/core/platform/capability"
 )
 
 // TestTableCommentProjection_NamesTheCatalog pins the two-argument form.
@@ -33,25 +31,9 @@ import (
 // CockroachDB table, which is how this was found (stokaro/ptah#2168).
 func TestTableCommentProjection_NamesTheCatalog(t *testing.T) {
 	c := qt.New(t)
-	reader := &Reader{caps: capability.ForDialect("postgres")}
-
-	projection := reader.tableCommentExpr()
-
-	c.Assert(projection, qt.Contains, "obj_description(c.oid, 'pg_class')")
+	c.Assert(tableCommentExpr, qt.Contains, "obj_description(c.oid, 'pg_class')")
 	// The control: the deprecated single-argument spelling must be gone, not
 	// merely accompanied. Asserting only on the two-argument form would pass on
 	// a projection that still called the one-argument one somewhere else.
-	c.Assert(strings.Count(projection, "obj_description("), qt.Equals, 1)
-}
-
-// A target whose catalog cannot answer is asked nothing at all, which is the
-// gate the column projection has for the same reason.
-func TestTableCommentProjection_AsksOnlyWhereTheCatalogCanAnswer(t *testing.T) {
-	c := qt.New(t)
-	reader := &Reader{caps: capability.Capabilities{}}
-
-	projection := reader.tableCommentExpr()
-
-	c.Assert(projection, qt.Not(qt.Contains), "obj_description")
-	c.Assert(projection, qt.Contains, "table_comment")
+	c.Assert(strings.Count(tableCommentExpr, "obj_description("), qt.Equals, 1)
 }

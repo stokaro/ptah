@@ -19,7 +19,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -99,7 +99,7 @@ func TestRefuseDropsOfOutlivedPolicies_HappyPath(t *testing.T) {
 // the rehearsal would fail on the dev database with code 523 instead.
 func TestRefuseDropsOfOutlivedPolicies_MatchesThePlansDrop(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "orders", StructName: "Order"}},
 		Fields: []schemamodel.Field{{Name: "id", StructName: "Order", Type: "UInt64", Primary: true}},

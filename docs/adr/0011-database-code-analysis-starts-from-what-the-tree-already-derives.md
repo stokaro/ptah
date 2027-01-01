@@ -209,3 +209,15 @@ schedulable, and it does not move the freeze. #1270 stays closed to
 implementation until GA, and the four questions in section 5 have to be answered
 before Stage 1 can be specified — not before it can be started, but before it can
 be finished.
+
+## Amendments
+
+- Routine bodies are read, so the freeze in section 6 no longer covers them
+  ([#2394](https://github.com/stokaro/ptah/issues/2394),
+  [#2395](https://github.com/stokaro/ptah/issues/2395)). `ptah schema lineage`
+  reports the columns that a function or a procedure reads under `routines`, and
+  migration lint uses the same analysis.
+- Section 4.2 asks for the `Edge` and `Undecided` types of views. Routines have
+  `RoutineEdge` and `UndecidedRoutine` in `internal/schemalineage` instead,
+  because `Edge.ToView` is a published field that names a view.
+- Trigger and policy bodies are not read. No issue tracks them.

@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/renderer"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -63,8 +63,7 @@ type Widget struct {
 
 func TestGenerateMigrationUsesSelectedRenderingForSafetyAndBothFiles(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	selected := &recordedRenderer{Runtime: runtime}
 	files, err := generator.GenerateMigration(t.Context(), selectedRenderingOptions(c, selected))
 	c.Assert(err, qt.IsNil)
@@ -88,8 +87,7 @@ func TestGenerateMigrationPublishesNothingAfterSelectedRenderingFails(t *testing
 	for _, failAt := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(failAt), func(t *testing.T) {
 			c := qt.New(t)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			selected := &recordedRenderer{Runtime: runtime, failAt: failAt, failure: failure}
 			opts := selectedRenderingOptions(c, selected)
 			files, err := generator.GenerateMigration(t.Context(), opts)
@@ -105,8 +103,7 @@ func TestGenerateMigrationPublishesNothingAfterSelectedRenderingFails(t *testing
 
 func TestGenerateMigrationPublishesNothingAfterSelectedRenderingCancels(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	selected := &recordedRenderer{Runtime: runtime, failAt: 3, cancel: cancel}

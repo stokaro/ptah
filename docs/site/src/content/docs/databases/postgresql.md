@@ -263,6 +263,15 @@ declared password is refused at exit 2 for any other role; see
 
 ## Version-dependent behavior
 
+PostgreSQL 13 is the oldest release line Ptah measures. A command that takes
+`--server-version` warns when the version names an older line. A command that is
+connected to an older server works without a notice. To see what Ptah knows about a
+server, run `ptah db capabilities --db-url <url>`: for an older line it notes that
+the line is not a measured one.
+
+PostgreSQL 11 is the oldest version whose schema Ptah reads. A read of an older
+server stops with an error that names both versions.
+
 PostgreSQL release lines differ in grammar that reaches generated SQL:
 
 - Trigger modification uses single-statement `CREATE OR REPLACE TRIGGER` on
@@ -272,6 +281,8 @@ PostgreSQL release lines differ in grammar that reaches generated SQL:
   change an existing generated column between `STORED` and `VIRTUAL` stops
   with an error naming the column; see
   [The kind of a generated column](#the-kind-of-a-generated-column).
+- A `STORED` generated column requires PostgreSQL 12+. On an older line Ptah
+  refuses the declaration before anything is sent.
 - A `VIRTUAL` generated column requires PostgreSQL 18+. On an older line
   Ptah refuses the declaration before anything is sent; see the same section.
 - A column list on `ON DELETE SET NULL` or `ON DELETE SET DEFAULT` requires
@@ -3770,7 +3781,8 @@ signature in the plan.
 Cleanup removes a column default or a table `CHECK` that calls a routine in
 the selected schemas before it drops either object. This lets cleanup drop
 a function that also reads the table. A dependency from a schema outside
-the selection still blocks the drop.
+the selection still blocks the drop, and the error names it:
+`failed to drop table w1 (view app.v depends on table w1)`.
 
 `//ptah:schema:extension` manages `CREATE EXTENSION`. Some extensions are
 pre-installed and should not be migration-managed, so Ptah keeps an ignore
@@ -3810,6 +3822,10 @@ EXTENSION ... UPDATE TO`; a lower one is refused, because an extension updates
 in one direction only. For the same reason a generated migration's down file
 does not take the version back: it says, in a `Recovery limit` comment, which
 version the extension keeps.
+
+The down file of a migration that drops an extension installs it again. A
+`Recovery limit` comment says that the data in the extension's own objects, such
+as a configuration table, does not come back.
 
 ```go
 //ptah:schema:extension name="pgcrypto" schema="extensions" if_not_exists="true"
@@ -4033,6 +4049,9 @@ gate. Reconciliation is deliberately conservative:
   `NOT NULL` only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
+  Dropping an attribute removes its values from every column of the type. The
+  generated rollback adds the attribute back, and its `Recovery limit` comment
+  says that the values stay lost.
 - PostgreSQL 14 and later create a multirange type beside a range type.
   `multirange_type_name` names it. A read reports the name where it is not the
   one the server gives, which is `fr_multirange` for `fr` and `span_multirange`

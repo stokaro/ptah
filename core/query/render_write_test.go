@@ -147,7 +147,7 @@ func TestRenderInsert_Errors(t *testing.T) {
 			name:        "nil statement",
 			stmt:        nil,
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: nil insert statement",
+			wantErrLike: "query: nil insert statement",
 		},
 		{
 			name: "unsupported dialect",
@@ -156,19 +156,19 @@ func TestRenderInsert_Errors(t *testing.T) {
 			// outside platform's set entirely, deliberately: an example the
 			// builder supports asserts nothing.
 			dialect:     "db2",
-			wantErrLike: `renderer: INSERT rendering is not supported for dialect "db2"`,
+			wantErrLike: `query: INSERT rendering is not supported for dialect "db2"`,
 		},
 		{
 			name:        "missing table",
 			stmt:        &query.InsertStatement{Columns: []string{"a"}, Rows: [][]query.Expression{{&query.BoundValue{Value: 1}}}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: insert statement requires a table",
+			wantErrLike: "query: insert statement requires a table",
 		},
 		{
 			name:        "no columns",
 			stmt:        &query.InsertStatement{Table: "t", Rows: [][]query.Expression{{}}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: insert statement requires at least one column",
+			wantErrLike: "query: insert statement requires at least one column",
 		},
 		{
 			// The message names both sources now that a SELECT can supply the
@@ -176,7 +176,7 @@ func TestRenderInsert_Errors(t *testing.T) {
 			name:        "neither rows nor a select source",
 			stmt:        &query.InsertStatement{Table: "t", Columns: []string{"a"}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: insert statement requires at least one row or a SELECT source",
+			wantErrLike: "query: insert statement requires at least one row or a SELECT source",
 		},
 		{
 			name: "ragged row",
@@ -186,7 +186,7 @@ func TestRenderInsert_Errors(t *testing.T) {
 				Rows:    [][]query.Expression{{&query.BoundValue{Value: 1}}},
 			},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: insert row 1 has 1 values but there are 2 columns",
+			wantErrLike: "query: insert row 1 has 1 values but there are 2 columns",
 		},
 		{
 			name: "empty column name",
@@ -196,7 +196,7 @@ func TestRenderInsert_Errors(t *testing.T) {
 				Rows:    [][]query.Expression{{&query.BoundValue{Value: 1}}},
 			},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: insert column has an empty name",
+			wantErrLike: "query: insert column has an empty name",
 		},
 		{
 			name: "returning on mysql",
@@ -207,7 +207,7 @@ func TestRenderInsert_Errors(t *testing.T) {
 				Returning: []query.ColumnRef{{Name: "id"}},
 			},
 			dialect:     platform.MySQL,
-			wantErrLike: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this mysql target",
+			wantErrLike: "query: RETURNING, which requires target capability returning_clause, unavailable on this mysql target",
 		},
 		{
 			name: "returning on mariadb",
@@ -218,7 +218,7 @@ func TestRenderInsert_Errors(t *testing.T) {
 				Returning: []query.ColumnRef{{Name: "id"}},
 			},
 			dialect:     platform.MariaDB,
-			wantErrLike: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this mariadb target",
+			wantErrLike: "query: RETURNING, which requires target capability returning_clause, unavailable on this mariadb target",
 		},
 	}
 
@@ -328,7 +328,7 @@ func TestRenderUpdate_NoWhereGuard(t *testing.T) {
 			Set:   []query.Assignment{{Column: "active", Value: &query.BoundValue{Value: false}}},
 		}
 		sql, args, err := query.RenderUpdate(stmt, platform.Postgres)
-		c.Assert(err, qt.ErrorMatches, "renderer: update without a WHERE clause must be marked unconditional")
+		c.Assert(err, qt.ErrorMatches, "query: update without a WHERE clause must be marked unconditional")
 		c.Assert(sql, qt.Equals, "")
 		c.Assert(args, qt.IsNil)
 	})
@@ -358,31 +358,31 @@ func TestRenderUpdate_Errors(t *testing.T) {
 			name:        "nil statement",
 			stmt:        nil,
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: nil update statement",
+			wantErrLike: "query: nil update statement",
 		},
 		{
 			name:        "missing table",
 			stmt:        &query.UpdateStatement{Set: []query.Assignment{{Column: "a", Value: &query.BoundValue{Value: 1}}}, Unconditional: true},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: update statement requires a table",
+			wantErrLike: "query: update statement requires a table",
 		},
 		{
 			name:        "empty set",
 			stmt:        &query.UpdateStatement{Table: "t", Unconditional: true},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: update statement requires at least one assignment",
+			wantErrLike: "query: update statement requires at least one assignment",
 		},
 		{
 			name:        "empty column",
 			stmt:        &query.UpdateStatement{Table: "t", Set: []query.Assignment{{Column: " ", Value: &query.BoundValue{Value: 1}}}, Unconditional: true},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: assignment has an empty column",
+			wantErrLike: "query: assignment has an empty column",
 		},
 		{
 			name:        "nil value",
 			stmt:        &query.UpdateStatement{Table: "t", Set: []query.Assignment{{Column: "a"}}, Unconditional: true},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: assignment has a nil value",
+			wantErrLike: "query: assignment has a nil value",
 		},
 		{
 			name: "returning on mysql",
@@ -393,7 +393,7 @@ func TestRenderUpdate_Errors(t *testing.T) {
 				Returning: []query.ColumnRef{{Name: "a"}},
 			},
 			dialect:     platform.MySQL,
-			wantErrLike: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this mysql target",
+			wantErrLike: "query: RETURNING, which requires target capability returning_clause, unavailable on this mysql target",
 		},
 	}
 
@@ -459,7 +459,7 @@ func TestRenderDelete_NoWhereGuard(t *testing.T) {
 	t.Run("without unconditional the whole-table delete is rejected", func(t *testing.T) {
 		c := qt.New(t)
 		sql, args, err := query.RenderDelete(&query.DeleteStatement{Table: "users"}, platform.Postgres)
-		c.Assert(err, qt.ErrorMatches, "renderer: delete without a WHERE clause must be marked unconditional")
+		c.Assert(err, qt.ErrorMatches, "query: delete without a WHERE clause must be marked unconditional")
 		c.Assert(sql, qt.Equals, "")
 		c.Assert(args, qt.IsNil)
 	})
@@ -519,7 +519,7 @@ func TestRenderDelete_Errors(t *testing.T) {
 			name:        "nil statement",
 			stmt:        nil,
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: nil delete statement",
+			wantErrLike: "query: nil delete statement",
 		},
 		{
 			name: "unsupported dialect",
@@ -528,13 +528,13 @@ func TestRenderDelete_Errors(t *testing.T) {
 			// outside platform's set entirely, deliberately: an example the
 			// builder supports asserts nothing.
 			dialect:     "db2",
-			wantErrLike: `renderer: DELETE rendering is not supported for dialect "db2"`,
+			wantErrLike: `query: DELETE rendering is not supported for dialect "db2"`,
 		},
 		{
 			name:        "missing table",
 			stmt:        &query.DeleteStatement{Unconditional: true},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: delete statement requires a table",
+			wantErrLike: "query: delete statement requires a table",
 		},
 		{
 			name: "returning on mysql",
@@ -544,7 +544,7 @@ func TestRenderDelete_Errors(t *testing.T) {
 				Returning: []query.ColumnRef{{Name: "id"}},
 			},
 			dialect:     platform.MySQL,
-			wantErrLike: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this mysql target",
+			wantErrLike: "query: RETURNING, which requires target capability returning_clause, unavailable on this mysql target",
 		},
 	}
 

@@ -84,7 +84,8 @@ func (r *Reader) readPublicationObjects(ctx context.Context, database *catalog.D
 func (r *Reader) readPublications(ctx context.Context) (map[string]*pgpublication.ObservedPublication, []string, error) {
 	const query = `
 		SELECT p.pubname, pg_catalog.pg_get_userbyid(p.pubowner), p.puballtables,
-		       p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate, p.pubviaroot,
+		       p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate,
+		       COALESCE((pg_catalog.to_jsonb(p)->>'pubviaroot')::boolean, false),
 		       COALESCE(pg_catalog.to_jsonb(p)->>'pubgencols', '')
 		FROM pg_catalog.pg_publication p
 		ORDER BY p.pubname`
@@ -214,7 +215,7 @@ func (r *Reader) readPublicationSchemas(ctx context.Context, publications map[st
 // read does not cover, sorted: the ones a realm read would read beside the
 // read's own.
 func (r *Reader) unreadDescribedSchemas(ctx context.Context) ([]string, error) {
-	query := `SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE ` + pgsystemschema.PostgresDescribedSchemasPredicate(r.dialect, r.caps) +
+	query := `SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE ` + pgsystemschema.PostgresDescribedSchemasPredicate(r.dialect) +
 		` ORDER BY n.nspname`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {

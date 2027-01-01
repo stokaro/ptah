@@ -17,7 +17,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -30,11 +30,11 @@ func TestGenerateUpMigrationSQL_AssignsLengthLimitedForeignKeyNames(t *testing.T
 	schema := generatorForeignKeyNameSchema(tableName, fieldName)
 	schemamodel.Finalize(schema)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, &catalog.Database{}, platform.MySQL, must.Must(builtin.New()),
+		schema, &catalog.Database{}, platform.MySQL, builtintest.Runtime(),
 	))
 
 	sql, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, schema, platform.MySQL,
 	)
 
@@ -57,11 +57,11 @@ func TestGenerateUpMigrationSQL_AvoidsExplicitAndGeneratedForeignKeyNameCollisio
 	})
 	schemamodel.Finalize(schema)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, &catalog.Database{}, platform.MySQL, must.Must(builtin.New()),
+		schema, &catalog.Database{}, platform.MySQL, builtintest.Runtime(),
 	))
 
 	sql, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, schema, platform.MySQL,
 	)
 

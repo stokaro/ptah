@@ -10,7 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -18,7 +18,7 @@ import (
 // MySQL keeps a view after its table is dropped, but querying the view fails.
 // The plan must name that consequence when the declaration still holds the view.
 func TestDropTableReadByRetainedMySQLViewWarns(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Tables: []catalog.Table{{Name: "t", Type: "BASE TABLE", Columns: []catalog.Column{{Name: "id", DataType: "int"}}}},
 		Views:  []catalog.View{{Name: "v", Body: "SELECT id FROM t"}},
@@ -47,7 +47,7 @@ func TestDropTableReadByRetainedMySQLViewWarns(t *testing.T) {
 }
 
 func TestDropTableMySQLCommentAndEscape(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	for _, body := range []string{"SELECT 'it\\'s' AS label, id FROM gone", "SELECT id # it's here\n FROM gone"} {
 		t.Run(body, func(t *testing.T) {
 			c := qt.New(t)

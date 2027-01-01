@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -73,7 +73,7 @@ func TestCompareWithDialect_CommentDifferenceIsAChange(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), commentedDeclaration(tt.declared, ""),
 				commentedDatabase(tt.inDatabase, ""),
-				"postgres", must.Must(builtin.New()),
+				"postgres", builtintest.Runtime(),
 			))
 
 			c.Assert(diff.TablesModified, qt.HasLen, tt.wantModified)
@@ -91,7 +91,7 @@ func TestCompareWithDialect_AColumnCommentDifferenceIsAChange(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(
 		t.Context(), commentedDeclaration("", "primary contact"),
 		commentedDatabase("", "login address"),
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)

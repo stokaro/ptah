@@ -9,10 +9,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/devdocker"
 )
 
@@ -33,7 +32,7 @@ func documentDiff(c *qt.C, devURL, from, to string) atlasschema.DiffOptions {
 		FromURLs: []string{"file://" + filepath.ToSlash(fromPath)},
 		ToURLs:   []string{"file://" + filepath.ToSlash(toPath)},
 		DevURL:   devURL,
-		Runtime:  must.Must(builtin.New()),
+		Runtime:  builtintest.Runtime(),
 	}
 }
 

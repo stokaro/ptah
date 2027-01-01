@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -47,7 +46,7 @@ func TestCompareWithDatabaseInfoRevokesOnACreatedTableOnlyWhereItHasSomethingToT
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), createsT2RevokingSelect(), test.database, catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				t.Context(), createsT2RevokingSelect(), test.database, catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -88,7 +87,7 @@ func TestCompareWithDatabaseInfoRefusesARevokeAWiderGrantKeeps(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), createsT2RevokingSelect(), test.database, catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				t.Context(), createsT2RevokingSelect(), test.database, catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorMatches, test.want)

@@ -296,7 +296,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		return nil, fmt.Errorf("error planning reverse migration: %w", err)
 	}
 	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
-	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)
+	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Policy.Statements, opts.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("reverse feature changes: %w", err)
 	}
@@ -417,7 +417,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		// to move is what the forward plan wrote.
 		reverseNodes = alignRollbackWithRenames(dialect, forwardNodes, reverseNodes, reverseDiff)
 	}
-	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, warningNotes(notRestored), reverseNodes)
+	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, enumDropLimits(opts.Diff, forwardNodes), warningNotes(notRestored), reverseNodes)
 
 	return &BidirectionalSchemaPlan{
 		notRestored:   notRestored,

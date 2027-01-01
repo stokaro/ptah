@@ -5265,7 +5265,7 @@ CREATE TABLE dev_only (id INTEGER PRIMARY KEY);
 			assertSQLiteTableExists(c, "target.db", test.want)
 			c.Assert(command("diff", "--to", "file://schema.sql", "probe"), qt.Contains, "synced")
 			command("checkpoint", "snapshot")
-			files, err := filepath.Glob(filepath.Join("migrations", "*_snapshot.sql"))
+			files, err := filepath.Glob(filepath.Join("migrations", "*_checkpoint.sql"))
 			c.Assert(err, qt.IsNil)
 			c.Assert(files, qt.HasLen, 1)
 			body, err := os.ReadFile(files[0])

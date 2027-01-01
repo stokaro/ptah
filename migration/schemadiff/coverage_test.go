@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -94,7 +94,7 @@ func TestCoverageSuppressesOnlyWhatWasNotDescribed(t *testing.T) {
 			desired.NotDescribed = pickDesired(test.onDesired, test.notDescribed)
 			database.NotDescribed = pickCurrent(test.onDesired, test.notDescribed)
 
-			diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, &config.CompareOptions{}, must.Must(builtin.New()))
+			diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, database, &config.CompareOptions{}, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(test.read(diff), qt.HasLen, 0)
 			c.Assert(len(diagnostics.Common) > 0, qt.Equals, !test.onDesired)
@@ -111,7 +111,7 @@ func TestNoCoverageStillPlansTheChange(t *testing.T) {
 			c := qt.New(t)
 			desired, database := test.desired(), test.database()
 
-			c.Assert(test.read(must.Must(schemadiff.Compare(t.Context(), desired, database, must.Must(builtin.New())))), qt.DeepEquals, test.wantWithout)
+			c.Assert(test.read(must.Must(schemadiff.Compare(t.Context(), desired, database, builtintest.Runtime()))), qt.DeepEquals, test.wantWithout)
 		})
 	}
 }
@@ -127,7 +127,7 @@ func TestCoverageOnTheWrongSideSuppressesNothing(t *testing.T) {
 		desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "order_seq", Schema: "public"}}}
 		desired.NotDescribed = coverage.Set{}.WithKind(coverage.Sequence)
 
-		diff := must.Must(schemadiff.Compare(t.Context(), desired, &catalog.Database{}, must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), desired, &catalog.Database{}, builtintest.Runtime()))
 
 		c.Assert(diff.SequencesAdded.Names(), qt.DeepEquals, []string{"public.order_seq"})
 	})
@@ -137,7 +137,7 @@ func TestCoverageOnTheWrongSideSuppressesNothing(t *testing.T) {
 		database := &catalog.Database{Sequences: []catalog.Sequence{{Name: "order_seq", Schema: "public"}}}
 		database.NotDescribed = coverage.Set{}.WithKind(coverage.Sequence)
 
-		diff := must.Must(schemadiff.Compare(t.Context(), &schemamodel.Database{}, database, must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), &schemamodel.Database{}, database, builtintest.Runtime()))
 
 		c.Assert(diff.SequencesRemoved.Names(), qt.DeepEquals, []string{"public.order_seq"})
 	})
@@ -157,7 +157,7 @@ func TestCoverageNamesOneObjectOnly(t *testing.T) {
 		{Name: "invoice_seq", Schema: "public"},
 	}}
 
-	diff := must.Must(schemadiff.Compare(t.Context(), desired, database, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.Compare(t.Context(), desired, database, builtintest.Runtime()))
 
 	c.Assert(diff.SequencesRemoved.Names(), qt.DeepEquals, []string{"public.invoice_seq"})
 }
@@ -177,12 +177,12 @@ func TestUndescribedPolicyIsNotADroppedPolicy(t *testing.T) {
 		desired := &schemamodel.Database{}
 		desired.NotDescribed = coverage.Set{}.WithKind(coverage.Policy)
 
-		c.Assert(must.Must(schemadiff.Compare(t.Context(), desired, database(), must.Must(builtin.New()))).RLSPoliciesRemoved, qt.HasLen, 0)
+		c.Assert(must.Must(schemadiff.Compare(t.Context(), desired, database(), builtintest.Runtime())).RLSPoliciesRemoved, qt.HasLen, 0)
 	})
 
 	t.Run("control: undeclared, the drop is still planned", func(t *testing.T) {
 		c := qt.New(t)
-		diff := must.Must(schemadiff.Compare(t.Context(), &schemamodel.Database{}, database(), must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), &schemamodel.Database{}, database(), builtintest.Runtime()))
 
 		c.Assert(diff.RLSPoliciesRemoved, qt.DeepEquals, []difftypes.RLSPolicyRef{
 			{PolicyName: "p", TableName: "public.guarded"},
@@ -215,7 +215,7 @@ func TestGrantCoverageProtectsImplicitRemovals(t *testing.T) {
 			c := qt.New(t)
 			desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "reader"}}, RevokedGrants: test.revokes, NotDescribed: test.limits}
 			current := &catalog.Database{Roles: []catalog.Role{{Name: "reader"}}, Grants: []catalog.Grant{{Role: "reader", ObjectType: "TABLE", ObjectName: "docs", Privilege: "SELECT"}}}
-			diff := must.Must(schemadiff.Compare(t.Context(), desired, current, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.Compare(t.Context(), desired, current, builtintest.Runtime()))
 			c.Assert(diff.GrantsRemoved, qt.HasLen, test.want)
 		})
 	}

@@ -29,8 +29,9 @@ import (
 // So on a run that does not trust its SQL the guard accepts a setting by its
 // type, read from the server's system.settings on the session the run
 // executes on: a number, a boolean or a span of time ([numericSettingTypes]),
-// or a setting of another type that [allowedTextSettings] lists. Every other
-// setting is refused: a string, a map, an enumeration, and a name the server
+// an overflow mode set to throw ([settingCatalog.throwsAtALimit]), or a setting
+// of another type that [allowedTextSettings] lists. Every other setting is
+// refused: a string, a map, an enumeration, and a name the server
 // does not list. The guard does not look for the settings that do harm, since
 // a list of them is only as current as the last server it was measured on.
 //
@@ -145,9 +146,18 @@ func (c settingCatalog) refusal(name string) string {
 	}
 	allowed := slices.Sorted(maps.Keys(allowedTextSettings))
 	return "its type on the server is " + settingType + ", and a run that does not trust its SQL accepts " +
-		"a setting of a number, boolean or time span type, or one of " + strings.Join(allowed[:len(allowed)-1], ", ") +
+		"a setting of a number, boolean or time span type, an overflow mode set to throw, or one of " + strings.Join(allowed[:len(allowed)-1], ", ") +
 		" and " + allowed[len(allowed)-1] +
 		": a setting of text can make the server run SQL or write a file that no clause of the statement names"
+}
+
+// throwsAtALimit reports an assignment that sets an overflow mode to throw: the
+// statement then fails at a limit that would cut its result short, and the mode
+// does nothing else. A plan that adds a CHECK sets three of them on its scans, so
+// that a limit in the user's settings cannot hide a row the CHECK refuses.
+func (c settingCatalog) throwsAtALimit(tokens []lexer.Token, assignment settingAssignment) bool {
+	return c.types[assignment.name] == "OverflowMode" && slices.Contains(overflowModeSettings, assignment.name) &&
+		!overflowModeOtherThanThrow(tokens, assignment, assignment.name)
 }
 
 // booleanSettingTypes are the setting types whose setting 26.11 sets to true
@@ -226,6 +236,9 @@ func refuseUntypedSetting(tokens []lexer.Token, scope replay.Scope, settings set
 			}
 		}
 		for _, assignment := range list.assignments {
+			if settings.throwsAtALimit(tokens, assignment) {
+				continue
+			}
 			reason := settings.refusal(assignment.name)
 			if list.storage {
 				reason = settings.storageRefusal(assignment.name)

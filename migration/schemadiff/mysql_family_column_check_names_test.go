@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -66,7 +66,7 @@ func TestCompare_AnUnnamedColumnCheckTakesTheMySQLFamilyName(t *testing.T) {
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(
-				t.Context(), mysqlFamilyColumnChecks(), mysqlFamilyCatalog(test.first, test.second), test.dialect, must.Must(builtin.New())))
+				t.Context(), mysqlFamilyColumnChecks(), mysqlFamilyCatalog(test.first, test.second), test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
@@ -82,7 +82,7 @@ func TestCompare_AnUnnamedColumnCheckThatChangedIsPlannedOnMySQL(t *testing.T) {
 	desired := mysqlFamilyColumnChecks()
 	desired.Fields[2].Check = "b > 1"
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, mysqlFamilyCatalog("e_chk_1", "e_chk_2"), platform.MySQL, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, mysqlFamilyCatalog("e_chk_1", "e_chk_2"), platform.MySQL, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
 	c.Assert(diff.ConstraintsAdded[0].Name, qt.Equals, "e_chk_2")

@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -22,7 +23,7 @@ import (
 // and returns the statements of each direction.
 func planBothWaysExcluding(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (up, down []string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := must.Must(atlasfilter.ScopeDatabase(current, atlasfilter.Scope{
 		Selections: runtime.Selections(), Dialect: platform.Postgres, DefaultSchema: "public", Exclude: []string{"app[type=role]"},
 	}))

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/pgreservedrole"
 	"ptah.run/migration/schemadiff"
 )
@@ -72,7 +71,7 @@ func TestCompareWithDatabaseInfoRefusesAReservedRole(t *testing.T) {
 				t.Context(), &schemamodel.Database{Roles: test.roles},
 				emptyPostgresDatabase(),
 				postgresInfo(),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -123,7 +122,7 @@ func TestCompareWithDatabaseInfoStillComparesAnOrdinaryRole(t *testing.T) {
 				t.Context(), &schemamodel.Database{Roles: test.roles},
 				emptyPostgresDatabase(),
 				postgresInfo(),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -147,7 +146,7 @@ func TestCompareWithDatabaseInfoOptInPlansTheReservedRoleAnyway(t *testing.T) {
 		t.Context(), &schemamodel.Database{Roles: []schemamodel.Role{{Name: "postgres"}, {Name: "pg_monitor"}}},
 		emptyPostgresDatabase(),
 		postgresInfo(),
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

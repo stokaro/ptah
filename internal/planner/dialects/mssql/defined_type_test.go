@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -21,7 +20,7 @@ const typeDDL = "CREATE TYPE dbo.email FROM nvarchar(320); CREATE TYPE dbo.id_li
 
 func TestSQLServerDefinedTypePlan(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.Read([]byte(typeDDL+"CREATE TABLE dbo.p (id int NOT NULL, email dbo.email NULL);"), platform.SQLServer)
 	c.Assert(err, qt.IsNil)
 	c.Assert(desired.DefinedTypes, qt.HasLen, 2)
@@ -36,7 +35,7 @@ func TestSQLServerDefinedTypePlan(t *testing.T) {
 }
 func TestSQLServerDefinedTypeHCL(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, err := atlashcl.ParseWithOptions(t.Context(), []byte(`schema "dbo" {}
 type_alias "email" {
  schema=schema.dbo
@@ -73,7 +72,7 @@ type_table "id_list" {
 }
 func TestSQLServerDefinedTypeOutsideEngine(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.Read([]byte("CREATE TABLE t(id int);"), platform.MySQL)
 	c.Assert(err, qt.IsNil)
 	desired.DefinedTypes = []schemaext.SQLServerType{{Name: "email", Base: "varchar(100)"}}

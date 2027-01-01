@@ -22,7 +22,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/chsource"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -118,7 +118,7 @@ func TestReplacedViewSecurityIsCheckedWhereTheViewIsDropped(t *testing.T) {
 			}}}
 			caps := capability.ClickHouse24().With(capability.MaterializedViews, test.views)
 
-			nodes, err := clickhouse.NewWithCapabilities(caps).GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := clickhouse.NewWithCapabilities(caps).GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			kinds := nodeKinds(nodes)
@@ -184,7 +184,7 @@ func TestReplacedViewProbeAsksForTheRightsOfTheView(t *testing.T) {
 			security, _, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](test.view.Facets, chschema.ViewSecurityKind)
 			c.Assert(err, qt.IsNil)
 
-			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodes[1], qt.DeepEquals, ast.Node(&ast.ExtensionStatement{
@@ -220,7 +220,7 @@ func TestReplacedViewWithoutADefinerIsProbedWhereItRefreshes(t *testing.T) {
 				ViewName: test.view.Name, Changes: map[string]string{"body": "changed"}, Desired: *test.view,
 			}}}
 
-			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(extensionPayloads(nodes), qt.DeepEquals, test.want)
@@ -238,7 +238,7 @@ func TestViewThatTakesTheNameOfATableIsProbedBeforeTheDrop(t *testing.T) {
 		TablesRemoved: difftypes.TableRemovals{tableRemoved("daily")},
 	}
 
-	nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(extensionPayloads(nodes), qt.DeepEquals, []ast.ExtensionPayload{&chast.ProbeViewSecurity{Security: bob.ViewSecurity}})
@@ -265,7 +265,7 @@ func TestReplacedViewsWithOneClauseShareAProbe(t *testing.T) {
 				})
 			}
 
-			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodeKinds(nodes)["*ast.ExtensionStatement"], qt.Equals, 1)
@@ -289,7 +289,7 @@ func TestReplacedViewsOfTwoDatabasesGetAProbeEach(t *testing.T) {
 		})
 	}
 
-	nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodeKinds(nodes)["*ast.ExtensionStatement"], qt.Equals, 2)
@@ -322,7 +322,7 @@ func TestMaterializedViewSettingThatReplacesTheViewIsAReplacement(t *testing.T) 
 // in-place change back (stokaro/ptah#4278).
 func TestReplacedViewReversalDescribesTheReplacement(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{Name: "daily", Body: "SELECT 2 AS c", Facets: must.Must(chsource.RefreshFacets("every 2 hour"))}},
 		FeatureCoverage:   must.Must(chsource.RefreshCoverage()),

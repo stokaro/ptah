@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -147,7 +148,7 @@ func publishVerificationFor(
 	}
 	record, buildErr := embedrelease.NewVerificationRecord(
 		embedrelease.VerificationOf(
-			opened.loaded.Spec.Identity().Digest, report, nil, measuredAt))
+			opened.loaded.Spec.Identity().Digest, report, measuredAt))
 	return publishRecord(ctx, out, options, evidence, record, buildErr, swallowed)
 }
 
@@ -423,7 +424,7 @@ func recordVerified(
 		return err
 	}
 	run.VerificationRef = embedrelease.VerificationOf(
-		run.GenerationIdentity, report, nil, time.Time{}).MeasurementDigest()
+		run.GenerationIdentity, report, time.Time{}).MeasurementDigest()
 	if planDigest != "" {
 		run.CutoverPlanRef, run.ApprovalRef = planDigest, ""
 		if approval != nil {
@@ -641,7 +642,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 		DropsIndex:  hasIndex,
 		DropsColumn: options.dropColumn && !ownsTable,
 		DropsTable:  options.dropColumn && ownsTable,
-		RowCount:    rows,
+		RowCount:    rows.Count,
 	}
 	facts, err := retirementFacts(
 		ctx, opened, registered, options.generation)
@@ -665,6 +666,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 		ctx, options.generation, facts.pointer, plan.RowCount,
 		embedbackend.RetirementDestruction{
 			IndexExists: plan.DropsIndex,
+			Missing:     rows.Missing,
 			DropColumns: plan.DropsColumn,
 			DropTable:   plan.DropsTable,
 		})
@@ -672,8 +674,8 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 		return err
 	}
 	retiredAt := retirement.RetiredAt
-	lines := []string{retirementSummary(options.generation, rows, plan)}
-	for _, note := range retirement.Notes {
+	lines := []string{retirementSummary(options.generation, rows.Count, plan)}
+	for _, note := range slices.Concat(rows.Notes, retirement.Notes) {
 		lines = append(lines, bullet(note))
 	}
 	if err := writeLines(out, lines...); err != nil {
@@ -801,9 +803,12 @@ func approvalSigned(approval *embedcutover.Approval) bool {
 // destroying it is fine today and would not have been last week, and the
 // difference is not in the refusal.
 func retirementContext(
-	plan embedcutover.RetirementPlan, state embedcutover.RetirementState, rows int,
+	plan embedcutover.RetirementPlan, state embedcutover.RetirementState, rows embedbackend.GenerationRows,
 ) []string {
-	lines := []string{fmt.Sprintf("plan %s (%d rows)", plan.Short(), rows)}
+	lines := []string{fmt.Sprintf("plan %s (%d rows)", plan.Short(), rows.Count)}
+	for _, note := range rows.Notes {
+		lines = append(lines, bullet(note))
+	}
 	if state.IsRollbackTargetFor == "" {
 		return lines
 	}

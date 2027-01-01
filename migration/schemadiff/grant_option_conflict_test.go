@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -33,7 +32,7 @@ func TestCompareWithDatabaseInfoRefusesAGrantOptionConflict(t *testing.T) {
 				{Role: "reader", Privileges: []string{"INSERT"}, OnTable: "orders", WithOption: true},
 			}}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, mysqlFamilyInfo(dialect), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, mysqlFamilyInfo(dialect), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `.*is granted INSERT on TABLE orders WITH GRANT OPTION and SELECT on the same object without it.*`)
@@ -66,7 +65,7 @@ func TestCompareWithDatabaseInfoStillComparesAgreeingGrants(t *testing.T) {
 			}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, &catalog.Database{}, catalog.ServerInfo{Dialect: test.dialect, Schema: "app"}, nil, must.Must(builtin.New()),
+				t.Context(), desired, &catalog.Database{}, catalog.ServerInfo{Dialect: test.dialect, Schema: "app"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -88,7 +87,7 @@ func TestCompareWithDatabaseInfoRefusesAColumnSpelledTwoWays(t *testing.T) {
 				{Role: "reader", Privileges: []string{"UPDATE"}, OnTable: "orders", Columns: []string{"total"}},
 			}}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, mysqlFamilyInfo(dialect), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, mysqlFamilyInfo(dialect), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `.*is granted privileges on one column of TABLE orders as "Total" and as "total".*`)
@@ -126,7 +125,7 @@ func TestCompareWithDatabaseInfoComparesAColumnPrivilegeAsTheTargetServesIt(t *t
 				},
 			}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, mysqlFamilyInfo(test.dialect), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, mysqlFamilyInfo(test.dialect), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(grantColumnsOf(diff.GrantsAdded), qt.DeepEquals, append(make([]string, 0), test.wantAdded...))

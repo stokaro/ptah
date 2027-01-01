@@ -1,6 +1,7 @@
 package goschematogo
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -41,7 +42,7 @@ func (ctx *renderContext) encodeOwners(requestContext context.Context) error {
 	}
 	encoded, err := ctx.opts.Annotations.Encode(requestContext, annotationext.EncodeRequest{
 		Objects: objects, Tables: ctx.sourceTables(), Slots: ctx.owned.slots, Fields: ctx.owned.fields, Coverage: ctx.db.FeatureCoverage,
-		Target: platform.NormalizeDialect(ctx.opts.Dialect),
+		Target: cmp.Or(platform.NormalizeDialect(ctx.opts.Dialect), ctx.opts.Dialect),
 	})
 	if err != nil {
 		return err

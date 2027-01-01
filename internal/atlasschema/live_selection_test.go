@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemacompare"
 )
@@ -129,7 +128,7 @@ func TestLiveSelection_ApplyProjectsBothSides(t *testing.T) {
 			var diagnostics bytes.Buffer
 			test.selection.Diagnostics = &diagnostics
 
-			gotCurrent, gotDesired, err := test.selection.Apply(c.Context(), must.Must(builtin.New()), test.info, current, desired)
+			gotCurrent, gotDesired, err := test.selection.Apply(c.Context(), builtintest.Runtime(), test.info, current, desired)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(currentTableNames(gotCurrent), qt.DeepEquals, test.wantCurrent)
@@ -147,13 +146,13 @@ func TestLiveSelection_ApplyCountsAPatternAgainstTheConnection(t *testing.T) {
 	selection := schemacompare.LiveSelection{Exclude: []string{"public.databasechangelog.author"}}
 	current, desired := liveSelectionSides()
 
-	got, _, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
+	got, _, err := selection.Apply(c.Context(), builtintest.Runtime(), realmInfo, current, desired)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Tables[2].Name, qt.Equals, "databasechangelog")
 	c.Assert(got.Tables[2].Columns, qt.DeepEquals, []catalog.Column{{Name: "id"}})
 
-	_, _, err = selection.Apply(c.Context(), must.Must(builtin.New()), pinnedInfo, current, desired)
+	_, _, err = selection.Apply(c.Context(), builtintest.Runtime(), pinnedInfo, current, desired)
 
 	c.Assert(err, qt.ErrorMatches, `apply exclude selectors to current schema: too many parts in pattern .*`)
 }
@@ -175,7 +174,7 @@ func TestLiveSelection_ApplyWithoutASelectorChangesNothing(t *testing.T) {
 			c := qt.New(t)
 			current, desired := liveSelectionSides()
 
-			gotCurrent, gotDesired, err := test.selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
+			gotCurrent, gotDesired, err := test.selection.Apply(c.Context(), builtintest.Runtime(), realmInfo, current, desired)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(gotCurrent, qt.Equals, current)
@@ -217,7 +216,7 @@ func TestLiveSelection_ApplyWarnsAboutAnExcludeThatMatchedNothing(t *testing.T) 
 			var diagnostics bytes.Buffer
 			selection := schemacompare.LiveSelection{Exclude: test.exclude, Diagnostics: &diagnostics}
 
-			_, _, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
+			_, _, err := selection.Apply(c.Context(), builtintest.Runtime(), realmInfo, current, desired)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diagnostics.String(), qt.Equals, test.want)
@@ -232,7 +231,7 @@ func TestLiveSelection_ApplyWarnsToNoWriter(t *testing.T) {
 	current, desired := liveSelectionSides()
 	selection := schemacompare.LiveSelection{Exclude: []string{"public.nothing_here"}}
 
-	gotCurrent, _, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
+	gotCurrent, _, err := selection.Apply(c.Context(), builtintest.Runtime(), realmInfo, current, desired)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(currentTableNames(gotCurrent), qt.DeepEquals, []string{"users", "orders", "databasechangelog"})
@@ -246,7 +245,7 @@ func TestLiveSelection_ApplyRefusesAnIncludeThatMatchedNothing(t *testing.T) {
 	current, desired := liveSelectionSides()
 	selection := schemacompare.LiveSelection{Include: []string{"public.nothing_here"}}
 
-	gotCurrent, gotDesired, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
+	gotCurrent, gotDesired, err := selection.Apply(c.Context(), builtintest.Runtime(), realmInfo, current, desired)
 
 	var empty *atlasfilter.EmptySelectionError
 	c.Assert(err, qt.ErrorAs, &empty)
@@ -263,7 +262,7 @@ func TestLiveSelection_ApplyRefusesASelectionThatDropsADependency(t *testing.T) 
 	current, desired := liveSelectionSides()
 	selection := schemacompare.LiveSelection{Include: []string{"public.orders"}}
 
-	gotCurrent, gotDesired, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
+	gotCurrent, gotDesired, err := selection.Apply(c.Context(), builtintest.Runtime(), realmInfo, current, desired)
 
 	var refused *atlasfilter.CrossScopeError
 	c.Assert(err, qt.ErrorAs, &refused)
@@ -294,7 +293,7 @@ func TestLiveSelection_ApplyKeepsAKeyIntoAnExcludedTableOutOfScope(t *testing.T)
 			c := qt.New(t)
 			current, desired := liveSelectionSides()
 
-			gotCurrent, gotDesired, err := test.selection.Apply(c.Context(), must.Must(builtin.New()), test.info, current, desired)
+			gotCurrent, gotDesired, err := test.selection.Apply(c.Context(), builtintest.Runtime(), test.info, current, desired)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(currentTableNames(gotCurrent), qt.DeepEquals, []string{"orders", "databasechangelog"})

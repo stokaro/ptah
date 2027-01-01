@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"ptah.run/internal/migratesum"
@@ -30,8 +31,6 @@ type Result struct {
 	Files []string
 	// SumFile is the integrity file name that was rewritten.
 	SumFile string
-	// Checkpoint names a snapshot the rebased migration moved past.
-	Checkpoint string
 }
 
 // Remove deletes every file belonging to version (its up and down pair) from dir
@@ -61,87 +60,186 @@ func Remove(dir, version string, format migrationfile.DirFormat) (*Result, error
 	return rehash(dir, format, removed)
 }
 
-// Rebase moves the migration at version to the end of history by re-timestamping
-// its up/down pair to a fresh version greater than every existing version, then
-// rewrites the integrity file. It returns the new version. Because it changes the
-// version, it is only valid for an unapplied migration (the caller enforces that
-// with EnsureNotApplied).
-func Rebase(dir, version string, format migrationfile.DirFormat, data migrationfile.AtlasTemplateData) (newVersion int64, _ *Result, err error) {
+// Rebased is one migration a rebase moved.
+type Rebased struct {
+	// Version is the version the migration had, as the caller named it. The file
+	// can spell it with leading zeros.
+	Version string
+	// NewVersion is the version it has now.
+	NewVersion int64
+	// Files are its renamed files, in sorted order.
+	Files []string
+	// Checkpoint names a snapshot the migration moved past.
+	Checkpoint string
+}
+
+// rename is one file a rebase moves, both names relative to the directory.
+type rename struct{ oldRel, newRel string }
+
+// Rebase moves the migrations at versions to the end of history, in the order
+// given, by re-timestamping the up/down pair of each to a fresh version greater
+// than every version before it, then rewrites the integrity file once. Because
+// it changes versions, it is only valid for unapplied migrations (the caller
+// enforces that with EnsureNotApplied).
+//
+// Every rename is planned and checked before a file is touched, and a rename
+// that fails puts the earlier ones back, so either all the migrations move or
+// none does.
+func Rebase(dir string, versions []string, format migrationfile.DirFormat, data migrationfile.AtlasTemplateData) (_ []Rebased, _ *Result, err error) {
+	if len(versions) == 0 {
+		return nil, nil, errors.New("no migration version to rebase")
+	}
 	format, err = resolveFormat(dir, format)
 	if err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
-	matched, all, err := versionedFiles(dir, version, format)
-	if err != nil {
-		return 0, nil, err
-	}
-	if len(matched) == 0 {
-		return 0, nil, fmt.Errorf("migration version %s not found in %s", version, dir)
-	}
-
-	checkpoint, err := checkRebaseCheckpoints(dir, all, matched[0].RevisionVersion(), data)
-	if err != nil {
-		return 0, nil, err
-	}
-	maxVersion := int64(0)
-	for _, f := range all {
-		if f.Version > maxVersion {
-			maxVersion = f.Version
-		}
-	}
-	if matched[0].RevisionVersion() == all[len(all)-1].RevisionVersion() {
-		return 0, nil, fmt.Errorf("migration version %s is already last; rebase would not move it", version)
-	}
-	newVersion, err = rebaseVersion(maxVersion, format)
-	if err != nil {
-		return 0, nil, err
-	}
-
-	if format == migrationfile.DirFormatAtlas {
-		last := all[len(all)-1].Path
-		var ok bool
-		if newVersion, ok = migrationversion.AtlasAfter(last, newVersion); !ok {
-			return 0, nil, fmt.Errorf("cannot rebase version %s after %s in Atlas file name order", version, last)
-		}
-	}
-
-	// Plan every rename and validate the new names before touching any file, so a
-	// name Ptah's reader would reject (or a collision) fails the whole operation
-	// rather than leaving a half-renamed, unreadable directory.
-	type rename struct{ oldRel, newRel string }
-	plan := make([]rename, 0, len(matched))
-	touched := make([]string, 0, len(matched))
-	for _, f := range matched {
-		oldRel := filepath.FromSlash(f.Path)
-		newName, err := swapVersion(filepath.Base(oldRel), f, newVersion)
+	var all []migrationfile.File
+	selected := make([][]migrationfile.File, 0, len(versions))
+	seen := make(map[string]bool, len(versions))
+	for _, version := range versions {
+		matched, files, err := versionedFiles(dir, version, format)
 		if err != nil {
-			return 0, nil, err
+			return nil, nil, err
 		}
-		if err := validateName(newName, f.Format); err != nil {
-			return 0, nil, fmt.Errorf("rebased name %q is not a valid %s migration file: %w", newName, f.Format, err)
+		if len(matched) == 0 {
+			return nil, nil, fmt.Errorf("migration version %s not found in %s", version, dir)
 		}
-		// Keep the migration in its subdirectory (if any); only the version changes.
-		newRel := filepath.Join(filepath.Dir(oldRel), newName)
-		if format == migrationfile.DirFormatAtlas && filepath.ToSlash(newRel) <= all[len(all)-1].Path {
-			return 0, nil, fmt.Errorf("rebased name %s must sort after %s", newRel, all[len(all)-1].Path)
+		spelling := matched[0].RevisionVersion()
+		if seen[spelling] {
+			return nil, nil, fmt.Errorf("migration version %s is named twice", version)
 		}
-		if _, statErr := os.Stat(filepath.Join(dir, newRel)); statErr == nil {
-			return 0, nil, fmt.Errorf("rebased name %q already exists in %s", newRel, dir)
-		}
-		plan = append(plan, rename{oldRel: oldRel, newRel: newRel})
-		touched = append(touched, filepath.ToSlash(newRel))
+		seen[spelling] = true
+		all, selected = files, append(selected, matched)
 	}
-	for _, r := range plan {
-		if err := os.Rename(filepath.Join(dir, r.oldRel), filepath.Join(dir, r.newRel)); err != nil {
-			return 0, nil, fmt.Errorf("rename %s: %w", r.oldRel, err)
+	if alreadyLast(all, selected) {
+		return nil, nil, alreadyLastError(versions)
+	}
+
+	moved, plan, err := planRebase(dir, all, versions, selected, format, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	touched := make([]string, 0, len(plan))
+	for index, step := range plan {
+		if err := os.Rename(filepath.Join(dir, step.oldRel), filepath.Join(dir, step.newRel)); err != nil {
+			return nil, nil, errors.Join(fmt.Errorf("rename %s: %w", step.oldRel, err), undoRenames(dir, plan[:index]))
 		}
+		touched = append(touched, filepath.ToSlash(step.newRel))
 	}
 	slices.Sort(touched)
 	res, err := rehash(dir, format, touched)
-	if err == nil {
-		res.Checkpoint = checkpoint
+	if err != nil {
+		return nil, nil, errors.Join(err, undoRenames(dir, plan))
 	}
-	return newVersion, res, err
+	return moved, res, nil
+}
+
+// alreadyLast reports whether the selected migrations end the history in the
+// order given, so that moving them would change only their versions.
+func alreadyLast(all []migrationfile.File, selected [][]migrationfile.File) bool {
+	var order []string
+	for _, file := range all {
+		if version := file.RevisionVersion(); !slices.Contains(order, version) {
+			order = append(order, version)
+		}
+	}
+	wanted := make([]string, 0, len(selected))
+	for _, files := range selected {
+		wanted = append(wanted, files[0].RevisionVersion())
+	}
+	return len(order) >= len(wanted) && slices.Equal(order[len(order)-len(wanted):], wanted)
+}
+
+func alreadyLastError(versions []string) error {
+	if len(versions) == 1 {
+		return fmt.Errorf("migration version %s is already last; rebase would not move it", versions[0])
+	}
+	return fmt.Errorf("migration versions %s are already last in this order; rebase would not move them", strings.Join(versions, ", "))
+}
+
+// planRebase chooses the new name of every selected file and touches none. It
+// validates the names, so one Ptah's reader would reject, or a collision, fails
+// the whole operation rather than leaving a half-renamed, unreadable directory.
+func planRebase(
+	dir string,
+	all []migrationfile.File,
+	versions []string,
+	selected [][]migrationfile.File,
+	format migrationfile.DirFormat,
+	data migrationfile.AtlasTemplateData,
+) ([]Rebased, []rename, error) {
+	// last is the newest version and the last name so far. Each migration that
+	// is planned becomes the last one for the next.
+	last := all[len(all)-1].Path
+	maxVersion := int64(0)
+	for _, file := range all {
+		maxVersion = max(maxVersion, file.Version)
+	}
+	moved := make([]Rebased, 0, len(versions))
+	var plan []rename
+	for index, matched := range selected {
+		version := versions[index]
+		checkpoint, err := checkRebaseCheckpoints(dir, all, matched[0].RevisionVersion(), data)
+		if err != nil {
+			return nil, nil, err
+		}
+		newVersion, err := rebaseVersion(maxVersion, format)
+		if err != nil {
+			return nil, nil, err
+		}
+		if format == migrationfile.DirFormatAtlas {
+			var ok bool
+			if newVersion, ok = migrationversion.AtlasAfter(last, newVersion); !ok {
+				return nil, nil, fmt.Errorf("cannot rebase version %s after %s in Atlas file name order", version, last)
+			}
+		}
+		migration := Rebased{Version: version, NewVersion: newVersion, Checkpoint: checkpoint}
+		for _, file := range matched {
+			step, err := planRename(dir, file, newVersion, format, last)
+			if err != nil {
+				return nil, nil, err
+			}
+			plan = append(plan, step)
+			migration.Files = append(migration.Files, filepath.ToSlash(step.newRel))
+		}
+		slices.Sort(migration.Files)
+		moved = append(moved, migration)
+		maxVersion, last = newVersion, migration.Files[len(migration.Files)-1]
+	}
+	return moved, plan, nil
+}
+
+// planRename is the new name of one file, which sorts after last in an Atlas
+// directory.
+func planRename(dir string, file migrationfile.File, newVersion int64, format migrationfile.DirFormat, last string) (rename, error) {
+	oldRel := filepath.FromSlash(file.Path)
+	newName, err := swapVersion(filepath.Base(oldRel), file, newVersion)
+	if err != nil {
+		return rename{}, err
+	}
+	if err := validateName(newName, file.Format); err != nil {
+		return rename{}, fmt.Errorf("rebased name %q is not a valid %s migration file: %w", newName, file.Format, err)
+	}
+	// Keep the migration in its subdirectory (if any); only the version changes.
+	newRel := filepath.Join(filepath.Dir(oldRel), newName)
+	if format == migrationfile.DirFormatAtlas && filepath.ToSlash(newRel) <= last {
+		return rename{}, fmt.Errorf("rebased name %s must sort after %s", newRel, last)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, newRel)); statErr == nil {
+		return rename{}, fmt.Errorf("rebased name %q already exists in %s", newRel, dir)
+	}
+	return rename{oldRel: oldRel, newRel: newRel}, nil
+}
+
+// undoRenames puts the files of done back under their old names.
+func undoRenames(dir string, done []rename) error {
+	var failures []error
+	for _, step := range slices.Backward(done) {
+		if err := os.Rename(filepath.Join(dir, step.newRel), filepath.Join(dir, step.oldRel)); err != nil {
+			failures = append(failures, fmt.Errorf("restore %s: %w", step.oldRel, err))
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // rebaseNow reads the wall clock a rebased version is stamped from. It is a

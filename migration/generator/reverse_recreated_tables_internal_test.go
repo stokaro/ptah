@@ -16,7 +16,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -85,11 +85,11 @@ func TestGenerateDownMigration_DropTable_RollbackSaysEachConstraintOnce(t *testi
 			target, prior := droppedTableFixtures(tt.dialect)
 
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				target, prior, tt.dialect, must.Must(builtin.New()),
+				target, prior, tt.dialect, builtintest.Runtime(),
 			))
 			c.Assert(upDiff.TablesRemoved.Names(), qt.DeepEquals, []string{"gadgets"})
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, target, prior, tt.dialect)
 			c.Assert(err, qt.IsNil)
 			down = legacyRenderedSQL(down)
@@ -125,12 +125,12 @@ func TestGenerateDownMigration_DropTable_KeepsWhatTableCreationCannotRestore(t *
 	target, prior := selfAndCompositeForeignKeyFixtures()
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		target, prior, "postgres", must.Must(builtin.New()),
+		target, prior, "postgres", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TablesRemoved.Names(), qt.Contains, "nodes")
 	c.Assert(upDiff.TablesRemoved.Names(), qt.Contains, "pairs")
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, target, prior, "postgres")
 	c.Assert(err, qt.IsNil)
 	down = legacyRenderedSQL(down)

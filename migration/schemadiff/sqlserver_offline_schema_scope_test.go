@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -52,7 +51,7 @@ func TestValidateDesiredSchema_SQLServerOfflineNonASCIINameInAnotherSchema_Happy
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer})
 
 			c.Assert(err, qt.IsNil)
@@ -89,7 +88,7 @@ func TestValidateDesiredSchema_SQLServerOfflineNonASCIINameInItsSchema_FailurePa
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -118,7 +117,7 @@ func TestCompareWithDatabaseInfo_SQLServerOfflineNonASCIINameInAnotherSchema_Hap
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), test.desired, &catalog.Database{},
-				catalog.ServerInfo{Dialect: platform.SQLServer}, nil, must.Must(builtin.New()))
+				catalog.ServerInfo{Dialect: platform.SQLServer}, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(namedObjectChanges(diff), qt.DeepEquals, test.want)

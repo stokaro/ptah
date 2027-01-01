@@ -704,30 +704,34 @@ func convertRoles(database *schemamodel.Database, dbRoles []catalog.Role, member
 		}
 	}
 	for _, dbRole := range dbRoles {
-		role := schemamodel.Role{
-			Facets:          dbRole.Facets,
-			StructName:      "", // Roles are not associated with specific structs in DB schema
-			Name:            dbRole.Name,
-			Login:           dbRole.Login,
-			Password:        "", // Not available in current Role for security
-			Superuser:       dbRole.Superuser,
-			CreateDB:        dbRole.CreateDB,
-			CreateRole:      dbRole.CreateRole,
-			Inherit:         dbRole.Inherit,
-			Replication:     dbRole.Replication,
-			BypassRLS:       dbRole.BypassRLS,
-			BypassRLSStated: dbRole.BypassRLSStated,
-			ConnectionLimit: dbRole.ConnectionLimit,
-			ValidUntil:      dbRole.ValidUntil,
-
-			Comment:      dbRole.Comment,
-			Group:        dbRole.Group,
-			DatabaseUser: dbRole.DatabaseUser, LoginName: dbRole.LoginName,
-			MemberOf: memberOf[dbRole.Name],
-
-			MemberOptions: memberOptions[dbRole.Name],
-		}
+		role := Role(dbRole)
+		role.MemberOf = memberOf[dbRole.Name]
+		role.MemberOptions = memberOptions[dbRole.Name]
 		database.Roles = append(database.Roles, role)
+	}
+}
+
+// Role is the declaration of one role as the catalog holds it, without its
+// memberships, which the catalog holds beside the roles. It has no password,
+// because no catalog reports one.
+func Role(dbRole catalog.Role) schemamodel.Role {
+	return schemamodel.Role{
+		Facets:          dbRole.Facets,
+		Name:            dbRole.Name,
+		Login:           dbRole.Login,
+		Superuser:       dbRole.Superuser,
+		CreateDB:        dbRole.CreateDB,
+		CreateRole:      dbRole.CreateRole,
+		Inherit:         dbRole.Inherit,
+		Replication:     dbRole.Replication,
+		BypassRLS:       dbRole.BypassRLS,
+		BypassRLSStated: dbRole.BypassRLSStated,
+		ConnectionLimit: dbRole.ConnectionLimit,
+		ValidUntil:      dbRole.ValidUntil,
+		Comment:         dbRole.Comment,
+		Group:           dbRole.Group,
+		DatabaseUser:    dbRole.DatabaseUser,
+		LoginName:       dbRole.LoginName,
 	}
 }
 

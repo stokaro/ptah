@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -87,7 +87,7 @@ func TestCompareWithDialect_TheConstraintListsCarryTheNamesTheirFixturesExpect(t
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), row.desired(), row.current(), row.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), row.desired(), row.current(), row.dialect, builtintest.Runtime()))
 
 			c.Assert(sortedCopy(diff.ConstraintsAdded.Names()), qt.DeepEquals, sortedCopy(row.wantAdds),
 				qt.Commentf("the fixture did not produce the additions it was written for"))

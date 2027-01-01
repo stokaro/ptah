@@ -65,12 +65,12 @@ func (b *Backend) ReadStructure(ctx context.Context, spec embedgen.Spec, activeP
 }
 
 // CountGenerationRows counts the vectors a registered generation holds.
-func (b *Backend) CountGenerationRows(ctx context.Context, generation embedstore.Generation) (int, error) {
+func (b *Backend) CountGenerationRows(ctx context.Context, generation embedstore.Generation) (embedbackend.GenerationRows, error) {
 	structure, err := b.structure(ctx, locationOf(generation), true)
 	if err != nil {
-		return 0, err
+		return embedbackend.GenerationRows{}, err
 	}
-	return int(structure.GetRows()), nil
+	return embedbackend.GenerationRows{Count: int(structure.GetRows())}, nil
 }
 
 // GenerationIndexExists reports whether a registered generation's index is

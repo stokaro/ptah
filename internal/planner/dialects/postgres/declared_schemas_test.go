@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -21,7 +20,7 @@ import (
 // joined, so a row can state their order.
 func planDeclaredSchemas(c *qt.C, dialect string, style planext.StatementStyle, diff *difftypes.SchemaDiff) string {
 	c.Helper()
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, dialect,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, dialect,
 		planext.Options{Capabilities: capability.ForDialect(dialect), Statements: style})
 	c.Assert(err, qt.IsNil)
 	return strings.Join(statements, "; ")
@@ -120,7 +119,7 @@ func TestPlanner_DropsARemovedSchemaLast(t *testing.T) {
 func TestPlanner_RefusesADatabaseChange(t *testing.T) {
 	c := qt.New(t)
 
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()),
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{SchemasModified: []difftypes.SchemaChange{{Name: "app"}}}, "postgres",
 		planext.Options{Capabilities: capability.ForDialect("postgres")})
 

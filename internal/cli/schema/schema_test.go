@@ -62,7 +62,7 @@ func TestSchemaExportCommand_FailurePath_NamesTheSupportedTargets(t *testing.T) 
 
 	_, err := runSchema("", "export", "--from", "go", "--to", "atlas-hcl", "--root-dir", dir, "--out", outPath)
 
-	c.Assert(err, qt.ErrorMatches, `unsupported --to "atlas-hcl": expected hcl, openapi-v3, graphql, protobuf, markdown, html, or dbml`)
+	c.Assert(err, qt.ErrorMatches, `invalid --to value "atlas-hcl": expected hcl, openapi-v3, graphql, protobuf, markdown, html, or dbml`)
 	_, err = os.Stat(outPath)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }

@@ -19,7 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -476,7 +476,7 @@ func compareTimescale(c *qt.C, desired *schemamodel.Database, current *catalog.D
 	c.Helper()
 	caps := capability.Postgres17().With(capability.Hypertables, true).With(capability.ContinuousAggregates, true)
 	return schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
-		catalog.ServerInfo{Dialect: platform.Postgres, Capabilities: caps}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: platform.Postgres, Capabilities: caps}, nil, builtintest.Runtime())
 }
 
 // hypertableDocument declares the conditions table, with the given hypertable

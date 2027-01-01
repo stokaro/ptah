@@ -7,10 +7,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 // `schema diff` is the one verb whose CURRENT side can be a document rather
@@ -165,5 +164,5 @@ func coverageDiffOptions(c *qt.C, from, to string, diagnostics *bytes.Buffer) at
 		ToURLs:      []string{"file://" + toPath},
 		DevURL:      "docker://postgres/18/dev?search_path=public",
 		Diagnostics: diagnostics,
-		Runtime:     must.Must(builtin.New())}
+		Runtime:     builtintest.Runtime()}
 }

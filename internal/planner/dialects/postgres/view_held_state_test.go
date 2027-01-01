@@ -17,8 +17,8 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -52,7 +52,7 @@ func planHeld(c *qt.C, live rebuildState, held heldFacts, declared rebuildState)
 	}
 	semantics := identifier.ForDialect("postgres")
 	semantics.SearchPath = []string{"public"}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), declaredRebuild(declared), database,
 		catalog.ServerInfo{Dialect: "postgres", Schema: "public", IdentifierSemantics: semantics}, nil, runtime))
 	return planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), runtime, diff, "postgres",
@@ -287,7 +287,7 @@ func TestViewRebuild_AsksTheServerForAColumnAStarMayLose_HappyPath(t *testing.T)
 			}
 			diff.TablesModified[0].ColumnsRemoved = test.removed
 
-			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), must.Must(builtin.New()), diff, "postgres",
+			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), builtintest.Runtime(), diff, "postgres",
 				planext.Options{Capabilities: capability.ForDialect("postgres"), Statements: planext.StatementStyleExact})
 
 			c.Assert(err, qt.IsNil)
@@ -728,7 +728,7 @@ func TestViewRebuild_WeighsDefaultPrivilegesAgainstThePlan_HappyPath(t *testing.
 			diff.CurrentCreationPrivileges, diff.CurrentGrants = test.created, test.current
 			diff.GrantsAdded, diff.GrantOptionsAdded, diff.FeatureChanges = test.added, test.optionsAdded, test.changes
 
-			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), must.Must(builtin.New()), diff, "postgres",
+			got, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), builtintest.Runtime(), diff, "postgres",
 				planext.Options{Capabilities: capability.ForDialect("postgres"), Statements: planext.StatementStyleExact})
 
 			c.Assert(err, qt.IsNil)

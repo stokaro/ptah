@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 func TestDiff_LocalFilesReturnsSchemaDiffReport(t *testing.T) {
@@ -41,7 +40,7 @@ table "users" {
 		FromURLs: []string{"file://" + from},
 		ToURLs:   []string{"file://" + to},
 		DevURL:   "docker://postgres/18/dev?search_path=public",
-		Runtime:  must.Must(builtin.New())})
+		Runtime:  builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Changes, qt.HasLen, 1)
@@ -84,7 +83,7 @@ table "audit_logs" {
 		ToURLs:   []string{"file://" + to},
 		DevURL:   "docker://postgres/18/dev?search_path=public",
 		Exclude:  []string{"audit_logs"},
-		Runtime:  must.Must(builtin.New())})
+		Runtime:  builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	sql, err := report.MarshalSQL()
@@ -110,7 +109,7 @@ CREATE TABLE diff_skip (
 		ToURLs:   []string{"file://" + to},
 		DevURL:   "sqlite://dev.db",
 		Exclude:  []string{"diff_skip"},
-		Runtime:  must.Must(builtin.New())})
+		Runtime:  builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Changes, qt.HasLen, 0)
@@ -133,7 +132,7 @@ func TestDiff_LocalFilesRefusesIncludeThatMatchesNeitherSide(t *testing.T) {
 		ToURLs:   []string{"file://" + to},
 		DevURL:   "sqlite://" + filepath.Join(dir, "dev.db"),
 		Include:  []string{"posts.title"},
-		Runtime:  must.Must(builtin.New())})
+		Runtime:  builtintest.Runtime()})
 
 	var emptySelection *atlasfilter.EmptySelectionError
 	c.Assert(err, qt.ErrorAs, &emptySelection)
@@ -143,7 +142,7 @@ func TestDiff_LocalFilesRefusesIncludeThatMatchesNeitherSide(t *testing.T) {
 func TestDiff_LocalFilesRequiresDevURL(t *testing.T) {
 	c := qt.New(t)
 
-	_, err := atlasschema.Diff(t.Context(), atlasschema.DiffOptions{Runtime: must.Must(builtin.New())})
+	_, err := atlasschema.Diff(t.Context(), atlasschema.DiffOptions{Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.ErrorMatches, `--dev-url is required for local schema file diffing`)
 }

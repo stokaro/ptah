@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/internal/schemaprep"
@@ -135,11 +136,11 @@ func TestEmbeddedInlineMixinFK_NeverTargetsStructName(t *testing.T) {
 		c := qt.New(t)
 
 		gen := ownableMixinSchema(hosts...)
-		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinColumnsOnlyDB(hosts...), must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinColumnsOnlyDB(hosts...), builtintest.Runtime()))
 		c.Assert(diff.HasChanges(), qt.IsTrue)
 
 		nodes, err := postgres.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -164,12 +165,12 @@ func TestEmbeddedInlineMixinFK_NeverTargetsStructName(t *testing.T) {
 		c := qt.New(t)
 
 		gen := ownableMixinSchema(hosts...)
-		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinColumnsOnlyDB(hosts...), must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinColumnsOnlyDB(hosts...), builtintest.Runtime()))
 
 		// Reverse the diff the way the generator does for the down migration.
 		downDiff := reverseConstraintDiff(diff)
 		nodes, err := postgres.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			downDiff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -191,7 +192,7 @@ func TestEmbeddedInlineMixinFK_NeverTargetsStructName(t *testing.T) {
 		c := qt.New(t)
 
 		gen := ownableMixinSchema(hosts...)
-		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinConvergedDB(hosts...), must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinConvergedDB(hosts...), builtintest.Runtime()))
 		c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("added=%v removed=%v", diff.ConstraintsAdded, diff.ConstraintsRemoved))
 	})
 }
@@ -213,14 +214,14 @@ func TestEmbeddedInlineMixinFK_MultiHostActionDrift(t *testing.T) {
 
 		// Generated tenant FK = ON DELETE CASCADE; DB = converged NO ACTION.
 		gen := ownableMixinSchemaWithTenantOnDelete("CASCADE", hosts...)
-		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinConvergedDB(hosts...), must.Must(builtin.New())))
+		diff := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinConvergedDB(hosts...), builtintest.Runtime()))
 		c.Assert(diff.HasChanges(), qt.IsTrue)
 		// The same FK name is added + removed once per host (a modification).
 		c.Assert(countName(diff.ConstraintsAdded.Names(), "fk_entity_tenant"), qt.Equals, len(hosts))
 		c.Assert(countName(diff.ConstraintsRemoved.Names(), "fk_entity_tenant"), qt.Equals, len(hosts))
 
 		nodes, err := postgres.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -246,9 +247,9 @@ func TestEmbeddedInlineMixinFK_MultiHostActionDrift(t *testing.T) {
 		}
 
 		// Idempotency: once the database carries CASCADE, regenerating is empty.
-		converged := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinConvergedTenantOnDelete("CASCADE", hosts...), must.Must(builtin.New())))
+		converged := must.Must(schemadiff.Compare(t.Context(), gen, ownableMixinConvergedTenantOnDelete("CASCADE", hosts...), builtintest.Runtime()))
 		noopNodes, err := postgres.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			converged,
 		)
 		c.Assert(err, qt.IsNil)
@@ -264,11 +265,11 @@ func TestEmbeddedInlineMixinFK_MultiHostActionDrift(t *testing.T) {
 
 		gen := ownableMixinSchemaWithTenantOnDelete("CASCADE", hosts...)
 		converged := ownableMixinConvergedDBForDialect(gen, "mysql", hosts...)
-		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), gen, converged, "mysql", must.Must(builtin.New())))
+		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), gen, converged, "mysql", builtintest.Runtime()))
 		c.Assert(diff.HasChanges(), qt.IsTrue)
 
 		nodes, err := mysql.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff,
 		)
 		c.Assert(err, qt.IsNil)
@@ -354,11 +355,11 @@ func TestEmbeddedInlineMixinFK_MixedModifyAndAdd_NoPhantomDrop(t *testing.T) {
 	)
 
 	gen := ownableMixinSchemaWithTenantOnDelete("CASCADE", allHosts...)
-	diff := must.Must(schemadiff.Compare(t.Context(), gen, dbSchema, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.Compare(t.Context(), gen, dbSchema, builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsTrue)
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)

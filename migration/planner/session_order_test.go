@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -24,9 +24,9 @@ import (
 // own schema reports its objects with no schema, so current names them bare.
 func planInApp(c *qt.C, desired *schemamodel.Database, current *catalog.Database) []string {
 	c.Helper()
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
 	diff.IdentifierSemantics = sessionSemantics("app")
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), must.Must(builtin.New()), diff,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), builtintest.Runtime(), diff,
 		platform.Postgres, planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: planext.StatementStyleExact})
 	c.Assert(err, qt.IsNil)
 	return statements

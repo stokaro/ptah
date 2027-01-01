@@ -42,13 +42,19 @@ expect() {
 	fi
 }
 
-expect "a clean run passes" true "$(stub go_pass 0 'ok  	ptah.run/pkg	30.4s')"
+expect "a clean run passes" true "$(stub go_pass 0 'fuzz: elapsed: 3s, gathering baseline coverage: 12/12 completed, now fuzzing with 8 workers
+ok  	ptah.run/pkg	30.4s')"
 
 expect "a deadline with no finding passes" true "$(stub go_deadline 1 '--- FAIL: FuzzThing (30.31s)
     context deadline exceeded
 FAIL')"
 
 # The rows that must stay red.
+expect "a target behind a build tag fails" false "$(stub go_untested 0 '?   	ptah.run/pkg	[no test files]')"
+
+expect "a run that only read its seeds fails" false "$(stub go_seeds 0 'fuzz: elapsed: 18s, gathering baseline coverage: 1345/2643 completed
+ok  	ptah.run/pkg	20.4s')"
+
 expect "a written corpus entry fails" false "$(stub go_finding 1 '--- FAIL: FuzzThing (2.10s)
     Failing input written to testdata/fuzz/FuzzThing/abc123
 FAIL')"

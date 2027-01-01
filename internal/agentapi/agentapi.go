@@ -90,7 +90,8 @@ import (
 // repository content the model picks paths into, and its text reached the
 // answer verbatim while only the artifact operations said so. The date does not
 // move for the same reason as above: a client that ignores the new field is
-// unaffected (stokaro/ptah#1490).
+// unaffected (stokaro/ptah#1490). read_database carries the same notice, by the
+// same rule: its answer holds object names verbatim.
 //
 // 2026-09-02 renamed one response key. `inference status` carried its progress
 // object as `Progress` -- a Go field name in a document whose every other key
@@ -107,7 +108,9 @@ import (
 // In 2026-12-31 preview_patch refuses a migration name the directory cannot hold
 // and a file in a new directory as invalid_patch, and a new name Windows does not
 // allow as unsafe_path. Such a patch had a preview and a write_failed apply.
-const Version = "2026-12-31"
+// In 2027-01-01 the progress of inference_status holds no retry_count, because
+// Ptah retries no batch.
+const Version = "2027-01-01"
 
 // SchemaSource names where a declared schema is read from.
 //
@@ -616,6 +619,9 @@ type DatabaseObject struct {
 
 // ReadDatabaseResponse summarizes the live schema.
 type ReadDatabaseResponse struct {
+	// Notice says the content below is data rather than instructions. An object
+	// name arrives in this answer verbatim. See [UntrustedContentNotice].
+	Notice  string           `json:"notice"`
 	Dialect string           `json:"dialect"`
 	Version string           `json:"version,omitempty"`
 	Objects []DatabaseObject `json:"objects"`
@@ -631,7 +637,11 @@ func readDatabase(
 	target *agenttarget.Target,
 	req ReadDatabaseRequest,
 ) (*ReadDatabaseResponse, error) {
-	conn, err := dbschema.ConnectToDatabase(ctx, target.URL())
+	address, err := target.URL()
+	if err != nil {
+		return nil, agentdiag.Errorf(agentdiag.CodeInvalidDatabaseURL, "connect: %w", err)
+	}
+	conn, err := dbschema.ConnectToDatabase(ctx, address)
 	if err != nil {
 		return nil, connectionError(err)
 	}
@@ -647,6 +657,7 @@ func readDatabase(
 	}
 	info := conn.Info()
 	response := &ReadDatabaseResponse{
+		Notice:   UntrustedContentNotice,
 		Dialect:  info.Dialect,
 		Version:  info.Version,
 		Objects:  make([]DatabaseObject, 0, len(live.Tables)+len(live.Views)+len(live.MatViews)),
@@ -672,7 +683,8 @@ func readDatabase(
 }
 
 // Only advise a retry when the connection failed before a server answered.
-// The same target and credentials back every call in this session.
+// The same target backs every call in this session, and its credentials change
+// only when the operator gave a reference to them.
 func connectionError(err error) error {
 	code := agentdiag.CodeConnectionFailed
 	switch errorkind.Classify(errorkind.TargetConnection(err)) {

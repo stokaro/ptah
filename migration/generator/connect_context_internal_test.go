@@ -11,9 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // TestConnectContextForSpendsTheBudgetOnTheConnect pins that ConnectTimeout
@@ -50,7 +49,7 @@ func TestConnectContextForSpendsTheBudgetOnTheConnect(t *testing.T) {
 			c := qt.New(t)
 
 			ctx, cancel := connectContextFor(
-				context.Background(), GenerateMigrationOptions{Runtime: must.Must(builtin.New()), ConnectTimeout: test.timeout})
+				context.Background(), GenerateMigrationOptions{Runtime: builtintest.Runtime(), ConnectTimeout: test.timeout})
 			defer cancel()
 
 			_, hasDeadline := ctx.Deadline()
@@ -70,7 +69,7 @@ func TestConnectContextForLeavesTheRunUnbounded(t *testing.T) {
 	c := qt.New(t)
 
 	run := context.Background()
-	connect, cancel := connectContextFor(run, GenerateMigrationOptions{Runtime: must.Must(builtin.New()), ConnectTimeout: time.Second})
+	connect, cancel := connectContextFor(run, GenerateMigrationOptions{Runtime: builtintest.Runtime(), ConnectTimeout: time.Second})
 	defer cancel()
 
 	_, connectBounded := connect.Deadline()

@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 )
 
@@ -43,7 +42,7 @@ func nodeTypes(nodes []ast.Node) []string {
 
 func planClickHouse(c *qt.C, diff *difftypes.SchemaDiff, desired *schemamodel.Database) []ast.Node {
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -375,7 +374,7 @@ func TestGenerateMigrationAST_ClickHouseRefusesSharedRowSecurity(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := clickhouse.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), test.diff)
+			nodes, err := clickhouse.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), test.diff)
 			c.Assert(err, qt.ErrorMatches, `unsupported feature: shared row-level security entries on clickhouse; .*`)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(nodes, qt.IsNil)

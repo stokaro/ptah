@@ -169,10 +169,10 @@ must be hashed. `ptah-compat migrate apply` refuses a never-hashed Atlas
 directory outright, because Atlas does; see
 [Integrity and safety](../integrity-and-safety/).
 
-`--verify-sum` is registered on `migrations up`, `down`, `status` and `push`.
-The requirement is the same on each — carry a sum, and match it — but on the
-first three the subject is the directory the run pulled, while on `push` it is
-the local directory about to be published.
+`--verify-sum` is registered on `migrations up`, `down`, `status`, `ls`, `show`
+and `push`. The requirement is the same on each — carry a sum, and match it —
+but on `push` the subject is the local directory about to be published, and on
+the others it is the directory the run reads.
 
 Either check compares the directory against the sum stored beside it, so what
 it establishes depends on where the directory came from. See
@@ -269,7 +269,7 @@ connection. The run pings that session every second, and asks
 it again before a statement once the last answer is a second old. A session
 that does not answer is treated as a lost lock:
 the statement running then is canceled, nothing more runs, and the run fails
-with the loss.
+with the loss. Oracle finishes the running statement before the run stops.
 
 Every spelling refuses. `PTAH_MIGRATION_LOCK_TIMEOUT` fills the flag on each of
 those commands, and `migration.migration_lock_timeout` in

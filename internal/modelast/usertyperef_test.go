@@ -15,6 +15,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/builtinlowering"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/schemaprep"
 )
@@ -302,7 +303,7 @@ func TestQualifyDeclaredUserTypesDoesNotMutateItsInput(t *testing.T) {
 func TestCollectDatabaseQualifiesDeclaredUserTypes(t *testing.T) {
 	c := qt.New(t)
 
-	statements := must.Must(modelast.CollectDatabase(*userTypeDocument("mood[]"), platform.Postgres, builtinlowering.ForTarget(context.Background(), must.Must(builtin.New()), "postgres", capability.ForDialect("postgres"))))
+	statements := must.Must(modelast.CollectDatabase(*userTypeDocument("mood[]"), platform.Postgres, builtinlowering.ForTarget(context.Background(), builtintest.Runtime(), "postgres", capability.ForDialect("postgres"))))
 
 	c.Assert(statements, qt.IsNotNil)
 

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/planeffect"
 	"ptah.run/internal/sqlschema"
@@ -53,7 +52,7 @@ func planPostgres(c *qt.C, held, declared string) ([]string, [][]planeffect.Effe
 
 func planOn(c *qt.C, dialect string, capabilities capability.Capabilities, held, declared string) ([]string, [][]planeffect.Effect) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current, _, err := sqlschema.Read([]byte(pipelineTable+held), dialect)
 	c.Assert(err, qt.IsNil)
 	desired, _, err := sqlschema.Read([]byte(pipelineTable+declared), dialect)
@@ -180,7 +179,7 @@ const mysqlPipelineTable = "CREATE TABLE orders (id int PRIMARY KEY, total int N
 // `schema plan` does against MySQL, and describes each statement of the plan.
 func describeMySQLPlan(c *qt.C, held, declared string) []statementEffect {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current, _, err := sqlschema.Read([]byte(mysqlPipelineTable+held), platform.MySQL)
 	c.Assert(err, qt.IsNil)
 	desired, _, err := sqlschema.Read([]byte(mysqlPipelineTable+declared), platform.MySQL)

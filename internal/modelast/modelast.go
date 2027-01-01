@@ -1389,6 +1389,36 @@ func FromRole(role schemamodel.Role) *ast.CreateRoleNode {
 	return roleNode
 }
 
+// roleAttributes maps the name the comparison gives a role attribute that is on
+// or off to the operation that sets it.
+var roleAttributes = map[string]func(bool) ast.RoleOperation{
+	"login":       func(value bool) ast.RoleOperation { return ast.NewSetLoginOperation(value) },
+	"superuser":   func(value bool) ast.RoleOperation { return ast.NewSetSuperuserOperation(value) },
+	"createdb":    func(value bool) ast.RoleOperation { return ast.NewSetCreateDBOperation(value) },
+	"createrole":  func(value bool) ast.RoleOperation { return ast.NewSetCreateRoleOperation(value) },
+	"inherit":     func(value bool) ast.RoleOperation { return ast.NewSetInheritOperation(value) },
+	"replication": func(value bool) ast.RoleOperation { return ast.NewSetReplicationOperation(value) },
+}
+
+// RoleAttributeChange returns the operation for one entry of
+// [ptah.run/core/difftypes.RoleDiff.Changes]: an attribute that is on or off,
+// and its change in the "old -> new" form. It reports false for every other
+// attribute, such as a password or a connection limit, whose new value the
+// change does not carry, and for a change that ends in neither true nor false.
+func RoleAttributeChange(attribute, change string) (ast.RoleOperation, bool) {
+	set, known := roleAttributes[attribute]
+	if !known {
+		return nil, false
+	}
+	switch {
+	case strings.HasSuffix(change, "-> true"):
+		return set(true), true
+	case strings.HasSuffix(change, "-> false"):
+		return set(false), true
+	}
+	return nil, false
+}
+
 // FromRoleMemberships converts a role's member_of list to one
 // ast.GrantRoleMembershipNode per group, in the order the declaration lists
 // them.

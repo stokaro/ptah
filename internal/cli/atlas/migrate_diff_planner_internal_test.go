@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -16,22 +15,22 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/builtintest"
 )
 
 func TestCompatBidirectionalPlannerForFormat_NativeAtlasStaysForwardOnly(t *testing.T) {
 	c := qt.New(t)
 
-	planner := compatBidirectionalPlannerForFormat(atlasmigrateimport.FormatAtlas, must.Must(builtin.New()))
+	planner := compatBidirectionalPlannerForFormat(atlasmigrateimport.FormatAtlas, builtintest.Runtime())
 
 	c.Assert(planner, qt.IsNil)
 }
 
 func TestCompatBidirectionalPlannerForFormat_ForeignLayoutKeepsYugabyteBlockingRollback(t *testing.T) {
 	c := qt.New(t)
-	planFn := compatBidirectionalPlannerForFormat(atlasmigrateimport.FormatGolangMigrate, must.Must(builtin.New()))
+	planFn := compatBidirectionalPlannerForFormat(atlasmigrateimport.FormatGolangMigrate, builtintest.Runtime())
 	c.Assert(planFn, qt.IsNotNil)
 	diff := &difftypes.SchemaDiff{}
 	diff.SetIndexAdditions(difftypes.IndexChanges{{Index: schemamodel.Index{
@@ -66,7 +65,7 @@ func TestCompatBidirectionalPlannerForFormat_ForeignLayoutKeepsYugabyteBlockingR
 
 func TestCompatBidirectionalPlannerForFormat_ExplicitUnavailableForwardStillRefuses(t *testing.T) {
 	c := qt.New(t)
-	planFn := compatBidirectionalPlannerForFormat(atlasmigrateimport.FormatGolangMigrate, must.Must(builtin.New()))
+	planFn := compatBidirectionalPlannerForFormat(atlasmigrateimport.FormatGolangMigrate, builtintest.Runtime())
 	c.Assert(planFn, qt.IsNotNil)
 	diff := &difftypes.SchemaDiff{}
 	diff.SetIndexAdditions(difftypes.IndexChanges{{Index: schemamodel.Index{

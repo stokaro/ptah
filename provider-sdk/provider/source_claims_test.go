@@ -133,6 +133,9 @@ func inheritingGoExchange() (*protocol.Description, *protocol.DecodeSourceReques
 	d, request, _ := goSourceExchange()
 	d.Features = append(d.Features, provider.EntryKeysFeature)
 	d.Engines[0].Features = append(d.Engines[0].Features, provider.EntryKeysFeature)
+	// Only a claim on one of the host's own directives has attributes to
+	// inherit.
+	d.Engines[0].GoSourceDirectives[0].Directive = "ptah:schema:table"
 	d.Engines[0].GoSourceDirectives[0].Inherited = []string{"type"}
 	fragment := request.Documents[0].Fragments[0]
 	fragment.GoDirective = proto.CloneOf(d.Engines[0].GoSourceDirectives[0])

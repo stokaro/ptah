@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -33,7 +32,7 @@ func planUnderClasses(c *qt.C, desired *schemamodel.Database, current *catalog.D
 			resolved = append(resolved, identifier.ResolvedName{Name: name, Key: slices.Min(class)})
 		}
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect(platform.SQLServer)
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{
 		Dialect: platform.SQLServer, Capabilities: caps,

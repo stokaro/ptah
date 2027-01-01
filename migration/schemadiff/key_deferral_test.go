@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -95,7 +95,7 @@ func TestCompare_KeyDeferral_Synced(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), deferralDesired(test.deferrable, test.desiredInitially),
 				deferralCurrent(test.deferrable, test.databaseInitially),
-				platform.Postgres, must.Must(builtin.New()),
+				platform.Postgres, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -147,11 +147,11 @@ func TestCompare_KeyDeferral_Changed(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), deferralDesired(test.desiredDeferrable, test.desiredInitially),
 				deferralCurrent(test.dbDeferrable, test.dbInitially),
-				platform.Postgres, must.Must(builtin.New()),
+				platform.Postgres, builtintest.Runtime(),
 			))
 
 			plan, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Postgres,
 			)
 
@@ -179,8 +179,8 @@ func TestCompare_AColumnPrimaryKeyAgainstADeferrableLiveKey(t *testing.T) {
 	current.Tables[0].Columns[1].IsUnique = false
 
 	plan, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
-		must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))), platform.Postgres,
+		context.Background(), builtintest.Runtime(),
+		must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, builtintest.Runtime())), platform.Postgres,
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -207,8 +207,8 @@ func columnKeyPlan(c *qt.C, keys []catalog.Constraint, more schemamodel.Database
 	current.FeatureObjects = schemaext.Objects{}
 
 	plan, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
-		must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))), platform.Postgres,
+		context.Background(), builtintest.Runtime(),
+		must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime())), platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)
 	return plan
@@ -292,7 +292,7 @@ func TestCompare_AColumnKeyAgainstItsOwnLiveKey(t *testing.T) {
 func TestCompareSchemas_KeyDeferralPairsWithItself(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), deferralDesired(true, "deferred"), deferralDesired(true, "deferred"), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), deferralDesired(true, "deferred"), deferralDesired(true, "deferred"), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)

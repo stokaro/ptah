@@ -48,6 +48,17 @@ func TestUndocumented_ReportsAnExportedTypeWithNoComment(t *testing.T) {
 	c.Assert(names(found), qt.DeepEquals, []string{"type Exported"})
 }
 
+func TestUndocumented_ReportsExportedValuesWithNoComment(t *testing.T) {
+	c := qt.New(t)
+
+	found := findingsIn(c, "package p\n\nconst Exported = 1\n\nvar First, second, Third int\n\n"+
+		"const (\n\tA = 1\n\tb = 2\n\t// C is documented.\n\tC = 3\n\tD = 4 // D is documented.\n)\n")
+
+	c.Assert(names(found), qt.DeepEquals, []string{
+		"constant Exported", "variable First", "variable Third", "constant A",
+	})
+}
+
 // TestUndocumented_KeepsQuietAboutWhatItDoesNotGovern is the control, and it is
 // the assertion that matters most: the rule reported 158 declarations before
 // its exemptions, and 148 of them were interface implementations.
@@ -79,6 +90,18 @@ func TestUndocumented_KeepsQuietAboutWhatItDoesNotGovern(t *testing.T) {
 			// comment as often as through theirs.
 			name:   "a type in a documented group",
 			source: "package p\n\n// The shapes this package models.\ntype (\n\tA struct{}\n\tB struct{}\n)\n",
+		},
+		{
+			name:   "a constant in a documented group",
+			source: "package p\n\n// The sizes this package knows.\nconst (\n\tSmall = 1\n\tLarge = 2\n)\n",
+		},
+		{
+			name:   "a documented variable",
+			source: "package p\n\n// ErrMissing says that the file is not there.\nvar ErrMissing = error(nil)\n",
+		},
+		{
+			name:   "the blank identifier and unexported values",
+			source: "package p\n\nvar _ = 1\n\nconst limit = 2\n",
 		},
 		{
 			name:   "an unexported type",

@@ -176,7 +176,7 @@ func reconcileRow(key rowKey, want, have map[string]map[string]bool) []Revoke {
 		entry := Revoke{Schema: key.schema, Grantor: key.grantor, Class: class, Grantee: grantee}
 		if len(have[grantee]) > 0 {
 			revoke := entry
-			revoke.Statement = defaultPrivilegeStatement(key, "REVOKE ALL PRIVILEGES ON "+key.objectType+" FROM", grantee)
+			revoke.Statement = revokeAllStatement(key, grantee)
 			statements = append(statements, revoke)
 		}
 		var plain, grantable []string
@@ -203,9 +203,18 @@ func reconcileRow(key rowKey, want, have map[string]map[string]bool) []Revoke {
 	return statements
 }
 
+// revokeAllStatement spells the statement that takes back everything a row
+// gives one grantee.
+func revokeAllStatement(key rowKey, grantee string) string {
+	return defaultPrivilegeStatement(key, "REVOKE ALL PRIVILEGES ON "+key.objectType+" FROM", grantee)
+}
+
 // defaultPrivilegeStatement spells an ALTER DEFAULT PRIVILEGES for one row and
-// one grantee: the grantor clause, IN SCHEMA for a row set in a schema, the
-// action, then the grantee, PUBLIC for the empty one.
+// one grantee: the grantor clause, FOR ALL ROLES for role 0, which has no name;
+// IN SCHEMA for a row set in a schema; the action; then the grantee, the
+// keyword PUBLIC for the empty one. A role named "PUBLIC" stays quoted, so the
+// statement cannot mistake it for the keyword. Every statement of the package
+// is written here.
 func defaultPrivilegeStatement(key rowKey, action, grantee string) string {
 	grantorClause := "FOR ALL ROLES"
 	if key.grantor != "" {

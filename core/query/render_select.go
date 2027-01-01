@@ -50,7 +50,8 @@ import (
 // ordered nothing, because only T-SQL refuses the row-limiting clause without
 // an ORDER BY; Oracle needs no sentinel and is given none, which keeps the
 // query runnable on every Oracle release Ptah targets rather than only the
-// ones that parse the sentinel. Any other dialect returns an error, as does a nil
+// ones that parse the sentinel. Any other dialect returns an error wrapping
+// ptaherr.ErrUnsupportedDialect. An error is also the answer to a nil
 // statement, a statement without a FROM table, an empty IN list, a malformed
 // operator, a function call with an invalid name or a bad argument shape, a GROUP
 // BY term with an empty column, a join without a table or ON condition, or a
@@ -85,7 +86,7 @@ func RenderSelectWithCapabilities(
 	caps capability.Capabilities,
 ) (string, []any, error) {
 	if stmt == nil {
-		return "", nil, errors.New("renderer: nil select statement")
+		return "", nil, errors.New("query: nil select statement")
 	}
 	r, err := newSelectRenderer(dialect, caps)
 	if err != nil {
@@ -121,7 +122,7 @@ type selectRenderer struct {
 func newSelectRenderer(dialect string, caps capability.Capabilities) (*selectRenderer, error) {
 	described, declared, ok := lookupDialect(dialect)
 	if !ok {
-		return nil, fmt.Errorf("renderer: SELECT rendering is not supported for dialect %q", dialect)
+		return nil, unsupportedDialect(dialect, "SELECT")
 	}
 	return newDescribedRenderer(described, declared, caps), nil
 }
@@ -133,6 +134,29 @@ func newDescribedRenderer(described descriptor.Dialect, declared *descriptor.Dia
 		query:       described.Query,
 		declared:    declared,
 		caps:        caps,
+	}
+}
+
+// unsupportedDialect is the error a statement of a kind is refused with for a
+// dialect that neither the process registry nor a registered spelling
+// describes.
+func unsupportedDialect(dialect, kind string) error {
+	return &ptaherr.RenderError{
+		Dialect: dialect,
+		Err:     ptaherr.ErrUnsupportedDialect,
+		Message: fmt.Sprintf("query: %s rendering is not supported for dialect %q", kind, dialect),
+	}
+}
+
+// unsupportedConstruct is the error a well-formed construct is refused with
+// where dialect has no way to express it. feature names the construct, and
+// reason says why, as a sentence of its own.
+func unsupportedConstruct(dialect, feature, reason string) error {
+	return &ptaherr.CapabilityError{
+		Dialect: dialect,
+		Feature: feature,
+		Err:     ptaherr.ErrUnsupportedFeature,
+		Message: "query: " + reason,
 	}
 }
 
@@ -154,7 +178,7 @@ func capabilityRefusal(dialect string, key capability.Capability, subject string
 		Dialect: dialect,
 		Feature: string(key),
 		Err:     ptaherr.ErrUnsupportedFeature,
-		Message: fmt.Sprintf("renderer: %s, which requires target capability %s, unavailable on this %s target",
+		Message: fmt.Sprintf("query: %s, which requires target capability %s, unavailable on this %s target",
 			subject, key, dialect),
 	}
 }
@@ -239,7 +263,7 @@ func (r *selectRenderer) render(stmt *SelectStatement) error {
 
 func (r *selectRenderer) renderSelect(stmt *SelectStatement, conflict *OnConflict) error {
 	if strings.TrimSpace(stmt.From) == "" {
-		return errors.New("renderer: select statement requires a FROM table")
+		return errors.New("query: select statement requires a FROM table")
 	}
 
 	if err := r.renderWith(stmt.With); err != nil {
@@ -328,7 +352,7 @@ func (r *selectRenderer) renderWith(ctes []CommonTableExpression) error {
 	r.nestDepth++
 	defer func() { r.nestDepth-- }()
 	if r.nestDepth > maxNestDepth {
-		return fmt.Errorf("renderer: statement nests deeper than %d, which a cycle would do", maxNestDepth)
+		return fmt.Errorf("query: statement nests deeper than %d, which a cycle would do", maxNestDepth)
 	}
 
 	r.buf.WriteString("WITH ")
@@ -343,10 +367,10 @@ func (r *selectRenderer) renderWith(ctes []CommonTableExpression) error {
 
 func (r *selectRenderer) renderCTE(index int, cte CommonTableExpression) error {
 	if strings.TrimSpace(cte.Name) == "" {
-		return errors.New("renderer: common table expression requires a name")
+		return errors.New("query: common table expression requires a name")
 	}
 	if cte.Query == nil {
-		return fmt.Errorf("renderer: common table expression %q requires a query", cte.Name)
+		return fmt.Errorf("query: common table expression %q requires a query", cte.Name)
 	}
 	if index > 0 {
 		r.buf.WriteString(", ")
@@ -390,7 +414,7 @@ func (r *selectRenderer) renderResultColumn(col ResultColumn) error {
 		r.buf.WriteString("*")
 	default:
 		if strings.TrimSpace(col.Name) == "" {
-			return errors.New("renderer: result column has an empty name")
+			return errors.New("query: result column has an empty name")
 		}
 		r.writeResultColumn(col)
 	}
@@ -434,16 +458,16 @@ func (r *selectRenderer) renderJoins(joins []JoinClause) error {
 func (r *selectRenderer) renderJoin(join *JoinClause) error {
 	keyword := join.Type.String()
 	if keyword == "" {
-		return fmt.Errorf("renderer: unknown join type %d", join.Type)
+		return fmt.Errorf("query: unknown join type %d", join.Type)
 	}
 	if err := r.checkJoinDialect(join.Type); err != nil {
 		return err
 	}
 	if strings.TrimSpace(join.Table) == "" {
-		return errors.New("renderer: join requires a table")
+		return errors.New("query: join requires a table")
 	}
 	if join.On == nil {
-		return errors.New("renderer: join requires an ON condition")
+		return errors.New("query: join requires an ON condition")
 	}
 	if !isColumnEquality(join.On) {
 		err := r.refuseWithout(capability.NonEquiJoins,
@@ -467,7 +491,7 @@ func (r *selectRenderer) renderJoin(join *JoinClause) error {
 // joins only from 3.39, and MySQL and MariaDB have no FULL OUTER JOIN at all.
 func (r *selectRenderer) checkJoinDialect(t JoinType) error {
 	if slices.Contains(r.query.UnsupportedJoins, t.descriptorJoin()) {
-		return fmt.Errorf("renderer: %s does not support %s", r.dialect, t)
+		return unsupportedConstruct(r.dialect, t.String(), fmt.Sprintf("%s does not support %s", r.dialect, t))
 	}
 	return nil
 }
@@ -497,7 +521,7 @@ func (r *selectRenderer) renderExpr(expr Expression) error {
 		return r.renderColumnRef(e)
 	case *BoundValue:
 		if e == nil {
-			return errors.New("renderer: nil bound value")
+			return errors.New("query: nil bound value")
 		}
 		r.buf.WriteString(r.bind(e.Value))
 		return nil
@@ -518,9 +542,9 @@ func (r *selectRenderer) renderExpr(expr Expression) error {
 	case *Arithmetic:
 		return r.renderArithmetic(e)
 	case *invalidWindow:
-		return errors.New("renderer: OVER requires a function call")
+		return errors.New("query: OVER requires a function call")
 	default:
-		return fmt.Errorf("renderer: unsupported expression type %T", expr)
+		return fmt.Errorf("query: unsupported expression type %T", expr)
 	}
 }
 
@@ -532,11 +556,11 @@ func (r *selectRenderer) renderExpr(expr Expression) error {
 // agreeing with one tree and silently rewriting the other. See Arithmetic.
 func (r *selectRenderer) renderArithmetic(expr *Arithmetic) error {
 	if expr == nil {
-		return errors.New("renderer: nil arithmetic expression")
+		return errors.New("query: nil arithmetic expression")
 	}
 	symbol := expr.Operator.String()
 	if symbol == "" {
-		return fmt.Errorf("renderer: unknown arithmetic operator %d", expr.Operator)
+		return fmt.Errorf("query: unknown arithmetic operator %d", expr.Operator)
 	}
 	if expr.Operator == OpModulo && r.query.ModuloFunction {
 		return r.renderFuncCall(&FuncCall{Name: "MOD", Args: []Expression{expr.Left, expr.Right}})
@@ -557,10 +581,10 @@ func (r *selectRenderer) renderArithmetic(expr *Arithmetic) error {
 
 func (r *selectRenderer) renderColumnRef(ref *ColumnRef) error {
 	if ref == nil {
-		return errors.New("renderer: nil column reference")
+		return errors.New("query: nil column reference")
 	}
 	if strings.TrimSpace(ref.Name) == "" {
-		return errors.New("renderer: column reference has an empty name")
+		return errors.New("query: column reference has an empty name")
 	}
 	// A "*" is not a column: quoting it would yield "*" (or "q"."*"), which the
 	// database reads as a column literally named *. The star belongs to the
@@ -568,7 +592,7 @@ func (r *selectRenderer) renderColumnRef(ref *ColumnRef) error {
 	// an aggregate (FuncCall.Star, e.g. COUNT(*)), never to a column reference in
 	// an expression, so it is rejected here rather than mis-rendered.
 	if strings.TrimSpace(ref.Name) == "*" {
-		return errors.New(`renderer: "*" is not a valid column reference; use a star aggregate such as COUNT(*)`)
+		return errors.New(`query: "*" is not a valid column reference; use a star aggregate such as COUNT(*)`)
 	}
 	r.writeQualifiedIdent(ref.Qualifier, ref.Name)
 	return nil
@@ -592,11 +616,11 @@ func (r *selectRenderer) renderOperand(expr Expression) error {
 
 func (r *selectRenderer) renderComparison(cmp *Comparison) error {
 	if cmp == nil {
-		return errors.New("renderer: nil comparison")
+		return errors.New("query: nil comparison")
 	}
 	symbol := cmp.Operator.String()
 	if symbol == "" {
-		return fmt.Errorf("renderer: unknown comparison operator %d", cmp.Operator)
+		return fmt.Errorf("query: unknown comparison operator %d", cmp.Operator)
 	}
 	if err := r.renderOperand(cmp.Left); err != nil {
 		return err
@@ -613,7 +637,7 @@ func (r *selectRenderer) renderNested(stmt *SelectStatement) error {
 	r.nestDepth++
 	defer func() { r.nestDepth-- }()
 	if r.nestDepth > maxNestDepth {
-		return fmt.Errorf("renderer: statement nests deeper than %d, which a cycle would do", maxNestDepth)
+		return fmt.Errorf("query: statement nests deeper than %d, which a cycle would do", maxNestDepth)
 	}
 	if name, ok := correlatedReference(stmt); ok {
 		err := r.refuseWithout(capability.CorrelatedSubqueries,
@@ -632,10 +656,10 @@ func (r *selectRenderer) renderNested(stmt *SelectStatement) error {
 
 func (r *selectRenderer) renderExists(exists *ExistsExpr) error {
 	if exists == nil {
-		return errors.New("renderer: nil EXISTS expression")
+		return errors.New("query: nil EXISTS expression")
 	}
 	if exists.Query == nil {
-		return errors.New("renderer: EXISTS requires a subquery")
+		return errors.New("query: EXISTS requires a subquery")
 	}
 	if exists.Negated {
 		r.buf.WriteString("NOT ")
@@ -646,13 +670,13 @@ func (r *selectRenderer) renderExists(exists *ExistsExpr) error {
 
 func (r *selectRenderer) renderIn(in *InExpr) error {
 	if in == nil {
-		return errors.New("renderer: nil IN expression")
+		return errors.New("query: nil IN expression")
 	}
 	if in.Subquery != nil {
 		return r.renderInSubquery(in)
 	}
 	if len(in.Values) == 0 {
-		return errors.New("renderer: IN requires at least one value or a subquery")
+		return errors.New("query: IN requires at least one value or a subquery")
 	}
 	if err := r.renderExpr(in.Operand); err != nil {
 		return err
@@ -674,7 +698,7 @@ func (r *selectRenderer) renderIn(in *InExpr) error {
 // a query rather than from a value list.
 func (r *selectRenderer) renderInSubquery(in *InExpr) error {
 	if len(in.Values) > 0 {
-		return errors.New("renderer: IN takes either values or a subquery, not both")
+		return errors.New("query: IN takes either values or a subquery, not both")
 	}
 	if err := r.renderExpr(in.Operand); err != nil {
 		return err
@@ -685,7 +709,7 @@ func (r *selectRenderer) renderInSubquery(in *InExpr) error {
 
 func (r *selectRenderer) renderNullTest(test *NullTest) error {
 	if test == nil {
-		return errors.New("renderer: nil null test")
+		return errors.New("query: nil null test")
 	}
 	if err := r.renderExpr(test.Operand); err != nil {
 		return err
@@ -700,14 +724,14 @@ func (r *selectRenderer) renderNullTest(test *NullTest) error {
 
 func (r *selectRenderer) renderLogical(logical *LogicalExpr) error {
 	if logical == nil {
-		return errors.New("renderer: nil logical expression")
+		return errors.New("query: nil logical expression")
 	}
 	if len(logical.Operands) == 0 {
-		return errors.New("renderer: logical expression requires at least one operand")
+		return errors.New("query: logical expression requires at least one operand")
 	}
 	keyword := logical.Operator.String()
 	if keyword == "" {
-		return fmt.Errorf("renderer: unknown logical operator %d", logical.Operator)
+		return fmt.Errorf("query: unknown logical operator %d", logical.Operator)
 	}
 	r.buf.WriteString("(")
 	for i, operand := range logical.Operands {
@@ -726,10 +750,10 @@ func (r *selectRenderer) renderLogical(logical *LogicalExpr) error {
 
 func (r *selectRenderer) renderNot(not *NotExpr) error {
 	if not == nil {
-		return errors.New("renderer: nil NOT expression")
+		return errors.New("query: nil NOT expression")
 	}
 	if not.Operand == nil {
-		return errors.New("renderer: NOT requires an operand")
+		return errors.New("query: NOT requires an operand")
 	}
 	r.buf.WriteString("NOT (")
 	if err := r.renderExpr(not.Operand); err != nil {
@@ -745,14 +769,14 @@ func (r *selectRenderer) renderNot(not *NotExpr) error {
 // argument routes through renderExpr so a column is quoted and a value is bound.
 func (r *selectRenderer) renderFuncCall(fn *FuncCall) error {
 	if fn == nil {
-		return errors.New("renderer: nil function call")
+		return errors.New("query: nil function call")
 	}
 	name := strings.TrimSpace(fn.Name)
 	if name == "" {
-		return errors.New("renderer: function call has an empty name")
+		return errors.New("query: function call has an empty name")
 	}
 	if !isSafeFunctionName(name) {
-		return fmt.Errorf("renderer: function name %q is not a valid identifier", fn.Name)
+		return fmt.Errorf("query: function name %q is not a valid identifier", fn.Name)
 	}
 	if fn.Star {
 		return r.renderFuncStar(name, fn)
@@ -765,7 +789,7 @@ func (r *selectRenderer) renderFuncCall(fn *FuncCall) error {
 	// (stokaro/ptah#941).
 	if len(fn.Args) == 0 && fn.Over == nil {
 		return fmt.Errorf(
-			"renderer: function %s requires at least one argument, or a window that supplies its input",
+			"query: function %s requires at least one argument, or a window that supplies its input",
 			name)
 	}
 	r.buf.WriteString(name)
@@ -805,7 +829,7 @@ func (r *selectRenderer) renderWindowSpec(spec *WindowSpec) error {
 			}
 			column := spec.PartitionBy[i]
 			if strings.TrimSpace(column.Name) == "" {
-				return errors.New("renderer: window PARTITION BY term has an empty column")
+				return errors.New("query: window PARTITION BY term has an empty column")
 			}
 			r.writeQualifiedIdent(column.Qualifier, column.Name)
 		}
@@ -827,10 +851,10 @@ func (r *selectRenderer) renderWindowSpec(spec *WindowSpec) error {
 // COUNT(*, x) nor COUNT(DISTINCT *) is valid SQL.
 func (r *selectRenderer) renderFuncStar(name string, fn *FuncCall) error {
 	if len(fn.Args) > 0 {
-		return fmt.Errorf("renderer: function %s with a star takes no arguments", name)
+		return fmt.Errorf("query: function %s with a star takes no arguments", name)
 	}
 	if fn.Distinct {
-		return fmt.Errorf("renderer: function %s cannot combine DISTINCT with a star", name)
+		return fmt.Errorf("query: function %s cannot combine DISTINCT with a star", name)
 	}
 	r.buf.WriteString(name)
 	r.buf.WriteString("(*)")
@@ -868,7 +892,7 @@ func (r *selectRenderer) renderGroupBy(cols []ColumnRef) error {
 		}
 		col := cols[i]
 		if strings.TrimSpace(col.Name) == "" {
-			return errors.New("renderer: GROUP BY term has an empty column")
+			return errors.New("query: GROUP BY term has an empty column")
 		}
 		r.writeQualifiedIdent(col.Qualifier, col.Name)
 	}
@@ -896,11 +920,11 @@ func (r *selectRenderer) writeOrderByTerms(terms []OrderByClause) error {
 			r.buf.WriteString(", ")
 		}
 		if strings.TrimSpace(term.Column) == "" {
-			return errors.New("renderer: ORDER BY term has an empty column")
+			return errors.New("query: ORDER BY term has an empty column")
 		}
 		direction := term.Direction.String()
 		if direction == "" {
-			return fmt.Errorf("renderer: unknown sort direction %d", term.Direction)
+			return fmt.Errorf("query: unknown sort direction %d", term.Direction)
 		}
 		r.writeQualifiedIdent(term.Qualifier, term.Column)
 		r.buf.WriteString(" ")
@@ -932,7 +956,7 @@ func (r *selectRenderer) renderLimitOffset(limit, offset *int64) error {
 			value *int64
 		}{{"LIMIT", limit}, {"OFFSET", offset}} {
 			if bound.value != nil && *bound.value < 0 {
-				return fmt.Errorf("renderer: %s binds %s as an unsigned integer, and %d is negative", r.dialect, bound.name, *bound.value)
+				return fmt.Errorf("query: %s binds %s as an unsigned integer, and %d is negative", r.dialect, bound.name, *bound.value)
 			}
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/flagvalue"
 )
 
 // The adoption classes.
@@ -148,9 +149,11 @@ than converted.`,
 
 //nolint:gocyclo // The adoption modes share project detection and refusal checks.
 func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
-	if opts.format != inspectFormatText && opts.format != inspectFormatJSON {
-		return cmdutil.Fail(cmd, fmt.Errorf("unsupported --format %q: use text or json", opts.format))
+	format, err := flagvalue.OneOf("format", opts.format, inspectFormatText, inspectFormatJSON)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
+	opts.format = format
 
 	// The record lets the preflight read the migration directory atlas.hcl
 	// declares from the directory that holds it.

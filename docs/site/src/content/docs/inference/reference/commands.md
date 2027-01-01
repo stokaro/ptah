@@ -128,7 +128,7 @@ What it establishes: the endpoint answers, it accepts the credential the
 specification points at, the model answers an embedding request, one input comes
 back as one usable vector of finite values, the width is the one the
 specification declares, a batch is answered for every input, a canceled request
-stops, and a refusal arrives as an error the engine can act on.
+stops, and a refusal arrives as a classified error.
 
 ```console
 $ ptah inference probe --spec spec.yaml
@@ -140,7 +140,7 @@ text-embedding-3-small at api.openai.com, declared hosted
   - ok   dimension: 1536 dimensions, as declared
   - ok   batch: 2 inputs answered with 2 vectors
   - ok   cancellation: a canceled request stopped rather than answering
-  - ok   error shape: a refused request arrived as a classified error the engine can act on
+  - ok   error shape: a refused request arrived as a classified error
 ```
 
 It returns 1 when a check fails, so a pipeline can gate on it. Two fixed strings

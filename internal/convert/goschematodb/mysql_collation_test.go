@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mysql/mysqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -41,7 +41,7 @@ func TestToDBSchemaOn_PredictsTheCollations(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			converted, err := goschematodb.ToDBSchemaOn(c.Context(), utf8mb4Table(), test.dialect, must.Must(builtin.New()), test.facts)
+			converted, err := goschematodb.ToDBSchemaOn(c.Context(), utf8mb4Table(), test.dialect, builtintest.Runtime(), test.facts)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(converted.Tables, qt.HasLen, 1)
@@ -67,7 +67,7 @@ func TestToDBSchemaOn_HoldsTheStoredTypes(t *testing.T) {
 				schemamodel.Field{StructName: "T", Name: "v", Type: "varchar(10)", Nullable: true, Facets: binary},
 				schemamodel.Field{StructName: "T", Name: "c", Type: "char(4)", Nullable: true, Facets: binary})
 
-			converted, err := goschematodb.ToDBSchemaOn(c.Context(), declared, dialect, must.Must(builtin.New()), goschematodb.ServerFacts{})
+			converted, err := goschematodb.ToDBSchemaOn(c.Context(), declared, dialect, builtintest.Runtime(), goschematodb.ServerFacts{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(converted.Tables, qt.HasLen, 1)
@@ -97,7 +97,7 @@ func TestToDBSchemaOn_ReadsACharacterSetInAType(t *testing.T) {
 			declared := utf8mb4Table()
 			declared.Fields[0].Type = "varchar(20) CHARACTER SET utf8"
 
-			converted, err := goschematodb.ToDBSchemaOn(c.Context(), declared, "mariadb", must.Must(builtin.New()), test.facts)
+			converted, err := goschematodb.ToDBSchemaOn(c.Context(), declared, "mariadb", builtintest.Runtime(), test.facts)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(converted.Tables, qt.HasLen, 1)

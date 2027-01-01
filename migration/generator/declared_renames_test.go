@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -17,6 +16,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -46,7 +46,7 @@ func TestPlanBidirectionalSchemaDiff_DeclaredRenames(t *testing.T) {
 		}},
 	}
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
-		Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: desired, CurrentSchema: current,
+		Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: desired, CurrentSchema: current,
 		Dialect: platform.Postgres, Capabilities: capability.Postgres18(),
 		Policy: generator.BidirectionalPlanPolicy{Shape: planext.StatementShapeCatalog},
 	})
@@ -90,7 +90,7 @@ func TestSplitMigrationPlan_RefusesDeclaredRenameAcrossAutocommitFiles(t *testin
 			},
 		},
 	}
-	parts, err := generator.SplitMigrationPlan(t.Context(), must.Must(builtin.New()), plan, generator.SplitMigrationOptions{})
+	parts, err := generator.SplitMigrationPlan(t.Context(), builtintest.Runtime(), plan, generator.SplitMigrationOptions{})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(parts, qt.IsNil)
 }

@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 )
 
@@ -100,7 +101,7 @@ func TestGenerateMigrationAST_NamesARowPolicyItCannotRecreate(t *testing.T) {
 	diff := &difftypes.SchemaDiff{ViewsAdded: difftypes.ViewChanges{{Name: "d1.v", Body: "SELECT 1 AS id"}},
 		Features: difftypes.FeatureContext{DesiredCoverage: heldOn(schemaext.Desired, "v")}}
 
-	nodes, err := clickhouse.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := clickhouse.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("clickhouse", nodes...)
 

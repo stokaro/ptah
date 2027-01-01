@@ -265,7 +265,10 @@ func TestContainsIdentifierSequence_IgnoresNonCodeAndBrokenSequences(t *testing.
 	}
 }
 
-func TestAssertionPassed_NonZeroNumericTypes(t *testing.T) {
+// A driver returns a result in the form it likes: a decimal arrives as text from
+// MySQL and PostgreSQL, and a text column as bytes. These are the results that
+// hold.
+func TestAssertionPassed_HoldingResults(t *testing.T) {
 	tests := []struct {
 		name  string
 		value any
@@ -282,6 +285,17 @@ func TestAssertionPassed_NonZeroNumericTypes(t *testing.T) {
 		{name: "uint64", value: uint64(1)},
 		{name: "float32", value: float32(1)},
 		{name: "float64", value: float64(1)},
+		{name: "a boolean", value: true},
+		{name: "the word t", value: "T"},
+		{name: "the word true", value: "True"},
+		{name: "the word y", value: "Y"},
+		{name: "the word yes", value: "yEs"},
+		{name: "the word yes as bytes", value: []byte("YES")},
+		{name: "a word with spaces around it", value: " true\n"},
+		{name: "the digit one", value: "1"},
+		{name: "a decimal as text", value: "2.00"},
+		{name: "a decimal as bytes", value: []byte("2.00")},
+		{name: "a negative decimal", value: "-0.50"},
 	}
 
 	for _, test := range tests {
@@ -292,7 +306,9 @@ func TestAssertionPassed_NonZeroNumericTypes(t *testing.T) {
 	}
 }
 
-func TestAssertionPassed_ZeroNumericTypes(t *testing.T) {
+// A result that is false, zero or not readable as either does not hold. A MySQL
+// BIT(1) that stores 1 arrives as the byte 0x01, which is no word and no number.
+func TestAssertionPassed_ResultsThatDoNotHold(t *testing.T) {
 	tests := []struct {
 		name  string
 		value any
@@ -309,6 +325,23 @@ func TestAssertionPassed_ZeroNumericTypes(t *testing.T) {
 		{name: "uint64", value: uint64(0)},
 		{name: "float32", value: float32(0)},
 		{name: "float64", value: float64(0)},
+		{name: "a boolean", value: false},
+		{name: "a null", value: nil},
+		{name: "the word f", value: "F"},
+		{name: "the word false", value: "False"},
+		{name: "the word n", value: "N"},
+		{name: "the word no", value: "nO"},
+		{name: "the word no as bytes", value: []byte("NO")},
+		{name: "the digit zero", value: "0"},
+		{name: "a zero decimal as text", value: "0.00"},
+		{name: "a zero decimal as bytes", value: []byte("0.00")},
+		{name: "a negative zero decimal", value: "-0.00"},
+		{name: "an empty text", value: ""},
+		{name: "spaces", value: "  "},
+		{name: "no bytes", value: make([]byte, 0)},
+		{name: "another word", value: "maybe"},
+		{name: "a set bit", value: []byte{0x01}},
+		{name: "a type no driver maps to a scalar", value: struct{}{}},
 	}
 
 	for _, test := range tests {

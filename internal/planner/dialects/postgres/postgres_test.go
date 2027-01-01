@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -18,6 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/planner/dialects/postgres"
 )
@@ -94,7 +94,7 @@ func TestPlanner_GenerateMigrationSQL_EnumsAdded(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -208,7 +208,7 @@ func TestPlanner_GenerateMigrationSQL_EnumsModified(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -286,7 +286,7 @@ func TestPlanner_GenerateMigrationSQL_TablesAdded(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -447,7 +447,7 @@ func TestPlanner_GenerateMigrationSQL_TablesModified(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -599,7 +599,7 @@ func TestPlanner_ForeignKeyDependencyOrdering(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -662,7 +662,7 @@ func TestPlanner_ForeignKeyDependencyOrdering_SQLOutput(t *testing.T) {
 
 	planner := &postgres.Planner{}
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -789,7 +789,7 @@ func TestPlanner_GenerateMigrationSQL_IndexesAdded(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -860,7 +860,7 @@ func TestPlanner_GenerateMigrationSQL_IndexesRemoved(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -908,7 +908,7 @@ func TestPlanner_RecreatesGeneratedColumnOnExpressionChange(t *testing.T) {
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -954,7 +954,7 @@ func TestPlanner_GeneratedColumnExpressionChangeOnPostgres16RequiresManualMigrat
 	}
 
 	nodes, err := postgres.NewWithCapabilities(capability.Postgres16()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -1015,7 +1015,7 @@ func TestPlanner_RecreatesEmbeddedGeneratedColumnOnExpressionChange(t *testing.T
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -1059,7 +1059,7 @@ func TestPlanner_GenerateMigrationSQL_TablesRemoved(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -1103,7 +1103,7 @@ func TestPlanner_GenerateMigrationSQL_EnumsRemoved(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -1175,7 +1175,7 @@ func TestPlanner_GenerateMigrationSQL_ComplexScenario(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -1243,7 +1243,7 @@ func TestPlanner_GenerateMigrationSQL_EdgeCases(t *testing.T) {
 
 			planner := &postgres.Planner{}
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(tt.diff, tt.desired),
 			)
 			c.Assert(err, qt.IsNil)
@@ -1265,7 +1265,7 @@ func TestPlanner_GenerateMigrationAST_UndescribedIndexRejected(t *testing.T) {
 	}
 
 	nodes, err := (&postgres.Planner{}).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -1290,7 +1290,7 @@ func TestPlanner_GenerateMigrationAST_AnIndexTheDeclarationLacksIsStillCreated(t
 	}
 
 	nodes, err := (&postgres.Planner{}).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -1337,7 +1337,7 @@ func TestPlanner_GenerateMigrationAST_AnOwnerPlacementCreatesItsSchema(t *testin
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{{Subject: pgextension.Ref("pg_trgm"), Value: test.change}}}
 
-			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 
 			rendered, renderErr := builtin.RenderSQL(platform.Postgres, nodes...)
@@ -1378,7 +1378,7 @@ func TestPlanner_AddNewTables_WithEmbeddedFields(t *testing.T) {
 
 	planner := &postgres.Planner{}
 	result, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)

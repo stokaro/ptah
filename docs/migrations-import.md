@@ -28,6 +28,7 @@ ptah migrations import \
 | `--repeatables` | What a source repeatable migration becomes: `once` (default), a one-time migration ordered after the versioned ones, or `on-change`, a Ptah repeatable migration `R__<identity>.sql` that `ptah migrations up` runs again whenever its content changes. |
 | `--dialect` | Target dialect Liquibase typed changes such as `createTable` are rendered for. Refused for any other source tool. See [Typed changes](#typed-changes). |
 | `--flyway-no-placeholders` | Import `${name}` in a Flyway migration as plain text. For a project that sets `placeholderReplacement` to `false`. Flyway sources only. |
+| `--liquibase-dbms` | Liquibase's name for the database the history ran on, such as `postgresql`. Changesets and changes whose `dbms` does not select it are left out. Liquibase sources only. See [Keeping one database's history](#keeping-one-databases-history---liquibase-dbms). |
 | `--server-version` | Release line of that dialect's server, such as `17` or `10.11.6-MariaDB`, so the rendering follows what that release accepts. Requires `--dialect`. |
 
 The source tool is auto-detected; pass `--from` to be explicit or to disambiguate.
@@ -40,6 +41,7 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 | Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down`. SQL only; Go-based migrations are rejected. See [Goose specifics](#goose-specifics). |
 | Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). A file with a `${name}` placeholder is refused. |
 | Liquibase | **Supported** | All four serializations: formatted SQL, XML, YAML and JSON. See [Liquibase specifics](#liquibase-specifics). |
+| dbmate | **Supported** | Single-file `<version>_<name>.sql` split by `-- migrate:up` / `-- migrate:down`. `transaction:false` on a directive becomes `-- +ptah no_transaction`. See [dbmate specifics](#dbmate-specifics). |
 
 ## Behavior
 

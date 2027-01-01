@@ -53,7 +53,8 @@ are relative to the repository root. Read only the sections the task needs.
   `dbtarget.DriverDSN(c, dbtarget.MySQL)` for a raw driver. They differ:
   `go-sql-driver/mysql` reads a `mysql://` prefix as part of the username.
   Never `os.Getenv` a database address in a test
-  (`TestNoIntegrationTestReadsARegistryVariableDirectly`).
+  (`TestNoIntegrationTestReadsARegistryVariableDirectly`, and outside
+  `integration/` `TestNoUntaggedTestReadsAnAddressVariable`).
 - File names say what a test needs: `*_live_test.go` a server,
   `*_e2e_test.go` a command or process (the larger claim, when both),
   `*_fs_test.go` only the filesystem; no new `*_integration_test.go`. Classify

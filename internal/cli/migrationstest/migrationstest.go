@@ -23,6 +23,7 @@ import (
 	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/dbtest"
@@ -168,8 +169,8 @@ func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error
 	if err != nil {
 		return err
 	}
-	if opts.report != "" && !slices.Contains(reportFormats, opts.report) {
-		return fmt.Errorf("unsupported report format %q: want text, json, or html", opts.report)
+	if opts.report, err = flagvalue.Optional(reportFlag, opts.report, reportFormatText, reportFormats...); err != nil {
+		return err
 	}
 
 	dirFormat, err := migrationfile.ParseDirFormat(opts.dirFormat)

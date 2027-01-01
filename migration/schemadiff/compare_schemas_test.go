@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -47,7 +47,7 @@ func usersV2() *schemamodel.Database {
 func TestCompareSchemas_PlansAddedColumnAndIndex(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), usersV2(), usersV1(), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), usersV2(), usersV1(), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.TablesAdded, qt.HasLen, 0)
 	c.Assert(diff.TablesRemoved.Names(), qt.HasLen, 0)
@@ -71,7 +71,7 @@ func TestCompareSchemas_PlansAddedColumnAndIndex(t *testing.T) {
 func TestCompareSchemas_IdenticalInputsReportNothing(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), usersV2(), usersV2(), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), usersV2(), usersV2(), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %+v", diff))
 }
@@ -106,9 +106,9 @@ func TestCompareSchemas_MatchesExplicitConversionThenCompare(t *testing.T) {
 	}
 	schemamodel.Finalize(desired)
 
-	got := must.Must(schemadiff.CompareSchemas(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
+	got := must.Must(schemadiff.CompareSchemas(t.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
 	want := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), desired, must.Must(goschematodb.ToDBSchema(t.Context(), current, platform.Postgres, must.Must(builtin.New()))), platform.Postgres, must.Must(builtin.New()),
+		t.Context(), desired, must.Must(goschematodb.ToDBSchema(t.Context(), current, platform.Postgres, builtintest.Runtime())), platform.Postgres, builtintest.Runtime(),
 	))
 
 	c.Assert(got.HasChanges(), qt.IsTrue, qt.Commentf("fixture must produce a non-empty diff"))
@@ -138,11 +138,11 @@ func TestCompareSchemas_DialectReachesTheConversion(t *testing.T) {
 	}
 	schemamodel.Finalize(db)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), db, db, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), db, db, platform.Postgres, builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %+v", diff))
 
 	otherTarget := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), db, must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.SQLite, must.Must(builtin.New()))), platform.Postgres, must.Must(builtin.New()),
+		t.Context(), db, must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.SQLite, builtintest.Runtime())), platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(otherTarget.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_users_email_hash", TableName: "users"},

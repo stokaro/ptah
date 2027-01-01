@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/providerhost"
 	"ptah.run/internal/testutils"
 )
 
@@ -24,15 +26,23 @@ import (
 
 // namespacesFixture is the CLI over an empty fixture database served by the
 // namespaces program in mode, with a SQL schema document.
-func namespacesFixture(c *qt.C, mode string) devCLI {
+func namespacesFixture(c *qt.C, mode string, environment ...string) devCLI {
 	c.Helper()
 	dir := c.TempDir()
-	spec := fixtureReleaseSpec(c, "namespaces", testutils.FixtureRelease{})
-	spec.Environment = append(spec.Environment, "FIXTURE_DEV_DIR="+dir, "FIXTURE_NAMESPACES="+mode)
-	f := devCLI{providerCLI: newProviderCLI(c, spec), dir: dir}
+	f := devCLI{providerCLI: newProviderCLI(c, namespacesSpec(c, dir, mode, environment...)), dir: dir}
 	f.devPath = filepath.Join(filepath.Dir(f.manifestPath), "dev.db")
 	f.schemaPath = filepath.Join(filepath.Dir(f.schemaPath), "schema.sql")
 	return f
+}
+
+// namespacesSpec selects the namespaces program with its dev databases in dir
+// and the variables of environment.
+func namespacesSpec(c *qt.C, dir, mode string, environment ...string) providerhost.Spec {
+	c.Helper()
+	spec := fixtureReleaseSpec(c, "namespaces", testutils.FixtureRelease{})
+	spec.Environment = append(spec.Environment, "FIXTURE_DEV_DIR="+dir, "FIXTURE_NAMESPACES="+mode)
+	spec.Environment = append(spec.Environment, environment...)
+	return spec
 }
 
 // heldSchemas are the schemas the namespaces program created in a database,
@@ -96,6 +106,118 @@ func TestProviderNamespacesOfACreatedTable(t *testing.T) {
 	c.Assert(tables(c, f.databasePath), qt.DeepEquals, []string{"app.t"})
 	c.Assert(heldSchemas(c, f.databasePath), qt.DeepEquals, []string{"app"})
 	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+// createdSchemas are the schemas a render or a dry run creates. The dry run
+// prints its statements in JSON, where each quote is escaped.
+func createdSchemas(output string) []string {
+	return regexp.MustCompile(`FIXTURE CREATE SCHEMA "[^"]*"`).FindAllString(strings.ReplaceAll(output, `\"`, `"`), -1)
+}
+
+// renderNamespaces renders the fixture's schema document from nothing.
+func (f devCLI) renderNamespaces(c *qt.C) (stdout, stderr string, exitCode int) {
+	c.Helper()
+	return executeProviderCLI(c.Context(), []string{"schema", "render", "--provider-config", f.manifestPath, "--dialect", "fixture", "--schema-file", f.schemaPath})
+}
+
+// plansDeclarations has the namespaces engine plan the creation of declared
+// objects. A host then renders a schema through that planning and has the
+// provider validate it, as it does for DuckDB. Such an engine holds schemas and
+// views here, and no table.
+const plansDeclarations = "FIXTURE_NAMESPACE_PLANS=declarations"
+
+// namespaceViews has the namespaces engine carry views.
+const namespaceViews = "FIXTURE_NAMESPACE_VIEWS=true"
+
+// The fixture engine ignores ASCII case, so two spellings of a name are one
+// schema. A render and a plan from an empty database create it once, and never
+// the default schema main, whether the host or the engine plans the creations.
+func TestProviderNamespacesCreateEachSchemaOnce(t *testing.T) {
+	app := []string{`FIXTURE CREATE SCHEMA "app"`}
+	for _, tc := range []struct {
+		name, input string
+		environment []string
+		want        []string
+	}{
+		{name: "a declared schema and a table in it", input: "CREATE SCHEMA app;\nCREATE TABLE App.t (id INTEGER NOT NULL PRIMARY KEY);\n", want: app},
+		{name: "two spellings of an empty schema", input: "CREATE SCHEMA app;\nCREATE SCHEMA App;\n", want: app},
+		{name: "the default schema", input: "CREATE SCHEMA Main;\nCREATE TABLE p (id INTEGER NOT NULL PRIMARY KEY);\n"},
+		{name: "a declared schema and a view in it of an engine that plans declarations", environment: []string{plansDeclarations, namespaceViews},
+			input: "CREATE SCHEMA app;\nCREATE VIEW App.v AS SELECT 1;\n", want: app},
+		{name: "two spellings of an empty schema of an engine that plans declarations", environment: []string{plansDeclarations},
+			input: "CREATE SCHEMA app;\nCREATE SCHEMA App;\n", want: app},
+		{name: "the default schema of an engine that plans declarations", environment: []string{plansDeclarations},
+			input: "CREATE SCHEMA Main;\nCREATE SCHEMA app;\n", want: app},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := namespacesFixture(c, "", tc.environment...)
+			f.declare(c, tc.input)
+
+			rendered, diagnostics, code := f.renderNamespaces(c)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--dry-run")
+
+			c.Assert(createdSchemas(rendered), qt.DeepEquals, tc.want)
+			c.Assert(createdSchemas(planned), qt.DeepEquals, tc.want)
+		})
+	}
+}
+
+// The statements of a read create the schema the session resolved as any
+// other: a replay starts from a database that holds the engine's default
+// schema and nothing else. The host hands the session's default schema to the
+// rendering of an engine that plans declarations, which must not take it for
+// the engine's own. The rendering of any other engine is not handed it.
+func TestProviderNamespacesReadCreatesTheSessionSchema(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		environment []string
+	}{
+		{name: "the host plans the creations"},
+		{name: "the engine plans declarations", environment: []string{plansDeclarations}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := namespacesFixture(c, "")
+			f.declare(c, "CREATE SCHEMA app;\nCREATE SCHEMA empty_one;\n")
+			f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve")
+			f.selectProvider(c, namespacesSpec(c, f.dir, "", append(tc.environment, "FIXTURE_SESSION_SCHEMA=app")...))
+
+			out, diagnostics, code := executeProviderCLI(c.Context(), []string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address})
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			c.Assert(createdSchemas(out), qt.DeepEquals, []string{`FIXTURE CREATE SCHEMA "app"`, `FIXTURE CREATE SCHEMA "empty_one"`})
+		})
+	}
+}
+
+// Two spellings of one schema with different comments have no one answer, so
+// a render and a plan refuse them alike.
+func TestProviderNamespacesOfTwoSpellings_FailurePath(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		environment []string
+	}{
+		{name: "the host plans the creations"},
+		{name: "the engine plans declarations", environment: []string{plansDeclarations}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := namespacesFixture(c, "", tc.environment...)
+			f.schemaPath = filepath.Join(filepath.Dir(f.schemaPath), "schema.hcl")
+			f.declare(c, "schema \"app\" {}\nschema \"App\" {\n  comment = \"second\"\n}\n")
+
+			_, rendered, renderCode := f.renderNamespaces(c)
+			_, planned, planCode := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--dry-run")
+
+			const refusal = `schemas "app" and "App" are one schema on the fixture engine, and their declarations differ`
+			c.Assert(renderCode, qt.Not(qt.Equals), 0)
+			c.Assert(rendered, qt.Contains, refusal)
+			c.Assert(planCode, qt.Not(qt.Equals), 0)
+			c.Assert(planned, qt.Contains, refusal)
+		})
+	}
 }
 
 // A schema the database holds and the declaration no longer names stays, as

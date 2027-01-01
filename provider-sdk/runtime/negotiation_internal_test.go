@@ -15,6 +15,8 @@ import (
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/protoadapt"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
@@ -219,28 +221,47 @@ func TestRevisionRefusalNamesBothContracts(t *testing.T) {
 	c.Assert(status.Code(err), qt.Equals, codes.FailedPrecondition)
 	c.Assert(status.Convert(err).Message(), qt.Equals,
 		"incompatible provider protocol revision: this provider speaks contract 26.9 and the host asked for revision 25")
+	c.Assert(proto.Equal(statedContract(status.Convert(err)), provider.Contract()), qt.IsTrue)
+}
 
-	for name, refusal := range map[string]error{
-		"an SDK of an earlier revision": status.Error(codes.FailedPrecondition, "incompatible provider protocol revision"),
-		"an SDK of this revision":       err,
+// The refusal of a provider of another major says which side is the older
+// one, because each needs another remedy. The change of the lint rules in
+// revision 26 concerns only a provider of an earlier one.
+func TestRevisionRefusalNamesTheRemedy(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		stated []protoadapt.MessageV1
+		want   string
+	}{
+		{name: "an SDK that states no contract",
+			want: `.*the provider speaks another contract revision than this host, which speaks contract 26\.9; ` +
+				`rebuild the provider with an SDK of revision 26 \(revision 26 identifies lint rules by name, category/name\)`},
+		{name: "a newer provider", stated: []protoadapt.MessageV1{&protocol.ContractVersion{Major: 27, Minor: 3}},
+			want: `.*the provider speaks contract 27\.3, which is newer than this host's contract 26\.9; ` +
+				`upgrade Ptah, or select an older release of the provider, built for contract 26`},
+		{name: "an older provider", stated: []protoadapt.MessageV1{&protocol.ContractVersion{Major: 25, Minor: 45}},
+			want: `.*the provider speaks contract 25\.45, which is older than this host's contract 26\.9; ` +
+				`update the provider to a release built for contract 26 \(revision 26 identifies lint rules by name, category/name\)`},
+		{name: "a version of no major", stated: []protoadapt.MessageV1{&protocol.ContractVersion{}}, want: `.*the provider speaks another contract revision than this host.*`},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			got := revisionRefusal(refusal, errors.New("fallback"))
+			refused, err := status.New(codes.FailedPrecondition, "incompatible provider protocol revision").WithDetails(test.stated...)
+			c.Assert(err, qt.IsNil)
+			got := revisionRefusal(refused.Err())
 			c.Assert(got, qt.ErrorIs, provider.ErrProtocol)
-			c.Assert(got, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.9; rebuild the provider with an SDK of revision 26.*`)
+			c.Assert(got, qt.ErrorMatches, test.want)
 		})
 	}
 }
 
 func TestRevisionRefusalLeavesOtherFailuresAlone(t *testing.T) {
 	c := qt.New(t)
-	fallback := errors.New("fallback")
 	for _, cause := range []error{
 		status.Error(codes.FailedPrecondition, "a required feature is missing"),
 		status.Error(codes.InvalidArgument, "incompatible provider protocol revision"),
 		errors.New("incompatible provider protocol revision"),
 	} {
-		c.Assert(revisionRefusal(cause, fallback), qt.Equals, fallback)
+		c.Assert(revisionRefusal(cause), qt.IsNil)
 	}
 }

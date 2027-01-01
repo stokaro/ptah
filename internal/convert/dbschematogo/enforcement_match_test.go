@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -53,7 +53,7 @@ func TestConvert_DescribesEnforcementAndMatch(t *testing.T) {
 		},
 	}
 
-	got := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", must.Must(builtin.New())))
+	got := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), database, "postgres", builtintest.Runtime()))
 
 	c.Assert(columnForeignKeys(got), qt.DeepEquals, []string{"p_id match=FULL not_enforced=true"})
 	c.Assert(got.Constraints, qt.HasLen, 1)

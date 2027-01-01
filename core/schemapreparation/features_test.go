@@ -225,9 +225,9 @@ func TestAcceptIndexConditions_FailurePath(t *testing.T) {
 	}{
 		{name: "a predicate of an index the table does not declare", wantErr: `.*states the predicate of index "by_other", which the table does not declare`,
 			conditions: map[string]string{"by_other": "a > 0"}},
-		{name: "no predicate for a partial index", wantErr: `.*states a predicate for index "by_status" exactly when the index declares one`,
+		{name: "no predicate for a partial index", wantErr: `.*preparation states no predicate for index "by_status", which declares one`,
 			conditions: map[string]string{"by_status": ""}},
-		{name: "a predicate for a full index", wantErr: `.*states a predicate for index "by_id" exactly when the index declares one`,
+		{name: "a predicate for a full index", wantErr: `.*preparation states a predicate for index "by_id", which declares none`,
 			conditions: map[string]string{"by_status": "status > 0", "by_id": "id > 0"}},
 		{name: "a predicate with surrounding white space", wantErr: `.*states the predicate of index "by_status" with surrounding white space`,
 			conditions: map[string]string{"by_status": "status > 0 "}},

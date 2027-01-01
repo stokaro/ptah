@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -45,7 +44,7 @@ func TestCompareWithDatabaseInfoRefusesAGrantToPublic_FailurePath(t *testing.T) 
 			database := &catalog.Database{Roles: []catalog.Role{{Name: "public"}}, WideGrants: make([]catalog.WideGrant, 0)}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), test.desired, database, catalog.ServerInfo{Dialect: "mysql"}, nil, must.Must(builtin.New()),
+				t.Context(), test.desired, database, catalog.ServerInfo{Dialect: "mysql"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorMatches, `the schema grants SELECT on TABLE t1 to PUBLIC, and mysql has no PUBLIC role that every account holds: .*`)
@@ -71,7 +70,7 @@ func TestCompareWithDatabaseInfoRefusesAGrantToPublic_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), grantsT1ToPublic(), test.database, catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				t.Context(), grantsT1ToPublic(), test.database, catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

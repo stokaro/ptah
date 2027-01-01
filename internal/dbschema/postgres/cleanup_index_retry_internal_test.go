@@ -154,28 +154,16 @@ func errorText(err error) string {
 // is gone, so the guard turns it into a no-op rather than an error about a
 // constraint that requires the index.
 func TestCollectAllObjects_EnumeratesIndexesAfterTheirTables(t *testing.T) {
-	rows := []struct {
-		name string
-		caps capability.Capabilities
-	}{
-		{name: "a server that assembles its own drops", caps: capability.Postgres16()},
-		{name: "a server without format()", caps: capability.Postgres16().With(capability.PostgresCatalogFunctions, false)},
-	}
-	for _, row := range rows {
-		t.Run(row.name, func(t *testing.T) {
-			c := qt.New(t)
+	c := qt.New(t)
 
-			query := collectedQueryFor(t, row.caps)
+	query := collectedQueryFor(t, capability.Postgres16())
 
-			c.Assert(query, qt.Contains, "'r', 'p', 'v', 'm', 'f', 'S', 'i'")
-			c.Assert(query, qt.Contains, "WHEN 'i' THEN 'index'")
-			// 25 against the ELSE that every table takes: the drops are
-			// ordered by this number, so the index leaves after its table
-			// rather than before it.
-			c.Assert(query, qt.Contains, "WHEN 'i' THEN 25")
-			c.Assert(query, qt.Contains, "ELSE 20")
-		})
-	}
+	c.Assert(query, qt.Contains, "'r', 'p', 'v', 'm', 'f', 'S', 'i'")
+	c.Assert(query, qt.Contains, "WHEN 'i' THEN 'index'")
+	// 25 against the ELSE that every table takes: the drops are ordered by this
+	// number, so the index leaves after its table rather than before it.
+	c.Assert(query, qt.Contains, "WHEN 'i' THEN 25")
+	c.Assert(query, qt.Contains, "ELSE 20")
 }
 
 // blockingConn is a cleanupConn that refuses one statement until another has

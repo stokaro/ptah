@@ -260,3 +260,53 @@ env "local" {
 	c.Assert(configs[0].SchemaSources, qt.DeepEquals, []string{"file://a.hcl"})
 	c.Assert(configs[1].SchemaSources, qt.DeepEquals, []string{"file://b.hcl"})
 }
+
+// The attributes of a data block are checked where it is declared, so a mistake
+// is refused the same way in a block no env reads and in one the env reads.
+func TestParseAtlas_ChecksTheNamesOfADeclaredDataSource_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		typ     string
+		body    string
+		wantErr string
+	}{
+		{"hcl_schema name", "hcl_schema", `path = "s.hcl"` + "\n" + `bogus = 1`, `.*construct "bogus" at atlas.hcl:3`},
+		{"hcl_schema both paths", "hcl_schema", `path = "s.hcl"` + "\n" + `paths = ["s.hcl"]`, `.*construct "paths" at atlas.hcl:3`},
+		{"hcl_schema no path", "hcl_schema", ``, `.*"x" requires path or paths at atlas.hcl:1`},
+		{"hcl_schema block", "hcl_schema", `bogus {}`, `.*construct "bogus" at atlas.hcl:2`},
+		{"external_schema name", "external_schema", `program = ["true"]` + "\n" + `bogus = 1`, `.*construct "bogus" at atlas.hcl:3`},
+		{"external_schema no program", "external_schema", ``, `.*"x" requires a non-empty program list at atlas.hcl:1`},
+		{"external_schema block", "external_schema", `bogus {}`, `.*construct "bogus" at atlas.hcl:2`},
+		{"sql name", "sql", `url = "u"` + "\n" + `bogus = 1`, `.*construct "bogus" at atlas.hcl:3`},
+		{"sql no query", "sql", `url = "u"`, `.*"x" requires query at atlas.hcl:1`},
+		{"external name", "external", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"external no program", "external", ``, `.*"x" requires program at atlas.hcl:1`},
+		{"runtimevar name", "runtimevar", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"runtimevar no url", "runtimevar", ``, `.*"x" requires url at atlas.hcl:1`},
+		{"template_dir name", "template_dir", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"template_dir no path", "template_dir", ``, `.*"x" requires path at atlas.hcl:1`},
+		{"aws_rds_token name", "aws_rds_token", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"aws_rds_token no username", "aws_rds_token", `endpoint = "e"`, `.*"x" requires username at atlas.hcl:1`},
+		{"azure_db_token name", "azure_db_token", `tenant = "t"`, `.*construct "tenant" at atlas.hcl:2`},
+		{"databricks_lakebase_token name", "databricks_lakebase_token", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"databricks_lakebase_token no endpoint", "databricks_lakebase_token", ``, `.*"x" requires endpoint at atlas.hcl:1`},
+		{"remote_dir name", "remote_dir", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"remote_dir no name", "remote_dir", ``, `.*"x" requires name at atlas.hcl:1`},
+		{"remote_schema name", "remote_schema", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
+		{"remote_schema no name", "remote_schema", ``, `.*"x" requires name at atlas.hcl:1`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			block := "data \"" + test.typ + "\" \"x\" {\n" + test.body + "\n}\n"
+			unread := block + "env \"local\" {\n  url = \"sqlite://a.db\"\n}\n"
+			read := block + "env \"local\" {\n  url = \"sqlite://a.db\"\n  dev = data." + test.typ + ".x\n}\n"
+
+			_, unreadErr := projectconfig.ParseAtlas([]byte(unread), "atlas.hcl", "local")
+			_, readErr := projectconfig.ParseAtlas([]byte(read), "atlas.hcl", "local")
+
+			c.Assert(unreadErr, qt.ErrorMatches, test.wantErr)
+			c.Assert(readErr, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}

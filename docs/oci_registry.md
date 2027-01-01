@@ -197,6 +197,23 @@ destination directory that does not exist is created. A command that reads a
 layout never creates one: a directory that is missing, or that holds no image
 layout, is an error that names it. Check that the transfer medium is mounted.
 
+The verbs that look at an artifact before it is used read the layout directly,
+so it can be checked before anything is imported:
+
+```bash
+ptah oci tags "oci-layout:///media/transfer/app-migrations"
+ptah oci inspect "oci-layout:///media/transfer/app-migrations:v20260728153000"
+ptah oci verify "oci-layout:///media/transfer/app-migrations:v20260728153000" --policy policy.yaml
+```
+
+`ptah oci resolve` and `ptah oci tag` take a layout too. The answers are those
+of a registry that holds the same artifact, with one difference. A layout
+reference selects by tag only, so it has no pinned form. `resolve` prints the
+digest alone, its JSON document and that of `inspect` have no
+`pinned_reference`, and `verify` refuses a layout under `require_digest_pin`.
+`ptah oci reindex` and `ptah oci capabilities` are about registry features and
+refuse a layout.
+
 ## Repairing referrer discovery
 
 A registry that gained the referrers index *after* Ptah published through its
@@ -917,6 +934,12 @@ is written as two files: the canonical HCL at `--out`, and `managed-data.json`
 beside it, which is where the rows are. Both paths are printed, and
 `--schema-file` reads the pair whether it is given the HCL or the directory
 holding it.
+
+Release checks published with `--checks` are not written. The directory is
+itself a schema source, and a `checks.sql` in it would make that source
+ambiguous. The receipt says that the artifact carries checks and prints the
+`ptah db verify --checks` argument that runs them, and `--json` names
+`checks.sql` under `unwritten`. Both hold with `--skip-parse`.
 
 `--skip-parse` leaves out the HCL syntax check and the comparison of the row layer
 with the `data` blocks, for a step that holds registry credentials and must not

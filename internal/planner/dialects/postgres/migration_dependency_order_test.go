@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -15,7 +14,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -91,7 +90,7 @@ ALTER TABLE m_order ADD CONSTRAINT fk_item FOREIGN KEY (item_id) REFERENCES n_it
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			before := readDependencySchema(c, runtime, test.before)
 			after := readDependencySchema(c, runtime, test.after)
 			diff, err := schemadiff.CompareSchemas(t.Context(), &after, &before, "postgres", runtime)
@@ -105,7 +104,7 @@ ALTER TABLE m_order ADD CONSTRAINT fk_item FOREIGN KEY (item_id) REFERENCES n_it
 
 func TestPostgresRoutinePlacementUsesSessionSchema(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := readDependencySchema(c, runtime, `CREATE TABLE z_counters(id int); CREATE FUNCTION next_no() RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM app.z_counters'; CREATE TABLE orders(id bigint DEFAULT app.next_no());`)
 	semantics := identifier.ForDialect("postgres")
 	semantics.DefaultSchema, semantics.SearchPath = "app", []string{"app"}
@@ -118,7 +117,7 @@ func TestPostgresRoutinePlacementUsesSessionSchema(t *testing.T) {
 
 func TestPostgresOnlineAlterValidatesPartitionForeignKeyOnAdd(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	before := readDependencySchema(c, runtime, "")
 	after := readDependencySchema(c, runtime, `CREATE TABLE p (id int PRIMARY KEY); CREATE TABLE c (n int, CONSTRAINT positive CHECK (n > 0), CONSTRAINT c_fk FOREIGN KEY (n) REFERENCES p(id)) PARTITION BY RANGE (n);`)
 	diff, err := schemadiff.CompareSchemas(t.Context(), &after, &before, "postgres", runtime)
@@ -132,7 +131,7 @@ func TestPostgresOnlineAlterValidatesPartitionForeignKeyOnAdd(t *testing.T) {
 
 func TestPostgresViewKindHandoverRefusesWhileAnotherViewReadsIt(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	const base = `CREATE TABLE base(id int PRIMARY KEY); `
 	const reader = `CREATE VIEW r AS SELECT id FROM v; `
 	before := readDependencySchema(c, runtime, base+`CREATE VIEW v AS SELECT id FROM base; `+reader)

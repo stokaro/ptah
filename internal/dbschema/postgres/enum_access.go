@@ -6,7 +6,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 )
 
 // enumAccessExpr projects who owns the type t of the schema n and who else may
@@ -18,9 +17,6 @@ import (
 // [PostgreSQLWriter.OwnerTransfers] says of a view. A PostgreSQL superuser is
 // exempt from the check of the schema, and a CockroachDB admin is not.
 func (r *Reader) enumAccessExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS type_access"
-	}
 	privilege, exempt := "'MEMBER'", ""
 	usage := "'unlisted', true"
 	if r.dialect != platform.CockroachDB {

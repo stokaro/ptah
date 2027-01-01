@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -40,7 +40,7 @@ func TestPlanner_ConcurrentIndexes(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := postgres.New().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -57,7 +57,7 @@ func TestPlanner_ConcurrentIndexes(t *testing.T) {
 		c := qt.New(t)
 
 		nodes, err := postgres.New().WithConcurrentIndexes().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -74,7 +74,7 @@ func TestPlanner_ConcurrentIndexes(t *testing.T) {
 
 		caps := capability.Postgres16().With(capability.CreateIndexConcurrently, false)
 		nodes, err := postgres.NewWithCapabilities(caps).WithConcurrentIndexes().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -100,7 +100,7 @@ func TestPlanner_ConcurrentIndexes(t *testing.T) {
 			IndexesAdded: difftypes.IndexAdditionsFor(uniqueGenerated, difftypes.IndexRef{Name: "uq_users_email", TableName: "users"}),
 		}
 		nodes, err := postgres.New().WithConcurrentIndexes().GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(uniqueDiff, uniqueGenerated),
 		)
 		c.Assert(err, qt.IsNil)
@@ -119,7 +119,7 @@ func TestPlanner_ConcurrentIndexes(t *testing.T) {
 		_ = base.WithConcurrentIndexes()
 
 		nodes, err := base.GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -153,7 +153,7 @@ func TestPlanner_ConcurrentIndexRefs(t *testing.T) {
 			difftypes.IndexRef{},
 			difftypes.IndexRef{Name: "idx_users_email", TableName: "users"},
 		).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -172,7 +172,7 @@ func TestPlanner_ConcurrentIndexRefs(t *testing.T) {
 		nodes, err := postgres.NewWithCapabilities(caps).WithConcurrentIndexRefs(
 			difftypes.IndexRef{Name: "idx_users_email", TableName: "users"},
 		).GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -189,7 +189,7 @@ func TestPlanner_ConcurrentIndexRefs(t *testing.T) {
 		base := postgres.New()
 		_ = base.WithConcurrentIndexRefs(difftypes.IndexRef{Name: "idx_users_email", TableName: "users"})
 		nodes, err := base.GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 		c.Assert(err, qt.IsNil)
@@ -212,7 +212,7 @@ func TestPlanner_ConcurrentIndexRefs(t *testing.T) {
 
 		nodes, err := postgres.New().WithConcurrentIndexRefs(ref).
 			GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredObjects(rawDiff, rawGenerated),
 			)
 		c.Assert(err, qt.IsNil)

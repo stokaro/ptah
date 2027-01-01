@@ -14,8 +14,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -476,7 +476,7 @@ func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing
 	desired := synonymsOf(keyedDeclaration("u"), "s")
 	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
 	current := keyedTables("u", "s")
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect(platform.SQLServer)
 	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime))
@@ -547,7 +547,7 @@ func TestSQLServerRollbackOfASynonymReplacedByATable_FailurePath(t *testing.T) {
 	})))
 	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.s"}}
 	desired := synonymsOf(keyedDeclaration("u", "s"))
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect(platform.SQLServer)
 	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime))

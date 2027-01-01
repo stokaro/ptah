@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -98,7 +97,7 @@ func TestAssessSQL_AStatementThatSetsACollation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), test.target, []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), test.target, []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -136,7 +135,7 @@ func TestAssessSQL_AStatementThatSetsATableCollation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), test.target, []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), test.target, []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -173,7 +172,7 @@ func TestAssessSQL_ACollateThatChangesNoColumn(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), test.target, []string{test.statement})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), test.target, []string{test.statement})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -273,7 +272,7 @@ func TestAssessRendered_ARestatedCollation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), []ast.Node{test.node}, test.target)
+			got, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), []ast.Node{test.node}, test.target)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)
@@ -299,7 +298,7 @@ func TestColumnVerdicts_ARestatedCollation(t *testing.T) {
 	for _, test := range restatedCollations() {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			assessed, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), test.target, []string{test.statement})
+			assessed, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), test.target, []string{test.statement})
 			c.Assert(err, qt.IsNil)
 			c.Assert(assessed, qt.HasLen, 1)
 
@@ -321,7 +320,7 @@ func TestColumnVerdicts_AChangedCollationTakesTheNodesReason(t *testing.T) {
 	column := ast.NewColumn("a", "varchar(20)").SetCollate("utf8mb4_general_ci")
 	node := modifyColumn(&ast.ModifyColumnOperation{Column: column, Changed: ast.ColumnProperties{Collation: true}, HasChanged: true})
 	statement := "ALTER TABLE `t` MODIFY COLUMN `a` varchar(20) COLLATE utf8mb4_general_ci"
-	assessed, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "mysql", []string{statement})
+	assessed, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), "mysql", []string{statement})
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessed, qt.HasLen, 1)
 	c.Assert(assessed[0].Reason, qt.Equals, setsCollationReason)
@@ -400,7 +399,7 @@ func TestAssessSQL_AddColumnFillsExistingRows(t *testing.T) {
 	} {
 		t.Run(tc.definition, func(t *testing.T) {
 			c := qt.New(t)
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "postgres", []string{"ALTER TABLE t ADD COLUMN " + tc.definition})
+			got, err := safety.AssessSQL(c.Context(), builtintest.Runtime(), "postgres", []string{"ALTER TABLE t ADD COLUMN " + tc.definition})
 			c.Assert(err, qt.IsNil)
 			c.Assert(got[0].Severity, qt.Equals, tc.want)
 		})

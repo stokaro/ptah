@@ -45,8 +45,9 @@ var switchDefaultPorts = map[string]uint16{
 	"mysql": 3306, "mariadb": 3306, "sqlserver": 1433, "clickhouse": 9000,
 }
 
-// switchFileSchemes is fileSchemes of internal/atlasurl.
-var switchFileSchemes = []string{"sqlite", "sqlite3", "file"}
+// switchFileSchemes is fileSchemes of internal/atlasurl, with the libSQL scheme
+// that names a file.
+var switchFileSchemes = []string{"sqlite", "sqlite3", "file", "libsql+file"}
 
 // switchHCLProperties is what mysqlColumnSettings, mysqlProperties and
 // sqliteProperties of internal/atlashcl stated, by block, attribute and the

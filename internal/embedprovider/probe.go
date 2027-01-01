@@ -368,9 +368,10 @@ func cancellationCheck(provider Provider) Check {
 // errorShapeCheck asks for a model nothing should have and requires the refusal
 // to arrive classified.
 //
-// Not cosmetic. Every decision a run takes about a failure -- retry, stop, fail
-// the batch -- reads these sentinels, so a refusal that arrives as an
-// unclassified error is one the engine cannot act on correctly.
+// Every provider error stops a run, whatever its class. The class is what makes
+// the refusal readable: it says whether the endpoint could not be reached,
+// refused the credential or reported an error, in the probe and in the failure
+// detail of a stopped run.
 func errorShapeCheck(ctx context.Context, report ProbeReport, subject ProbeSubject) ProbeReport {
 	if subject.Absent == nil {
 		report.Unmeasured = append(report.Unmeasured,
@@ -389,7 +390,7 @@ func errorShapeCheck(ctx context.Context, report ProbeReport, subject ProbeSubje
 				"nothing configured; a typo in the model name would not be reported by it")
 	case errors.Is(err, ErrProvider), errors.Is(err, ErrUnauthorized), errors.Is(err, ErrUnreachable):
 		report.Checks = append(report.Checks, Check{Name: CheckErrorShape, Passed: true,
-			Detail: "a refused request arrived as a classified error the engine can act on"})
+			Detail: "a refused request arrived as a classified error"})
 	default:
 		report.Checks = append(report.Checks, Check{Name: CheckErrorShape, Passed: false,
 			Detail: fmt.Sprintf("a refused request arrived unclassified: %v", err)})

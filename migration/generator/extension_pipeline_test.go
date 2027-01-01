@@ -10,8 +10,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -84,11 +84,11 @@ func TestExtensionMigration_EndToEnd(t *testing.T) {
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				tt.generatedSchema, tt.databaseSchema, "postgres", must.Must(builtin.New()),
+				tt.generatedSchema, tt.databaseSchema, "postgres", builtintest.Runtime(),
 			))
 			c.Assert(diff.HasChanges(), qt.IsTrue, qt.Commentf("Expected schema changes to be detected"))
 
-			upSQL, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), diff, "postgres")
+			upSQL, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), diff, "postgres")
 			c.Assert(err, qt.IsNil)
 			upSQL = legacyRenderedSQL(upSQL)
 
@@ -109,7 +109,7 @@ func TestExtensionMigration_UpDownCycle(t *testing.T) {
 
 	// 1. The up comparison installs both extensions.
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		declaringExtensions("pg_trgm", "btree_gin"), holdingExtensions(), "postgres", must.Must(builtin.New()),
+		declaringExtensions("pg_trgm", "btree_gin"), holdingExtensions(), "postgres", builtintest.Runtime(),
 	))
 	upAdded, upRemoved := extensionChanges(upDiff)
 	c.Assert(upAdded, qt.DeepEquals, []string{"btree_gin", "pg_trgm"})
@@ -119,7 +119,7 @@ func TestExtensionMigration_UpDownCycle(t *testing.T) {
 	// declares none drops both.
 	afterUp := holdingExtensions(installedExtension{"pg_trgm", "public", "1.6"}, installedExtension{"btree_gin", "public", "1.3"})
 	downDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		declaringExtensions(), afterUp, "postgres", must.Must(builtin.New()),
+		declaringExtensions(), afterUp, "postgres", builtintest.Runtime(),
 	))
 	downAdded, downRemoved := extensionChanges(downDiff)
 	c.Assert(downAdded, qt.HasLen, 0)

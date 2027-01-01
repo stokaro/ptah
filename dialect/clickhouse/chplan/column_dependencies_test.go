@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // altersColumn is a step of the host that changes the type of a column of
@@ -40,7 +40,7 @@ func TestStoragePlanWaitsForAColumnAnAddedTTLReads(t *testing.T) {
 	}.request()
 	request.CommonSteps = append(request.CommonSteps, altersColumn("b"))
 
-	result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+	result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)
@@ -66,7 +66,7 @@ func TestColumnPlanTakesATTLOffBeforeTheColumnItReadsIsDropped(t *testing.T) {
 				Before: chdiff.ColumnClauses{TTL: "toDateTime(b) + INTERVAL 1 DAY"}, After: chdiff.ColumnClauses{TTL: test.after},
 			}}}
 
-			result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+			result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Err(request), qt.IsNil)

@@ -12,14 +12,13 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func TestDescribeDiffMissingColumn(t *testing.T) {
@@ -253,7 +252,7 @@ func TestVerifyShadowMigrationConnectErrorIsStructured(t *testing.T) {
 	err := VerifyMigration(t.Context(), MigrationVerifyOptions{
 		ShadowDatabaseURL: "not-a-dsn",
 		Dialect:           "postgres",
-		Runtime:           must.Must(builtin.New())})
+		Runtime:           builtintest.Runtime()})
 
 	var shadowErr *VerificationError
 	c.Assert(err, qt.ErrorAs, &shadowErr)
@@ -274,7 +273,7 @@ func TestVerifyMigration_ReplayHonorsCallerCancellation(t *testing.T) {
 	defer dbschema.CloseAndWarn(target)
 	// The deadline is for the replay. Building the runtime under the race
 	// detector on a busy machine can take longer than all of it.
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 

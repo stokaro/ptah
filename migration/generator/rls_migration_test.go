@@ -10,7 +10,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/goschema"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -31,12 +30,12 @@ func TestRLSMigrationGeneration(t *testing.T) {
 
 	// Generate schema diff
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, dbSchema, "postgres", must.Must(builtin.New()),
+		desired, dbSchema, "postgres", builtintest.Runtime(),
 	))
 
 	// Generate migration SQL
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)

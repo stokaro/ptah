@@ -31,9 +31,16 @@ import (
 // file's path. The dev database fixture, devdb, does not list typed arguments.
 func argumentStatements(c *qt.C, command string) (dbschema.OperatorStatements, string) {
 	c.Helper()
+	return faultyStatements(c, command, "")
+}
+
+// faultyStatements is argumentStatements over an address that asks the
+// fixture for a fault, or for none when fault is empty.
+func faultyStatements(c *qt.C, command, fault string) (dbschema.OperatorStatements, string) {
+	c.Helper()
 	host, _ := yamlProviderCommand(c, command)
 	path := filepath.Join(c.TempDir(), "arguments.db")
-	address := (&url.URL{Scheme: "fixture", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/")}).String()
+	address := (&url.URL{Scheme: "fixture", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: url.Values{"fault": {fault}}.Encode()}).String()
 	operator, release, err := connectTransactionAddress(c, host, address).OperatorStatements()
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(release(), qt.IsNil) })

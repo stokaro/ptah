@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/migration/schemadiff"
@@ -119,7 +120,7 @@ func TestGenerateDownMigrationSQL_DropsFKChainChildBeforeParent(t *testing.T) {
 		TablesAdded: difftypes.TableCreationsFor(schema, identifier.ForDialect("postgres"), "ptah_fk_order_accounts", "ptah_fk_order_projects", "ptah_fk_order_tasks"),
 	}
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, &catalog.Database{}, "postgres")
 	downSQL = legacyRenderedSQL(downSQL)
 
@@ -135,7 +136,7 @@ func TestGenerateDownMigrationSQL_DropsFKDiamondLeavesBeforeRoot(t *testing.T) {
 		TablesAdded: difftypes.TableCreationsFor(schema, identifier.ForDialect("postgres"), "ptah_fk_order_accounts", "ptah_fk_order_memberships", "ptah_fk_order_projects", "ptah_fk_order_tasks"),
 	}
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, &catalog.Database{}, "postgres")
 	downSQL = legacyRenderedSQL(downSQL)
 
@@ -171,7 +172,7 @@ func TestGenerateDownMigrationSQL_DropsSchemaQualifiedTableLevelFKChildBeforePar
 	}
 	upDiff := &difftypes.SchemaDiff{TablesAdded: difftypes.TableCreationsFor(schema, identifier.ForDialect("postgres"), "app.accounts", "app.projects")}
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, &catalog.Database{}, "postgres")
 
 	c.Assert(err, qt.IsNil)
@@ -185,10 +186,10 @@ func TestGenerateDownMigrationSQL_DropsMySQLFamilyFKChainInDependencyOrder(t *te
 			schema := fkOrderSchema()
 			schemamodel.Finalize(schema)
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				schema, &catalog.Database{}, dialect, must.Must(builtin.New()),
+				schema, &catalog.Database{}, dialect, builtintest.Runtime(),
 			))
 
-			downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, schema, &catalog.Database{}, dialect)
 			c.Assert(err, qt.IsNil)
 			downSQL = legacyRenderedSQL(downSQL)
@@ -208,10 +209,10 @@ func TestGenerateDownMigrationSQL_DropsMySQLFamilyFKDiamondInDependencyOrder(t *
 			schema := fkOrderSchema()
 			schemamodel.Finalize(schema)
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				schema, &catalog.Database{}, dialect, must.Must(builtin.New()),
+				schema, &catalog.Database{}, dialect, builtintest.Runtime(),
 			))
 
-			downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, schema, &catalog.Database{}, dialect)
 			c.Assert(err, qt.IsNil)
 			downSQL = legacyRenderedSQL(downSQL)
@@ -234,10 +235,10 @@ func TestGenerateDownMigrationSQL_DropsMySQLFamilyMutualFKCycleTogether(t *testi
 			schema := mutualFKCycleSchema()
 			schemamodel.Finalize(schema)
 			upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				schema, &catalog.Database{}, dialect, must.Must(builtin.New()),
+				schema, &catalog.Database{}, dialect, builtintest.Runtime(),
 			))
 
-			downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				upDiff, schema, &catalog.Database{}, dialect)
 			c.Assert(err, qt.IsNil)
 			downSQL = legacyRenderedSQL(downSQL)
@@ -262,7 +263,7 @@ func TestReverseSchemaDiff_GrantOptionUpgradeDownRevokesOnlyOption(t *testing.T)
 		upDiff, nil, nil, "postgres",
 	)
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		downDiff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -859,7 +860,7 @@ func TestGenerateDownMigrationSQL_Issue189_RestoresPriorForeignKeyAction(t *test
 
 	t.Run("postgres", func(t *testing.T) {
 		c := qt.New(t)
-		downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+		downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 			upDiff, generatedSchema, dbSchema, "postgres")
 		c.Assert(err, qt.IsNil)
 		downSQL = legacyRenderedSQL(downSQL)
@@ -875,7 +876,7 @@ func TestGenerateDownMigrationSQL_Issue189_RestoresPriorForeignKeyAction(t *test
 
 	t.Run("mysql", func(t *testing.T) {
 		c := qt.New(t)
-		downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+		downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 			upDiff, generatedSchema, dbSchema, "mysql")
 		c.Assert(err, qt.IsNil)
 		downSQL = legacyRenderedSQL(downSQL)
@@ -926,7 +927,7 @@ func TestGenerateDownMigrationSQL_Issue194_DropsFieldLevelCheckMySQLFamily(t *te
 	for _, test := range cases {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			upDiff, err := schemadiff.CompareWithDialect(t.Context(), generatedSchema, dbSchema, test.dialect, runtime)
 			c.Assert(err, qt.IsNil)
 			c.Assert(upDiff.ConstraintsAdded.Names(), qt.DeepEquals, []string{test.wantName})
@@ -989,7 +990,7 @@ func TestGenerateDownMigrationSQL_MySQLFamilyDropsGeneratedForeignKeyBackingInde
 				t.Run(dialect, func(t *testing.T) {
 					c := qt.New(t)
 
-					downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+					downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 						upDiff, generatedSchema, tt.dbSchema, dialect)
 					c.Assert(err, qt.IsNil)
 					downSQL = normalizedRenderedSQL(downSQL)
@@ -1051,7 +1052,7 @@ func TestGenerateDownMigrationSQL_SequenceAdded(t *testing.T) {
 		Sequences: []schemamodel.Sequence{{Name: "order_seq", AsType: "bigint"}},
 	}
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, generatedSchema, dbSchema, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)

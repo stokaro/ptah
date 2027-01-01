@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/envbinding"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/servertarget"
 	"ptah.run/migration/importer"
 )
@@ -179,10 +180,15 @@ func runImport(cmd *cobra.Command, opts *options) error {
 		parser = literal
 	}
 
+	repeatables, err := flagvalue.Optional("repeatables", opts.repeatables,
+		importer.RepeatablesOnce, importer.RepeatablesOnce, importer.RepeatablesOnChange)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	result, err := importer.Import(cmd.Context(), source, parser, opts.migrationsDir, importer.Options{
 		DryRun:       opts.dryRun,
 		AllowPartial: opts.allowPartial,
-		Repeatables:  importer.RepeatableImport(opts.repeatables),
+		Repeatables:  repeatables,
 	})
 	if err != nil {
 		if partial, ok := errors.AsType[*importer.PartialImportError](err); ok {

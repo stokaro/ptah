@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -55,7 +55,7 @@ func postgresIndexDatabase() *schemamodel.Database {
 func TestToDBSchema_CarriesPostgresIndexSemantics(t *testing.T) {
 	c := qt.New(t)
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), postgresIndexDatabase(), platform.Postgres, must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), postgresIndexDatabase(), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(got.Indexes, qt.HasLen, 1)
 	index := got.Indexes[0]
@@ -76,8 +76,8 @@ func TestToDBSchema_PostgresIndexSemanticsAreIdempotent(t *testing.T) {
 	c := qt.New(t)
 	db := postgresIndexDatabase()
 
-	current := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, current, platform.Postgres, must.Must(builtin.New())))
+	current := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, current, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -106,7 +106,7 @@ func TestToDBSchema_ClickHouseSkippingIndexTypeIsNotAnAccessMethod(t *testing.T)
 	}
 	schemamodel.Finalize(db)
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.ClickHouse, must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.ClickHouse, builtintest.Runtime()))
 
 	c.Assert(got.Indexes, qt.HasLen, 1)
 	c.Assert(got.Indexes[0].Method, qt.Equals, "")

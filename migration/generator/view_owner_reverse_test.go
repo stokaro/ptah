@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -36,7 +37,7 @@ func TestPlanBidirectionalSchemaDiff_ChangesViewOwnersInPlaceBothWays(t *testing
 			{Kind: "materialized view", Schema: "public", Name: "m", Owner: "app"},
 		},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, runtime))
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
@@ -75,7 +76,7 @@ func TestPlanBidirectionalSchemaDiff_RebuildsAViewWithItsOwnerBothWays(t *testin
 		ObjectOwners:  []catalog.ObjectOwner{{Kind: "materialized view", Schema: "public", Name: "m", Owner: "app"}},
 		ConnectedRole: "migrator",
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, runtime))
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
@@ -109,7 +110,7 @@ func TestPlanBidirectionalSchemaDiff_RebuildsARollbackWithTheOwnerItGivesBack(t 
 		ObjectOwners:  []catalog.ObjectOwner{{Kind: "view", Schema: "public", Name: "v", Owner: "app"}},
 		ConnectedRole: "migrator",
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, runtime))
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{

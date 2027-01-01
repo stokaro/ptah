@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -45,7 +45,7 @@ func TestConvert_ServerNamedCheckRendersUnnamed(t *testing.T) {
 					CheckClause: new("([n]>(0))"), GeneratedName: test.generated,
 				}},
 			}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.SQLServer, runtime))
 
 			result, err := renderer.RenderSchema(t.Context(), runtime, renderer.SchemaRequest{

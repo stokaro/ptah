@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -38,8 +38,7 @@ func TestMariaDBColumnCheckChangesWithItsColumn(t *testing.T) {
 				Tables:      []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "c", DataType: "int", IsNullable: "YES"}}}},
 				Constraints: []catalog.Constraint{{Name: "c", TableName: "t", Type: "CHECK", ColumnName: "c", ColumnLevelCheck: test.columnLevel, CheckClause: &test.oldCheck}},
 			}
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MariaDB, runtime)
 			c.Assert(err, qt.IsNil)
 			plan, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.MariaDB)
@@ -66,8 +65,7 @@ func TestMariaDBRemovedColumnCarriesJSONCheck(t *testing.T) {
 		Tables:      []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO"}, {Name: "d", DataType: "longtext", IsNullable: "YES"}}}},
 		Constraints: []catalog.Constraint{{Name: "d", TableName: "t", Type: "CHECK", ColumnName: "d", ColumnLevelCheck: true, CheckClause: &clause}},
 	}
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MariaDB, runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
@@ -87,8 +85,7 @@ func TestMariaDBJSONColumnCheckRoundTrip(t *testing.T) {
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
 		Fields: []schemamodel.Field{{StructName: "T", Name: "c", Type: "JSON", Nullable: true, Check: "json_length(c) > 0"}},
 	}
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.MariaDB, runtime)
 	c.Assert(err, qt.IsNil)
 	plan, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.MariaDB)

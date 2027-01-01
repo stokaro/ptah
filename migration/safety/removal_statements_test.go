@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -127,7 +126,7 @@ func TestAssessRendered_RatesEachRemovalPerEngine(t *testing.T) {
 		{dialect: "sqlserver", node: ast.NewRevokePrivilege("reader", "TABLE", "users", []string{"SELECT"}), want: []verdict{{safety.Warning, revokeReason}}},
 		{dialect: "sqlserver", node: ast.NewDenyPrivilege("reader", "TABLE", "users", []string{"SELECT"}), want: []verdict{{safety.Warning, denyReason}}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.dialect+"/"+fmt.Sprintf("%T", test.node), func(t *testing.T) {
@@ -173,7 +172,7 @@ func TestAssessSQL_RatesEachRemovalPerEngine(t *testing.T) {
 		{dialect: "sqlserver", statement: "DENY SELECT ON [dbo].[t] TO [r]", want: verdict{safety.Warning, denyReason}},
 		{dialect: "sqlserver", statement: "deny select ([secret]) on [dbo].[t] to [r] cascade", want: verdict{safety.Warning, denyReason}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {
@@ -355,7 +354,7 @@ func TestAssessSQL_RatesEachReplacementPerEngine(t *testing.T) {
 			want:       []verdict{{safety.Warning, replacedViewInPlaceReason}},
 		},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -503,7 +502,7 @@ var unplannedRemovals = map[string]string{
 func TestPlanCheck_ADocumentLeavesADenyInPlace(t *testing.T) {
 	c := qt.New(t)
 
-	findings, assessments := planChange(c, must.Must(builtin.New()), changeRow{dialect: "sqlserver", both: withReader, current: withDeny})
+	findings, assessments := planChange(c, builtintest.Runtime(), changeRow{dialect: "sqlserver", both: withReader, current: withDeny})
 
 	c.Assert(findings, qt.HasLen, 0)
 	c.Assert(assessments, qt.HasLen, 0)
@@ -515,7 +514,7 @@ func TestPlanCheck_ADocumentLeavesADenyInPlace(t *testing.T) {
 // A drift check at --severity destructive and migrations plan
 // --check-destructive then fail and pass on the same removals.
 func TestPlanCheck_RatesEachRemovalAsTheDriftReportDoes(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, row := range removalRows {
 		t.Run(row.dialect+"/"+row.category, func(t *testing.T) {
@@ -538,7 +537,7 @@ func TestPlanCheck_RatesARemovedIdentityAsTheDriftReportDoes(t *testing.T) {
 	c := qt.New(t)
 	row := changeRow{dialect: "postgres", current: withIdentityOnID}
 
-	findings, assessments := planChange(c, must.Must(builtin.New()), row)
+	findings, assessments := planChange(c, builtintest.Runtime(), row)
 
 	c.Assert(findings, qt.DeepEquals, []safety.Finding{
 		{Category: "column_identities_removed", Count: 1, Severity: safety.Destructive},
@@ -552,7 +551,7 @@ func TestPlanCheck_RatesARemovedIdentityAsTheDriftReportDoes(t *testing.T) {
 // every engine, whether the plan replaces the object in place or drops it
 // and creates it again.
 func TestPlanCheck_RatesEachReplacementAsTheDriftReportDoes(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, row := range modificationRows {
 		t.Run(row.dialect+"/"+row.category, func(t *testing.T) {
@@ -579,7 +578,7 @@ func TestPlanCheck_RatesAViewDroppedWithCascadeAsDestructive(t *testing.T) {
 		both: withViewBody("SELECT id, email FROM users"), current: withView,
 	}
 
-	findings, assessments := planChange(c, must.Must(builtin.New()), row)
+	findings, assessments := planChange(c, builtintest.Runtime(), row)
 
 	c.Assert(findings, qt.DeepEquals, []safety.Finding{{Category: "views_modified", Count: 1, Severity: safety.Warning}})
 	c.Assert(assessments, qt.Not(qt.HasLen), 0)
@@ -721,7 +720,7 @@ func TestDriftColumnProtections(t *testing.T) {
 }
 
 func TestPlanChangeWarnings(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	for _, tc := range []struct{ dialect, statement string }{
 		{"postgres", "CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 2'"},
 		{"postgres", "ALTER SEQUENCE ids INCREMENT BY 2"},

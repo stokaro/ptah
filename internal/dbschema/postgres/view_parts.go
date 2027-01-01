@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 )
 
 // readHeldState reads what a DROP of a view, a materialized view or a routine
@@ -18,9 +17,6 @@ import (
 // The indexes and triggers are the ones the description holds, taken before
 // any selection narrows it, with the statement the server prints for each.
 func (r *Reader) readHeldState(ctx context.Context, schema *catalog.Database) error {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return nil
-	}
 	if err := r.readRoutineOwners(ctx, schema); err != nil {
 		return err
 	}

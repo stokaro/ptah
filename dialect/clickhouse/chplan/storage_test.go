@@ -21,7 +21,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 const commonOwner = "example.org/common"
@@ -43,7 +43,7 @@ func (f storageFixture) request() featureplan.Request {
 	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "a, u", PrimaryKey: "a", Settings: cmp.Or(f.settings, "index_granularity = 8192")}
 	after := before.Desired()
 	f.after(after)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	models := runtime.Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
@@ -110,7 +110,7 @@ func TestStoragePlanAddsKeyColumnsWithTheNewSortingKey(t *testing.T) {
 			{Name: "note", Type: "String", Nullable: true, Default: &ast.DefaultValue{Value: "n", ValueSet: true}},
 		},
 	}.request()
-	result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+	result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)
 	c.Assert(result.Contributions, qt.HasLen, 1)
@@ -156,7 +156,7 @@ func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
 				settings: test.settings,
 			}.request()
 
-			result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+			result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Err(request), qt.IsNil)
@@ -172,7 +172,7 @@ func TestStoragePlanAddsANullableColumnTheNewKeyAccepts(t *testing.T) {
 func TestStoragePlanDropsATrailingKeyColumnAfterTheKey(t *testing.T) {
 	c := qt.New(t)
 	request := storageFixture{after: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }, dropped: []string{"u"}}.request()
-	result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+	result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)
 	c.Assert(result.Rewrites, qt.HasLen, 0)

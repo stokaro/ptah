@@ -150,7 +150,7 @@ func TestWriterDropAllTables_LivePostgresKeepsARelationAnotherSchemaReads(t *tes
 
 	err = postgres.NewPostgreSQLWriter(db, "public").DropAllTables(ctx)
 
-	c.Assert(err, qt.ErrorMatches, `(?s)refusing to clean schema "public": failed to drop table a: .*SQLSTATE 2BP01.*`)
+	c.Assert(err, qt.ErrorMatches, `(?s)refusing to clean schema "public": failed to drop table a \(policy reads_a on table kept\.t depends on table a\): .*SQLSTATE 2BP01.*`)
 	c.Assert(postgresWriterLiveRelationsLike(c, ctx, db, "a"), qt.Equals, 1)
 	c.Assert(postgresWriterLivePolicyCount(c, ctx, db, "public", "pa"), qt.Equals, 1)
 	c.Assert(postgresWriterLivePolicyCount(c, ctx, db, "kept", "reads_a"), qt.Equals, 1)

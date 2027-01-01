@@ -194,8 +194,12 @@ func indexCoverageSubjects(coverage *protocol.ModelCoverage) coverageSubjects {
 // covered reports whether the first record for value's kind and owner holds
 // complete knowledge.
 func (s coverageSubjects) covered(value *protocol.Envelope) bool {
-	record, found := s[subjectKey(value.GetKind(), value.GetOwner())]
-	return found && record.GetKnowledge().GetState() == protocol.ModelKnowledge_COMPLETE
+	return s.record(value).GetKnowledge().GetState() == protocol.ModelKnowledge_COMPLETE
+}
+
+// record returns the first record for value's kind and owner, or nil.
+func (s coverageSubjects) record(value *protocol.Envelope) *protocol.ModelSubjectCoverage {
+	return s[subjectKey(value.GetKind(), value.GetOwner())]
 }
 
 // subjectKey writes kind and every field of ref compareReferences compares,

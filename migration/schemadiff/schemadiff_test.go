@@ -10,7 +10,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -21,7 +21,7 @@ func TestCompare_DefaultBehavior(t *testing.T) {
 	desired := declaringOwnerExtensions("pg_trgm")
 	database := holdingOwnerExtensions("pg_catalog", "plpgsql")
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	// plpgsql is ignored by default, so no extension is removed.
 	installed, dropped := installedAndDropped(diff)
@@ -69,7 +69,7 @@ func TestCompareWithDialect_MySQLFamilyInlineEnumsMatchGeneratedEnumFields(t *te
 				}},
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, dialect, builtintest.Runtime()))
 			c.Assert(diff.EnumsAdded.Names(), qt.HasLen, 0)
 			c.Assert(diff.EnumsRemoved.Names(), qt.HasLen, 0)
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
@@ -114,7 +114,7 @@ func TestCompareWithDialect_GeneratedColumnDefaultKindMatchesDialect(t *testing.
 				}},
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, tt.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, tt.dialect, builtintest.Runtime()))
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
 		})
 	}
@@ -209,7 +209,7 @@ func TestCompareWithDialect_GeneratedColumnCatalogExpressionsMatch(t *testing.T)
 				}},
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, tt.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, tt.dialect, builtintest.Runtime()))
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
 		})
 	}
@@ -245,7 +245,7 @@ func TestCompareWithDialect_GeneratedColumnStringLiteralMismatchIsAGap(t *testin
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", builtintest.Runtime()))
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes["generated"], qt.Contains, "'ACTIVE'")
@@ -281,7 +281,7 @@ func TestCompareWithDialect_GeneratedColumnEscapedStringLiteralMismatchIsAGap(t 
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
@@ -318,7 +318,7 @@ func TestCompareWithDialect_GeneratedColumnDoubleQuotedStringLiteralMismatchIsAG
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
@@ -343,7 +343,7 @@ func TestCompareWithDialect_MariaDBViewBodyMatchesCatalogReadback(t *testing.T) 
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
 }
@@ -366,7 +366,7 @@ func TestCompareWithDialect_MariaDBViewPredicateDriftStillDiffs(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -390,7 +390,7 @@ func TestCompareWithDialect_MariaDBViewWrongSchemaQualifierStillDiffs(t *testing
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -414,7 +414,7 @@ func TestCompareWithDialect_MariaDBViewWrongSchemaRelationStillDiffs(t *testing.
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -436,7 +436,7 @@ func TestCompareWithDialect_MariaDBViewStringLiteralDriftStillDiffs(t *testing.T
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -458,7 +458,7 @@ func TestCompareWithDialect_MariaDBViewEscapedStringLiteralDriftStillDiffs(t *te
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -480,7 +480,7 @@ func TestCompareWithDialect_MariaDBViewDoubleQuotedStringLiteralDriftStillDiffs(
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mariadb", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -534,7 +534,7 @@ func TestCompareWithDialect_SQLServerGeneratedExpressionNormalizesCatalogDefinit
 				}},
 			}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlserver", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlserver", builtintest.Runtime()))
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
 		})
 	}
@@ -646,7 +646,7 @@ func TestCompareWithDialect_MySQLDefaultsTypesFixtureMatchesCatalogReadback(t *t
 		},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", builtintest.Runtime()))
 	c.Assert(diff.TablesModified, qt.HasLen, 0)
 }
 
@@ -774,7 +774,7 @@ func TestCompareWithDialect_MySQLConstraintsActionsFixtureMatchesCatalogReadback
 		},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
 }
 
@@ -805,7 +805,7 @@ func TestCompareWithDialect_MySQLCheckWithAnEscapedQuoteMatchesADoubledQuote(t *
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
 }
 
@@ -850,7 +850,7 @@ func TestCompareWithDialect_SQLiteInlineEnumsMatchGeneratedEnumFields(t *testing
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", builtintest.Runtime()))
 	c.Assert(diff.EnumsAdded.Names(), qt.HasLen, 0)
 	c.Assert(diff.EnumsRemoved.Names(), qt.HasLen, 0)
 	c.Assert(diff.TablesModified, qt.HasLen, 0)
@@ -878,7 +878,7 @@ func TestCompareWithDialect_SQLiteRenderedColumnTypesMatchCatalogReadback(t *tes
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), sqliteColumnGeneratedSchema(tt.generatedType),
 				sqliteColumnDatabaseSchema(tt.databaseType),
-				"sqlite", must.Must(builtin.New()),
+				"sqlite", builtintest.Runtime(),
 			))
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
 		})
@@ -916,7 +916,7 @@ func TestCompareWithDialect_SQLiteEquivalentDeclarationsDoNotRebuild(t *testing.
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), sqliteColumnGeneratedSchema(tt.generatedType),
 				sqliteColumnDatabaseSchema(tt.databaseType),
-				"sqlite", must.Must(builtin.New()),
+				"sqlite", builtintest.Runtime(),
 			))
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %+v", diff))
 		})
@@ -929,7 +929,7 @@ func TestCompareWithDialect_SQLiteDistinctColumnTypesStillDiff(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(
 		t.Context(), sqliteColumnGeneratedSchema("INTEGER"),
 		sqliteColumnDatabaseSchema("TEXT"),
-		"sqlite", must.Must(builtin.New()),
+		"sqlite", builtintest.Runtime(),
 	))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
@@ -978,7 +978,7 @@ func TestCompareWithDialect_SQLiteDeclaredTypeDriftStillDiffs(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), sqliteColumnGeneratedSchema(tt.generatedType),
 				sqliteColumnDatabaseSchema(tt.databaseType),
-				"sqlite", must.Must(builtin.New()),
+				"sqlite", builtintest.Runtime(),
 			))
 			c.Assert(diff.TablesModified, qt.HasLen, 1)
 			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
@@ -1031,7 +1031,7 @@ func TestCompareWithDialect_SQLiteUniqueConstraintAutoindexIsIgnored(t *testing.
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
 }
@@ -1052,7 +1052,7 @@ func TestCompareWithDialect_NonSQLiteAutoindexNameIsCompared(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.IndexesRemoved, qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "sqlite_autoindex_projects_1", TableName: "projects"},
@@ -1104,7 +1104,7 @@ func TestCompareWithDialect_SQLServerInlineEnumsMatchGeneratedEnumFields(t *test
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlserver", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlserver", builtintest.Runtime()))
 	c.Assert(diff.EnumsAdded.Names(), qt.HasLen, 0)
 	c.Assert(diff.EnumsRemoved.Names(), qt.HasLen, 0)
 	c.Assert(diff.TablesModified, qt.HasLen, 0)
@@ -1145,7 +1145,7 @@ func TestCompareWithOptions_CustomIgnoreList(t *testing.T) {
 
 	// A custom list replaces the defaults: adminpack is ignored, plpgsql is not.
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database,
-		onPostgres(config.WithIgnoredExtensions("adminpack")), must.Must(builtin.New())))
+		onPostgres(config.WithIgnoredExtensions("adminpack")), builtintest.Runtime()))
 
 	installed, dropped := installedAndDropped(diff)
 	c.Assert(installed, qt.DeepEquals, []string{"pg_trgm"})
@@ -1159,7 +1159,7 @@ func TestCompareWithOptions_NoIgnoredExtensions(t *testing.T) {
 
 	// An empty list manages every extension.
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database,
-		onPostgres(config.WithIgnoredExtensions()), must.Must(builtin.New())))
+		onPostgres(config.WithIgnoredExtensions()), builtintest.Runtime()))
 
 	installed, dropped := installedAndDropped(diff)
 	c.Assert(installed, qt.DeepEquals, []string{"pg_trgm"})
@@ -1173,7 +1173,7 @@ func TestCompareWithOptions_AdditionalIgnoredExtensions(t *testing.T) {
 
 	// The defaults and adminpack are ignored, so only pg_stat_statements goes.
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database,
-		onPostgres(config.WithAdditionalIgnoredExtensions("adminpack")), must.Must(builtin.New())))
+		onPostgres(config.WithAdditionalIgnoredExtensions("adminpack")), builtintest.Runtime()))
 
 	installed, dropped := installedAndDropped(diff)
 	c.Assert(installed, qt.DeepEquals, []string{"pg_trgm"})
@@ -1186,7 +1186,7 @@ func TestCompareWithOptions_DefaultOptions(t *testing.T) {
 	database := holdingOwnerExtensions("public", "plpgsql")
 
 	// Without a list of its own the comparison ignores plpgsql.
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	installed, dropped := installedAndDropped(diff)
 	c.Assert(installed, qt.DeepEquals, []string{"pg_trgm"})
@@ -1210,7 +1210,7 @@ func TestLibraryUsageExamples(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, onPostgres(test.options), must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithOptions(t.Context(), desired, database, onPostgres(test.options), builtintest.Runtime()))
 
 			installed, dropped := installedAndDropped(diff)
 			c.Assert(installed, qt.DeepEquals, []string{"btree_gin"})
@@ -1228,7 +1228,7 @@ func TestCompareWithDialect_PostgresTextAndVarcharAreTwoTypes(t *testing.T) {
 	diff := must.Must(schemadiff.CompareWithDialect(
 		t.Context(), sqliteColumnGeneratedSchema("text"),
 		sqliteColumnDatabaseSchema("character varying"),
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	))
 
 	c.Assert(diff.HasChanges(), qt.IsTrue, qt.Commentf("diff: %+v", diff))
@@ -1269,7 +1269,7 @@ func TestCompareWithDialect_SQLiteBooleanDefaultMatchesWhatTheRendererWrites(t *
 			database := sqliteColumnDatabaseSchema(tt.columnType)
 			database.Tables[0].Columns[1].ColumnDefault = &tt.live
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "sqlite", builtintest.Runtime()))
 
 			c.Assert(!diff.HasChanges(), qt.Equals, tt.wantNoChanges, qt.Commentf("diff: %+v", diff))
 		})

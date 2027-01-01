@@ -58,9 +58,6 @@ env:
     dev: ""
     schemas: []
     exclude: []
-    migrate:
-      generate:
-        shadow_db: postgres://ignored/dev
     migration:
       dir: ""
       format: ""

@@ -13,14 +13,14 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/schemadiff"
 )
 
 func TestWithoutRemovesTableFacetCoverageBeforeComparison(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	models := runtime.Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(model schemaext.CodecIdentity) bool {
 		return model.Kind == chschema.TableKind && model.Representation == schemaext.Observed

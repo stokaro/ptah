@@ -332,8 +332,8 @@ func TestRenderSelect_SQLiteRejectsRightAndFullJoin(t *testing.T) {
 		joinType    query.JoinType
 		wantErrLike string
 	}{
-		{name: "right", joinType: query.JoinRight, wantErrLike: "renderer: sqlite does not support RIGHT JOIN"},
-		{name: "full", joinType: query.JoinFull, wantErrLike: "renderer: sqlite does not support FULL OUTER JOIN"},
+		{name: "right", joinType: query.JoinRight, wantErrLike: "query: sqlite does not support RIGHT JOIN"},
+		{name: "full", joinType: query.JoinFull, wantErrLike: "query: sqlite does not support FULL OUTER JOIN"},
 	}
 
 	for _, tt := range tests {
@@ -360,8 +360,8 @@ func TestRenderSelect_MySQLLikeRejectsFullJoin(t *testing.T) {
 		dialect     string
 		wantErrLike string
 	}{
-		{name: "mysql", dialect: platform.MySQL, wantErrLike: "renderer: mysql does not support FULL OUTER JOIN"},
-		{name: "mariadb", dialect: platform.MariaDB, wantErrLike: "renderer: mariadb does not support FULL OUTER JOIN"},
+		{name: "mysql", dialect: platform.MySQL, wantErrLike: "query: mysql does not support FULL OUTER JOIN"},
+		{name: "mariadb", dialect: platform.MariaDB, wantErrLike: "query: mariadb does not support FULL OUTER JOIN"},
 	}
 
 	for _, tt := range tests {
@@ -547,17 +547,17 @@ func TestRenderSelect_JoinErrors(t *testing.T) {
 		{
 			name:        "missing table",
 			join:        query.JoinClause{Type: query.JoinInner, On: eqCols("b", "a_id", "a", "id")},
-			wantErrLike: "renderer: join requires a table",
+			wantErrLike: "query: join requires a table",
 		},
 		{
 			name:        "nil on condition",
 			join:        query.JoinClause{Type: query.JoinInner, Table: "b"},
-			wantErrLike: "renderer: join requires an ON condition",
+			wantErrLike: "query: join requires an ON condition",
 		},
 		{
 			name:        "unknown join type",
 			join:        query.JoinClause{Type: query.JoinType(42), Table: "b", On: eqCols("b", "a_id", "a", "id")},
-			wantErrLike: "renderer: unknown join type 42",
+			wantErrLike: "query: unknown join type 42",
 		},
 	}
 

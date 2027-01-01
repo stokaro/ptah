@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -72,7 +72,7 @@ func TestGenerateDownMigrationSQL_GrantsBackWhatARemovedTableHeld(t *testing.T) 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{
 				Tables: []schemamodel.Table{{StructName: "Other", Name: "other"}},
 				Fields: []schemamodel.Field{{StructName: "Other", Name: "id", Type: "BIGINT", Primary: true}},
@@ -97,7 +97,7 @@ func TestGenerateDownMigrationSQL_GrantsBackWhatARemovedTableHeld(t *testing.T) 
 
 func TestGenerateDownMigrationSQL_KeepsPrincipalNames(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{}
 	current := grantedTableDatabase()
 	current.Grants = []catalog.Grant{{Role: " reader ", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "docs", GrantedBy: "ptah_user"}}

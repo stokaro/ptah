@@ -9,11 +9,10 @@
 // pinning sessions, routing statements, closing -- and asks this package for
 // the rest, so it never branches on a dialect's name.
 //
-// A service holds no state of its own: what it keeps for one connection, such
-// as YDB's SDK connection, travels in the [Pool] its Open returns. Engines that
-// share a wire protocol may share one implementation and register it under
-// each of their dialects; the service then reads catalog.ServerInfo.Dialect
-// where the dialects differ.
+// A service holds no state of its own: what it keeps for one connection travels
+// in the [Pool] its Open returns. Engines that share a wire protocol may share
+// one implementation and register it under each of their dialects; the service
+// then reads catalog.ServerInfo.Dialect where the dialects differ.
 package connector
 
 import (
@@ -28,7 +27,6 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/dataext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
@@ -62,7 +60,7 @@ type Pool struct {
 	// shares that session, and discarding it discards the database.
 	SingleSession bool
 	// Native is what the engine that opened the pool keeps for its own
-	// services, such as YDB's SDK connection. Only that engine reads it.
+	// services. Only that engine reads it.
 	Native any
 	// BenignClose reports an error closing DB returns that is not a failure.
 	// Nil means every such error is one.
@@ -119,9 +117,6 @@ type Service interface {
 	// transaction the caller asked for with opts, and a statement to run
 	// first in it when the driver cannot carry the request itself.
 	ReadOnlyTransaction(opts *sql.TxOptions) (*sql.TxOptions, string)
-	// TransactionEnded reports a rollback error that says the server had
-	// already ended the transaction, which leaves nothing to undo.
-	TransactionEnded(rollbackErr error) bool
 	// OutsideTransaction reports whether the pinned session is provably
 	// outside any transaction, as its driver or its server says. Any failure
 	// to ask answers false.
@@ -197,11 +192,6 @@ type Service interface {
 	// its text where the engine compares the two the same way, so that it
 	// still fits a text column.
 	BindText(databaseType string, value any) any
-
-	// Seeds returns the engine's seed service, for an engine whose seed files
-	// do not run as split statements in one transaction
-	// (descriptor.Seeds.ByOwner), and nil for every other engine.
-	Seeds() dataext.Seeds
 }
 
 // StoredValuesWindow is what [Service.KeepStoredValues] set on a session.
@@ -390,9 +380,6 @@ func (Base) Transactional() bool { return true }
 // ReadOnlyTransaction passes opts through, with no statement.
 func (Base) ReadOnlyTransaction(opts *sql.TxOptions) (*sql.TxOptions, string) { return opts, "" }
 
-// TransactionEnded answers false.
-func (Base) TransactionEnded(error) bool { return false }
-
 // OutsideTransaction answers false: nothing says the session is outside one.
 func (Base) OutsideTransaction(context.Context, *sqlrunner.Conn) bool { return false }
 
@@ -458,9 +445,6 @@ func (Base) HoldsBytes(databaseType string) bool {
 
 // RowValue returns scanned unchanged.
 func (Base) RowValue(_ string, scanned any) (any, error) { return scanned, nil }
-
-// Seeds returns nil: the engine's seed files run as split statements.
-func (Base) Seeds() dataext.Seeds { return nil }
 
 // OpenDB opens a pool with database/sql. sql.Open dials nothing, so the pool
 // is verified by [Ping].

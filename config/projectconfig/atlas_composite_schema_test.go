@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
 )
@@ -83,7 +85,7 @@ env "dev" {
 			want: projectconfig.CompositeSchema{Name: "project", Parts: []projectconfig.CompositeSchemaPart{
 				{
 					Schema: "auth", URL: "file://auth.hcl", Filename: "atlas.hcl", Line: 9,
-					VarValues: map[string]string{"tenant": "acme"}, VarsScoped: true,
+					VarValues: map[string]cty.Value{"tenant": cty.StringVal("acme")}, VarsScoped: true,
 				},
 			}},
 		},
@@ -129,7 +131,7 @@ env "dev" {
 			c.Assert(cfg.HasCompositeSchemaSource(), qt.IsTrue)
 			composite, ok := cfg.CompositeSchema(compositeMarker)
 			c.Assert(ok, qt.IsTrue)
-			c.Assert(composite, qt.DeepEquals, test.want)
+			c.Assert(composite, qt.CmpEquals(cmp.Comparer(cty.Value.RawEquals)), test.want)
 			// The external part does not become the env's own external schema:
 			// the composition is the desired state, not the program.
 			c.Assert(cfg.ExternalSchema.Program, qt.IsNil)

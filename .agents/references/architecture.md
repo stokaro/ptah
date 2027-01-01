@@ -32,8 +32,8 @@ from their declarations, not from counts here:
   Stable Embedder API or Documentation-Only.
   `scripts/check-public-api-released.sh` diffs against the newest tag (an
   intentional break needs a reviewed entry in `docs/public_api_approvals.txt`),
-  and `scripts/check-exported-docs.sh` requires every exported declaration to
-  be documented. Those two read only the stable category, because a
+  and `scripts/check-exported-docs.sh` requires every exported declaration but
+  a method to be documented. Those two read only the stable category, because a
   documentation-only package carries no guarantee.
 - "Library package" is package metadata: `main` packages, `_test.go`-only
   directories and anything behind an `internal/` path segment (`core/internal`,

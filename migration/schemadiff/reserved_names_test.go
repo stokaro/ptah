@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -30,7 +29,7 @@ func TestReservedStorageDoesNotBecomeDesiredAbsence(t *testing.T) {
 	var restored catalog.Database
 	c.Assert(json.Unmarshal(data, &restored), qt.IsNil)
 	c.Assert(restored.ReservedNames, qt.DeepEquals, current.ReservedNames)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &schemamodel.Database{}, &restored, "postgres", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -58,7 +57,7 @@ func reservedRecord() *catalog.Database {
 // schema would be dropped.
 func TestReservedRepeatableRecord_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &schemamodel.Database{}, reservedRecord(), "postgres", runtime)
 
@@ -70,7 +69,7 @@ func TestReservedRepeatableRecord_HappyPath(t *testing.T) {
 // says what the name holds.
 func TestReservedRepeatableRecord_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "schema_migrations_repeatable", StructName: "Record"}}}
 
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, reservedRecord(), "postgres", runtime)
@@ -97,7 +96,7 @@ func TestReservedStorageRefusesConflictingObservationsAndNormalization(t *testin
 			c := qt.New(t)
 			current := &catalog.Database{ReservedNames: []catalog.ReservedName{reservedHistory("postgres", "public", "history")}}
 			row.change(current)
-			diff, err := schemadiff.CompareWithDialect(c.Context(), &schemamodel.Database{}, current, "postgres", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), &schemamodel.Database{}, current, "postgres", builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(diff, qt.IsNil)
 		})
@@ -113,7 +112,7 @@ func TestReservedStorageOfAnUnknownPurpose_FailurePath(t *testing.T) {
 	record.Purpose = "9"
 	current := &catalog.Database{ReservedNames: []catalog.ReservedName{record}}
 
-	diff, err := schemadiff.CompareWithDialect(c.Context(), &schemamodel.Database{}, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), &schemamodel.Database{}, current, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*: provider "example\.org/provider" reserves .*public\.history.* for storage purpose "9", which this Ptah does not know; the provider needs a newer Ptah`)
@@ -123,7 +122,7 @@ func TestReservedStorageOfAnUnknownPurpose_FailurePath(t *testing.T) {
 func TestReservedStoragePreventsSchemaRemoval(t *testing.T) {
 	c := qt.New(t)
 	current := &catalog.Database{Schemas: []catalog.Schema{{Name: "service"}}, ReservedNames: []catalog.ReservedName{reservedHistory("mysql", "service", "history")}}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &schemamodel.Database{}, current, catalog.ServerInfo{Dialect: "mysql", WholeServer: true}, nil, runtime)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(diff, qt.IsNil)
@@ -137,7 +136,7 @@ func TestReservedStorageRejectsForeignKeyReferences(t *testing.T) {
 	c := qt.New(t)
 	current := &catalog.Database{ReservedNames: []catalog.ReservedName{reservedHistory("postgres", "service", "history")}}
 	desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "users", StructName: "User"}}, Fields: []schemamodel.Field{{StructName: "User", Name: "revision", Type: "int", Foreign: "service.history(id)"}}}
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*reserved for history storage.*`)
 	c.Assert(diff, qt.IsNil)
@@ -150,11 +149,11 @@ func TestReservedStorageRejectsDiscoveredFeatureReferences(t *testing.T) {
 	reservation := reservedHistory("sqlserver", "rls", "fn")
 	reservation.Identity = objectidentity.NewBuilder(identifier.ForDialect("sqlserver")).Function("rls.fn", "")
 	current.ReservedNames = []catalog.ReservedName{reservation}
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "sqlserver", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "sqlserver", builtintest.Runtime())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*reserved for history storage.*`)
 	c.Assert(diff, qt.IsNil)
 	current.ReservedNames[0].Identity.Name = objectidentity.Part{Source: "unrelated", Normalized: "unrelated"}
-	_, err = schemadiff.CompareWithDialect(c.Context(), desired, current, "sqlserver", must.Must(builtin.New()))
+	_, err = schemadiff.CompareWithDialect(c.Context(), desired, current, "sqlserver", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 }

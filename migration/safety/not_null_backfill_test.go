@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -26,7 +25,7 @@ func TestAssessRendered_SetNotNullWithoutDefaultWarnsAndRewritesNothing(t *testi
 		}},
 	}
 
-	assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), []ast.Node{node}, platform.Postgres)
+	assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), []ast.Node{node}, platform.Postgres)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessments, qt.HasLen, 1)

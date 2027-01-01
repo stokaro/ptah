@@ -1,13 +1,20 @@
 # The canonical-pipeline prototype
 
-This page records what the [ADR 0001](adr/0001-canonical-schema-state-and-pipeline-boundaries.md)
-prototype does, what it measured, what it changed about the ADR, and what it
-deliberately does not do. It is the evidence half of
-[#1350](https://github.com/stokaro/ptah/issues/1350); the code is
-`internal/schemastate` and `internal/schemachange`.
+**Status: a report on removed code.**
+[ADR 0012](adr/0012-the-canonical-core-is-removed-and-the-shipping-pipeline-migrates-in-place.md)
+removed the prototype from the tree. The tag `prototype/canonical-core` keeps
+its two packages, `internal/schemastate` and `internal/schemachange`, and the
+present tense below describes the code at that tag. The package that is named
+`internal/schemastate` in the tree reads schema states from open databases and
+shares only the name.
 
-The prototype runs beside the existing path. Nothing in the shipped product
-calls it, and no behavior changes.
+This page records what the [ADR 0001](adr/0001-canonical-schema-state-and-pipeline-boundaries.md)
+prototype did, what it measured, what it changed about the ADR, and what it
+deliberately did not do. It is the evidence half of
+[#1350](https://github.com/stokaro/ptah/issues/1350).
+
+The prototype ran beside the existing path. Nothing in the shipped product
+called it.
 
 ## The slice
 
@@ -55,7 +62,9 @@ The stage that matters most is the last arrow into `Plan`. Its signature is
 func Plan(changes []Change, profile schemastate.Profile) ([]PlannedOperation, error)
 ```
 
-against the shipping path's
+against the signature that the shipping path had when the comparison was made.
+[`GenerateSchemaDiffAST`](../migration/planner/planner.go) also takes a context
+and the selected services now:
 
 ```go
 func GenerateSchemaDiffAST(diff *difftypes.SchemaDiff, dialect string) ([]ast.Node, error)

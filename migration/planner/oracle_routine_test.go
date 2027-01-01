@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -76,7 +75,7 @@ func TestGenerateSchemaDiffSQLStatements_KeepsAnOracleRoutineInOneStatement(t *t
 			}
 
 			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Oracle,
 				planext.Options{Capabilities: capability.Oracle23()},
 			)
@@ -109,7 +108,7 @@ func TestGenerateSchemaDiffSQLStatements_OracleReplacesARoutineWithoutDropping(t
 	}}}
 
 	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Oracle,
 		planext.Options{Capabilities: capability.Oracle23()},
 	)
@@ -146,7 +145,7 @@ func TestGenerateSchemaDiffSQLStatements_OracleDropsNothingItCannotRecreate(t *t
 	}}}
 
 	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Oracle,
 		planext.Options{Capabilities: capability.Oracle23()},
 	)

@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -63,7 +63,7 @@ func TestCompareWithDialect_KeyWithoutASchemaInItsTablesDatabase(t *testing.T) {
 		},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MySQL, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MySQL, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)

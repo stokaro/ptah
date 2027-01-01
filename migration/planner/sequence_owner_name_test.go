@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -29,7 +28,7 @@ import (
 // about the key columns the fixture spells differently are left out.
 func namedOwnerPlan(c *qt.C, dialect, table, ownedBy string, declared schemamodel.Field, sequences []schemamodel.Sequence) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := styleDeclaredWith(func(d *schemamodel.Database) {
 		d.Tables[0].Name = table
 		d.Fields = append(d.Fields, declared)

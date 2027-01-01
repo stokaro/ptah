@@ -14,7 +14,7 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 )
@@ -226,7 +226,7 @@ func TestOwnerVerdicts_RaiseFeatureOwnerStatementsTheirTextReadsAsSafe(t *testin
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			statements, verdicts := plannedVerdicts(c, must.Must(builtin.New()), tc.dialect, []ast.Node{tc.node})
+			statements, verdicts := plannedVerdicts(c, builtintest.Runtime(), tc.dialect, []ast.Node{tc.node})
 			c.Assert(statements, qt.DeepEquals, []string{tc.wantSQL})
 			textOnly := assessText(c, tc.dialect, statements[0])
 			c.Assert(textOnly.Severity, qt.Equals, safety.Safe)

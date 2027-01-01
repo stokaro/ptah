@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/schemadiff"
 )
@@ -54,7 +53,7 @@ func TestCompareWithDatabaseInfo_NameFolding_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredMySQLTable("Items"), heldMySQLTable("items"),
-				mysqlServer(test.folding), nil, must.Must(builtin.New()))
+				mysqlServer(test.folding), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, test.wantAdded)
@@ -71,7 +70,7 @@ func TestCompareWithDatabaseInfo_NameFolding_FailurePath(t *testing.T) {
 		c := qt.New(t)
 
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declaredMySQLTable("Items"), heldMySQLTable("items"),
-			mysqlServer(catalog.NameFoldingUnknown), nil, must.Must(builtin.New()))
+			mysqlServer(catalog.NameFoldingUnknown), nil, builtintest.Runtime())
 
 		var unknown *schemaprep.UnknownFoldingError
 		c.Assert(err, qt.ErrorAs, &unknown)
@@ -81,7 +80,7 @@ func TestCompareWithDatabaseInfo_NameFolding_FailurePath(t *testing.T) {
 	t.Run("no server", func(t *testing.T) {
 		c := qt.New(t)
 
-		diff, err := schemadiff.CompareWithDialect(t.Context(), declaredMySQLTable("Items"), heldMySQLTable("items"), "mysql", must.Must(builtin.New()))
+		diff, err := schemadiff.CompareWithDialect(t.Context(), declaredMySQLTable("Items"), heldMySQLTable("items"), "mysql", builtintest.Runtime())
 
 		c.Assert(err, qt.ErrorMatches, `table "Items" and "items" differ only in case, .*`)
 		c.Assert(diff, qt.IsNil)
@@ -108,7 +107,7 @@ func TestCompareWithDialect_NameFolding_Controls(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), declaredMySQLTable(test.declared), heldMySQLTable("items"), test.dialect,
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, test.wantAdded)
@@ -138,7 +137,7 @@ func TestCompareWithDatabaseInfo_NameFolding_Views(t *testing.T) {
 			held := heldMySQLTable("items")
 			held.Views = []catalog.View{{Name: "item_ids", Body: "SELECT note FROM items"}}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, mysqlServer(test.folding), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, mysqlServer(test.folding), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsAdded.Names(), qt.DeepEquals, test.wantAdded)
@@ -170,7 +169,7 @@ func TestCompareWithDatabaseInfo_NameFolding_Databases(t *testing.T) {
 			held := &catalog.Database{Schemas: []catalog.Schema{{Name: "fa"}}}
 			server := catalog.ServerInfo{Dialect: "mysql", WholeServer: true, NameFolding: test.folding}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, server, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, server, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.SchemasAdded, qt.DeepEquals, test.wantAdded)
@@ -207,7 +206,7 @@ func TestCompareWithDatabaseInfo_RecordsNameFolding(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), &schemamodel.Database{}, &catalog.Database{},
-				test.info, nil, must.Must(builtin.New()))
+				test.info, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.NameFolding, qt.Equals, test.want)

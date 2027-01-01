@@ -10,7 +10,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/config/projectconfig"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationlintreport"
 	"ptah.run/migration/lint"
@@ -400,8 +399,7 @@ func TestOnlineMode_StandaloneLintHonorsTheSameSelection(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_x.down.sql"),
 		[]byte("-- +ptah no_transaction\nDROP INDEX CONCURRENTLY idx;\n"), 0o600), qt.IsNil)
 
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	report, err := migrationlintreport.Build(c.Context(), migrationlintreport.Options{
 		Runtime: runtime,
 		Dir:     dir,

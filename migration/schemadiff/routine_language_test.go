@@ -7,8 +7,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -53,7 +53,7 @@ func TestCompareWithDialect_AnUndeclaredLanguageIsTheEnginesOwn(t *testing.T) {
 				Body: "BEGIN UPDATE t SET c = 1; END",
 			}}}
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsModified, qt.HasLen, 0)
@@ -75,7 +75,7 @@ func TestCompareWithDialect_ADocumentStandingForADatabaseLeavesTheLanguageOut(t 
 		Body: "BEGIN UPDATE t SET c = 1; END",
 	}}}
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsModified, qt.HasLen, 0)
@@ -94,7 +94,7 @@ func TestCompareWithDialect_TheDiffKeepsTheLanguageAsWritten(t *testing.T) {
 		Body: "BEGIN UPDATE t SET c = 2; END",
 	}}}
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "mysql", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "mysql", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsModified, qt.HasLen, 1)

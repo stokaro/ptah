@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	mssqlplanner "ptah.run/internal/planner/dialects/mssql"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
@@ -30,7 +30,7 @@ type migrationPlanner interface {
 func planFor(c *qt.C, dialect string, diff *difftypes.SchemaDiff) ([]string, error) {
 	c.Helper()
 	planners := map[string]migrationPlanner{"oracle": oracleplanner.New(), "sqlserver": mssqlplanner.New()}
-	planned, err := planners[dialect].GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	planned, err := planners[dialect].GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	if err != nil {
 		return nil, err
 	}

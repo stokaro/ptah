@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/sqlitevirtual"
 )
@@ -55,7 +54,7 @@ func TestDiffWarnsAboutAnUnmatchedExcludeBeforeAComparisonRefusal_FailurePath(t 
 		ToURLs:      []string{to},
 		Exclude:     []string{"nosuch_object"},
 		Diagnostics: &diagnostics,
-		Runtime:     must.Must(builtin.New()),
+		Runtime:     builtintest.Runtime(),
 	})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -77,7 +76,7 @@ func TestDiffRefusesAnUnmatchedExcludeBeforeAComparisonRefusal_FailurePath(t *te
 		Exclude:                []string{"nosuch_object"},
 		RefuseUnmatchedExclude: true,
 		Diagnostics:            &diagnostics,
-		Runtime:                must.Must(builtin.New()),
+		Runtime:                builtintest.Runtime(),
 	})
 
 	c.Assert(err, qt.ErrorIs, atlasfilter.ErrUnmatchedExclude)

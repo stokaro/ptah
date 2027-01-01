@@ -12,7 +12,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -172,11 +172,11 @@ func planModifiedConstraint(c *qt.C, desired *schemamodel.Database, dialect, sch
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = dialect
 	opts.IdentifierSemantics = &semantics
-	diff := must.Must(schemadiff.CompareWithOptions(c.Context(), desired, database, opts, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithOptions(c.Context(), desired, database, opts, builtintest.Runtime()))
 	diff.IdentifierSemantics = &semantics
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	c.Assert(err, qt.IsNil)

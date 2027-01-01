@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -19,8 +19,7 @@ func TestViewWithDotRemainsInOneDatabase(t *testing.T) {
 	} {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			current := &catalog.Database{Views: []catalog.View{{Name: test.name, Body: "SELECT 1 AS id"}}}
 			diff, err := schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, current, test.dialect, runtime)
 			c.Assert(err, qt.IsNil)
@@ -33,8 +32,7 @@ func TestViewWithDotRemainsInOneDatabase(t *testing.T) {
 
 func TestViewWithDotCreatesOneName(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := readDeclaration(c, "CREATE VIEW `other.rep` AS SELECT 1 AS id;", "mysql")
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, "mysql", runtime)
 	c.Assert(err, qt.IsNil)

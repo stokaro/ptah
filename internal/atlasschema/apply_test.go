@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
 )
 
@@ -34,7 +34,7 @@ CREATE TABLE users (
 
 	plan, err := atlasschema.PlanApply(t.Context(), conn, atlasschema.ApplyOptions{
 		ToURLs:  []string{"file://" + schemaPath},
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsTrue)
@@ -61,7 +61,7 @@ CREATE TABLE apply_skip (
 	plan, err := atlasschema.PlanApply(t.Context(), conn, atlasschema.ApplyOptions{
 		ToURLs:  []string{"file://" + schemaPath},
 		Exclude: []string{"apply_skip"},
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsTrue)
@@ -90,7 +90,7 @@ CREATE TABLE apply_skip (
 	plan, err := atlasschema.PlanApply(t.Context(), conn, atlasschema.ApplyOptions{
 		ToURLs:  []string{"file://" + schemaPath},
 		Exclude: []string{"apply_skip"},
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsTrue)
@@ -115,7 +115,7 @@ CREATE TABLE users (
 
 	plan, err := atlasschema.PlanApply(t.Context(), conn, atlasschema.ApplyOptions{
 		ToURLs:  []string{"file://" + schemaPath},
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsFalse)
@@ -127,7 +127,7 @@ func TestPlanApply_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		plan, err := atlasschema.PlanApply(t.Context(), nil, atlasschema.ApplyOptions{
 			ToURLs:  []string{"file:///schema.sql"},
-			Runtime: must.Must(builtin.New())})
+			Runtime: builtintest.Runtime()})
 		c.Assert(err, qt.ErrorMatches, "schema apply planning requires database connection")
 		c.Assert(plan.HasChanges(), qt.IsFalse)
 		c.Assert(must.Must(plan.SQL()), qt.Equals, "")
@@ -138,7 +138,7 @@ func TestPlanApply_FailurePath(t *testing.T) {
 		conn := connectSQLite(c, filepath.Join(t.TempDir(), "empty-to.db"))
 		defer dbschema.CloseAndWarn(conn)
 
-		plan, err := atlasschema.PlanApply(t.Context(), conn, atlasschema.ApplyOptions{Runtime: must.Must(builtin.New())})
+		plan, err := atlasschema.PlanApply(t.Context(), conn, atlasschema.ApplyOptions{Runtime: builtintest.Runtime()})
 		c.Assert(err, qt.ErrorMatches, "schema apply planning requires desired schema URLs")
 		c.Assert(plan.HasChanges(), qt.IsFalse)
 		c.Assert(must.Must(plan.SQL()), qt.Equals, "")
@@ -162,7 +162,7 @@ CREATE TABLE runtime_users (
 		DevURL:  "sqlite://dev.db",
 		ToURLs:  []string{"file://" + schemaPath},
 		TxMode:  migrator.MigrationTxModeAll,
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsTrue)
 	c.Assert(must.Must(plan.SQL()), qt.Contains, "runtime_users")
@@ -191,7 +191,7 @@ CREATE TABLE runtime_dry_run (
 		ToURLs:  []string{"file://" + schemaPath},
 		TxMode:  migrator.MigrationTxModeAll,
 		DryRun:  true,
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsTrue)
 
@@ -220,7 +220,7 @@ CREATE TABLE runtime_synced (
 		DevURL:  "sqlite://dev.db",
 		ToURLs:  []string{"file://" + schemaPath},
 		TxMode:  migrator.MigrationTxModeAll,
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsFalse)
 	c.Assert(must.Must(plan.SQL()), qt.Equals, "")
@@ -238,7 +238,7 @@ func TestPrepareApply_FailurePath(t *testing.T) {
 			DevURL:  "sqlite://dev.db",
 			ToURLs:  []string{"file:///schema.sql"},
 			TxMode:  migrator.MigrationTxModeAll,
-			Runtime: must.Must(builtin.New())})
+			Runtime: builtintest.Runtime()})
 		c.Assert(err, qt.ErrorMatches, "schema apply requires database connection")
 		c.Assert(plan.HasChanges(), qt.IsFalse)
 		c.Assert(must.Must(plan.SQL()), qt.Equals, "")
@@ -253,7 +253,7 @@ func TestPrepareApply_FailurePath(t *testing.T) {
 			DevURL:  "postgres://localhost/dev",
 			ToURLs:  []string{"file:///schema.sql"},
 			TxMode:  migrator.MigrationTxModeAll,
-			Runtime: must.Must(builtin.New())})
+			Runtime: builtintest.Runtime()})
 		c.Assert(err, qt.ErrorMatches, `--dev-url dialect "postgres" does not match --url dialect "sqlite"`)
 		c.Assert(plan.HasChanges(), qt.IsFalse)
 		c.Assert(must.Must(plan.SQL()), qt.Equals, "")

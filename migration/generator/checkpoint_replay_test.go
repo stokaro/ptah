@@ -6,9 +6,8 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -31,7 +30,7 @@ func checkpointReplayHistory(header string) fstest.MapFS {
 func checkpointReplayOptions(c *qt.C, header string) generator.CheckpointFromShadowOptions {
 	c.Helper()
 	return generator.CheckpointFromShadowOptions{
-		Runtime:           must.Must(builtin.New()),
+		Runtime:           builtintest.Runtime(),
 		ShadowDatabaseURL: "sqlite://" + filepath.ToSlash(filepath.Join(c.TempDir(), "shadow.db")),
 		MigrationsDir:     ".",
 		MigrationsFS:      checkpointReplayHistory(header),

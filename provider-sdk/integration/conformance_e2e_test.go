@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,6 +213,136 @@ func TestConformanceCommandLaunchesWithArgumentsAndAWorkingDirectory(t *testing.
 	}
 }
 
+// fixtureArguments are the command's arguments for the fixture provider's
+// program and a fixture file of content.
+func fixtureArguments(c *qt.C, program, content string) []string {
+	c.Helper()
+	path := filepath.Join(c.TempDir(), "fixtures.json")
+	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	return []string{"-json", "-executable", buildFixture(c, program), "-provider-id", "example.org/fixture", "-require", provider.InspectFeature, "-fixtures", path}
+}
+
+// liveReport runs the command with a live database of its own, and returns
+// its exit code and report.
+func liveReport(c *qt.C, run *exec.Cmd) (int, *conformance.Report) {
+	c.Helper()
+	run.Env = append(os.Environ(), "PTAH_CONFORMANCE_ADDRESS="+fixtureDatabase(c))
+	stdout, err := run.Output()
+	var report conformance.Report
+	c.Assert(json.Unmarshal(stdout, &report), qt.IsNil, qt.Commentf("%v: %s", err, stdout))
+	return run.ProcessState.ExitCode(), &report
+}
+
+// The fixture file states the reply of a call and a table after a change,
+// and the command compares both.
+func TestConformanceCommandExpectations(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+	const create = `{"changes":[{"id":"create","object":{"kind":"table","name":"items"},"createTable":{"columns":[{"name":"id","type":"INTEGER","primaryKey":true}]}}]}`
+	fixtures := func(engine, column string) string {
+		return `{"calls":[{"name":"create","method":"Render","request":{"engine":"fixture",` + strings.TrimPrefix(create, "{") +
+			`,"reply":{"complete":true,"units":[{"changeId":"create","sql":"CREATE TABLE \"items\" (\"id\" ` + engine + ` NOT NULL PRIMARY KEY);"}]}}],` +
+			`"live":{"changes":[{"name":"items","apply":{"render":` + create + `},` +
+			`"revert":{"render":{"changes":[{"id":"drop","object":{"kind":"table","name":"items"},"dropTable":{}}]}},` +
+			`"tables":[{"identity":{"engine":"fixture","kind":"table","name":"items"},"normalizedIdentity":{"engine":"fixture","kind":"table","name":"items"},` +
+			`"columns":[{"name":"id","type":"` + column + `","primaryKey":true}]}]}]}}`
+	}
+	for _, test := range []struct {
+		name, content string
+		exit          int
+		want          []conformance.Result
+	}{
+		{name: "both met", content: fixtures("INTEGER", "INTEGER")},
+		{name: "neither met", content: fixtures("TEXT", "TEXT"), exit: 1, want: []conformance.Result{
+			{ID: "calls.create", Status: conformance.Failed, Detail: `the reply is not the expected one: units[0].sql is ` +
+				`"CREATE TABLE \"items\" (\"id\" INTEGER NOT NULL PRIMARY KEY);", not "CREATE TABLE \"items\" (\"id\" TEXT NOT NULL PRIMARY KEY);"`},
+			{ID: "live.changes.items", Status: conformance.Failed, Detail: `after the change, table "items" is not the expected one: columns[0].type is "INTEGER", not "TEXT"`}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			arguments := fixtureArguments(c, "provider", test.content)
+			exit, report := liveReport(c, exec.CommandContext(c.Context(), command, arguments...))
+			c.Assert(report.Failures(), qt.DeepEquals, test.want)
+			c.Assert(exit, qt.Equals, test.exit)
+		})
+	}
+}
+
+// The fixture file names session-bound reads without a session ID, which the
+// command fills in for the session it opens: in the request, or in its scope.
+func TestConformanceCommandLiveCalls(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+
+	arguments := fixtureArguments(c, "devdb", `{"live":{"calls":[
+		{"name":"objects","method":"ListDevObjects","request":{}},
+		{"name":"history","method":"ReadHistory","request":{"scope":{"table":"revisions","format":"NATIVE"},"maxRevisions":10}},
+		{"name":"select","method":"RunStatement","request":{"requestId":"select","sql":"SELECT 1","access":"READ_ONLY","maxRows":1}},
+		{"name":"broken","method":"RunStatement","request":{"requestId":"broken","sql":"SELECT 1","access":"READ_ONLY","maxRows":1},"refused":true}
+	]}}`)
+
+	exit, report := liveReport(c, exec.CommandContext(c.Context(), command, arguments...))
+
+	c.Assert(exit, qt.Equals, 1)
+	calls := slices.DeleteFunc(slices.Clone(report.Results), func(result conformance.Result) bool { return !strings.HasPrefix(result.ID, "live.calls") })
+	c.Assert(calls, qt.DeepEquals, []conformance.Result{
+		{ID: "live.calls.objects", Status: conformance.Passed},
+		{ID: "live.calls.history", Status: conformance.Passed},
+		{ID: "live.calls.select", Status: conformance.Passed},
+		{ID: "live.calls.broken", Status: conformance.Failed, Detail: "RunStatement answered a request it must refuse"},
+	})
+}
+
+// exercisedDetail runs the suite and returns what it names as not put to use.
+func exercisedDetail(c *qt.C, config conformance.Config) string {
+	c.Helper()
+	report, err := conformance.Check(c.Context(), config)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Err(), qt.IsNil)
+	position := slices.IndexFunc(report.Results, func(result conformance.Result) bool { return result.ID == "services.exercised" })
+	return report.Results[position].Detail
+}
+
+// A read that covers the owners of a database completely used
+// schema.common-access, although the database holds nothing to own.
+func TestConformanceCountsACompleteReadOfNoOwner(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "common-objects")
+	target := conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_VIEW_OWNER=ada"}})
+
+	detail := exercisedDetail(c, conformance.Config{Target: target, ProviderID: "example.org/fixture", RequiredFeatures: fixtureRequiredFeatures(),
+		Live: &conformance.Live{Address: fixtureDatabase(c)}})
+
+	c.Assert(detail, qt.Contains, "PrepareCommonObjects received no request but an empty one")
+	c.Assert(detail, qt.Not(qt.Contains), provider.CommonAccessFeature)
+}
+
+// A typed argument of a live call uses sessions.typed-arguments, which has no
+// RPC of its own and no target_features to name it.
+func TestConformanceCommandCountsATypedArgumentAsUsed(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+	for _, test := range []struct {
+		name, arguments string
+		unused          int
+	}{
+		{name: "a call that binds one", arguments: `,"typedArguments":[{"type":{"scalar":"INT64"},"value":{"int64Value":"1"}}]`},
+		{name: "a call that binds none", unused: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			arguments := fixtureArguments(c, "typed-arguments", `{"live":{"calls":[{"name":"select","method":"RunStatement",`+
+				`"request":{"requestId":"select","sql":"SELECT 1","access":"READ_ONLY","maxRows":1`+test.arguments+`}}]}}`)
+
+			_, report := liveReport(c, exec.CommandContext(c.Context(), command, arguments...))
+
+			c.Assert(report.Results, qt.Contains, conformance.Result{ID: "live.calls.select", Status: conformance.Passed})
+			position := slices.IndexFunc(report.Results, func(result conformance.Result) bool { return result.ID == "services.exercised" })
+			c.Assert(strings.Count(report.Results[position].Detail, provider.TypedArgumentsFeature), qt.Equals, test.unused)
+		})
+	}
+}
+
 func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	command := buildConformanceCommand(c)
@@ -223,6 +354,10 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 		{"subcommand", "{}", "models", []string{"models"}},
 		{"trailing", "{} {}", "trailing", nil},
 		{"both", `{"live":{"changes":[{"name":"bad","apply":{"render":{},"units":[{}]}}]}}`, "render and units", nil},
+		{"reply of another message", `{"calls":[{"name":"bad","method":"Render","request":{},"reply":{"tables":[]}}]}`, "decode the Render reply", nil},
+		{"live call without a session", `{"live":{"calls":[{"name":"bad","method":"Render","request":{}}]}}`, "a RenderRequest is not bound to a session; put it in the offline calls", nil},
+		{"live call with a session ID", `{"live":{"calls":[{"name":"bad","method":"ReadHistory","request":{"scope":{"sessionId":"s"}}}]}}`, "states a session ID", nil},
+		{"refused with a reply", `{"calls":[{"name":"bad","method":"Render","request":{},"refused":true,"reply":{}}]}`, "expects both a refusal and a reply", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -236,6 +371,44 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 			c.Assert(string(out), qt.Contains, tc.want)
 		})
 	}
+}
+
+// A provider that panics where it must refuse ends its process. The report
+// names the call that ended it, and a later check says that it was gone.
+func TestConformanceTellsACrashFromARefusal_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "provider")
+	config := fixtureConformance(c, binary)
+	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_CRASH_ON_REFUSAL=render"}})
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	details := make(map[string]string)
+	for _, result := range report.Failures() {
+		details[result.ID] = result.Detail
+	}
+	c.Assert(details["calls.render-nullable-key"], qt.Equals, "Render failed where it must refuse: the provider's process ended during the call\n"+
+		"Render failed under a host that lists no two-way feature: the provider's process ended during the call")
+	c.Assert(details["live.inspect"], qt.Contains, "the provider's process had already ended before the call")
+	c.Assert(details["calls.render-create"], qt.Equals, "")
+}
+
+// The same holds for a live unit the database refuses: the crash is in the
+// detail of the call that ended the process.
+func TestConformanceNamesACrashOnARefusedUnit_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "provider")
+	config := fixtureConformance(c, binary)
+	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_CRASH_ON_REFUSAL=execute"}})
+	config.Live.Refused = []*protocol.Unit{{ChangeId: "missing", Body: &protocol.Unit_Sql{Sql: `DROP TABLE "missing";`}}}
+
+	report, err := conformance.Check(c.Context(), config)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failures(), qt.HasLen, 1, qt.Commentf("%v", report.Err()))
+	c.Assert(report.Failures()[0].ID, qt.Equals, "live.refused")
+	c.Assert(report.Failures()[0].Detail, qt.Contains, "refused unit 0 has no confirmed outcome: Execute refused: the provider's process ended during the call\n")
 }
 
 func TestConformanceRejectsStaleSession_FailurePath(t *testing.T) {

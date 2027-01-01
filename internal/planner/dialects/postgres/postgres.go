@@ -2278,7 +2278,10 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	result = schedule.createEarlyRebuiltViewLikes(p, result, diff, rebuild, relationPlaced)
 
 	// 7. Modify existing roles (must be done before RLS policies that reference them)
-	result = p.modifyExistingRoles(result, diff)
+	result, err = p.modifyExistingRoles(result, diff)
+	if err != nil {
+		return nil, err
+	}
 
 	// 7.1. Plan the memberships of roles in roles, after every role they name
 	// exists and after an ALTER ROLE has changed the INHERIT attribute that is
@@ -2457,7 +2460,7 @@ func (p *Planner) planRoleMemberships(result []ast.Node, diff *difftypes.SchemaD
 	return append(result, rolemembership.Plan(diff, p.capabilities(), rolemembership.RevokeOptionFor)...)
 }
 
-func (p *Planner) modifyExistingRoles(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+func (p *Planner) modifyExistingRoles(result []ast.Node, diff *difftypes.SchemaDiff) ([]ast.Node, error) {
 	// The role travels WITH the change (stokaro/ptah#2315). It supplies the one
 	// value the change map cannot: the password a `password_update_required`
 	// entry asks to be set.
@@ -2465,9 +2468,11 @@ func (p *Planner) modifyExistingRoles(result []ast.Node, diff *difftypes.SchemaD
 		if roleDiff.Desired.Name == "" {
 			continue // The pre-change database held no role of this name.
 		}
-		targetRole := &roleDiff.Desired
 
-		alterRoleNode := p.buildAlterRoleNode(roleDiff, targetRole)
+		alterRoleNode, err := p.buildAlterRoleNode(roleDiff)
+		if err != nil {
+			return nil, err
+		}
 		if len(alterRoleNode.Operations) > 0 {
 			if p.describes() {
 				alterRoleNode.SetComment(fmt.Sprintf("Modify role %s attributes", roleDiff.RoleName))
@@ -2475,110 +2480,51 @@ func (p *Planner) modifyExistingRoles(result []ast.Node, diff *difftypes.SchemaD
 			result = append(result, alterRoleNode)
 		}
 	}
-	return result
+	return result, nil
 }
 
-// buildAlterRoleNode creates an ALTER ROLE node with operations based on role changes
-func (p *Planner) buildAlterRoleNode(roleDiff difftypes.RoleDiff, targetRole *schemamodel.Role) *ast.AlterRoleNode {
+// buildAlterRoleNode returns an ALTER ROLE node with one operation per changed
+// attribute of roleDiff. A change it has no operation for is refused: a plan
+// without it would leave the role as it was and say nothing.
+func (p *Planner) buildAlterRoleNode(roleDiff difftypes.RoleDiff) (*ast.AlterRoleNode, error) {
 	alterRoleNode := ast.NewAlterRole(roleDiff.RoleName)
 
 	// Sorted key order keeps the ALTER ROLE operation order deterministic
 	// across runs (issue #59).
-	for _, changeType := range slices.Sorted(maps.Keys(roleDiff.Changes)) {
-		p.addRoleOperation(alterRoleNode, changeType, roleDiff.Changes[changeType], targetRole)
-	}
-
-	return alterRoleNode
-}
-
-// addRoleOperation adds the appropriate operation to the ALTER ROLE node based on change type and value
-func (p *Planner) addRoleOperation(alterRoleNode *ast.AlterRoleNode, changeType, changeValue string, targetRole *schemamodel.Role) {
-	switch changeType {
-	case "login":
-		p.addLoginOperation(alterRoleNode, changeValue)
-	case "password":
-		p.addPasswordOperation(alterRoleNode, changeValue, targetRole)
-	case "superuser":
-		p.addSuperuserOperation(alterRoleNode, changeValue)
-	case "createdb", "create_db":
-		p.addCreateDBOperation(alterRoleNode, changeValue)
-	case "createrole", "create_role":
-		p.addCreateRoleOperation(alterRoleNode, changeValue)
-	case "inherit":
-		p.addInheritOperation(alterRoleNode, changeValue)
-	case "bypass_rls":
-		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{BypassRLS: &targetRole.BypassRLS})
-	case "conn_limit":
-		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{ConnectionLimit: targetRole.ConnectionLimit})
-	case "valid_until":
-		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{ValidUntil: targetRole.ValidUntil})
-	case "replication":
-		p.addReplicationOperation(alterRoleNode, changeValue)
-	}
-}
-
-// addLoginOperation adds a login operation to the ALTER ROLE node
-func (p *Planner) addLoginOperation(alterRoleNode *ast.AlterRoleNode, changeValue string) {
-	if strings.Contains(changeValue, "-> true") {
-		alterRoleNode.AddOperation(ast.NewSetLoginOperation(true))
-	} else if strings.Contains(changeValue, "-> false") {
-		alterRoleNode.AddOperation(ast.NewSetLoginOperation(false))
-	}
-}
-
-// addSuperuserOperation adds a superuser operation to the ALTER ROLE node
-func (p *Planner) addSuperuserOperation(alterRoleNode *ast.AlterRoleNode, changeValue string) {
-	if strings.Contains(changeValue, "-> true") {
-		alterRoleNode.AddOperation(ast.NewSetSuperuserOperation(true))
-	} else if strings.Contains(changeValue, "-> false") {
-		alterRoleNode.AddOperation(ast.NewSetSuperuserOperation(false))
-	}
-}
-
-// addCreateDBOperation adds a createdb operation to the ALTER ROLE node
-func (p *Planner) addCreateDBOperation(alterRoleNode *ast.AlterRoleNode, changeValue string) {
-	if strings.Contains(changeValue, "-> true") {
-		alterRoleNode.AddOperation(ast.NewSetCreateDBOperation(true))
-	} else if strings.Contains(changeValue, "-> false") {
-		alterRoleNode.AddOperation(ast.NewSetCreateDBOperation(false))
-	}
-}
-
-// addCreateRoleOperation adds a createrole operation to the ALTER ROLE node
-func (p *Planner) addCreateRoleOperation(alterRoleNode *ast.AlterRoleNode, changeValue string) {
-	if strings.Contains(changeValue, "-> true") {
-		alterRoleNode.AddOperation(ast.NewSetCreateRoleOperation(true))
-	} else if strings.Contains(changeValue, "-> false") {
-		alterRoleNode.AddOperation(ast.NewSetCreateRoleOperation(false))
-	}
-}
-
-// addInheritOperation adds an inherit operation to the ALTER ROLE node
-func (p *Planner) addInheritOperation(alterRoleNode *ast.AlterRoleNode, changeValue string) {
-	if strings.Contains(changeValue, "-> true") {
-		alterRoleNode.AddOperation(ast.NewSetInheritOperation(true))
-	} else if strings.Contains(changeValue, "-> false") {
-		alterRoleNode.AddOperation(ast.NewSetInheritOperation(false))
-	}
-}
-
-// addReplicationOperation adds a replication operation to the ALTER ROLE node
-func (p *Planner) addReplicationOperation(alterRoleNode *ast.AlterRoleNode, changeValue string) {
-	if strings.Contains(changeValue, "-> true") {
-		alterRoleNode.AddOperation(ast.NewSetReplicationOperation(true))
-	} else if strings.Contains(changeValue, "-> false") {
-		alterRoleNode.AddOperation(ast.NewSetReplicationOperation(false))
-	}
-}
-
-// addPasswordOperation adds a password operation to the ALTER ROLE node
-func (p *Planner) addPasswordOperation(alterRoleNode *ast.AlterRoleNode, changeValue string, targetRole *schemamodel.Role) {
-	if changeValue == "password_update_required" {
-		// Use the target role to get the new password
-		if targetRole != nil && targetRole.Password != "" {
-			alterRoleNode.AddOperation(ast.NewSetPasswordOperation(targetRole.Password))
+	for _, attribute := range slices.Sorted(maps.Keys(roleDiff.Changes)) {
+		operation, ok := roleOperation(attribute, roleDiff.Changes[attribute], roleDiff.Desired)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s cannot change %s of role %q (%s)",
+				ptaherr.ErrUnsupportedFeature, p.targetDialect(), attribute, roleDiff.RoleName, roleDiff.Changes[attribute])
+		}
+		if operation != nil {
+			alterRoleNode.AddOperation(operation)
 		}
 	}
+
+	return alterRoleNode, nil
+}
+
+// roleOperation returns the operation for one changed attribute of a role, and
+// false for a change it does not know. An attribute that is on or off says its
+// new value in the change; the others take it from desired. A password change
+// with no password in desired has no operation: that is a rollback, whose prior
+// password nothing can read.
+func roleOperation(attribute, change string, desired schemamodel.Role) (ast.RoleOperation, bool) {
+	switch attribute {
+	case "password":
+		if desired.Password == "" {
+			return nil, true
+		}
+		return ast.NewSetPasswordOperation(desired.Password), true
+	case "bypass_rls":
+		return &ast.SetRoleAccessOperation{BypassRLS: &desired.BypassRLS}, true
+	case "conn_limit":
+		return &ast.SetRoleAccessOperation{ConnectionLimit: desired.ConnectionLimit}, true
+	case "valid_until":
+		return &ast.SetRoleAccessOperation{ValidUntil: desired.ValidUntil}, true
+	}
+	return modelast.RoleAttributeChange(attribute, change)
 }
 
 func (p *Planner) removeRoles(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {

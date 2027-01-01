@@ -20,8 +20,8 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/deporder"
 )
 
@@ -342,7 +342,7 @@ func TestReverseSchemaDiff_EveryModifiedCategoryReachesTheRenderedRollback(t *te
 			c.Assert(exists, qt.IsTrue,
 				qt.Commentf("SchemaDiff has no field %s; this gate is naming something that moved", test.field))
 
-			downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				test.diff, schema, dbSchema, "postgres")
 			c.Assert(err, qt.IsNil)
 			downSQL = legacyRenderedSQL(downSQL)

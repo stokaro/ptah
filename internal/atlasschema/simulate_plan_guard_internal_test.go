@@ -11,11 +11,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/replaytrust"
@@ -115,7 +114,7 @@ func TestRehearsalCoreGuardsThePlanOnADevDatabase(t *testing.T) {
 	targetConn := connectSQLiteForWiring(c, filepath.Join(dir, "target.db"))
 
 	err := rehearseStatementsOnDev(context.Background(), targetConn, devConn, devclean.Baseline{}, nil, nil, migrator.MigrationTxModeNone,
-		[]string{fmt.Sprintf("ATTACH DATABASE '%s' AS victim", filepath.Join(dir, "victim.db"))}, must.Must(builtin.New()))
+		[]string{fmt.Sprintf("ATTACH DATABASE '%s' AS victim", filepath.Join(dir, "victim.db"))}, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `statement 1 cannot be rehearsed on the dev database: sqlite migration replay rejects ATTACH .*`)
 }

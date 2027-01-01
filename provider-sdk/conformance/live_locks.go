@@ -52,7 +52,7 @@ func (r *run) lock(ctx context.Context, h *lockHolder, lockID string, step lockS
 	method := map[provider.LockOperation]string{provider.LockTry: "TryLock", provider.LockCheck: "CheckLock", provider.LockRelease: "ReleaseLock"}[step.operation]
 	result, err := invoke(ctx, r, h.c, method, lockCall(h.c, method), request)
 	if err != nil {
-		if step.refusable {
+		if step.refusable && !unanswered(err) {
 			return ""
 		}
 		return fmt.Sprintf("%s: %s refused: %s", step.what, method, errorText(err))
@@ -130,6 +130,9 @@ func (r *run) secondProcessKeptOut(ctx context.Context) string {
 		return "a second process: " + err.Error()
 	}
 	session, err := r.openSession(ctx, other, r.config.Live.Address)
+	if unanswered(err) {
+		return "a second process: " + err.Error()
+	}
 	if err != nil {
 		return ""
 	}

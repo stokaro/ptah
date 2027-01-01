@@ -19,7 +19,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
@@ -189,7 +188,7 @@ func TestHCLDocument_StillRemovesWhatItCouldHaveNamed(t *testing.T) {
 	declared := roundTripFixture()
 	declared.FeatureCoverage = must.Must(declared.FeatureCoverage.Combine(must.Must(pgtype.CompleteCoverage(schemaext.Desired))))
 	parsed := loadPostgresDocument(c, renderPostgresDocument(c, declared))
-	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), parsed, live, catalog.ServerInfo{Dialect: "postgres"}, nil, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), parsed, live, catalog.ServerInfo{Dialect: "postgres"}, nil, builtintest.Runtime()))
 
 	c.Assert(diff.SequencesRemoved.Names(), qt.HasLen, 1)
 	c.Assert(typeChangesOf(diff, pgtype.DomainChangeKind), qt.HasLen, 1)
@@ -502,7 +501,7 @@ func TestRoundTrip_LeavesUnstatedFamiliesAlone(t *testing.T) {
 	} {
 		t.Run(row.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			for _, empty := range []*schemamodel.Database{{}, schemamodel.NewDatabase()} {
 				diff, err := schemadiff.CompareWithDialect(t.Context(), empty, &row.held, row.dialect, runtime)
 				c.Assert(err, qt.IsNil)

@@ -24,6 +24,13 @@ import (
 // operation and sees a retired destination. The active generation is never a
 // valid retirement target.
 //
+// Storage that was dropped outside Ptah is no reason to refuse. The generation
+// then holds no row, and what is left to end is its registry row, its runs and
+// its claim on the source's change capture. [CountGenerationRows] looks for that
+// storage under another name, and destruction.Missing is what it found missing.
+// Only that is read again here, because the search can take minutes and every
+// writer of the source waits behind this transaction.
+//
 // Every run is fenced and completed because its generation no longer exists.
 // A phase that directly leads to PhaseRetired records that phase; an earlier
 // run keeps its truthful high-water phase while becoming terminal.
@@ -65,7 +72,7 @@ func (s *Store) RetireGenerationObjects(
 	if err := lockGenerationRelations(ctx, tx, generation); err != nil {
 		return OutboxRelease{}, err
 	}
-	facts := retirementFacts{rows: expectedRows, indexExists: destruction.IndexExists}
+	facts := retirementFacts{rows: expectedRows, missing: destruction.Missing, indexExists: destruction.IndexExists}
 	if err := validateRetirementArtifacts(ctx, tx, generation, facts); err != nil {
 		return OutboxRelease{}, err
 	}
@@ -93,6 +100,7 @@ func (s *Store) RetireGenerationObjects(
 		return OutboxRelease{}, fmt.Errorf("retire generation %s: %w", identity, err)
 	}
 	release.RetiredAt = retiredAt
+	release.StorageGone = destruction.Missing.Both()
 	return release, nil
 }
 
@@ -140,6 +148,7 @@ func validateRetirementEligibility(
 
 type retirementFacts struct {
 	rows        int
+	missing     embedbackend.MissingColumns
 	indexExists bool
 }
 
@@ -149,7 +158,15 @@ func validateRetirementArtifacts(
 	generation embedstore.Generation,
 	expected retirementFacts,
 ) error {
-	rows, err := CountGenerationRows(ctx, tx, generation)
+	missing, err := missingColumns(ctx, tx, generation)
+	if err != nil {
+		return err
+	}
+	if missing != expected.missing {
+		return fmt.Errorf("%w: the plan to retire generation %s found that %s missing, and now %s missing; plan the retirement again",
+			embedstore.ErrConflict, generation.Identity, columnsNamed(generation, expected.missing), columnsNamed(generation, missing))
+	}
+	rows, err := recordedRows(ctx, tx, generation, missing)
 	if err != nil {
 		return err
 	}
@@ -195,6 +212,10 @@ func markGenerationRetired(
 // other's source as their target. Resolving first is essential: an authored
 // empty schema and an explicit `public` schema can name the same relation, and
 // sorting the authored strings would give different orders for the same pair.
+//
+// A relation that does not resolve has nothing to lock. What its absence means
+// for the retirement is decided by the count that follows, which an approval
+// over rows that were there refuses.
 func lockGenerationRelations(
 	ctx context.Context, tx *sql.Tx, generation embedstore.Generation,
 ) error {
@@ -225,8 +246,7 @@ func lockGenerationRelations(
 		if err := tx.QueryRowContext(ctx, resolve, authoredName).Scan(
 			&resolved.oid, &resolved.schema, &resolved.table); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("lock relation %s of generation %s for retirement: %w",
-					authoredName, generation.Identity, embedstore.ErrNotFound)
+				continue
 			}
 			return fmt.Errorf("resolve relation %s of generation %s for retirement: %w",
 				authoredName, generation.Identity, err)
@@ -334,18 +354,42 @@ func releaseOutboxForRetirement(
 	db *sql.DB,
 	generation embedstore.Generation,
 ) (OutboxRelease, error) {
+	release, outbox, err := planOutboxRelease(ctx, tx, db, generation)
+	if err != nil || outbox == nil {
+		return release, err
+	}
+	statements := append([]string(nil), outbox.dropTriggers()...)
+	statements = append(statements,
+		fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", quoteIdentifier(outbox.FunctionName())),
+		fmt.Sprintf("DROP TABLE IF EXISTS %s", quoteIdentifier(outbox.TableName())))
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return OutboxRelease{}, fmt.Errorf("remove the outbox on %s: %w", release.Source, err)
+		}
+	}
+	release.Removed = true
+	return release, nil
+}
+
+// planOutboxRelease decides what retiring generation does about the change
+// capture on its source. The outbox is the one the retirement removes, and nil
+// when it removes none. It changes nothing, so a plan asks it before anybody
+// approves a retirement that cannot finish.
+func planOutboxRelease(
+	ctx context.Context, reader queryRower, db *sql.DB, generation embedstore.Generation,
+) (OutboxRelease, *Outbox, error) {
 	source := embedstore.QualifiedName(generation.SourceSchema, generation.SourceTable)
 	if generation.ConsistencyMode != string(embedcatchup.ModeOutbox) {
-		return OutboxRelease{Source: source}, nil
+		return OutboxRelease{Source: source}, nil, nil
 	}
 	const countRegistered = `SELECT count(*) FROM ` + embedstore.GenerationTable + `
 		WHERE source_schema = $1 AND source_table = $2 AND consistency_mode = $3
 			AND identity <> $4 AND retired_at IS NULL`
 	var remaining int
-	if err := tx.QueryRowContext(ctx, countRegistered,
+	if err := reader.QueryRowContext(ctx, countRegistered,
 		generation.SourceSchema, generation.SourceTable,
 		string(embedcatchup.ModeOutbox), generation.Identity).Scan(&remaining); err != nil {
-		return OutboxRelease{}, fmt.Errorf("count live outbox readers of %s: %w", source, err)
+		return OutboxRelease{}, nil, fmt.Errorf("count live outbox readers of %s: %w", source, err)
 	}
 	// A missing generation row is a supported conservative history: pruning
 	// deliberately keeps its events. It must also keep the shared outbox here,
@@ -363,41 +407,66 @@ func releaseOutboxForRetirement(
 		        SELECT 1 FROM ` + embedstore.GenerationTable + ` g
 		        WHERE g.identity = r.generation_identity)`
 	var orphanReaders int
-	if err := tx.QueryRowContext(ctx, countOrphans,
+	if err := reader.QueryRowContext(ctx, countOrphans,
 		SourceIdentity(generation.SourceSchema, generation.SourceTable),
 		generation.SourceTable, generation.Identity,
 		string(embedrun.StatusComplete), string(embedrun.StatusAbandoned)).Scan(&orphanReaders); err != nil {
-		return OutboxRelease{}, fmt.Errorf("count orphan outbox readers of %s: %w", source, err)
+		return OutboxRelease{}, nil, fmt.Errorf("count orphan outbox readers of %s: %w", source, err)
 	}
 	remaining += orphanReaders
 	release := OutboxRelease{Watched: true, Source: source, Remaining: remaining}
 	if remaining > 0 {
-		return release, nil
+		return release, nil, nil
 	}
 	recorded, err := embedbackend.RecordedSpec(generation,
 		"watched by an outbox this retirement would have to remove")
 	if err != nil {
-		return OutboxRelease{}, err
+		return OutboxRelease{}, nil, err
 	}
-	physical, err := WithResolvedRelations(ctx, db, recorded.Spec)
+	physical := recorded.Spec
+	resolved, found, err := ResolveRelation(ctx, reader, physical.Source.Schema, physical.Source.Table)
 	if err != nil {
-		return OutboxRelease{}, err
+		return OutboxRelease{}, nil, err
 	}
+	if !found {
+		// The source itself is gone and took its triggers along. The capture
+		// function and the event table are named after the relation the
+		// registry recorded, and nothing else would ever drop them.
+		resolved = embedbackend.Relation{Schema: generation.SourceSchema, Table: generation.SourceTable}
+	}
+	physical.Source.Schema, physical.Source.Table = resolved.Schema, resolved.Table
 	outbox, err := NewOutbox(db, physical)
 	if err != nil {
-		return OutboxRelease{}, err
+		return OutboxRelease{}, nil, err
 	}
-	statements := append([]string(nil), outbox.dropTriggers()...)
-	statements = append(statements,
-		fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", quoteIdentifier(outbox.FunctionName())),
-		fmt.Sprintf("DROP TABLE IF EXISTS %s", quoteIdentifier(outbox.TableName())))
-	for _, statement := range statements {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return OutboxRelease{}, fmt.Errorf("remove the outbox on %s: %w", source, err)
-		}
+	if err := refuseMovedCapture(ctx, reader, outbox, generation); err != nil {
+		return OutboxRelease{}, nil, err
 	}
-	release.Removed = true
-	return release, nil
+	return release, outbox, nil
+}
+
+// refuseMovedCapture refuses to remove an outbox whose triggers are on another
+// table than the recorded source. A trigger goes with its table through a rename
+// or a move to another schema, and the server then refuses to drop the capture
+// function under it. A partition and a child table have copies of their
+// parent's triggers and are no sources of their own.
+func refuseMovedCapture(
+	ctx context.Context, reader queryRower, outbox *Outbox, generation embedstore.Generation,
+) error {
+	const query = `SELECT COALESCE(min(t.tgrelid::regclass::text), '') FROM pg_catalog.pg_trigger t
+		WHERE t.tgfoid = to_regproc($1) AND t.tgrelid IS DISTINCT FROM to_regclass($2)
+			AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = t.tgrelid)`
+	source := outbox.qualifiedSourceTable()
+	var table string
+	if err := reader.QueryRowContext(ctx, query, quoteIdentifier(outbox.FunctionName()), source).Scan(&table); err != nil {
+		return fmt.Errorf("read the change capture of generation %s: %w", generation.Identity, err)
+	}
+	if table == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: generation %s reads %s, and the triggers that capture its changes are on %s; "+
+		"give the source table its recorded name and schema back",
+		embedstore.ErrConflict, generation.Identity, source, table)
 }
 
 func terminalizeGenerationRuns(

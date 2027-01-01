@@ -9,8 +9,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -33,7 +33,7 @@ func TestCompareWithDatabase_ResolvesFeatureObjectNames(t *testing.T) {
 		Synonym: synonym.Synonym{Schema: "app", Name: "syn", Target: "[sales].[orders]"}})))
 
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn,
-		&schemamodel.Database{FeatureObjects: desired}, &catalog.Database{FeatureObjects: current}, nil, must.Must(builtin.New()))
+		&schemamodel.Database{FeatureObjects: desired}, &catalog.Database{FeatureObjects: current}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, errNamesCaptured)
 	c.Assert(diff, qt.IsNil)
@@ -57,7 +57,7 @@ func TestCompareWithDatabase_ResolvesDefaultConstraintNames(t *testing.T) {
 		{Name: "m", DataType: "int", IsNullable: "YES", ColumnDefault: new("0"), DefaultConstraintName: "df_y"},
 	}}}}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, desired, current, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, desired, current, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, errNamesCaptured)
 	c.Assert(diff, qt.IsNil)

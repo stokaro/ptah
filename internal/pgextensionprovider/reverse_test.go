@@ -40,6 +40,8 @@ func TestReverseExtensions(t *testing.T) {
 			change:   &pgextension.Change{Before: commented},
 			want:     &pgextension.Change{After: &pgextension.DesiredExtension{Schema: "public", Version: "1.5", Comment: "old", IfNotExists: true}},
 			strategy: "install the extension again at the version and in the schema it had",
+			limits: []string{"The data in the objects that extension pg_trgm owned is not restored; " +
+				"the rollback creates those objects as the extension installs them."},
 		},
 		{
 			name:   "a move and a comment",

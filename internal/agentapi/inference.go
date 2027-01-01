@@ -189,10 +189,14 @@ func (s *Session) openInference(
 // naming another engine is refused before it is dialed, in the words `ptah
 // inference` uses for the same URL.
 func openInferenceDatabase(ctx context.Context, target *agenttarget.Target) (embedbackend.Backend, error) {
-	if err := embedconnect.RefuseAnotherEngine(ctx, target.URL()); err != nil {
+	address, err := target.URL()
+	if err != nil {
+		return nil, agentdiag.Errorf(agentdiag.CodeInvalidDatabaseURL, "connect: %w", err)
+	}
+	if err := embedconnect.RefuseAnotherEngine(ctx, address); err != nil {
 		return nil, agentdiag.Errorf(agentdiag.CodeInvalidRequest, "target %s: %w", target.Name(), err)
 	}
-	backend, err := embedconnect.Open(ctx, target.URL())
+	backend, err := embedconnect.Open(ctx, address)
 	if err != nil {
 		return nil, connectionError(err)
 	}

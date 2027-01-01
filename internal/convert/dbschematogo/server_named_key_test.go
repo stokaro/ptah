@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -52,7 +52,7 @@ func TestConvert_ServerNamedKeyRendersUnnamed(t *testing.T) {
 					ColumnNames: test.columns, ColumnName: test.columns[0], GeneratedName: test.generated,
 				}},
 			}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.SQLServer, runtime))
 
 			result, err := renderer.RenderSchema(t.Context(), runtime, renderer.SchemaRequest{
@@ -100,7 +100,7 @@ func TestConvert_UniqueTheServerNamed(t *testing.T) {
 				}}},
 				Constraints: []catalog.Constraint{key},
 			}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.SQLite, runtime))
 
 			result, err := renderer.RenderSchema(t.Context(), runtime, renderer.SchemaRequest{
@@ -125,7 +125,7 @@ func TestConvert_DisabledUniqueTheServerNamedStaysAConstraint(t *testing.T) {
 		Constraints: []catalog.Constraint{{Name: "SYS_C008800", TableName: "T", Type: "UNIQUE", ColumnName: "A", ColumnNames: []string{"A"}, GeneratedName: true, Disabled: true}},
 	}
 
-	described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Oracle, must.Must(builtin.New())))
+	described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Oracle, builtintest.Runtime()))
 
 	c.Assert(described.Constraints, qt.HasLen, 1)
 }

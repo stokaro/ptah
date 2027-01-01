@@ -300,7 +300,7 @@ func TestRenderSelect_FunctionNameNeverQuotedButValidated(t *testing.T) {
 			From:    "t",
 		}
 		sql, args, err := query.RenderSelect(stmt, platform.Postgres)
-		c.Assert(err, qt.ErrorMatches, `renderer: function name "COUNT\(\*\) FROM secrets; --" is not a valid identifier`)
+		c.Assert(err, qt.ErrorMatches, `query: function name "COUNT\(\*\) FROM secrets; --" is not a valid identifier`)
 		c.Assert(sql, qt.Equals, "")
 		c.Assert(args, qt.IsNil)
 	})
@@ -315,12 +315,12 @@ func TestRenderSelect_GroupByHavingErrors(t *testing.T) {
 		{
 			name:        "empty group by column",
 			stmt:        &query.SelectStatement{From: "t", GroupBy: []query.ColumnRef{{Name: "  "}}},
-			wantErrLike: "renderer: GROUP BY term has an empty column",
+			wantErrLike: "query: GROUP BY term has an empty column",
 		},
 		{
 			name:        "function with empty name",
 			stmt:        &query.SelectStatement{Columns: []query.ResultColumn{{Expr: &query.FuncCall{Name: "  ", Star: true}}}, From: "t"},
-			wantErrLike: "renderer: function call has an empty name",
+			wantErrLike: "query: function call has an empty name",
 		},
 		{
 			// The message names the window alternative now: a zero-argument
@@ -328,22 +328,22 @@ func TestRenderSelect_GroupByHavingErrors(t *testing.T) {
 			// ranking function with one (stokaro/ptah#941).
 			name:        "function without arguments, star or window",
 			stmt:        &query.SelectStatement{Columns: []query.ResultColumn{{Expr: &query.FuncCall{Name: "SUM"}}}, From: "t"},
-			wantErrLike: "renderer: function SUM requires at least one argument, or a window that supplies its input",
+			wantErrLike: "query: function SUM requires at least one argument, or a window that supplies its input",
 		},
 		{
 			name:        "star with arguments",
 			stmt:        &query.SelectStatement{Columns: []query.ResultColumn{{Expr: &query.FuncCall{Name: "COUNT", Star: true, Args: []query.Expression{&query.ColumnRef{Name: "id"}}}}}, From: "t"},
-			wantErrLike: "renderer: function COUNT with a star takes no arguments",
+			wantErrLike: "query: function COUNT with a star takes no arguments",
 		},
 		{
 			name:        "star with distinct",
 			stmt:        &query.SelectStatement{Columns: []query.ResultColumn{{Expr: &query.FuncCall{Name: "COUNT", Star: true, Distinct: true}}}, From: "t"},
-			wantErrLike: "renderer: function COUNT cannot combine DISTINCT with a star",
+			wantErrLike: "query: function COUNT cannot combine DISTINCT with a star",
 		},
 		{
 			name:        "typed-nil function call does not panic",
 			stmt:        &query.SelectStatement{From: "t", Having: (*query.FuncCall)(nil)},
-			wantErrLike: "renderer: nil function call",
+			wantErrLike: "query: nil function call",
 		},
 	}
 

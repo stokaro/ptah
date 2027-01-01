@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -53,7 +52,7 @@ func TestGenerateSchemaDiffAST_RefusesATriggerWithAnUnreadCondition_FailurePath(
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &test.diff, platform.CockroachDB)
+			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &test.diff, platform.CockroachDB)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, ".*"+test.want)
@@ -97,7 +96,7 @@ func TestGenerateSchemaDiffAST_RefusesATriggerWithAnUnreadCondition_HappyPath(t 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &test.diff, test.dialect)
+			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &test.diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodes, qt.Not(qt.HasLen), 0)
@@ -107,7 +106,7 @@ func TestGenerateSchemaDiffAST_RefusesATriggerWithAnUnreadCondition_HappyPath(t 
 
 func TestPostgresTriggerStatusDoesNotReplaceTheTrigger(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := &difftypes.SchemaDiff{TriggersModified: []difftypes.TriggerDiff{{
 		TriggerName: "touch_orders", TableName: "public.orders", Desired: unreadTrigger(true),
 		Changes: map[string]string{difftypes.TriggerStatusChange: "DISABLED -> ENABLED"},
@@ -129,7 +128,7 @@ func TestPostgresRefusesToReactivateAReplacedTrigger(t *testing.T) {
 		TriggerName: "touch_orders", TableName: "public.orders", Desired: unreadTrigger(false),
 		Changes: map[string]string{difftypes.TriggerStatusChange: "DISABLED -> ENABLED", "event": "UPDATE -> INSERT"},
 	}}}
-	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.Postgres)
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), diff, platform.Postgres)
 	c.Assert(err, qt.ErrorMatches, `(?s).*cannot replace trigger "touch_orders".*disabled status.*`)
 	c.Assert(nodes, qt.IsNil)
 }

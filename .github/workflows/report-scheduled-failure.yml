@@ -1,0 +1,48 @@
+name: Report a failed scheduled run
+
+# A workflow that runs only on a schedule has no pull request and no commit to
+# show a failure on. Each one calls this from a last job, and one open issue per
+# workflow collects its failures.
+#
+# In a called workflow, github.workflow is the name of the caller.
+on:
+  workflow_call:
+    inputs:
+      summary:
+        description: One sentence on what a silent failure of the calling workflow hides.
+        type: string
+        required: true
+      needs:
+        description: The needs context of the calling job, as JSON.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    # Two late runs listing at once would each find no issue and open one.
+    concurrency:
+      group: report-scheduled-failure-${{ github.workflow }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Comment on the open issue, or open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          WORKFLOW: ${{ github.workflow }}
+          SUMMARY: ${{ inputs.summary }}
+          NEEDS: ${{ inputs.needs }}
+        run: scripts/report-scheduled-failure.sh

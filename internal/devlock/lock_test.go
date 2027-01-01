@@ -89,6 +89,67 @@ func TestAcquire_SQLiteSeparatesDifferentRealms(t *testing.T) {
 	c.Assert(firstLock.Release(), qt.IsNil)
 }
 
+// An in-memory database is reached from this process alone, so its lock leaves
+// no file another process could wait on. Two connections hold two databases
+// unless both name one shared-cache database.
+func TestAcquire_SQLiteInMemory_HappyPath(t *testing.T) {
+	tests := []struct {
+		name          string
+		first, second string
+	}{
+		{name: "unnamed databases", first: "sqlite://:memory:", second: "sqlite://:memory:"},
+		{name: "private databases under one URL", first: "sqlite://dev?mode=memory", second: "sqlite://dev?mode=memory"},
+		{name: "two shared-cache names", first: "sqlite://a?mode=memory&cache=shared", second: "sqlite://b?mode=memory&cache=shared"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CACHE_HOME", home)
+			t.Setenv("LocalAppData", home)
+			first, second := connect(c, test.first), connect(c, test.second)
+
+			firstLock, err := devlock.Acquire(t.Context(), first, dblock.NoWait)
+			c.Assert(err, qt.IsNil)
+			secondLock, err := devlock.Acquire(t.Context(), second, dblock.NoWait)
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(secondLock.Release(), qt.IsNil)
+			c.Assert(firstLock.Release(), qt.IsNil)
+			entries, err := os.ReadDir(home)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 0)
+		})
+	}
+}
+
+func TestAcquire_SQLiteInMemory_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	first := connect(c, "sqlite://locked?mode=memory&cache=shared")
+	second := connect(c, "sqlite:file:locked?mode=memory&cache=shared")
+	firstLock, err := devlock.Acquire(t.Context(), first, dblock.NoWait)
+	c.Assert(err, qt.IsNil)
+
+	_, refused := devlock.Acquire(t.Context(), second, dblock.NoWait)
+	_, timedOut := devlock.Acquire(t.Context(), second, 50*time.Millisecond)
+
+	c.Assert(refused, qt.ErrorMatches, `acquire sqlite dev database realm lock: lock is held by another connection of this process`)
+	c.Assert(timedOut, qt.ErrorMatches, `acquire sqlite dev database realm lock: lock timeout after 50ms`)
+	c.Assert(firstLock.Release(), qt.IsNil)
+	secondLock, err := devlock.Acquire(t.Context(), second, dblock.NoWait)
+	c.Assert(err, qt.IsNil)
+	c.Assert(secondLock.Release(), qt.IsNil)
+}
+
+func connect(c *qt.C, url string) *dbschema.DatabaseConnection {
+	c.Helper()
+	conn, err := dbschema.ConnectToDatabase(c.Context(), url)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	return conn
+}
+
 func TestSameRealm_SQLite(t *testing.T) {
 	c := qt.New(t)
 	sharedURL := atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shared.db"))

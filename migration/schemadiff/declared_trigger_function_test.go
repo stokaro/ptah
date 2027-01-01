@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
@@ -43,7 +43,7 @@ func TestCompareAReadWithADocumentNamingTheTriggerFunction_HappyPath(t *testing.
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			read := &catalog.Database{
 				Tables: []catalog.Table{{Name: "orders", Schema: "public", Columns: []catalog.Column{
 					{Name: "id", DataType: "INT8", IsPrimaryKey: true},

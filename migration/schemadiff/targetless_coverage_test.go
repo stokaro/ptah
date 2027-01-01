@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -32,7 +32,7 @@ func TestCompare_HappyPath_AKnowledgeClaimAloneNeedsNoTarget(t *testing.T) {
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
 	}
 
-	diff, err := schemadiff.Compare(t.Context(), desired, current, must.Must(builtin.New()))
+	diff, err := schemadiff.Compare(t.Context(), desired, current, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.HasLen, 0)
@@ -50,7 +50,7 @@ func TestCompare_FailurePath_ASubjectLimitNeedsATarget(t *testing.T) {
 	}}))
 	current := &catalog.Database{Tables: []catalog.Table{{Name: "items", Schema: "public"}}, FeatureCoverage: limited}
 
-	diff, err := schemadiff.Compare(t.Context(), &schemamodel.Database{}, current, must.Must(builtin.New()))
+	diff, err := schemadiff.Compare(t.Context(), &schemamodel.Database{}, current, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
 	c.Assert(diff, qt.IsNil)

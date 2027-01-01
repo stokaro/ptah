@@ -78,6 +78,10 @@ type atlasVerb struct {
 	// projectConfig overrides how loaded atlas.hcl values map onto the verb's
 	// Atlas flags. When nil, the generic applyAtlasProjectConfigToArgs is used.
 	projectConfig atlasProjectArgsApplier
+	// projectContext hands values of the loaded atlas.hcl to the native command
+	// that its flags cannot carry. It reads the arguments before projectConfig
+	// adds to them. Nil hands over nothing.
+	projectContext func(ctx context.Context, flags []atlasargs.Flag, args []string, cfg projectconfig.Config) context.Context
 	// requireDirScheme marks a verb that refuses a --dir naming no scheme, the
 	// way the mirrored surface does. It is opt-in per verb rather than the rule
 	// for every forwarded verb because turning it on where it was off is a
@@ -115,16 +119,10 @@ type atlasPositionalArg struct {
 	// mapValue rewrites the positional value before it is appended as the
 	// native flag pair.
 	mapValue func(string) (string, error)
-	// variadic marks a positional Atlas documents as repeatable. Ptah forwards
-	// a single value and rejects multiple values loudly until multi-value
-	// forwarding is implemented.
-	variadic bool
-	// repeatable marks a variadic positional whose native flag accumulates
-	// every occurrence, so each value is forwarded as its own flag pair rather
-	// than refused. It is a second field rather than an inference from variadic
-	// because forwarding several values to a native flag that holds ONE would
-	// silently keep the last and drop the rest, which is the failure the
-	// refusal exists to prevent.
+	// repeatable marks a positional Atlas documents as repeatable, whose native
+	// flag accumulates every occurrence, so each value is forwarded as its own
+	// flag pair. Several values for a native flag that holds one are refused:
+	// forwarding them would silently keep the last and drop the rest.
 	repeatable bool
 	// mapAll, when set, maps every value given for the positional, none
 	// included, to native arguments in place of the rules above, and its
@@ -494,12 +492,13 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 	return []atlasVerb{
 		{
 			use:                "checkpoint",
-			displayUse:         "checkpoint [flags] [name]",
+			displayUse:         "checkpoint [flags] [tag]",
 			short:              "Squash migration history into a cumulative-schema checkpoint",
 			native:             "migrations checkpoint",
 			factory:            atlasEnvOffTarget(migratecheckpoint.NewMigrateCheckpointCommand, "atlas-env", "env", "config"),
-			positionals:        []atlasPositionalArg{{name: "name", nativeName: "description"}},
+			positionals:        []atlasPositionalArg{{name: "tag", nativeName: "tag"}},
 			positionalOptional: true,
+			finishNativeArgs:   atlasCheckpointNativeArgs,
 			// This surface trusts replayed SQL through PTAH_TRUST_REPLAY_SQL
 			// alone, and names the dev database's revision table engine
 			// through PTAH_MIGRATIONS_ENGINE alone, which the target still
@@ -1071,21 +1070,22 @@ func atlasMigrateEditVerb() atlasVerb {
 
 // atlasMigrateRebaseVerb forwards `atlas migrate rebase` to the native
 // `ptah migrations rebase` command, which re-timestamps the selected migration
-// to the end of history and rewrites the directory checksum. Atlas documents a
-// repeatable {name | version} positional; Ptah forwards one migration per run
-// and rejects multiple values and version ranges loudly.
+// to the end of history and rewrites the directory checksum. The repeatable
+// {name | version} positional maps to the native --version, one flag pair per
+// value, so the migrations move in the order given and the checksum is written
+// once. Version ranges are refused.
 func atlasMigrateRebaseVerb() atlasVerb {
 	return atlasVerb{
 		use:        "rebase",
 		displayUse: "rebase [flags] {name | version}...",
-		short:      "Move a migration to the end of history and update the directory checksum",
+		short:      "Move migrations to the end of history and update the directory checksum",
 		native:     "migrations rebase",
 		factory:    migraterebase.NewMigrateRebaseCommand,
 		positionals: []atlasPositionalArg{{
 			name:       "version",
 			nativeName: "version",
 			mapValue:   atlasMigrateVersionValue,
-			variadic:   true,
+			repeatable: true,
 		}},
 		prefixArgs:          atlasMigrateMaintPrefixArgs(),
 		nativeOnlyFlags:     atlasMigrateMaintNativeOnlyFlags(),
@@ -1156,7 +1156,6 @@ func atlasMigrateShowVerb() atlasVerb {
 			name:       "version",
 			nativeName: "version",
 			mapValue:   atlasMigrateVersionValue,
-			variadic:   true,
 			repeatable: true,
 		}},
 		prefixArgs:       atlasMigrateReadPrefixArgs(),
@@ -1360,6 +1359,7 @@ func atlasSchemaTestVerb() atlasVerb {
 		nativeOnlyFlags:      testprofile.Names(),
 		nativeOnlyInvocation: testprofile.Invocation,
 		projectConfig:        applyAtlasSchemaTestProjectConfig,
+		projectContext:       withAtlasSchemaTestVars,
 		flags: []atlasargs.Flag{
 			atlasSchemaTestSourceFlag(),
 			atlasTestDevURLFlag(),
@@ -1439,6 +1439,21 @@ func atlasCheckpointDirFormatFlag() atlasargs.Flag {
 	)
 	flag.MapValue = atlasCheckpointDirFormatValue
 	return flag
+}
+
+// atlasCheckpointNativeArgs sends the positional argument where the selected
+// convention keeps a name. An Atlas checkpoint stores it as the tag of its
+// directive. Ptah's pair stores no tag, so there it is the description in the
+// file name.
+func atlasCheckpointNativeArgs(native []string) ([]string, error) {
+	if format, given := atlasNativeArgValue(native, "dir-format"); !given || format == atlasDirFormatDefault {
+		return native, nil
+	}
+	mapped := slices.Clone(native)
+	if index := slices.Index(mapped, "--tag"); index >= 0 {
+		mapped[index] = "--description"
+	}
+	return mapped, nil
 }
 
 func atlasCheckpointDirFormatValue(value string) (string, error) {
@@ -2031,6 +2046,9 @@ func resolveAtlasVerbProject(
 	}
 	resolved.project = loadedProject
 	resolved.projectLoaded = true
+	if verb.projectContext != nil {
+		resolved.context = verb.projectContext(resolved.context, verb.flags, resolved.args, loadedProject.Config)
+	}
 	applyProjectConfig := verb.projectConfig
 	if applyProjectConfig == nil {
 		applyProjectConfig = applyAtlasProjectConfigToArgs
@@ -2188,11 +2206,6 @@ func mapAtlasPositionalArgs(group string, verb atlasVerb, args []string) (remain
 				return nil, nil, err
 			}
 			return withoutPositionals, tail, nil
-		}
-		if positional.variadic {
-			return nil, nil, fmt.Errorf(
-				"atlas %s %s accepts multiple %s arguments, but Ptah does not implement processing more than one per run yet",
-				group, verb.use, positional.name)
 		}
 		return nil, nil, fmt.Errorf("atlas %s %s accepts one %s argument, got %q", group, verb.use, positional.name, positionals)
 	}

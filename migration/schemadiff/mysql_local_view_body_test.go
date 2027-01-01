@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -50,7 +49,7 @@ func TestMySQLLocalViewBody_MatchesTheViewsDatabase(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -83,7 +82,7 @@ func TestMySQLLocalViewBody_KeepsDifferentQueries(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlLocalViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlLocalOptions(test.dialect), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -144,7 +143,7 @@ func TestMySQLWholeServerViewBody_MatchesTheStoredBody(t *testing.T) {
 			c := qt.New(t)
 			desired, held := mysqlWholeServerViewBodies(test.declared, test.held)
 
-			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(test.dialect), must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions(test.dialect), builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -162,7 +161,7 @@ func TestMySQLWholeServerViewBody_KeepsDifferentQueries(t *testing.T) {
 		"select `app2`.`t`.`id` AS `id` from (`app2`.`t` join `crm2`.`accounts` `a` on((`a`.`id` = `app2`.`t`.`id`)))",
 	)
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("mysql"), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlWholeServerOptions("mysql"), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -212,7 +211,7 @@ func TestCompareWithDatabaseInfo_ViewBodyNamesItsDatabaseInAnotherCase(t *testin
 			desired := &schemamodel.Database{Views: []schemamodel.View{{Name: "v", Body: "SELECT id FROM APP4.t"}}}
 			held := &catalog.Database{Views: []catalog.View{{Name: "v", Body: "select `t`.`id` AS `id` from `t`"}}, CurrentDatabase: "app4"}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, held, info, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, held, info, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, test.wantModified)

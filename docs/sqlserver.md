@@ -1,8 +1,8 @@
 # SQL Server Support
 
-Ptah supports an initial portable SQL Server and Azure SQL subset under the
-canonical dialect name `sqlserver`. The aliases `mssql`, `sql-server`,
-`sql_server`, and `tsql` normalize to the same dialect.
+Ptah supports SQL Server and Azure SQL under the canonical dialect name
+`sqlserver`. The aliases `mssql`, `sql-server`, `sql_server`, `tsql`, and
+`azuresql` normalize to the same dialect.
 
 ## Connection URLs
 
@@ -54,28 +54,10 @@ creates such a name in another schema than the target's
 
 ## Supported Surface
 
-The current SQL Server implementation covers:
-
-- T-SQL rendering with bracket-quoted identifiers.
-- Schema-qualified object names such as `dbo.users`.
-- `IDENTITY(start,increment)` for auto-increment columns.
-- `NVARCHAR`/`NVARCHAR(MAX)` string mapping.
-- Core table DDL, primary keys, unique constraints, foreign keys, CHECK
-  constraints, and indexes with ordered ascending or descending key columns.
-- Filtered indexes: the index annotation's `condition` predicate survives
-  introspection, comparison, planning, and rendering as
-  `CREATE INDEX ... WHERE ...`. See [Filtered Indexes](#filtered-indexes).
-- Rendering for views and triggers when definitions are supplied as raw SQL.
-- Live schema introspection from `sys.tables`, `sys.columns`,
-  `sys.foreign_keys`, `sys.indexes`, and related catalog views.
-- Transactional migration apply for DDL supported by SQL Server.
-- Transactional dev-database cleanup across supported user schemas, with a
-  preflight that rejects replication-enabled and subscriber databases,
-  replicated tables, and unsupported database-scoped artifacts.
-
-Enums are represented as `NVARCHAR(255)` plus generated CHECK constraints.
-SQL Server does not have a native enum object equivalent to PostgreSQL
-`CREATE TYPE ... AS ENUM`.
+The [SQL Server page](site/src/content/docs/databases/sqlserver.md#supported-surface)
+lists what Ptah declares, reads, compares and plans on SQL Server, and its
+[limitations](site/src/content/docs/databases/sqlserver.md#limitations). This
+guide adds what an embedder or a contributor needs beside it.
 
 ## Identifier Collation
 
@@ -205,37 +187,18 @@ annotation the way the catalog stores it (compare with `ptah db read`); the
 rendered SQL always preserves the annotation text verbatim, so no predicate is
 ever silently dropped.
 
-## Limitations
+## Notes For Embedders
 
-The SQL Server support is deliberately conservative:
-
-- No PostgreSQL-style extensions, roles/grants, or materialized views.
-  Row-level security is a `SECURITY POLICY` of the owner in
+- Row-level security is a `SECURITY POLICY` of the owner in
   `dialect/mssql/mssqlschema`, not PostgreSQL's policy model.
-- Column drift planning supports direct `ALTER COLUMN` for type and
-  nullability changes and replaces a default through its constraint. A computed
-  column's type and nullability are derived by SQL Server from the expression,
-  so neither is compared. A change of a computed column's expression or kind,
-  and unique and CHECK changes, are refused by name.
-- Automatic column removal is rejected because SQL Server requires dependent
-  constraints, defaults, and indexes to be dropped in the correct order first.
-- SQL Server metadata repair/baseline paths use SQL Server-compatible revision
-  table SQL. User-schema upserts can be rendered through Ptah's reusable
-  DML upsert AST as SQL Server `MERGE`; see
+- Ptah's reusable DML upsert AST renders as SQL Server `MERGE`; see
   [DML Upsert AST](dml_upsert.md).
-- View and trigger introspection records SQL Server's persisted definition text,
-  but Ptah does not yet normalize it into body-only drift-safe definitions.
-- Index introspection and planning preserve ordered key columns, their
-  direction, and filtered-index predicates, but do not yet preserve included
-  columns.
 - `DROP INDEX IF EXISTS` and `DROP CONSTRAINT IF EXISTS` are not used in the
-  portable preset; Ptah relies on scoped, deterministic object ownership.
+  portable preset. Ptah relies on scoped, deterministic object ownership.
 - Schema-scoped `DropAllTables(ctx)` removes tables and foreign keys owned by the
-  selected schema only. If another schema has a foreign key referencing a
-  selected table, cleanup fails with a blocking-constraint error instead of
-  mutating objects outside the selected schema.
-- SQL Server-specific options such as `WITH (ONLINE = ON)` and
-  `NOT FOR REPLICATION` are not planned yet.
+  selected schema only. If another schema has a foreign key that references a
+  selected table, cleanup fails with a blocking-constraint error and changes
+  nothing outside the selected schema.
 - Database-realm cleanup fails before DDL when replication is configured,
   subscription state is unavailable or unexpected, a user table is replicated,
   or another unsupported database-scoped artifact exists.

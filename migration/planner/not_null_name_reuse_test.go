@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -63,7 +64,7 @@ func TestGenerateSchemaDiffAST_ANotNullNameStillHeld_HappyPath(t *testing.T) {
 			caps := capability.Postgres18()
 
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				context.Background(), must.Must(builtin.New()), renamedNotNullColumn(), platform.Postgres,
+				context.Background(), builtintest.Runtime(), renamedNotNullColumn(), platform.Postgres,
 				planext.Options{Capabilities: caps, Statements: planext.StatementStyleExact, Shape: test.shape},
 			)
 
@@ -80,7 +81,7 @@ func TestGenerateSchemaDiffAST_ANotNullNameOnATargetThatKeepsNone_FailurePath(t 
 	caps := capability.Postgres17()
 
 	nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-		context.Background(), must.Must(builtin.New()), renamedNotNullColumn(), platform.Postgres,
+		context.Background(), builtintest.Runtime(), renamedNotNullColumn(), platform.Postgres,
 		planext.Options{Capabilities: caps, Statements: planext.StatementStyleExact},
 	)
 	c.Assert(err, qt.IsNil)

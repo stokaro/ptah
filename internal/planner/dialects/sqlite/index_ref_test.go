@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 	_ "modernc.org/sqlite" // registers the SQLite driver for database/sql
 
 	"ptah.run/core/ast"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/sqlite"
 )
 
@@ -37,7 +37,7 @@ func TestPlanner_IndexRefs_AttributesAdditionsToExactTables(t *testing.T) {
 	}
 
 	nodes, err := sqlite.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -68,7 +68,7 @@ func TestPlanner_IndexRefs_PreservesAttachedSchema(t *testing.T) {
 	}
 
 	nodes, err := sqlite.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -99,7 +99,7 @@ func TestPlanner_IndexRefs_DropsSameSchemaNameBeforeMovingIndex(t *testing.T) {
 	}
 
 	nodes, err := sqlite.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -131,7 +131,7 @@ func TestPlanner_IndexRefs_ReplacesExactGlobalIndexBeforeCreate(t *testing.T) {
 	}
 
 	nodes, err := sqlite.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -170,7 +170,7 @@ func TestPlanner_IndexRefs_UsesCanonicalOwnerWithDuplicateStructNames(t *testing
 	}
 
 	nodes, err := sqlite.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -212,7 +212,7 @@ func TestPlanner_IndexRefs_CaseInsensitiveReplacementExecutesOnSQLite(t *testing
 	}
 
 	nodes, err := sqlite.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)

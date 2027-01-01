@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/migration/schemadiff"
 )
@@ -100,13 +100,13 @@ func TestGenerateDownMigration_MultiHostMixinFKModify_RestoresPriorActionPerHost
 	dbSchema := multiHostMixinDB("NO ACTION", hosts...)
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		gen, dbSchema, "postgres", must.Must(builtin.New()),
+		gen, dbSchema, "postgres", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.HasChanges(), qt.IsTrue)
 	c.Assert(countConstraint(upDiff.ConstraintsAdded.Names(), "fk_entity_tenant"), qt.Equals, len(hosts))
 	c.Assert(countConstraint(upDiff.ConstraintsRemoved.Names(), "fk_entity_tenant"), qt.Equals, len(hosts))
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, gen, dbSchema, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)
@@ -138,10 +138,10 @@ func TestGenerateDownMigration_MultiHostMixinFKModify_MySQLRejectsDuplicateNames
 	desired := multiHostMixinGenerated("CASCADE", hosts...)
 	dbSchema := multiHostMixinDB("NO ACTION", hosts...)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, dbSchema, "mysql", must.Must(builtin.New()),
+		desired, dbSchema, "mysql", builtintest.Runtime(),
 	))
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		diff, desired, dbSchema, "mysql")
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -161,10 +161,10 @@ func TestGenerateDownMigration_MultiHostMixinFKModify_NameOnlyCounterfactual(t *
 	gen := multiHostMixinGenerated("CASCADE", hosts...)
 	dbSchema := multiHostMixinDB("NO ACTION", hosts...)
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		gen, dbSchema, "postgres", must.Must(builtin.New()),
+		gen, dbSchema, "postgres", builtintest.Runtime(),
 	))
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, gen, dbSchema, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)

@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -65,7 +64,7 @@ func TestPlanner_RoutineReplacementNamesTheHeldSchema(t *testing.T) {
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				t.Context(), must.Must(builtin.New()), routineReplacement(test.declared, test.held), platform.SQLServer,
+				t.Context(), builtintest.Runtime(), routineReplacement(test.declared, test.held), platform.SQLServer,
 			)
 
 			c.Assert(err, qt.IsNil)

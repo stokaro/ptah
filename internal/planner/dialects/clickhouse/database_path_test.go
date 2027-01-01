@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 	"ptah.run/migration/schemadiff"
 )
@@ -34,7 +34,7 @@ func (r planningPathRecorder) PlanFeatures(ctx context.Context, request featurep
 // ClickHouse reads leave it empty, so the test sets one to see it arrive.
 func TestGenerateMigrationAST_OwnersReceiveTheDatabasePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "tuple()", TTL: "at + INTERVAL 1 DAY"}
 	after := before.Desired()
 	after.TTL.Value = "at + INTERVAL 7 DAY"

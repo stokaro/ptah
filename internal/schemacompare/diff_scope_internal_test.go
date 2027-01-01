@@ -24,7 +24,6 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlasfilter"
@@ -47,7 +46,7 @@ func TestScopeDiffStatePreservesGeneratedDependencyValidation(t *testing.T) {
 		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"active_users"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--to schema", "postgres", must.Must(builtin.New()))
+	}, "--to schema", "postgres", builtintest.Runtime())
 
 	var crossScope *atlasfilter.CrossScopeError
 	c.Assert(got.err, qt.ErrorAs, &crossScope)
@@ -79,7 +78,7 @@ func TestScopeDiffStatePreservesGeneratedDomainDependencies(t *testing.T) {
 		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"measurements"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--to schema", "postgres", must.Must(builtin.New()))
+	}, "--to schema", "postgres", builtintest.Runtime())
 
 	c.Assert(got.err, qt.IsNil)
 	c.Assert(got.schema.Fields, qt.HasLen, 1)
@@ -108,7 +107,7 @@ func TestScopeDiffStatePreservesQualifiedDatabaseFunctionIdentity(t *testing.T) 
 		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"extra.fn"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--to schema", "postgres", must.Must(builtin.New()))
+	}, "--to schema", "postgres", builtintest.Runtime())
 
 	c.Assert(got.err, qt.IsNil)
 	c.Assert(got.selectionErr, qt.IsNil)
@@ -132,7 +131,7 @@ func TestScopeDiffStateExcludesQualifiedDatabaseEnumSymmetrically(t *testing.T) 
 		Include:       []string{"app.color"},
 		Exclude:       []string{"app.color"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--to schema", "postgres", must.Must(builtin.New()))
+	}, "--to schema", "postgres", builtintest.Runtime())
 
 	c.Assert(got.err, qt.IsNil)
 	c.Assert(got.selectionErr, qt.IsNil)
@@ -154,7 +153,7 @@ func TestScopeDiffStatesBareExcludePreservesCatalogSchemaSpelling(t *testing.T) 
 		t.Context(), diffDatabaseState(current),
 		schemastate.State{Schema: &schemamodel.Database{}, DefaultSchema: "dbo"},
 		scope,
-		platform.SQLServer, must.Must(builtin.New()),
+		platform.SQLServer, builtintest.Runtime(),
 	)
 
 	c.Assert(from.err, qt.IsNil)
@@ -162,7 +161,7 @@ func TestScopeDiffStatesBareExcludePreservesCatalogSchemaSpelling(t *testing.T) 
 	c.Assert(from.report.Unmatched, qt.IsNil)
 	c.Assert(from.database.Schemas, qt.HasLen, 0)
 	c.Assert(from.database.Tables, qt.HasLen, 0)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.SQLServer, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.SQLServer, builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 }
 
@@ -188,7 +187,7 @@ func TestScopeDiffStateDoesNotMergeUnrelatedCatalogType(t *testing.T) {
 		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"public.users"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--to schema", "postgres", must.Must(builtin.New()))
+	}, "--to schema", "postgres", builtintest.Runtime())
 
 	c.Assert(got.err, qt.IsNil)
 	c.Assert(got.selectionErr, qt.IsNil)
@@ -209,7 +208,7 @@ func TestScopeDiffStateUsesDatabaseIdentityForSelectionOutcome(t *testing.T) {
 		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"extensions.pgcrypto"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--from schema", "postgres", must.Must(builtin.New()))
+	}, "--from schema", "postgres", builtintest.Runtime())
 	c.Assert(matched.err, qt.IsNil)
 	c.Assert(matched.selectionErr, qt.IsNil)
 	c.Assert(pgextension.Names(matched.database.FeatureObjects), qt.DeepEquals, []string{"pgcrypto"})
@@ -220,7 +219,7 @@ func TestScopeDiffStateUsesDatabaseIdentityForSelectionOutcome(t *testing.T) {
 		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"extensions.typo"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--from schema", "postgres", must.Must(builtin.New()))
+	}, "--from schema", "postgres", builtintest.Runtime())
 	c.Assert(missed.err, qt.IsNil)
 	var empty *atlasfilter.EmptySelectionError
 	c.Assert(missed.selectionErr, qt.ErrorAs, &empty)
@@ -251,7 +250,7 @@ func TestScopeDiffStatePreservesDatabaseWideExtensionsAcrossSchemaUniverse(t *te
 		Schemas:       []string{"app"},
 		Include:       []string{"app.users", "other.unrelated"},
 		DefaultSchema: state.DefaultSchema,
-	}, "--to schema", "postgres", must.Must(builtin.New()))
+	}, "--to schema", "postgres", builtintest.Runtime())
 
 	c.Assert(got.err, qt.IsNil)
 	c.Assert(got.selectionErr, qt.IsNil)
@@ -263,9 +262,9 @@ func TestScopeDiffStatePreservesDatabaseWideExtensionsAcrossSchemaUniverse(t *te
 	c.Assert(got.schema.Fields[0].Type, qt.Equals, "extensions.citext")
 
 	empty := &catalog.Database{FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Observed))}
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), got.schema, empty, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), got.schema, empty, platform.Postgres, builtintest.Runtime()))
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)
@@ -294,7 +293,7 @@ func TestNonExtensionScopeDoesNotRemoveUnmentionedCurrentExtension(t *testing.T)
 		t.Context(), diffDatabaseState(current),
 		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	)
 
 	c.Assert(from.err, qt.IsNil)
@@ -307,7 +306,7 @@ func TestNonExtensionScopeDoesNotRemoveUnmentionedCurrentExtension(t *testing.T)
 		Reason:     coverage.OutsideScope,
 		Provenance: coverage.Configured,
 	}))
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, builtintest.Runtime()))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.HasLen, 0)
 	c.Assert(removed, qt.HasLen, 0)
@@ -327,7 +326,7 @@ func TestCurrentOnlyNonExtensionMatchDoesNotRemoveUnrelatedExtension(t *testing.
 		schemastate.State{Schema: &schemamodel.Database{FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired))},
 			DefaultSchema: "public"},
 		scope,
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	)
 
 	c.Assert(from.err, qt.IsNil)
@@ -335,7 +334,7 @@ func TestCurrentOnlyNonExtensionMatchDoesNotRemoveUnrelatedExtension(t *testing.
 	c.Assert(from.selection.NonExtensionMatched, qt.IsTrue)
 	c.Assert(to.selection.NonExtensionMatched, qt.IsFalse)
 	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, builtintest.Runtime()))
 	c.Assert(diff.TablesRemoved.Names(), qt.HasLen, 1)
 	_, removed := extensionChanges(diff)
 	c.Assert(removed, qt.HasLen, 0)
@@ -355,7 +354,7 @@ func TestDesiredOnlyNonExtensionMatchStillAddsDeclaredExtension(t *testing.T) {
 		t.Context(), diffDatabaseState(current),
 		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	)
 
 	c.Assert(from.err, qt.IsNil)
@@ -363,7 +362,7 @@ func TestDesiredOnlyNonExtensionMatchStillAddsDeclaredExtension(t *testing.T) {
 	c.Assert(pgextension.Names(from.database.FeatureObjects), qt.HasLen, 0)
 	c.Assert(pgextension.Names(to.schema.FeatureObjects), qt.DeepEquals, []string{"citext"})
 	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, builtintest.Runtime()))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.DeepEquals, []string{"citext"})
 	c.Assert(removed, qt.HasLen, 0)
@@ -391,7 +390,7 @@ func TestDesiredOnlyNonExtensionMatchDoesNotReAddCurrentSupportExtension(t *test
 		t.Context(), diffDatabaseState(current),
 		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	)
 
 	c.Assert(from.err, qt.IsNil)
@@ -399,7 +398,7 @@ func TestDesiredOnlyNonExtensionMatchDoesNotReAddCurrentSupportExtension(t *test
 	c.Assert(pgextension.Names(from.database.FeatureObjects), qt.DeepEquals, []string{"citext", "pgcrypto"})
 	c.Assert(pgextension.Names(to.schema.FeatureObjects), qt.DeepEquals, []string{"citext", "pgcrypto"})
 	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, builtintest.Runtime()))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.HasLen, 0)
 	c.Assert(removed, qt.HasLen, 0)
@@ -419,7 +418,7 @@ func TestExtensionOnlyScopeStillRemovesSelectedExtension(t *testing.T) {
 		t.Context(), diffDatabaseState(current),
 		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
-		"postgres", must.Must(builtin.New()),
+		"postgres", builtintest.Runtime(),
 	)
 
 	c.Assert(from.err, qt.IsNil)
@@ -428,7 +427,7 @@ func TestExtensionOnlyScopeStillRemovesSelectedExtension(t *testing.T) {
 	c.Assert(to.selectionErr, qt.ErrorAs, &empty)
 	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
 	c.Assert(to.schema.NotDescribed.IsZero(), qt.IsTrue)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, builtintest.Runtime()))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.HasLen, 0)
 	c.Assert(removed, qt.DeepEquals, []string{"pgcrypto"})
@@ -554,7 +553,7 @@ func TestValidateDiffSystemSchemaStatesAllowsOrdinaryObservedStates(t *testing.T
 
 func diffDatabaseState(current *catalog.Database) schemastate.State {
 	return schemastate.State{
-		Schema:        must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), current, "postgres", must.Must(builtin.New()))),
+		Schema:        must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), current, "postgres", builtintest.Runtime())),
 		DB:            current,
 		DefaultSchema: "public",
 	}

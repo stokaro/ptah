@@ -259,6 +259,15 @@ variable names, and pass the variable through `runtime.Options.Environment`
 in a test, or through the manifest entry's `environment` list under Ptah. The
 process receives no other variable from the command that starts it.
 
+A provider that exits before the handshake leaves no log of its services, and
+Ptah reports `provider startup failed`. Run the executable from a shell to see
+why. `runtime.Serve` prints the rule that the description or the services
+break, such as a listed feature without its service or a minimum contract that
+the SDK does not speak. An executable that prints `provider bootstrap requires
+authenticated transport` passed those checks. Then verify the path and the
+SHA-256 digest in the manifest. A provider in another language prints what its
+author wrote.
+
 ## Run the conformance suite
 
 The SDK's package `conformance` checks a provider against the contract Ptah
@@ -276,13 +285,14 @@ lists each check.
 The suite knows no engine, so it works with what you give it:
 
 - requests to your offline services, each marked as one the provider answers
-  or refuses;
+  or refuses, and the reply you expect where you know it;
 - the model identities your last release described, which every later
   release must still read;
 - an address whose credential is the suite's canary, which nothing the
   provider sends back may quote;
-- the address of a database it may change, with changes to apply and revert
-  and statements the database refuses.
+- the address of a database it may change, with changes to apply and revert,
+  the tables you expect after each change, statements the database refuses, and
+  reads of a session, such as rows, seed tables or the revision history.
 
 With none of them, it still checks the handshake, the description, the
 negotiation and every service the description offers, without a database.
@@ -325,7 +335,23 @@ func TestConformance(t *testing.T) {
 }
 ```
 
+Without an expectation, the suite checks that a reply is valid and the same each
+time, not that it is right. A provider that reads every column as `TEXT` passes
+such a run. State the right answer in `Call.Reply` and `Change.Tables`, or as
+`reply` and `tables` in the fixture file. A failure names the first field that
+differs.
+
+The suite refuses every description that breaks a rule of the contract, and it
+does not know Ptah's own words, such as capability keys or the directives of a
+Go source. Ptah refuses an unknown one when it starts the provider, so run
+`ptah providers check` beside the suite. The README lists these rules.
+
 The report marks checks outside the provider's feature set as inapplicable.
+Read the detail of `services.exercised` too. It names each offered service that
+received only an empty request and each offered feature that no message used. A
+run with no failure says nothing about those, such as the writes of a revision
+history, a statement timeout or a dev database, so cover them with tests of
+your own.
 
 ## Test an executable from another language
 
@@ -347,7 +373,10 @@ If `ptah-provider-conformance` is unavailable, add Go's binary installation
 directory to `PATH`. The runner reads the database address from
 `PTAH_CONFORMANCE_ADDRESS`, an optional credential canary address from
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS`, and the requests and changes from
-`-fixtures`. Set the probe credential to `ptah-conformance-canary-3f9c1a`.
+`-fixtures`. A request of `live.calls` leaves the session ID out, and the runner
+fills it in. The fixture fields `reply`, `tables` and `live.calls` need an SDK
+release newer than v0.53.0; an older runner refuses a file that holds them.
+Set the probe credential to `ptah-conformance-canary-3f9c1a`.
 A nonempty credential address without this text causes exit 2.
 Pass `-sha256` to verify a known digest before launch. The runner
 exits 1 when a check fails. Confirm the live checks show `passed` when you

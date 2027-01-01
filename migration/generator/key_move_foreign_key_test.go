@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -25,7 +24,7 @@ func planSQLServerBothWays(c *qt.C, desired *schemamodel.Database, current *cata
 	for _, name := range append([]string{"dbo"}, names...) {
 		resolved = append(resolved, identifier.ResolvedName{Name: name, Key: name})
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect(platform.SQLServer)
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{
 		Dialect: platform.SQLServer, Capabilities: caps,

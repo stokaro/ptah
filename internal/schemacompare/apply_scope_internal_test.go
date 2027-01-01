@@ -15,7 +15,6 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/builtintest"
@@ -50,7 +49,7 @@ func TestScopeApplyStatesDoesNotReAddCurrentSupportExtension(t *testing.T) {
 		got.CurrentReports.Selection,
 		got.DesiredReports.Selection,
 	)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), got.Desired, got.Current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), got.Desired, got.Current, platform.Postgres, builtintest.Runtime()))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.HasLen, 0)
 	c.Assert(removed, qt.HasLen, 0)

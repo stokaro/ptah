@@ -86,9 +86,11 @@ type logAttempt struct {
 func readLogDocument(c *qt.C, args ...string) []logAttempt {
 	c.Helper()
 	stdout := ptah(c, slices.Concat([]string{"migrations", "log", "--json"}, args)...)
-	var attempts []logAttempt
-	c.Assert(json.Unmarshal([]byte(stdout), &attempts), qt.IsNil, qt.Commentf("%s", stdout))
-	return attempts
+	var document struct {
+		Attempts []logAttempt `json:"attempts"`
+	}
+	c.Assert(json.Unmarshal([]byte(stdout), &document), qt.IsNil, qt.Commentf("%s", stdout))
+	return document.Attempts
 }
 
 // ptah runs the shipped binary and holds it to exiting clean.

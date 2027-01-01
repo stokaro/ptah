@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
@@ -12,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -28,7 +27,7 @@ func compareDeclaredSchemas(c *qt.C, dialect, connected string, desired *schemam
 	semantics := identifier.ForDialect(dialect)
 	semantics.DefaultSchema = connected
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
-		catalog.ServerInfo{Dialect: dialect, Schema: connected, IdentifierSemantics: semantics}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: dialect, Schema: connected, IdentifierSemantics: semantics}, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.SchemasRemoved, qt.IsNil)
 	c.Assert(diff.SchemasModified, qt.IsNil)
@@ -168,7 +167,7 @@ func TestCompareSchemaComment_OnSQLServer(t *testing.T) {
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(),
 				&schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app", Comment: test.declared}}},
 				&catalog.Database{Schemas: []catalog.Schema{{Name: "app", Comment: test.held}}},
-				catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "dbo", IdentifierSemantics: semantics}, nil, must.Must(builtin.New()))
+				catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "dbo", IdentifierSemantics: semantics}, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ObjectCommentsChanged, qt.DeepEquals, test.want)

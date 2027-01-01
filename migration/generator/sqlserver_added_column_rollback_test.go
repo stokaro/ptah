@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -31,7 +31,7 @@ func sqlServerTableChange(c *qt.C, held, desired []schemamodel.Field, constraint
 // than fields and constraints.
 func sqlServerChange(c *qt.C, held []schemamodel.Field, added schemamodel.Database) (*generator.BidirectionalSchemaPlan, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	tables := []schemamodel.Table{{Name: "users", Schema: "dbo", StructName: "User"}, {Name: "p", Schema: "dbo", StructName: "P"},
 		{Name: "nokey", Schema: "dbo", StructName: "NoKey"}}
 	kept := []schemamodel.Field{{Name: "id", StructName: "User", Type: "INT", Primary: true}, {Name: "k", StructName: "P", Type: "INT", Primary: true},

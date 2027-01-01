@@ -2,10 +2,7 @@ package schemaext
 
 import (
 	"fmt"
-	"maps"
 	"slices"
-
-	"ptah.run/core/objectidentity"
 )
 
 // Redeclarable is an owner's statement that its object is idempotent to
@@ -79,18 +76,15 @@ func (o Objects) Declare(object Object) (Objects, error) {
 	if err != nil {
 		return Objects{}, err
 	}
-	held, found := o.values[cloned.Ref.Key()]
+	held, found := o.stored(cloned.Ref.Key())
 	if !found {
-		return o.With(cloned)
+		return o.put(cloned), nil
 	}
 	combined, err := combineDeclaration(held, cloned)
 	if err != nil {
 		return Objects{}, err
 	}
-	result := Objects{values: make(map[objectidentity.Key]Object, len(o.values))}
-	maps.Copy(result.values, o.values)
-	result.values[cloned.Ref.Key()] = combined
-	return result, nil
+	return o.put(combined), nil
 }
 
 // MergeDeclarations combines independently captured declarations, as
@@ -98,21 +92,20 @@ func (o Objects) Declare(object Object) (Objects, error) {
 // identity both hold. Where several identities both hold are refused, the
 // refusal names the first in [CompareRefs] order.
 func (o Objects) MergeDeclarations(other Objects) (Objects, error) {
-	result := Objects{values: make(map[objectidentity.Key]Object, len(o.values)+len(other.values))}
-	maps.Copy(result.values, o.values)
+	values := o.copied(other.count)
 	for _, value := range other.ordered() {
 		key := value.Ref.Key()
-		if held, exists := result.values[key]; exists {
+		if held, exists := values[key]; exists {
 			combined, err := combineDeclaration(held, value)
 			if err != nil {
 				return Objects{}, err
 			}
-			result.values[key] = combined
+			values[key] = combined
 			continue
 		}
-		result.values[key] = value
+		values[key] = value
 	}
-	return result, nil
+	return collected(values), nil
 }
 
 // redeclare refuses declared as a second declaration of held's identity,

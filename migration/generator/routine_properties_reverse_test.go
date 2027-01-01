@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -28,7 +29,7 @@ func TestPlanBidirectionalSchemaDiff_PostgresFunctionProperties(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{Functions: []schemamodel.Function{{Name: "public.f", Parameters: "a integer", Returns: "integer", Language: "sql", Volatility: "VOLATILE", Body: "SELECT a"}}, FeatureCoverage: must.Must(pgroutine.PropertiesCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))}
 			current := &catalog.Database{Functions: []catalog.Function{{Schema: "public", Name: "f", Parameters: "a integer", Returns: "integer", Language: "sql", Volatility: "VOLATILE", Body: "SELECT a", Facets: must.Must(pgroutine.WithObservedProperties(schemaext.Facets{}, test.properties))}}, FeatureCoverage: must.Must(pgroutine.PropertiesCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))}
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", runtime))

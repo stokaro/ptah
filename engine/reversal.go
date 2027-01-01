@@ -75,6 +75,7 @@ func (r *Runtime) ReverseChanges(ctx context.Context, request schemaext.Reversal
 		}
 		replies, err := r.reversalServices[service].ReverseChanges(ctx, schemaext.ReversalRequest{
 			Target: target.name, Identifiers: request.Identifiers.Clone(), Capabilities: request.Capabilities, Changes: sent,
+			CascadingDrops: request.CascadingDrops,
 		})
 		if err != nil {
 			return nil, err

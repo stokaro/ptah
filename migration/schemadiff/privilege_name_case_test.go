@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -25,7 +24,7 @@ func privilegeChanges(c *qt.C, conn schemadiff.Connection, declared schemamodel.
 		Roles:   []catalog.Role{{Name: "app"}},
 		Grants:  held,
 	}
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, &declared, database, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, &declared, database, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	var changes []string
 	for _, ref := range diff.GrantsAdded {

@@ -46,9 +46,11 @@ type EncodeRequest struct {
 	// [EncodeResult.FieldTypes]).
 	Fields []FieldDeclaration
 	// Target is the target the source is written for, as
-	// platform.NormalizeDialect spells it, or empty when the export names
-	// none. An owner may leave out what only another target reads, such as
-	// the limits of models the target never holds.
+	// platform.NormalizeDialect spells it, or as the export names it where
+	// that function knows no such target, such as an engine an executable
+	// provider serves. It is empty when the export names none. An owner may
+	// leave out what only another target reads, such as the limits of models
+	// the target never holds.
 	Target string
 }
 
@@ -323,24 +325,25 @@ func (s Set) Encode(ctx context.Context, schema EncodeRequest) (EncodeResult, er
 		if err := ctx.Err(); err != nil {
 			return EncodeResult{}, err
 		}
+		handed := handedTo(request)
 		for _, directive := range result.Directives {
-			if err := s.checkEncodedDirective(index, request, directive); err != nil {
+			if err := s.checkEncodedDirective(index, handed, directive); err != nil {
 				return EncodeResult{}, err
 			}
 		}
-		if err := s.checkSlotAttributes(index, request, result.Attributes, writers); err != nil {
+		if err := s.checkSlotAttributes(index, handed, result.Attributes, writers); err != nil {
 			return EncodeResult{}, err
 		}
 		if err := s.checkLimits(index, result.Limits); err != nil {
 			return EncodeResult{}, err
 		}
-		if err := s.checkOptions(index, request, result.Attributes, claims); err != nil {
+		if err := s.checkOptions(index, handed, result.Attributes, claims); err != nil {
 			return EncodeResult{}, err
 		}
-		if err := s.checkFieldTypes(index, request, result.FieldTypes, typed); err != nil {
+		if err := s.checkFieldTypes(index, handed, result.FieldTypes, typed); err != nil {
 			return EncodeResult{}, err
 		}
-		if err := s.checkEncodedIndexes(index, request, result.Indexes); err != nil {
+		if err := s.checkEncodedIndexes(index, handed, result.Indexes); err != nil {
 			return EncodeResult{}, err
 		}
 		encoded.Indexes = append(encoded.Indexes, result.Indexes...)
@@ -352,6 +355,32 @@ func (s Set) Encode(ctx context.Context, schema EncodeRequest) (EncodeResult, er
 	return encoded, nil
 }
 
+// handed is what one extension was handed, by identity. The checks look up
+// every declaration an extension answers for, which may be every column of the
+// source.
+type handed struct {
+	slots  map[Slot]SlotFacets
+	fields map[Slot]bool
+	tables map[Table]bool
+}
+
+func handedTo(request EncodeRequest) handed {
+	known := handed{
+		slots: make(map[Slot]SlotFacets, len(request.Slots)), fields: make(map[Slot]bool, len(request.Fields)),
+		tables: make(map[Table]bool, len(request.Tables)),
+	}
+	for _, slot := range request.Slots {
+		known.slots[slot.Slot] = slot
+	}
+	for _, field := range request.Fields {
+		known.fields[field.Slot] = true
+	}
+	for _, table := range request.Tables {
+		known.tables[table] = true
+	}
+	return known
+}
+
 // slotOption is one option of one declaration.
 type slotOption struct {
 	slot Slot
@@ -361,12 +390,12 @@ type slotOption struct {
 // checkOptions refuses an option the extension at index claims that its
 // declaration does not hold, or that another extension claims too. claims
 // records which extension claims each option.
-func (s Set) checkOptions(index int, request EncodeRequest, slots []SlotAttributes, claims map[slotOption]string) error {
+func (s Set) checkOptions(index int, request handed, slots []SlotAttributes, claims map[slotOption]string) error {
 	owner := s.extensions[index].Owner
 	for _, slot := range slots {
-		at := slices.IndexFunc(request.Slots, func(entry SlotFacets) bool { return entry.Slot == slot.Slot })
+		options := request.slots[slot.Slot].Options
 		for _, name := range slot.Options {
-			if _, held := request.Slots[at].Options[name]; !held {
+			if _, held := options[name]; !held {
 				return fmt.Errorf("%w: Go annotation encoder of %s claimed option %q of %s, which it was not handed",
 					schemaext.ErrInvalidValue, owner, name, slot.Slot)
 			}
@@ -384,11 +413,10 @@ func (s Set) checkOptions(index int, request EncodeRequest, slots []SlotAttribut
 // checkFieldTypes refuses a Go type the extension at index gives a field
 // the request does not hold, one without a name, and one another extension
 // gives the field too. typed records which extension types each field.
-func (s Set) checkFieldTypes(index int, request EncodeRequest, types []FieldType, typed map[Slot]string) error {
+func (s Set) checkFieldTypes(index int, request handed, types []FieldType, typed map[Slot]string) error {
 	owner := s.extensions[index].Owner
 	for _, fieldType := range types {
-		held := slices.ContainsFunc(request.Fields, func(field FieldDeclaration) bool { return field.Slot == fieldType.Slot })
-		if !held || strings.TrimSpace(fieldType.Name) == "" {
+		if !request.fields[fieldType.Slot] || strings.TrimSpace(fieldType.Name) == "" {
 			return fmt.Errorf("%w: Go annotation encoder of %s typed %s, which it was not handed, or gave it no type",
 				schemaext.ErrInvalidValue, owner, fieldType.Slot)
 		}
@@ -473,7 +501,7 @@ func (e Extension) selectSlot(slot SlotFacets) SlotFacets {
 // extension at index: one without a name, one that does not read back to the
 // extension, a placement it cannot place, and an attribute without a name,
 // written twice or spelling the dialects attribute.
-func (s Set) checkEncodedDirective(index int, request EncodeRequest, directive EncodedDirective) error {
+func (s Set) checkEncodedDirective(index int, request handed, directive EncodedDirective) error {
 	owner := s.extensions[index].Owner
 	if strings.TrimSpace(directive.Directive) == "" {
 		return fmt.Errorf("%w: Go annotation encoder of %s wrote a directive without a name", schemaext.ErrInvalidValue, owner)
@@ -506,10 +534,10 @@ func (s Set) checkEncodedDirective(index int, request EncodeRequest, directive E
 // checkPlacement refuses a directive at an unknown placement, a directive at
 // a table without a table the request holds, and a table on a directive at
 // any other placement.
-func checkPlacement(owner string, request EncodeRequest, directive EncodedDirective) error {
+func checkPlacement(owner string, request handed, directive EncodedDirective) error {
 	switch directive.Placement {
 	case AfterTable, AfterPolicies, AfterSwitches:
-		if directive.Table == nil || !slices.Contains(request.Tables, *directive.Table) {
+		if directive.Table == nil || !request.tables[*directive.Table] {
 			return fmt.Errorf("%w: Go annotation encoder of %s placed directive %q at a table the schema does not declare",
 				schemaext.ErrInvalidValue, owner, directive.Directive)
 		}
@@ -538,7 +566,7 @@ type slotAttribute struct {
 // extension adds to the declaration's directive nor a platform property, or
 // one another extension writes to the declaration. writers records which
 // extension writes each attribute.
-func (s Set) checkSlotAttributes(index int, request EncodeRequest, slots []SlotAttributes, writers map[slotAttribute]string) error {
+func (s Set) checkSlotAttributes(index int, request handed, slots []SlotAttributes, writers map[slotAttribute]string) error {
 	extension := s.extensions[index]
 	type slotPosition struct {
 		slot     Slot
@@ -546,9 +574,9 @@ func (s Set) checkSlotAttributes(index int, request EncodeRequest, slots []SlotA
 	}
 	written := make(map[slotPosition]bool, len(slots))
 	for _, slot := range slots {
-		handed := slices.ContainsFunc(request.Slots, func(entry SlotFacets) bool { return entry.Slot == slot.Slot })
+		_, held := request.slots[slot.Slot]
 		place := slotPosition{slot: slot.Slot, position: slot.Position}
-		if !handed || written[place] || (slot.Position != WithOwnAttributes && slot.Position != AfterProperties) {
+		if !held || written[place] || (slot.Position != WithOwnAttributes && slot.Position != AfterProperties) {
 			return fmt.Errorf("%w: Go annotation encoder of %s wrote attributes of %s, which it was not handed, wrote twice or placed at %q",
 				schemaext.ErrInvalidValue, extension.Owner, slot.Slot, slot.Position)
 		}

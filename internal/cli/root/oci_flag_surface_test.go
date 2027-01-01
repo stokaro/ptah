@@ -136,6 +136,15 @@ func ociSchemaSourceVerbs() []ociSourceVerb {
 			},
 		},
 		{
+			verb: "sql lint",
+			args: func(reference string) []string {
+				return []string{
+					"sql", "lint", "--schema-file", reference, "--dialect", "sqlite",
+					filepath.Join("testdata", "sql-lint", "index.sql"), "--plain-http",
+				}
+			},
+		},
+		{
 			verb: "viz",
 			args: func(reference string) []string {
 				return []string{"viz", "--schema-file", reference, "--dialect", "sqlite", "--plain-http"}

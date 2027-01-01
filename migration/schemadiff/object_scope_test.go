@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -88,7 +88,7 @@ func TestCompare_LeavesAFeatureObjectScopedElsewhere(t *testing.T) {
 			declared.Targets = []string{"cockroachdb"}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), ordersDeclaringPolicies(declared), ordersHoldingTenant(test.schema, test.policySchema),
-				pgConnection(test.schema), nil, must.Must(builtin.New()))
+				pgConnection(test.schema), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(featureChanges(diff), qt.HasLen, 0)
@@ -104,7 +104,7 @@ func TestCompare_StillDropsAnUndeclaredFeatureObject(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), ordersDeclaringPolicies(), ordersHoldingTenant(test.schema, test.policySchema),
-				pgConnection(test.schema), nil, must.Must(builtin.New()))
+				pgConnection(test.schema), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			changes := featureChanges(diff)

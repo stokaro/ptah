@@ -10,8 +10,8 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -77,7 +77,7 @@ func parentsAndKids() *catalog.Database {
 // exclude, on a connection to the database shop of dialect, as `schema apply
 // --exclude` does.
 func compareExcluding(c *qt.C, dialect, exclude string, desired *schemamodel.Database, read *catalog.Database) (*difftypes.SchemaDiff, error) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	rules := must.Must(runtime.ComparisonRules(dialect))
 	filtered, err := atlasfilter.ScopeDatabase(read, atlasfilter.Scope{
 		Selections: runtime.Selections(), Dialect: dialect, DefaultSchema: "shop", Exclude: []string{exclude},

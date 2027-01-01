@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemaproperties"
 	"ptah.run/dialect/cockroachdb/crdbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
@@ -44,7 +43,7 @@ func observedRowTTL(policy crdbschema.Policy) *catalog.Database {
 // dropped it without a word.
 func TestCockroachDBRowTTL_GoExportRoundTrip(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	policy := crdbschema.Policy{
 		ExpirationExpression: "expires_at + INTERVAL '1 day'", ExpireAfter: "72:00:00", RowStatsPollInterval: "10m0s",
 		JobCron: "@daily", SelectBatchSize: new(int64(500)), Pause: true,
@@ -71,7 +70,7 @@ func TestCockroachDBRowTTL_GoExportRoundTrip(t *testing.T) {
 // silently describes a table without one.
 func TestCockroachDBRowTTL_HCLExportReportsTheLoss(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	declared, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observedRowTTL(crdbschema.Policy{ExpireAfter: "3 days"}), "cockroachdb", runtime)
 	c.Assert(err, qt.IsNil)

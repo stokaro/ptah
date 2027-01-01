@@ -111,7 +111,7 @@ func TestCockroachDBRowTTLPlansBothDirections(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			source := rowTTLSource(c, test.properties)
 			current := liveRowTTLTable(test.current)
 			diff, err := schemadiff.CompareWithDialect(t.Context(), source, current, "cockroachdb", runtime)
@@ -133,7 +133,7 @@ func TestCockroachDBRowTTLPlansBothDirections(t *testing.T) {
 // with it, rather than planning a separate change for either.
 func TestCockroachDBRowTTLTableCreationCarriesThePolicy(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := rowTTLSource(c, ` platform.cockroachdb.ttl_expire_after="3 days"`)
 	current := &catalog.Database{}
 
@@ -159,7 +159,7 @@ func TestCockroachDBRowTTLTableCreationCarriesThePolicy(t *testing.T) {
 // whole plan being refused.
 func TestCockroachDBRowTTLPlansBothDirectionsBesideAnRLSToggle(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := must.Must(goschema.ParseSource(builtintest.Annotations(), "sessions.go", `package entities
 
 //ptah:schema:rls:enable table="sessions"

@@ -5,10 +5,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/planext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -18,7 +17,7 @@ func TestPostgresMaterializedSwap(t *testing.T) {
 	live := rebuildState{skuType: liveSKU, objects: []rebuildObject{orderTotals}, indexes: indexes}
 	declared := rebuildState{skuType: declaredSKU, objects: []rebuildObject{orderTotalsChanged}, indexes: indexes}
 	plan := func() ([]string, error) {
-		return planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), must.Must(builtin.New()), compareRebuild(c, live, declared), "postgres", planext.Options{Statements: planext.StatementStyleExact, MaterializedLockSafe: true})
+		return planner.GenerateSchemaDiffSQLStatementsWithOptions(t.Context(), builtintest.Runtime(), compareRebuild(c, live, declared), "postgres", planext.Options{Statements: planext.StatementStyleExact, MaterializedLockSafe: true})
 	}
 	sql, err := plan()
 	c.Assert(err, qt.IsNil)

@@ -11,8 +11,8 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/goschema"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -140,7 +140,7 @@ func TestParseSource_NotDescribed_Evidence(t *testing.T) {
 // extension owner reads the claim, so the parse selects it.
 func TestParseSource_NotDescribed_WithholdsTheRemoval(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	live := &catalog.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("pg_trgm"),
 			pgextension.ObservedExtension{Schema: "public", Version: "1.6"})))),
@@ -185,7 +185,7 @@ func droppedExtensions(diff *difftypes.SchemaDiff) []string {
 // cannot tell them apart.
 func TestParseSource_NotDescribed_AgreesWithTheSerializedSpelling(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	live := &catalog.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("pg_trgm"),
 			pgextension.ObservedExtension{Schema: "public", Version: "1.6"})))),

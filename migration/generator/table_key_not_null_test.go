@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -21,7 +22,7 @@ import (
 // and the columns' names, and typ the columns' type.
 func tableKeyPlan(c *qt.C, dialect string, caps capability.Capabilities, stored [3]string, typ, declared string) (forward, reverse string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		StoredNames: true,
 		Tables: []catalog.Table{{Name: stored[0], Columns: []catalog.Column{

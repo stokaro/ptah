@@ -8,7 +8,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/schemafile"
@@ -54,7 +53,7 @@ func TestToDBSchema_SQLDocumentCarriesIndexKeySuffixes(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	parts := make(map[string][]catalog.IndexPart)
-	for _, index := range must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New()))).Indexes {
+	for _, index := range must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime())).Indexes {
 		parts[index.Name] = index.Parts
 	}
 

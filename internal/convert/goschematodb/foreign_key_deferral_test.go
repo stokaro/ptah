@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -57,7 +57,7 @@ func TestToDBSchema_ForeignKeyDeferralStaysIdempotent(t *testing.T) {
 			c := qt.New(t)
 			db := deferredKeys(test.deferrable, test.initially)
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New()))), platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime())), platform.Postgres, builtintest.Runtime()))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%#v", diff))
 		})
@@ -71,7 +71,7 @@ func TestToDBSchema_ForeignKeyDeferralIsCompared(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), deferredKeys(false, ""), must.Must(goschematodb.ToDBSchema(t.Context(), deferredKeys(true, "deferred"), platform.Postgres, must.Must(builtin.New()))), platform.Postgres, must.Must(builtin.New()),
+		t.Context(), deferredKeys(false, ""), must.Must(goschematodb.ToDBSchema(t.Context(), deferredKeys(true, "deferred"), platform.Postgres, builtintest.Runtime())), platform.Postgres, builtintest.Runtime(),
 	))
 
 	c.Assert(diff.HasChanges(), qt.IsTrue)

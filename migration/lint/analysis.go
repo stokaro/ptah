@@ -565,7 +565,14 @@ func (a Analysis) AddBackVersions() []int64 {
 // server, before the migration commits, that each constraint came back to
 // its table with its definition.
 func (a Analysis) AddedBack() []lintext.BaselineConstraint {
-	return slices.Clone(a.addedBack)
+	constraints := slices.Clone(a.addedBack)
+	for i := range constraints {
+		constraint := &constraints[i]
+		constraint.Columns = slices.Clone(constraint.Columns)
+		constraint.ForeignColumns = slices.Clone(constraint.ForeignColumns)
+		constraint.Include = slices.Clone(constraint.Include)
+	}
+	return constraints
 }
 
 // UnmetInputs returns every rule that asked for an analyzer input this run did
@@ -638,6 +645,9 @@ func cloneFile(file File) File {
 
 func cloneStatement(statement Statement) Statement {
 	statement.Words = slices.Clone(statement.Words)
+	if statement.Routine != nil {
+		statement.Routine = &RoutineDefinition{BodyWords: slices.Clone(statement.Routine.BodyWords)}
+	}
 	statement.sourceWords = slices.Clone(statement.sourceWords)
 	statement.effects = slices.Clone(statement.effects)
 	statement.suppressedRules = slices.Clone(statement.suppressedRules)

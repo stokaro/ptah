@@ -9,8 +9,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqliteforeignkeys"
 )
 
@@ -32,7 +32,7 @@ func TestPlanApply_DeclaredRowsStayInsideASQLiteRebuildBracket(t *testing.T) {
 
 	plan, err := atlasschema.PlanApply(context.Background(), conn, atlasschema.ApplyOptions{
 		Desired: rebuildBracketSchema("TEXT", "AT", "CZ"),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	statements := must.Must(plan.Statements())
@@ -51,7 +51,7 @@ func TestPreparePlanFile_DeclaredRowsStayInsideASQLiteRebuildBracket(t *testing.
 
 	plan, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired: rebuildBracketSchema("TEXT", "AT", "CZ"),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	statements := make([]string, 0, len(plan.Statements))
@@ -71,7 +71,7 @@ func TestPlanApply_DeclaredRowsWithoutARebuildFollowTheSchema(t *testing.T) {
 
 	plan, err := atlasschema.PlanApply(context.Background(), conn, atlasschema.ApplyOptions{
 		Desired: rebuildBracketSchema("INTEGER", "CZ"),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	statements := must.Must(plan.Statements())

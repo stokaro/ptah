@@ -5,10 +5,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/agentapi"
 	"ptah.run/internal/agentgate"
 	"ptah.run/internal/agentpolicy"
@@ -111,7 +109,7 @@ func docsSession(c *qt.C, docs agentpolicy.Verdict) *mcp.ClientSession {
 		Rules:  []agentpolicy.Rule{{Capability: agentpolicy.DocsRead, Verdict: docs}},
 	})
 	c.Assert(err, qt.IsNil)
-	gates, err := agentgate.New(agentgate.Options{Owners: builtintest.Runtime(), RoutineBodies: builtintest.Runtime(), Validation: must.Must(builtin.New()), Rendering: must.Must(builtin.New()), Dialect: "postgres"})
+	gates, err := agentgate.New(agentgate.Options{Owners: builtintest.Runtime(), RoutineBodies: builtintest.Runtime(), Validation: builtintest.Runtime(), Rendering: builtintest.Runtime(), Dialect: "postgres"})
 	c.Assert(err, qt.IsNil)
 	session, err := agentapi.NewSession(agentapi.SessionConfig{
 		Broker: agentpolicy.NewBroker(policy),

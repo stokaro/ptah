@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -83,7 +83,7 @@ func TestCompareWithDialect_ObjectCommentDifferenceIsAChange(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), commentedObjects(test.declared),
 				reportedObjects(test.inDatabase),
-				platform.Postgres, must.Must(builtin.New()),
+				platform.Postgres, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ObjectCommentsChanged, qt.DeepEquals, test.want)
@@ -150,7 +150,7 @@ func TestCompareWithDatabaseInfo_ObjectCommentsFollowTheTargetsCapabilities(t *t
 				t.Context(), declared,
 				reportedObjects("old"),
 				catalog.ServerInfo{Dialect: test.dialect, Capabilities: test.caps},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -164,7 +164,7 @@ func TestCompareWithDatabaseInfo_ObjectCommentsFollowTheTargetsCapabilities(t *t
 func TestCompareWithDialect_ObjectCommentOnlyForObjectsBothSidesHold(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), commentedObjects("new"), &catalog.Database{FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Observed))}, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), commentedObjects("new"), &catalog.Database{FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Observed))}, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ObjectCommentsChanged, qt.HasLen, 0)
 	c.Assert(diff.ViewsAdded, qt.HasLen, 1)
@@ -175,7 +175,7 @@ func TestCompareWithDialect_ObjectCommentOnlyForObjectsBothSidesHold(t *testing.
 func TestCompareSchemas_UnnamedDialectComparesObjectCommentsAsPostgreSQL(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), commentedObjects("new"), reportedObjects("old"), "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), commentedObjects("new"), reportedObjects("old"), "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.ObjectCommentsChanged, qt.DeepEquals, everyObjectComment("old", "new"))
 }
@@ -187,7 +187,7 @@ func TestCompareSchemas_UnnamedDialectComparesObjectCommentsAsPostgreSQL(t *test
 func TestCompareSchemas_ObjectCommentsSurviveTheConversion(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), commentedObjects("new"), commentedObjects("old"), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), commentedObjects("new"), commentedObjects("old"), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ObjectCommentsChanged, qt.DeepEquals, everyObjectComment("old", "new"))
 }
@@ -197,7 +197,7 @@ func TestCompareSchemas_ObjectCommentsSurviveTheConversion(t *testing.T) {
 func TestCompareWithDialect_RemovedUserTypesCarryTheirComments(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Desired))}, reportedObjects("kept"), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Desired))}, reportedObjects("kept"), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(typeChangesOf(diff, pgtype.DomainChangeKind), qt.HasLen, 1)
 	c.Assert(typeChangesOf(diff, pgtype.DomainChangeKind)[0].Value.(*pgtype.DomainChange).Before.Comment, qt.Equals, "kept")

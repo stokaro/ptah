@@ -15,8 +15,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -731,11 +731,55 @@ func TestHCLPlanMySQLSession(t *testing.T) {
 			c.Assert(os.WriteFile(path, data, 0o600), qt.IsNil)
 			read, _, err := readPlanDocument(c, path)
 			c.Assert(err, qt.IsNil)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			bound, err := read.ForPlanSession(t.Context(), runtime, catalog.ServerInfo{Dialect: "mysql"})
 			c.Assert(err, qt.IsNil)
 			c.Assert(bound.StatementSQL(), qt.DeepEquals, test.sql)
 		})
 	}
+}
+
+// A T-SQL routine whose body is not one block runs to the end of its batch, so
+// a plan file has to say where each batch ends.
+func TestHCLPlanSQLServerSession_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	runtime := builtintest.Runtime()
+	statements := []string{
+		"CREATE TABLE [a] ([id] int NOT NULL)",
+		"CREATE OR ALTER PROCEDURE [q]\nAS\nSET NOCOUNT ON; SELECT 2;",
+		"CREATE OR ALTER PROCEDURE [r] AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;",
+		"CREATE TABLE [b] ([id] int NOT NULL)",
+	}
+	plan := goldenPlan()
+	plan.Dialect = "sqlserver"
+	plan.Statements = nil
+	for _, statement := range statements {
+		plan.Statements = append(plan.Statements, atlasschema.PlanStatement{SQL: statement})
+	}
+
+	rendered, err := atlasschema.MarshalPlanFileHCL(plan)
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.Count(string(rendered), "\n  GO\n"), qt.Equals, len(statements))
+	path := filepath.Join(c.TempDir(), "p.plan.hcl")
+	c.Assert(os.WriteFile(path, rendered, 0o600), qt.IsNil)
+	read, _, err := readPlanDocument(c, path)
+	c.Assert(err, qt.IsNil)
+	bound, err := read.ForPlanSession(t.Context(), runtime, catalog.ServerInfo{Dialect: "sqlserver"})
+
+	c.Assert(err, qt.IsNil)
+	got := bound.StatementSQL()
+	c.Assert(got, qt.DeepEquals, statements)
+}
+
+func TestHCLPlanSQLServerSession_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	plan := atlasschema.PlanFile{
+		Name:         "p",
+		HCLMigration: "CREATE PROCEDURE [q] AS SET NOCOUNT ON; SELECT 2;\nCREATE TABLE [b] ([id] int NOT NULL);\n",
+	}
+
+	bound, err := plan.ForPlanSession(t.Context(), builtintest.Runtime(), catalog.ServerInfo{Dialect: "sqlserver"})
+
+	c.Assert(err, qt.ErrorMatches, `read the migration text of plan "p": .*write GO where the body ends.*`)
+	c.Assert(bound.Statements, qt.HasLen, 0)
 }

@@ -129,7 +129,7 @@ func probes() []probe {
 // services probes every RPC under a host that lists every two-way feature,
 // so that every service the provider offers is negotiated.
 func (r *run) services(ctx context.Context) {
-	var unanswered, answered []string
+	var unimplemented, answered []string
 	for _, entry := range probes() {
 		offered := entry.feature == "" || slices.Contains(r.all.description.GetFeatures(), entry.feature)
 		bounded, cancel := context.WithTimeout(ctx, r.timeout)
@@ -137,15 +137,21 @@ func (r *run) services(ctx context.Context) {
 		cancel()
 		if err != nil {
 			r.observeError(r.all, entry.method, err)
+			err = r.all.failure(entry.method, err)
+		}
+		if unanswered(err) {
+			// Every RPC after this one would fail the same way.
+			unimplemented = append(unimplemented, entry.method+" with an empty request: "+err.Error())
+			break
 		}
 		switch {
 		case offered && status.Code(err) == codes.Unimplemented:
-			unanswered = append(unanswered, fmt.Sprintf("%s answers Unimplemented although the description offers %s", entry.method, featureName(entry.feature)))
+			unimplemented = append(unimplemented, fmt.Sprintf("%s answers Unimplemented although the description offers %s", entry.method, featureName(entry.feature)))
 		case !offered && err == nil:
 			answered = append(answered, fmt.Sprintf("%s succeeds although the description does not offer %s", entry.method, entry.feature))
 		}
 	}
-	r.result(checkAdvertised, unanswered)
+	r.result(checkAdvertised, unimplemented)
 	r.result(checkUnadvertised, answered)
 }
 
@@ -183,15 +189,21 @@ func (r *run) unknownSessionCalls(ctx context.Context, c *conn) []string {
 	var failures []string
 	offers := func(feature string) bool { return slices.Contains(c.description.GetFeatures(), feature) }
 	under := " under " + c.profile.name
+	answered := func(method string, err error) bool {
+		if unanswered(err) {
+			failures = append(failures, method+under+": "+err.Error())
+		}
+		return err == nil
+	}
 	if offers(provider.InspectFeature) {
-		if _, err := invoke(ctx, r, c, "Inspect", c.client.Inspect, &protocol.InspectRequest{SessionId: unknownSession}); err == nil {
+		if _, err := send(ctx, r, c, "Inspect", c.client.Inspect, &protocol.InspectRequest{SessionId: unknownSession}); answered("Inspect", err) {
 			failures = append(failures, "Inspect read a session the provider never opened"+under)
 		}
 	}
 	if offers(provider.ExecuteFeature) {
 		request := r.executeRequest(c, unknownSession, "ptah-conformance-unknown-session", []*protocol.Unit{{ChangeId: "ptah-conformance", Body: &protocol.Unit_Sql{Sql: "SELECT 1"}}})
-		result, err := invoke(ctx, r, c, "Execute", c.client.Execute, request)
-		if err == nil {
+		result, err := send(ctx, r, c, "Execute", c.client.Execute, request)
+		if answered("Execute", err) {
 			r.observeResultReason(c, "Execute", result.GetDiagnostic())
 			if result.GetOutcome() == protocol.Execution_APPLIED || result.GetAppliedCount() != 0 {
 				failures = append(failures, "Execute applied units in a session the provider never opened"+under)
@@ -201,8 +213,8 @@ func (r *run) unknownSessionCalls(ctx context.Context, c *conn) []string {
 	if offers(provider.LocksFeature) {
 		for _, method := range []string{"TryLock", "CheckLock"} {
 			request := &protocol.LockRequest{Scope: &protocol.LockScope{SessionId: unknownSession, LockId: "ptah-conformance-" + method, Name: defaultLockName}, RequestId: "ptah-conformance-" + method}
-			result, err := invoke(ctx, r, c, method, lockCall(c, method), request)
-			if err == nil {
+			result, err := send(ctx, r, c, method, lockCall(c, method), request)
+			if answered(method, err) {
 				r.observeResultReason(c, method, result.GetDiagnostic())
 				if result.GetOutcome() == protocol.LockResult_ACQUIRED {
 					failures = append(failures, method+" reported a lock held in a session the provider never opened"+under)
@@ -212,7 +224,7 @@ func (r *run) unknownSessionCalls(ctx context.Context, c *conn) []string {
 	}
 	if offers(provider.TransactionsFeature) {
 		request := &protocol.BeginTransactionRequest{SessionId: unknownSession, TransactionId: "ptah-conformance-unknown-session", Isolation: protocol.TransactionIsolation_DEFAULT}
-		if _, err := invoke(ctx, r, c, "BeginTransaction", c.client.BeginTransaction, request); err == nil {
+		if _, err := send(ctx, r, c, "BeginTransaction", c.client.BeginTransaction, request); answered("BeginTransaction", err) {
 			failures = append(failures, "BeginTransaction began a transaction in a session the provider never opened"+under)
 		}
 	}

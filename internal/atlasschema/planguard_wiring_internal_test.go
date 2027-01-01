@@ -16,13 +16,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/devclean"
 	"ptah.run/migration/migrator"
 )
@@ -87,7 +86,7 @@ func TestRehearsalCoreRefusesEscapeWithoutTheLint(t *testing.T) {
 		"CREATE TABLE victim.pwned (id integer)",
 	}
 
-	err = rehearseStatementsOnDev(context.Background(), targetConn, devConn, devclean.Baseline{}, nil, nil, migrator.MigrationTxModeNone, statements, must.Must(builtin.New()))
+	err = rehearseStatementsOnDev(context.Background(), targetConn, devConn, devclean.Baseline{}, nil, nil, migrator.MigrationTxModeNone, statements, builtintest.Runtime())
 
 	// The refusal comes from SQLite, not from Ptah's scanner.
 	c.Assert(err, qt.IsNotNil)
@@ -120,7 +119,7 @@ func TestRehearsalCoreRefusesEscapeWithoutTheLintUnderEveryTxMode(t *testing.T) 
 			targetConn := connectSQLiteForWiring(c, filepath.Join(dir, "target.db"))
 
 			err := rehearseStatementsOnDev(context.Background(), targetConn, devConn, devclean.Baseline{}, nil, nil, tt.txMode,
-				[]string{fmt.Sprintf("ATTACH DATABASE '%s' AS victim", victimPath)}, must.Must(builtin.New()))
+				[]string{fmt.Sprintf("ATTACH DATABASE '%s' AS victim", victimPath)}, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, "too many attached databases")
@@ -142,7 +141,7 @@ func TestRehearsalCoreLintsStatementsTheEngineWouldAccept(t *testing.T) {
 	targetConn := connectSQLiteForWiring(c, filepath.Join(dir, "target.db"))
 
 	err := rehearseStatementsOnDev(context.Background(), targetConn, devConn, devclean.Baseline{}, nil, nil, migrator.MigrationTxModeNone,
-		[]string{fmt.Sprintf("PRAGMA temp_store_directory = '%s'", dir)}, must.Must(builtin.New()))
+		[]string{fmt.Sprintf("PRAGMA temp_store_directory = '%s'", dir)}, builtintest.Runtime())
 
 	c.Assert(IsPlanEscape(err), qt.IsTrue, qt.Commentf("err=%v", err))
 	c.Assert(err, qt.ErrorMatches, `.*statement 1 uses PRAGMA temp_store_directory.*`)
@@ -162,7 +161,7 @@ func TestRehearsePlanStatementsLintsBeforeTouchingTheTarget(t *testing.T) {
 
 	err = RehearsePlanStatements(context.Background(), target,
 		[]string{`PRAGMA temp_store_directory = '/tmp/evil'`},
-		&goschemaDatabaseFixture, PlanRehearsalOptions{DevURL: atlasurl.SQLiteURLFromPath(filepath.Join(dir, "dev.db")), Runtime: must.Must(builtin.New())})
+		&goschemaDatabaseFixture, PlanRehearsalOptions{DevURL: atlasurl.SQLiteURLFromPath(filepath.Join(dir, "dev.db")), Runtime: builtintest.Runtime()})
 
 	c.Assert(IsPlanEscape(err), qt.IsTrue, qt.Commentf("err=%v", err))
 }

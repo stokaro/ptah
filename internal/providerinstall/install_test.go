@@ -455,7 +455,7 @@ func TestInstall_DownloadFailures(t *testing.T) {
 		{"interrupted", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", strconv.Itoa(len(good.Assets[archive020])))
 			_, _ = w.Write(good.Assets[archive020][:len(good.Assets[archive020])/2])
-		}, `the download of .* was interrupted.*`},
+		}, `the download of .* was interrupted: unexpected EOF`},
 		{"refused", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusBadGateway) }, `cannot download .*: 502 Bad Gateway`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

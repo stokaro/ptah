@@ -39,6 +39,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/onlineddl"
 	"ptah.run/internal/preflight"
@@ -1477,7 +1478,7 @@ type rollbackSpan struct {
 // under JSON log format where stdout carries structured output.
 func confirmRollbackPrompt(cmd *cobra.Command, opts *options, span rollbackSpan) (bool, error) {
 	promptWriter := cmd.OutOrStdout()
-	if opts.logFormat == "json" || opts.jsonOutput {
+	if flagvalue.Is(opts.logFormat, "json") || opts.jsonOutput {
 		promptWriter = cmd.ErrOrStderr()
 	}
 	return confirmRollback(opts, promptWriter, cmd.InOrStdin(), span)

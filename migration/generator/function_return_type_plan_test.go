@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -35,12 +35,12 @@ func planRoutineChange(
 	wanted := &schemamodel.Database{Functions: desired}
 	live := &catalog.Database{Functions: current}
 	diff := must.Must(schemadiff.CompareWithDialect(c.Context(),
-		wanted, live, platform.Postgres, must.Must(builtin.New()),
+		wanted, live, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(diff.FunctionsModified, qt.HasLen, 1)
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: wanted,
 			CurrentSchema: live,
 			Dialect:       platform.Postgres,
@@ -48,12 +48,12 @@ func planRoutineChange(
 	c.Assert(err, qt.IsNil)
 
 	up, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		plan.Forward.Diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)
 	down, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		plan.Reverse.Diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)

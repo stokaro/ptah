@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -30,7 +29,7 @@ func filteredIndex(declared, stored string) (*schemamodel.Database, *catalog.Dat
 // unchanged filtered index was dropped and created on every run; a predicate
 // that really changed is still a replacement.
 func TestCompareWithDialect_SQLServerFilteredIndexReadsTheCatalogSpelling(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	t.Run("the catalog's spelling of the declared predicate", func(t *testing.T) {
 		c := qt.New(t)
@@ -73,7 +72,7 @@ func skippingIndex(fields []string, reportedKey string) (*schemamodel.Database, 
 // is a replacement. Without the rule a ClickHouse index is compared by name
 // alone and the second case reports nothing.
 func TestCompareWithDialect_ClickHouseSkippingIndexKeyIsOneExpression(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	t.Run("the declared fields as the reported key", func(t *testing.T) {
 		c := qt.New(t)

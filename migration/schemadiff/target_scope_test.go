@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -49,7 +49,7 @@ func TestComparisonPreservesRegisteredCanonicalTargetName(t *testing.T) {
 func TestTargetInfoComparisonPreservesScopedOmissionsBeforeValidation(t *testing.T) {
 	c := qt.New(t)
 	calls := 0
-	runtime := selectedValidator{Runtime: must.Must(builtin.New()), validate: func(_ context.Context, request schemavalidation.Request) (schemavalidation.Result, error) {
+	runtime := selectedValidator{Runtime: builtintest.Runtime(), validate: func(_ context.Context, request schemavalidation.Request) (schemavalidation.Result, error) {
 		calls++
 		c.Assert(request.Target, qt.Equals, "sqlite")
 		c.Assert(request.Schema.Functions, qt.HasLen, 0)

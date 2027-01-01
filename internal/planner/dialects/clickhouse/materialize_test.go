@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/chpolicy"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
@@ -28,7 +28,7 @@ func TestMaterializeSkippingIndex(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			source := indexedSource(schemamodel.Index{Overrides: map[string]map[string]string{"clickhouse": {"type": "set(100)", "granularity": "4"}}})
 			diff, err := schemadiff.CompareWithDialect(t.Context(), source, tc.current, "clickhouse", runtime)
 			c.Assert(err, qt.IsNil)
@@ -60,7 +60,7 @@ func withoutSkippingIndex() *catalog.Database {
 
 func TestMaterializeSkipsNewTable(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := indexedSource(schemamodel.Index{Overrides: map[string]map[string]string{"clickhouse": {"type": "minmax", "granularity": "4"}}})
 	source.Fields[0].Primary = true
 	diff, err := schemadiff.CompareWithDialect(t.Context(), source, &catalog.Database{}, "clickhouse", runtime)

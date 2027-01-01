@@ -7,9 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/dbtest"
 )
 
@@ -79,7 +78,7 @@ func TestRunMigrationTest_Dataset_FailurePath(t *testing.T) {
 			path := writeManifest(c, test.manifest, test.files)
 
 			report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
-				Runtime: must.Must(builtin.New()),
+				Runtime: builtintest.Runtime(),
 				DBURL:   test.dbURL,
 				Cases:   []dbtest.Case{datasetCase(path)},
 			})
@@ -98,7 +97,7 @@ func TestRunSchemaTest_Dataset_FailurePath(t *testing.T) {
 	path := writeManifest(c, "tables:\n  - {table: t, csv: t.csv}\n", map[string]string{"t.csv": "id\n1\n"})
 
 	report, err := dbtest.RunSchemaTest(context.Background(), dbtest.SchemaOptions{
-		Runtime: must.Must(builtin.New()),
+		Runtime: builtintest.Runtime(),
 		Cases:   []dbtest.Case{datasetCase(path)},
 	})
 
@@ -116,7 +115,7 @@ func TestRunMigrationTest_ASkippedDatasetCaseReadsNothing(t *testing.T) {
 	skipped.Skip = true
 
 	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
-		Runtime: must.Must(builtin.New()),
+		Runtime: builtintest.Runtime(),
 		Cases:   []dbtest.Case{skipped},
 	})
 

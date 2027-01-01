@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -72,7 +71,7 @@ func TestCompareWithDatabaseInfo_CockroachStringType_HappyPath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), stringColumn(test.declared), builtStringColumn(test.built),
-				catalog.ServerInfo{Dialect: "cockroachdb", Schema: "public"}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: "cockroachdb", Schema: "public"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -104,7 +103,7 @@ func TestCompareWithDatabaseInfo_CockroachStringType_FailurePath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), stringColumn(test.declared), builtStringColumn(test.built),
-				catalog.ServerInfo{Dialect: test.dialect, Schema: "public"}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, Schema: "public"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

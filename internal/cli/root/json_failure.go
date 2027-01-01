@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/flagvalue"
 )
 
 type reportWriter struct {
@@ -57,5 +58,5 @@ func jsonRequested(cmd *cobra.Command) bool {
 	enabled, _ := flags.GetBool("json")
 	format, _ := flags.GetString("format")
 	report, _ := flags.GetString("report")
-	return enabled || format == "json" || report == "json"
+	return enabled || flagvalue.Is(format, "json") || flagvalue.Is(report, "json")
 }

@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -26,7 +25,7 @@ func TestSQLServerDeclarationIdentity_FullTextOnCaseSensitiveTables(t *testing.T
 	}
 	current := &catalog.Database{Tables: []catalog.Table{{Schema: "dbo", Name: "Items"}, {Schema: "dbo", Name: "items"}}, FullTextIndexes: []schemaext.FullTextIndex{held}}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FullText, qt.IsNotNil)
@@ -48,7 +47,7 @@ func TestSQLServerDeclarationIdentity_StorageOnCaseSensitiveTables(t *testing.T)
 			desired := &schemamodel.Database{Tables: []schemamodel.Table{{Schema: "dbo", Name: "Items", StructName: "Capital"}, {Schema: "dbo", Name: "items", StructName: "Lower"}}}
 			current := &catalog.Database{Tables: []catalog.Table{{Schema: "dbo", Name: "Items", Mode: &row.mode}, {Schema: "dbo", Name: "items"}}}
 
-			_, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, must.Must(builtin.New()))
+			_, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, "table dbo.Items: "+row.want)
@@ -71,7 +70,7 @@ func TestSQLServerDeclarationIdentity_CaseInsensitiveCatalog(t *testing.T) {
 		DefinedTypes: []schemaext.SQLServerType{{Schema: "dbo", Name: "Amount", Base: "INT"}},
 	}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, desired, current, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, desired, current, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FullText, qt.IsNil)
@@ -86,7 +85,7 @@ func TestSQLServerDeclarationIdentity_DefaultSchema(t *testing.T) {
 	semantics.DefaultSchema = "app"
 	info := catalog.ServerInfo{Schema: "app", Dialect: platform.SQLServer, IdentifierSemantics: semantics}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, info, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, info, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FullText, qt.IsNil)
@@ -97,7 +96,7 @@ func TestSQLServerDeclarationIdentity_AliasOnCaseSensitiveCatalog(t *testing.T) 
 	desired := &schemamodel.Database{DefinedTypes: []schemaext.SQLServerType{{Name: "amount", Base: "INT"}}}
 	current := &catalog.Database{DefinedTypes: []schemaext.SQLServerType{{Schema: "dbo", Name: "Amount", Base: "INT"}}}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.DefinedTypes, qt.HasLen, 2)
@@ -107,7 +106,7 @@ func TestSQLServerDeclarationIdentity_AliasOnCaseSensitiveCatalog(t *testing.T) 
 
 func TestSQLServerDeclarationIdentity_TableTypeAlias(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	types := func(reference string) []schemaext.SQLServerType {
 		return []schemaext.SQLServerType{
 			{Schema: "dbo", Name: "Amount", Base: "INT"},

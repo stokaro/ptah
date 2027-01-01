@@ -151,7 +151,7 @@ func TestMigrateGenerateRefusesAnUnknownRevisionFormatFailure(t *testing.T) {
 func TestMigrateGenerateProjectConfigPrecedence(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
-	c.Assert(os.WriteFile(filepath.Join(dir, "ptah.yaml"), []byte("migrate:\n  generate:\n    shadow_db: postgres://localhost/ptah_shadow\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "ptah.yaml"), []byte("dev: postgres://localhost/ptah_shadow\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"), []byte(`env "local" {
   dev = "postgres://localhost/atlas_shadow"
 }

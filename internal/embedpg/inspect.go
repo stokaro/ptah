@@ -721,22 +721,6 @@ func versionColumnsOf(spec embedgen.Spec) []string {
 	return nil
 }
 
-// CountGenerationRows counts the vectors a generation holds.
-func CountGenerationRows(
-	ctx context.Context, db queryRower, generation embedstore.Generation,
-) (int, error) {
-	// #nosec G201 -- relation and column names from the registry, through
-	// qualify and quoteIdentifier.
-	query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = $1",
-		qualify(generation.TargetSchema, generation.TargetTable),
-		quoteIdentifier(generation.TargetColumn+GenerationSuffix))
-	var count int
-	if err := db.QueryRowContext(ctx, query, generation.Identity).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count the rows of generation %s: %w", generation.Identity, err)
-	}
-	return count, nil
-}
-
 // GenerationIndexName is the name of the index the registry row's generation
 // built, if it built one.
 //
@@ -849,14 +833,16 @@ func RetireTable(
 	return nil
 }
 
-// RetireColumns drops a generation's vector column and its metadata.
+// RetireColumns drops a generation's vector column and its metadata. Columns
+// that are already gone, with their relation or without it, are no error, for
+// the reason [RetireTable] gives.
 func RetireColumns(
 	ctx context.Context, db contextExecer, generation embedstore.Generation,
 ) error {
 	for _, suffix := range append([]string{""}, MetadataSuffixes()...) {
 		// #nosec G201 -- relation and column names from the registry, through
 		// qualify and quoteIdentifier.
-		drop := fmt.Sprintf("ALTER TABLE %s DROP COLUMN IF EXISTS %s",
+		drop := fmt.Sprintf("ALTER TABLE IF EXISTS %s DROP COLUMN IF EXISTS %s",
 			qualify(generation.TargetSchema, generation.TargetTable),
 			quoteIdentifier(generation.TargetColumn+suffix))
 		if _, err := db.ExecContext(ctx, drop); err != nil {

@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/sqlite/sqlitetable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/sqlitevirtual"
@@ -108,7 +108,7 @@ func TestCompareRefusesToPlanDroppingALiveVirtualTable(t *testing.T) {
 				t.Context(), desired,
 				database,
 				catalog.ServerInfo{Dialect: "sqlite"},
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err != nil, qt.Equals, tt.wantErr)

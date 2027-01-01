@@ -14,6 +14,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/builtinlowering"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/modelast"
 )
 
@@ -44,7 +45,7 @@ func userTypeOrderDatabase() schemamodel.Database {
 func TestCollectDatabase_CreatesUserTypesBeforeTheTypesThatNameThem(t *testing.T) {
 	c := qt.New(t)
 
-	statements := must.Must(modelast.CollectDatabase(userTypeOrderDatabase(), "postgres", builtinlowering.ForTarget(context.Background(), must.Must(builtin.New()), "postgres", capability.ForDialect("postgres"))))
+	statements := must.Must(modelast.CollectDatabase(userTypeOrderDatabase(), "postgres", builtinlowering.ForTarget(context.Background(), builtintest.Runtime(), "postgres", capability.ForDialect("postgres"))))
 	sql, err := builtin.RenderSQL("postgres", statements.Statements...)
 	c.Assert(err, qt.IsNil)
 

@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -41,7 +40,7 @@ func TestCompareWithDialect_SQLServerRoutineSignature(t *testing.T) {
 				Language: "sql", Security: "INVOKER", Volatility: "VOLATILE", Body: "BEGIN RETURN 1 END",
 			}}}
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.SQLServer, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.SQLServer, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(changedParts(diff.FunctionsModified), qt.DeepEquals, test.want)

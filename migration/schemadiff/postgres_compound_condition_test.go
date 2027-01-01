@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -104,7 +103,7 @@ func TestCompare_PostgreSQLCompoundCheck_HappyPath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared,
 				accountsHeld("", catalog.Constraint{Name: "ck", CheckClause: new(test.stored)}),
-				postgresInfo(), nil, must.Must(builtin.New()))
+				postgresInfo(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -119,7 +118,7 @@ func TestCompare_PostgreSQLCompoundCheck_HappyPath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared,
 				accountsHeld("", catalog.Constraint{Name: test.held, CheckClause: new(test.stored)}),
-				postgresInfo(), nil, must.Must(builtin.New()))
+				postgresInfo(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -150,7 +149,7 @@ func TestCompare_PostgreSQLCompoundCheck_AnotherCondition(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared,
 				accountsHeld("", catalog.Constraint{Name: "ck", CheckClause: new(test.stored)}),
-				postgresInfo(), nil, must.Must(builtin.New()))
+				postgresInfo(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"ck"})
@@ -225,7 +224,7 @@ func TestCompare_PostgreSQLListOverCastElements_HappyPath(t *testing.T) {
 				}},
 			}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, postgresInfo(), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, postgresInfo(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -298,7 +297,7 @@ func TestCompare_PostgreSQLListOverCastElements_AnotherList(t *testing.T) {
 				}},
 			}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, postgresInfo(), nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, postgresInfo(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
@@ -330,7 +329,7 @@ func TestCompare_PostgreSQLDerivedNameMeetsAnotherCondition(t *testing.T) {
 			catalog.Constraint{Name: "accounts_check", CheckClause: new("((n = ANY (ARRAY[1, 2, 3])) OR (a > 0))")},
 			catalog.Constraint{Name: "accounts_n_check", CheckClause: new("((n > 0) AND (n < 100))")},
 		),
-		postgresInfo(), nil, must.Must(builtin.New()))
+		postgresInfo(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -349,7 +348,7 @@ func TestCompare_PostgreSQLDerivedNameMeetsAnotherCondition_Replaced(t *testing.
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared,
 		accountsHeld("", catalog.Constraint{Name: "accounts_check", CheckClause: new("((n = ANY (ARRAY[1, 2, 3])) OR (a > 0))")}),
-		postgresInfo(), nil, must.Must(builtin.New()))
+		postgresInfo(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"accounts_check"})
@@ -373,7 +372,7 @@ func TestCompare_PostgreSQLCompoundDefault_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), accountsDeclared(test.declared),
-				accountsHeld(test.stored), postgresInfo(), nil, must.Must(builtin.New()))
+				accountsHeld(test.stored), postgresInfo(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
@@ -387,7 +386,7 @@ func TestCompare_PostgreSQLCompoundDefault_AnotherDefault(t *testing.T) {
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), accountsDeclared("(1 + 2) * 3"),
-		accountsHeld("(1 + (2 * 3))"), postgresInfo(), nil, must.Must(builtin.New()))
+		accountsHeld("(1 + (2 * 3))"), postgresInfo(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)

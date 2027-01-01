@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 )
@@ -292,7 +291,7 @@ func TestAssess_ThePlannerCarriesTheComparisonsAnswer(t *testing.T) {
 		for _, answer := range answers {
 			t.Run(dialect+"/"+answer.name, func(t *testing.T) {
 				c := qt.New(t)
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				diff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
 					TableName: "t",
 					ColumnsModified: []difftypes.ColumnDiff{{

@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -34,7 +34,7 @@ func TestToDBSchema_ReportsTheCheckOptionLevel(t *testing.T) {
 			c := qt.New(t)
 			db := &schemamodel.Database{Views: []schemamodel.View{{Name: "own_rows", Body: "SELECT 1", WithCheck: test.withCheck, LocalCheck: test.local}}}
 
-			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 			c.Assert(got.Views, qt.HasLen, 1)
 			c.Assert(got.Views[0].CheckOption, qt.Equals, test.want)

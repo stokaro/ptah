@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -23,7 +22,7 @@ import (
 // declaration gives the column the default declared.
 func ownedSequencePlan(c *qt.C, dialect, ownedBy, declared string) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := styleDeclaredWith(func(d *schemamodel.Database) {
 		d.Fields = append(d.Fields, schemamodel.Field{StructName: "Owner", Name: "code", Type: "bigint", Nullable: true, DefaultExpr: declared})
 		d.Sequences = []schemamodel.Sequence{{Name: "s", Schema: "public"}, {Name: "s2", Schema: "public"}}
@@ -57,7 +56,7 @@ func ownedSequenceStatements(statements []string) []string {
 // again.
 func TestOwnedSequenceDefault_ARemovedSequenceLeavesOnce(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := styleDeclaredWith(func(d *schemamodel.Database) {
 		d.Fields = append(d.Fields, schemamodel.Field{StructName: "Owner", Name: "code", Type: "bigint", Nullable: true})
 	})
@@ -86,7 +85,7 @@ func TestOwnedSequenceDefault_ARemovedSequenceLeavesOnce(t *testing.T) {
 // not its default, which CockroachDB takes with the owner in place.
 func TestOwnedSequenceDefault_AColumnChangeThatKeepsTheDefault(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := styleDeclaredWith(func(d *schemamodel.Database) {
 		d.Fields = append(d.Fields, schemamodel.Field{StructName: "Owner", Name: "code", Type: "bigint", DefaultExpr: "nextval('s')"})
 		d.Sequences = []schemamodel.Sequence{{Name: "s", Schema: "public"}}
@@ -116,7 +115,7 @@ func TestOwnedSequenceDefault_AColumnChangeThatKeepsTheDefault(t *testing.T) {
 // with the sequence.
 func TestOwnedSequenceDefault_AnotherSchema(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "Owner", Name: "owners", Schema: "app"}},
 		Fields: []schemamodel.Field{

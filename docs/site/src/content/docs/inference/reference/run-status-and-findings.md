@@ -22,7 +22,7 @@ $ ptah inference status --spec spec.yaml --db-url "$DB" --run-id 2026-08-article
 run 2026-08-articles: caught_up, running
   - generation: 31122cc8322d44317514ca2b54f29853f1c43d19ecd3b2a1b183320ef8f5bb37
   - scanned 48231, embedded 48200, skipped 31, deleted 0
-  - 965 batches committed, 0 retries since the last one
+  - 965 batches committed
   - 6104382 prompt tokens, 6104382 total, as the provider reported them
   - snapshot boundary: 8842
   - catch-up watermark: 9017
