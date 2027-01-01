@@ -1,6 +1,7 @@
 // Picks the release archive for one platform and the checksums.txt that
-// verifies it. Prints the archive name, the archive URL and the checksums URL,
-// one per line.
+// verifies it. Prints the archive name, the archive URL, the checksums URL, the
+// release tag and the URL of the signature of checksums.txt, one per line. The
+// last line is empty for a release without a signature.
 //
 // Exit status:
 //   0  both were found
@@ -38,3 +39,5 @@ if (!checksums) {
 console.log(archive.name);
 console.log(archive.browser_download_url);
 console.log(checksums.browser_download_url);
+console.log(tag);
+console.log(assets.find((candidate) => candidate.name === "checksums.txt.sigstore.json")?.browser_download_url ?? "");

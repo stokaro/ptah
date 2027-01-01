@@ -81,6 +81,25 @@ run_mutation "a release with no checksums.txt falls through to the source build"
 		exit 0
 		;;'
 
+run_mutation "a signature that does not match is accepted" \
+	'	if ! cosign verify-blob' \
+	'	if false && cosign verify-blob'
+run_mutation "a release without a signature is accepted" \
+	'if [[ -z "$signature_url" ]]; then' \
+	'verify_signature=false
+	if false; then'
+run_mutation "the identity does not name the tag" \
+	'@refs/tags/$release_tag"' \
+	'@refs/heads/master"'
+run_mutation "a missing cosign skips the verification" \
+	'	printf '"'"'verify-signature needs cosign' \
+	'	verify_signature=false; true || printf '"'"'verify-signature needs cosign'
+run_mutation "a missing archive is built from source without a signature" \
+	'		if [[ "$verify_signature" == true ]]; then
+			printf '"'"'refusing to build' \
+	'		if false; then
+			printf '"'"'refusing to build'
+
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-install-selftest: $failures mutation(s) were not refused" >&2
 	exit 1
