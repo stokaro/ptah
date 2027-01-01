@@ -38,13 +38,18 @@ func failedBuildDir(c *qt.C, up string) string {
 	return dir
 }
 
-// failedBuildExec runs statement on the database at target.
+// failedBuildExec runs statement on the database at target. YugabyteDB can
+// answer it with SQLSTATE 40001, a schema version mismatch, while the failed
+// build before it still reaches the nodes, and the statement then runs again.
 func failedBuildExec(c *qt.C, target, statement string) {
 	c.Helper()
 	conn, err := dbschema.ConnectToDatabase(c.Context(), target)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
-	_, err = conn.ExecContext(c.Context(), statement)
+	err = retryOnRestartRead(c.Context(), func() error {
+		_, err := conn.ExecContext(c.Context(), statement)
+		return err
+	})
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 }
 
