@@ -1250,7 +1250,8 @@ Zero or a negative duration tries each lock once without waiting.
 - PostgreSQL, YugabyteDB 2025.1 and later, MySQL, MariaDB, and SQL Server use session advisory
   locks;
 - SQLite, ClickHouse, and CockroachDB use an operating-system lock keyed by
-  normalized database identity;
+  normalized database identity. An in-memory SQLite database takes none, because
+  no other process can reach it;
 - dialects without a safe dev-database lock fail before cleanup.
 
 Local PGlite Socket clients share one PostgreSQL session, so a PostgreSQL
