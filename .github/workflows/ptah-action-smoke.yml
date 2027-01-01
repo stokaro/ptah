@@ -72,6 +72,66 @@ jobs:
       - name: Generate and lint migrations with an existing checksum file
         run: PTAH_BIN="$RUNNER_TEMP/ptah" bash scripts/smoke-action-generation.sh
 
+      - name: Rebase the migrations of a branch and push the result
+        run: PTAH_BIN="$RUNNER_TEMP/ptah" bash scripts/smoke-action-rebase.sh
+
+      # The scripts of the step above run here as the action runs them: with
+      # the inputs of action.yml and the installer of the directory above. This
+      # checkout is the base branch on a push and no branch at all on a pull
+      # request, so the base is named and the action has nothing to rebase.
+      - name: Run the local rebase action on the base branch
+        id: rebase
+        uses: ./.github/actions/ptah/rebase
+        with:
+          binary-path: ${{ runner.temp }}/ptah
+          base-branch: smoke
+          branch: smoke
+      - name: Require the rebase action to report nothing to do
+        env:
+          REBASED: ${{ steps.rebase.outputs.rebased }}
+        run: test "$REBASED" = false
+
+      - name: Create a project in a subdirectory
+        run: |
+          mkdir -p smoke-service/migrations
+          cat >smoke-service/ptah.yaml <<'YAML'
+          env:
+            ci:
+              url: sqlite://app.db
+              exclude: [skipme]
+          YAML
+          printf 'CREATE TABLE users (id INTEGER PRIMARY KEY);\nCREATE TABLE skipme (id INTEGER PRIMARY KEY);\n' >smoke-service/schema.sql
+          printf 'CREATE TABLE notes (id INTEGER PRIMARY KEY, extra TEXT);\nCREATE INDEX one_extra ON notes (extra);\n' >smoke-service/migrations/0000000001_a.up.sql
+          printf 'DROP TABLE notes;\n' >smoke-service/migrations/0000000001_a.down.sql
+          printf 'ALTER TABLE notes DROP COLUMN extra;\n' >smoke-service/migrations/0000000002_b.up.sql
+          printf 'ALTER TABLE notes ADD COLUMN extra TEXT;\n' >smoke-service/migrations/0000000002_b.down.sql
+
+      # The environment names the database and the excluded table, and only a
+      # replay on the dev database finds that the second migration cannot run.
+      - name: Run local Ptah action on that project
+        id: project
+        continue-on-error: true
+        uses: ./.github/actions/ptah
+        with:
+          working-directory: smoke-service
+          env: ci
+          binary-path: ${{ runner.temp }}/ptah
+          setup-go: "false"
+          schema-file: schema.sql
+          lint-dev-url: sqlite://lint.db
+          output-dir: reports
+          comment: "false"
+      - name: Require the project settings in the reports
+        env:
+          OUTCOME: ${{ steps.project.outcome }}
+          PLAN_PATH: ${{ steps.project.outputs.plan-path }}
+          LINT_PATH: ${{ steps.project.outputs.lint-path }}
+        run: |
+          test "$OUTCOME" = failure
+          grep -q 'CREATE TABLE "users"' "$PLAN_PATH"
+          if grep -q 'CREATE TABLE "skipme"' "$PLAN_PATH"; then exit 1; fi
+          grep -q 'replay migration 2 on dev database' "$LINT_PATH"
+
       - name: Create smoke schema source
         run: |
           mkdir -p "$RUNNER_TEMP/ptah-action-models"
