@@ -50,10 +50,12 @@ type lostLock struct {
 
 // lostLockRun is what one run did when its lock's session ended.
 type lostLockRun struct {
-	// taken is 1 when another session got the lock while the run's statement
-	// was still going.
-	taken  int64
-	err    error
+	// taken is 1 when another session got the lock after its holder ended, and
+	// ended names that holder.
+	taken int64
+	ended string
+	err   error
+	// lasted is the time of the run alone, without the wait for the lock.
 	lasted time.Duration
 	// after is how many tables the statement behind the running one created.
 	after int64
@@ -76,26 +78,29 @@ func runUntilItsLockIsLost(c *qt.C, lock lostLock, conn, watcher, taker *dbschem
 	m = m.WithMigrationsTable("", lostLockRevisions).WithMigrationLockName(lostLockName)
 
 	ctx, cancel := context.WithCancel(c.Context())
-	var runErr error
+	var run lostLockRun
 	var running sync.WaitGroup
-	started := time.Now()
-	running.Go(func() { runErr = m.MigrateUp(ctx) })
+	running.Go(func() {
+		started := time.Now()
+		run.err = m.MigrateUp(ctx)
+		run.lasted = time.Since(started)
+	})
 	// A test that fails on the way ends its run too: the sleep and the lock
 	// would outlive it and hold up the next test.
 	c.Cleanup(func() {
 		cancel()
 		running.Wait()
 	})
-	holder := lockHolder(c, watcher, lock.holder, lock.holderArg)
-	// The session is ended once the statement runs, after the lock was taken
-	// and checked.
+	// The holder is read once the statement runs. A run can take a lock before
+	// that and give it back, and the session read then is not the one that
+	// holds the lock under the statement.
 	waitForStatement(c, watcher, lock.running, lock.runningArg)
+	holder := lockHolder(c, watcher, lock.holder, lock.holderArg)
 	_, err = watcher.ExecContext(c.Context(), fmt.Sprintf(lock.kill, holder))
 	c.Assert(err, qt.IsNil)
-	run := lostLockRun{taken: takeLock(c, taker, lock.tryLock, lock.lockArg)}
+	taken := takeLock(c, taker, lock.tryLock, lock.lockArg)
 	running.Wait()
-	run.err = runErr
-	run.lasted = time.Since(started)
+	run.taken, run.ended = taken, holder
 	run.after = scalarInt(c, taker, lock.exists, lostLockAfter)
 	return run
 }
@@ -107,7 +112,7 @@ func runUntilItsLockIsLost(c *qt.C, lock lostLock, conn, watcher, taker *dbschem
 // statement, so the server gave no answer.
 func assertStoppedByTheLostLock(c *qt.C, lock lostLock, run lostLockRun) {
 	c.Helper()
-	c.Assert(run.taken, qt.Equals, int64(1))
+	c.Assert(run.taken, qt.Equals, int64(1), qt.Commentf("the session %s was ended, and the run ended after %s with %v", run.ended, run.lasted, run.err))
 	c.Assert(dblock.IsLost(run.err), qt.IsTrue, qt.Commentf("error: %v", run.err))
 	c.Assert(run.err, qt.ErrorMatches, `(?s)migration lock for migrate up: advisory lock "`+lostLockName+`" on `+
 		lock.dialect+` was lost while it was held.*`)
@@ -259,17 +264,17 @@ func lockHolder(c *qt.C, conn *dbschema.DatabaseConnection, query string, arg an
 	return ""
 }
 
-// takeLock asks for the lock until it is granted or ten seconds pass, and
-// returns the last answer.
+// takeLock asks for the lock until it is granted or a minute passes, and returns
+// the last answer.
 //
 // KILL and pg_terminate_backend return once the server has been told to end
 // the session, and the session gives its locks back when it has ended, a moment
 // later. In CI on MySQL 26.7, GET_LOCK(name, 0) straight after KILL once
 // answered 0. A lock nobody gives back is still not granted, so the answer is
-// still 0 when the ten seconds are up.
+// still 0 when the minute is up.
 func takeLock(c *qt.C, conn *dbschema.DatabaseConnection, query string, arg any) int64 {
 	c.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	var taken int64
 	for time.Now().Before(deadline) {
 		taken = scalarInt(c, conn, query, arg)
