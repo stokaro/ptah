@@ -1,4 +1,4 @@
-package mysql_test
+package mysqllike_test
 
 import (
 	"testing"
@@ -8,12 +8,12 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/dialect/clickhouse/chast"
-	"ptah.run/engine/builtin/internal/dialects/mysql"
+	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
 
 func renderMySQL(t *testing.T, nodes ...ast.Node) string {
 	t.Helper()
-	r := mysql.New()
+	r := mysqllike.New("mysql")
 	r.Reset()
 	for _, n := range nodes {
 		if err := n.Accept(r); err != nil {
@@ -192,7 +192,7 @@ func TestMySQL_AlterTable_ClickHouseSkippingIndexRefused(t *testing.T) {
 	alter := &ast.AlterTableNode{Name: "events", Operations: []ast.AlterOperation{
 		&ast.ExtensionAlterOperation{Payload: &chast.AddSkippingIndex{Name: "idx_e_src", Expression: "source"}},
 	}}
-	r := mysql.New()
+	r := mysqllike.New("mysql")
 	out, err := r.Render(alter)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(out, qt.Equals, "")

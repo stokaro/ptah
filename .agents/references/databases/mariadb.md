@@ -1,7 +1,7 @@
 # MariaDB
 
 Start with `internal/builtindialects/mariadb.go` and
-`engine/builtin/internal/dialects/mariadb`. Catalog and planning owners are
+`engine/builtin/internal/dialects/mysqllike`. Catalog and planning owners are
 `internal/dbschema/mysql` and `internal/planner/dialects/mysql`. Shared code
 must select MariaDB's capabilities and grammar explicitly.
 

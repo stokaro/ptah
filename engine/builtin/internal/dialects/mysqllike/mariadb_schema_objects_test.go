@@ -1,4 +1,4 @@
-package mariadb_test
+package mysqllike_test
 
 import (
 	"testing"

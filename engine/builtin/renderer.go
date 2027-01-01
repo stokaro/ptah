@@ -60,9 +60,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
-	"ptah.run/engine/builtin/internal/dialects/mariadb"
 	"ptah.run/engine/builtin/internal/dialects/mssql"
-	"ptah.run/engine/builtin/internal/dialects/mysql"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 	"ptah.run/engine/builtin/internal/dialects/oracle"
 	"ptah.run/engine/builtin/internal/dialects/postgres"
@@ -149,10 +147,8 @@ func NewRendererWithCapabilities(dialect string, caps capability.Capabilities) (
 			return nil, err
 		}
 		raw = postgres.NewWithCapabilities(caps, normalizedDialect).WithOwners(owners)
-	case platform.MySQL:
-		raw = mysql.NewWithCapabilities(caps)
-	case platform.MariaDB:
-		raw = mariadb.NewWithCapabilities(caps)
+	case platform.MySQL, platform.MariaDB:
+		raw = mysqllike.NewWithCapabilities(normalizedDialect, caps)
 	case platform.ClickHouse:
 		raw = clickhouse.NewWithCapabilities(caps)
 	case platform.SQLite:

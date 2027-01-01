@@ -6,8 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
-	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
 
@@ -69,8 +67,7 @@ func TestVisitNode_CreateTableCarriesTheTableComment(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			writer := &bufwriter.Writer{}
-			renderer := mysqllike.NewWithCapabilities("mysql", writer, capability.ForDialect("mysql"))
+			renderer := mysqllike.New("mysql")
 			table := &ast.CreateTableNode{
 				Name:    "customers",
 				Comment: test.comment,
