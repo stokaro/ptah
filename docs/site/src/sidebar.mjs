@@ -269,6 +269,7 @@ export const sidebar = [
       { slug: 'operate/database-credentials' },
       { slug: 'operate/oci-registry', label: 'Use OCI registries' },
       { slug: 'operate/object-storage', label: 'Use object storage' },
+      { slug: 'operate/deployment-reports', label: 'Record deployments' },
       { slug: 'operate/git-sources', label: 'Pull from Git' },
       { slug: 'operate/https-sources', label: 'Pull from HTTPS' },
       { slug: 'operate/kubernetes-operator' },

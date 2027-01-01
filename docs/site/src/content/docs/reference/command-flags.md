@@ -1453,6 +1453,7 @@ Read the columns as follows.
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
+| `--deployment-label` | `string` | — | `PTAH_DEPLOYMENT_LABEL` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--drift-exclude` | `stringArray` | `[]` | `PTAH_DRIFT_EXCLUDE` | — |
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |

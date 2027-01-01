@@ -150,7 +150,9 @@ reversing them is [a rollback](../../versioned/rollback/) or a forward repair,
 decided by what the failed change did.
 
 Ptah publishes a deployment record to the registry after a successful apply.
-That upload is best-effort, and its failure does not mean the migration failed.
+Give each environment a `--deployment-label`, such as `prod`, so that
+[the record](../deployment-reports/) says where the change ran.
+The upload is best-effort, and its failure does not mean the migration failed.
 Read the exit code of the apply, not the presence of the record, and use
 `--skip-report` where the deploy credential has no push rights.
 

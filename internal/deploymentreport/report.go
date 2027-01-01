@@ -29,6 +29,11 @@ const (
 
 	// SchemaVersion identifies the deployment report JSON contract.
 	SchemaVersion = 1
+
+	// LabelAnnotation is the manifest annotation that repeats the report's
+	// Label, so a listing of the referrers names it without a fetch of each
+	// report. A report with no label has no such annotation.
+	LabelAnnotation = "io.stokaro.ptah.deployment-label"
 )
 
 // Outcome identifies the result of a migration deployment.
@@ -46,14 +51,23 @@ var (
 	deploymentIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	digestPattern       = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	dialectPattern      = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	// labelPattern admits the short names people give environments. It has no
+	// dot, colon, slash or at sign, so a URL or a host name with a domain does
+	// not match, and no uppercase letter and no more than 32 characters, which
+	// leaves out the common shapes of an access key or a token.
+	labelPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 )
 
 // Report contains the non-sensitive facts recorded after a migration run.
 //
 // Report deliberately has no fields for database URLs, hostnames, environment
-// values, local paths, SQL text, or credentials.
+// values, local paths, SQL text, or credentials. Label is the one name the
+// operator writes, and [ValidateLabel] holds its format.
 type Report struct {
-	DeploymentID            string
+	DeploymentID string
+	// Label is the operator's name for where the migrations ran, such as prod.
+	// It is empty when the operator gave none, and is then not written.
+	Label                   string
 	MigrationArtifactDigest string
 	Dialect                 string
 	FromVersion             int64
@@ -84,6 +98,8 @@ type SuccessfulOptions struct {
 	After      *migrator.MigrationStatus
 	StartedAt  time.Time
 	FinishedAt time.Time
+	// Label is written to [Report.Label].
+	Label string
 	// KeyedByPosition is the migrator's [migrator.Migrator.KeyedByPosition]:
 	// the report then names the migrations by the version keys of Before and
 	// After.
@@ -93,6 +109,7 @@ type SuccessfulOptions struct {
 type wireReport struct {
 	SchemaVersion           int       `json:"schema_version"`
 	DeploymentID            string    `json:"deployment_id"`
+	Label                   string    `json:"deployment_label,omitempty"`
 	MigrationArtifactDigest string    `json:"migration_artifact_digest"`
 	Dialect                 string    `json:"dialect"`
 	FromVersion             int64     `json:"from_version"`
@@ -108,6 +125,7 @@ type wireReport struct {
 type keyedWireReport struct {
 	SchemaVersion           int       `json:"schema_version"`
 	DeploymentID            string    `json:"deployment_id"`
+	Label                   string    `json:"deployment_label,omitempty"`
 	MigrationArtifactDigest string    `json:"migration_artifact_digest"`
 	Dialect                 string    `json:"dialect"`
 	FromVersionKey          string    `json:"from_version_key"`
@@ -130,6 +148,7 @@ func NewSuccessfulReport(opts SuccessfulOptions) (Report, error) {
 
 	report := Report{
 		DeploymentID:            "deployment-" + rand.Text(),
+		Label:                   opts.Label,
 		MigrationArtifactDigest: opts.Subject.Digest.String(),
 		Dialect:                 opts.Dialect,
 		FromVersion:             opts.Before.CurrentVersion,
@@ -252,10 +271,7 @@ func Publish(
 	if err != nil {
 		return ociartifact.PushResult{}, err
 	}
-	return client.AttachResolved(ctx, subjectRef, subject, reportFS, ociartifact.AttachmentOptions{
-		ArtifactType:   ociartifact.DeploymentArtifactType,
-		LayerMediaType: LayerMediaType,
-	})
+	return client.AttachResolved(ctx, subjectRef, subject, reportFS, attachmentOptions(report))
 }
 
 // PublishTo attaches report to subject in target.
@@ -272,10 +288,31 @@ func PublishTo(
 	if err != nil {
 		return ociartifact.PushResult{}, err
 	}
-	return ociartifact.AttachTo(ctx, target, subject, reportFS, ociartifact.AttachmentOptions{
+	return ociartifact.AttachTo(ctx, target, subject, reportFS, attachmentOptions(report))
+}
+
+// attachmentOptions describes the referrer that carries report.
+func attachmentOptions(report Report) ociartifact.AttachmentOptions {
+	opts := ociartifact.AttachmentOptions{
 		ArtifactType:   ociartifact.DeploymentArtifactType,
 		LayerMediaType: LayerMediaType,
-	})
+	}
+	if report.Label != "" {
+		opts.Annotations = map[string]string{LabelAnnotation: report.Label}
+	}
+	return opts
+}
+
+// ValidateLabel refuses a label no report can carry, with an error that wraps
+// [ErrInvalidReport] and does not repeat the value, which may be a URL or a
+// credential somebody passed by mistake. The empty label is valid: the report
+// then has none.
+func ValidateLabel(label string) error {
+	if label == "" || labelPattern.MatchString(label) {
+		return nil
+	}
+	return invalidField("a deployment label is a lowercase letter followed by up to 31 " +
+		"lowercase letters, digits, hyphens or underscores, such as prod")
 }
 
 func validateSubject(report Report, subject ocispec.Descriptor) error {
@@ -291,6 +328,9 @@ func validate(report Report) error {
 	}
 	if !deploymentIDPattern.MatchString(report.DeploymentID) {
 		return invalidField("deployment ID has an invalid format")
+	}
+	if err := ValidateLabel(report.Label); err != nil {
+		return err
 	}
 	if report.MigrationArtifactDigest == "" {
 		return invalidField("migration artifact digest is required")
@@ -380,6 +420,7 @@ func marshal(report Report) ([]byte, error) {
 	var canonical any = wireReport{
 		SchemaVersion:           SchemaVersion,
 		DeploymentID:            report.DeploymentID,
+		Label:                   report.Label,
 		MigrationArtifactDigest: report.MigrationArtifactDigest,
 		Dialect:                 report.Dialect,
 		FromVersion:             report.FromVersion,
@@ -393,6 +434,7 @@ func marshal(report Report) ([]byte, error) {
 		canonical = keyedWireReport{
 			SchemaVersion:           SchemaVersion,
 			DeploymentID:            report.DeploymentID,
+			Label:                   report.Label,
 			MigrationArtifactDigest: report.MigrationArtifactDigest,
 			Dialect:                 report.Dialect,
 			FromVersionKey:          report.FromVersionKey,

@@ -73,6 +73,7 @@ const (
 	webhookFlag              = "webhook"
 	plainHTTPFlag            = "plain-http"
 	skipReportFlag           = "skip-report"
+	deploymentLabelFlag      = "deployment-label"
 	jsonFlag                 = "json"
 	expectSequenceFlag       = "expect-sequence"
 )
@@ -109,6 +110,7 @@ type options struct {
 	webhook              string
 	plainHTTP            bool
 	skipReport           bool
+	deploymentLabel      string
 	connectTimeout       string
 	configPath           string
 	envName              string
@@ -166,6 +168,9 @@ type deploymentReportPublication struct {
 	finishedAt time.Time
 	dryRun     bool
 	skip       bool
+	// label is the operator's name for where the migrations ran, empty when
+	// none was given.
+	label string
 	// keyed is the migrator's [migrator.Migrator.KeyedByPosition].
 	keyed bool
 }
@@ -345,6 +350,9 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.webhook, webhookFlag, "", "Webhook URL to POST migration metadata before applying migrations; must return HTTP 200")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.BoolVar(&opts.skipReport, skipReportFlag, false, "Do not attach a deployment report after applying an OCI migration artifact")
+	flags.StringVar(&opts.deploymentLabel, deploymentLabelFlag, "",
+		"Name for where the migrations run, such as prod, recorded in the deployment report and as an annotation of it: "+
+			"a lowercase letter and up to 31 lowercase letters, digits, hyphens or underscores")
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the run's evidence as one JSON document, on success and on failure")
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
 	flags.StringVar(&opts.logFormat, cliobs.LogFormatFlagName, "text", "Log format: text or json")
@@ -552,6 +560,9 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	if err := dbcli.CheckRunAttribution(opts.actor, opts.actorOrigin, opts.runReference); err != nil {
 		return opts, err
 	}
+	if err := checkDeploymentLabel(cmd, opts); err != nil {
+		return opts, err
+	}
 	opts = resolveDriftRequest(cmd, opts, projectCfg)
 	// After the shadow database is resolved, so a project dev_url satisfies
 	// --check-drift, and before the hook is authorized for a run it refuses.
@@ -651,10 +662,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	if err := refuseEmptyToVersion(resolvedOpts.toVersion); err != nil {
 		return err
 	}
-	source, err := migrationsource.Resolve(cmd.Context(), migrationsDir, migrationsource.Options{
-		DirFormat: settings.dirFormat,
-		PlainHTTP: opts.plainHTTP,
-	})
+	source, err := resolveMigrations(cmd, migrationsDir, settings.dirFormat, opts)
 	if err != nil {
 		return err
 	}
@@ -856,6 +864,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		finishedAt: time.Now(),
 		dryRun:     opts.dryRun,
 		skip:       opts.skipReport,
+		label:      opts.deploymentLabel,
 		keyed:      mig.KeyedByPosition(),
 	})
 
@@ -1389,6 +1398,40 @@ func runIntegrityGate(
 	})
 }
 
+// checkDeploymentLabel refuses a label the report could not carry, and a typed
+// one on a run that was told to attach no report. It asks neither a registry
+// nor a database, so the run refuses before it opens one: the report is
+// published after the migrations, where a refusal comes too late.
+func checkDeploymentLabel(cmd *cobra.Command, opts options) error {
+	if err := deploymentreport.ValidateLabel(opts.deploymentLabel); err != nil {
+		return cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf("--%s: %w", deploymentLabelFlag, err), deploymentLabelFlag)
+	}
+	if opts.skipReport && cmdflags.SetOnCommandLine(cmd.Flags(), deploymentLabelFlag) {
+		return fmt.Errorf("--%s names the deployment report, and --%s attaches none", deploymentLabelFlag, skipReportFlag)
+	}
+	return nil
+}
+
+// resolveMigrations reads the migration directory the run applies. A typed
+// --deployment-label is refused over a source no report can be attached to.
+func resolveMigrations(
+	cmd *cobra.Command, migrationsDir string, format migrationfile.DirFormat, opts *options,
+) (migrationsource.Source, error) {
+	source, err := migrationsource.Resolve(cmd.Context(), migrationsDir, migrationsource.Options{
+		DirFormat: format,
+		PlainHTTP: opts.plainHTTP,
+	})
+	if err != nil {
+		return migrationsource.Source{}, err
+	}
+	if source.OCI == nil && cmdflags.SetOnCommandLine(cmd.Flags(), deploymentLabelFlag) {
+		return migrationsource.Source{}, fmt.Errorf(
+			"--%s names the deployment report of an OCI migration artifact, and --%s %s is not one",
+			deploymentLabelFlag, migrationsFlag, source.Display)
+	}
+	return source, nil
+}
+
 func publishDeploymentReportIfNeeded(
 	ctx context.Context,
 	runtime *cliobs.Runtime,
@@ -1420,6 +1463,7 @@ func publishDeploymentReportIfNeeded(
 			After:           publication.after,
 			StartedAt:       publication.startedAt,
 			FinishedAt:      publication.finishedAt,
+			Label:           publication.label,
 			KeyedByPosition: publication.keyed,
 		},
 	)

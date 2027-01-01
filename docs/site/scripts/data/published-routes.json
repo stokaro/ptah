@@ -151,6 +151,7 @@
   "/operate/conformance/",
   "/operate/database-credentials/",
   "/operate/deliver/",
+  "/operate/deployment-reports/",
   "/operate/git-sources/",
   "/operate/https-sources/",
   "/operate/inference-migrations/",

@@ -48,6 +48,33 @@ func TestReferrersListsWhatWasAttachedToALayout(t *testing.T) {
 		qt.Commentf("a reopened store reports no artifact type, so this is the half that matters"))
 }
 
+// TestReferrersCarryTheAnnotationsOfALayoutAttachment: a reopened store hands
+// back a predecessor without the manifest's annotations, and a registry's index
+// repeats them, so the listing of a copied artifact would say less than the
+// listing of the original.
+func TestReferrersCarryTheAnnotationsOfALayoutAttachment(t *testing.T) {
+	c := qt.New(t)
+	ctx := context.Background()
+	reference := ociartifact.LayoutScheme + c.TempDir() + "/store:v1"
+	_, err := ociartifact.Push(ctx, reference,
+		fstest.MapFS{"release.json": &fstest.MapFile{Data: []byte(`{}`)}},
+		ociartifact.PushOptions{ArtifactType: releaseTestArtifactType})
+	c.Assert(err, qt.IsNil)
+	_, err = ociartifact.Attach(ctx, reference,
+		fstest.MapFS{"evidence.json": &fstest.MapFile{Data: []byte(`{}`)}},
+		ociartifact.AttachmentOptions{
+			ArtifactType: layoutReadBackArtifactType,
+			Annotations:  map[string]string{"io.stokaro.ptah.deployment-label": "prod"},
+		})
+	c.Assert(err, qt.IsNil)
+
+	listed, err := ociartifact.Referrers(ctx, reference, layoutReadBackArtifactType)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(listed, qt.HasLen, 1)
+	c.Assert(listed[0].Annotations["io.stokaro.ptah.deployment-label"], qt.Equals, "prod")
+}
+
 // TestReferrersFiltersByArtifactTypeInALayout keeps the filter honest: a
 // listing that ignored the type would satisfy the test above by returning
 // everything.

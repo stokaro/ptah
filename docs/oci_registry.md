@@ -693,6 +693,27 @@ Its schema deliberately has no fields for database URLs, hostnames, environment
 values, local paths, SQL text, or credentials. Failed migrations do not publish
 a report.
 
+Environments that apply the same digest attach their reports to the same
+artifact. `--deployment-label` says which report belongs to which environment:
+
+```bash
+ptah migrations up \
+  --db-url "$DATABASE_URL" \
+  --migrations-dir "$MIGRATIONS" \
+  --deployment-label prod
+```
+
+The report then has `"deployment_label": "prod"`, and its manifest has the
+annotation `io.stokaro.ptah.deployment-label`, so
+`ptah oci referrers --type deployment` prints the label without a fetch of each
+report. A label is a lowercase letter and up to 31 lowercase letters, digits,
+hyphens or underscores. Anything else, a URL among it, is refused before the run
+opens the database. The name of a selected `--env` is not used as a label: it is
+free text of the project, and the registry can have other readers. A run without
+the flag records no label. A typed label on a run that attaches no report, one
+with `--skip-report` or a local directory, is refused. `PTAH_DEPLOYMENT_LABEL`
+sets the label for a whole job and refuses no such run.
+
 Reporting is best-effort. If the migration succeeds but the report cannot be
 attached, Ptah prints a warning and the migration command still succeeds. Use
 `--skip-report` when the registry is read-only, referrer writes are prohibited,

@@ -259,38 +259,9 @@ adds `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
 
 ## Understand deployment reporting
 
-After an OCI-backed `migrations up` applies migrations, Ptah tries to attach a
-`deployment.json` referrer to the exact manifest digest it pulled.
-
-The report records:
-
-- a generated deployment ID;
-- the migration artifact digest;
-- the database dialect;
-- before and after versions;
-- versions added to committed revision state, by key where files run under
-  their positions;
-- UTC start and finish timestamps;
-- a `succeeded` outcome.
-
-The report schema has no fields for database URLs, hostnames, environment
-values, local paths, SQL text, or credentials.
-
-No report is attempted for a local migration directory, a dry run, a no-op run,
-a failed migration, or a failed final status check. Report attachment is
-best-effort: a registry failure prints a warning but does not turn a successful
-migration into a failed command.
-
-Use `--skip-report` when the registry is read-only or another system owns the
-deployment record:
-
-```bash
-ptah migrations up \
-  --db-url "$DATABASE_URL" \
-  --migrations-dir "$MIGRATIONS" \
-  --verify-sum \
-  --skip-report
-```
+After an OCI-backed `migrations up` applies migrations, Ptah attaches a
+`deployment.json` report to the manifest digest it pulled. See
+[Record deployments in the registry](../deployment-reports/).
 
 ## Attach lint and plan reports
 
