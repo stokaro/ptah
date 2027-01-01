@@ -42,7 +42,7 @@ func TestReportedIndexKey(t *testing.T) {
 		{name: "parts win over columns", index: catalog.Index{
 			Columns: []string{"ignored"}, Parts: []catalog.IndexPart{{Name: "a", Desc: true}, {Expr: "lower(b)"}},
 		}, want: []catalog.IndexPart{{Name: "a", Desc: true}, {Expr: "lower(b)"}}},
-		{name: "nothing reported", index: catalog.Index{}, want: []catalog.IndexPart{}},
+		{name: "nothing reported", index: catalog.Index{}, want: make([]catalog.IndexPart, 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -57,7 +57,7 @@ func TestWithoutRepeats(t *testing.T) {
 		values, want []string
 	}{
 		{name: "the first of each stays, in order", values: []string{"b", "a", "b", "A", "a"}, want: []string{"b", "a", "A"}},
-		{name: "no values", values: nil, want: []string{}},
+		{name: "no values", values: nil, want: make([]string, 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

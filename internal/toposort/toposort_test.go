@@ -15,7 +15,7 @@ func TestStable(t *testing.T) {
 		dependencies map[string][]string
 		want         []string
 	}{
-		{name: "no nodes", want: []string{}},
+		{name: "no nodes", want: make([]string, 0)},
 		{name: "independent nodes keep caller order", nodes: []string{"c", "a", "b"}, want: []string{"c", "a", "b"}},
 		{
 			name:         "dependencies come before their dependents",
