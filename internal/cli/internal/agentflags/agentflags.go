@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/embedprovider"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/mcpserver"
 	"ptah.run/internal/servertarget"
@@ -78,7 +79,8 @@ type Options struct {
 	AutoApprove   bool
 	AuditLog      string
 	// DatabaseURL is the live database an agent may be permitted to inspect.
-	// It never reaches the model.
+	// It never reaches the model. A build replaces a reference to the address,
+	// env:NAME or file:PATH, with the address it names at startup.
 	DatabaseURL string
 	// DatabaseName is the identity a caller names the target by. It is a label
 	// and carries no authority.
@@ -96,6 +98,10 @@ type Options struct {
 	AllowDatabaseInspect string
 	// SchemaSourceRoots are the directories a declared schema may be read from.
 	SchemaSourceRoots []string
+
+	// resolveDatabaseURL reads the referenced address again, and is nil when
+	// the operator gave the address itself.
+	resolveDatabaseURL func() (string, error)
 }
 
 // Build turns flags into an agent session, refusing anything ambiguous before a
@@ -134,6 +140,9 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 	noop := func() {}
 	if err := refuseDatabaseFlagsWithoutADatabase(cmd, opts); err != nil {
 		return nil, noop, err
+	}
+	if err := resolveDatabaseReference(opts); err != nil {
+		return nil, noop, cmdflags.WithEnvSource(cmd.Flags(), err, DatabaseURLFlag)
 	}
 	if opts.Workspace == "" {
 		if err := refuseWorkspaceFlagsWithoutAWorkspace(cmd, opts); err != nil {
@@ -505,14 +514,39 @@ func resolveTargets(opts *Options) (*agenttarget.Set, error) {
 		return nil, err
 	}
 	target, err := agenttarget.New(agenttarget.Config{
-		Name:  defaultTargetName(opts),
-		URL:   opts.DatabaseURL,
-		Class: class,
+		Name:    defaultTargetName(opts),
+		URL:     opts.DatabaseURL,
+		Resolve: opts.resolveDatabaseURL,
+		Class:   class,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return agenttarget.NewSet(target)
+}
+
+// resolveDatabaseReference reads the address a --database-url reference names.
+//
+// env:NAME and file:PATH are the references the provider profiles of Ptah Assist
+// take for a credential. The address is read here so that a mistyped reference
+// stops the command before a client connects, and again for each connection, so
+// a credential that is rotated in the file is used without a restart. No
+// database URL starts with either word.
+func resolveDatabaseReference(opts *Options) error {
+	scheme, _, found := strings.Cut(strings.TrimSpace(opts.DatabaseURL), ":")
+	if !found || !flagvalue.Is(scheme, "env") && !flagvalue.Is(scheme, "file") {
+		return nil
+	}
+	reference, err := embedprovider.ParseCredentialRef(opts.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("--%s: %w", DatabaseURLFlag, err)
+	}
+	address, err := reference.Resolve()
+	if err != nil {
+		return fmt.Errorf("--%s: %w", DatabaseURLFlag, err)
+	}
+	opts.DatabaseURL, opts.resolveDatabaseURL = address, reference.Resolve
+	return nil
 }
 
 // defaultTargetName is what a caller names the database by: the operator's
@@ -679,7 +713,8 @@ func Register(cmd *cobra.Command) *Options {
 	flags.BoolVar(&opts.AutoApprove, AutoApproveFlag, false,
 		"Apply patches without asking for approval through the client")
 	flags.StringVar(&opts.DatabaseURL, DatabaseURLFlag, "",
-		"Live database an agent may be permitted to inspect; never sent to the model")
+		"Live database an agent may be permitted to inspect; never sent to the model. "+
+			"env:NAME or file:PATH reads the URL from there, again for each connection")
 	flags.StringVar(&opts.DatabaseName, DatabaseNameFlag, "",
 		"Name a caller selects the database by; defaults to the database in the URL")
 	flags.StringVar(&opts.DatabaseClass, DatabaseClassFlag, "",

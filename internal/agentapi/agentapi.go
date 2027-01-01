@@ -635,7 +635,11 @@ func readDatabase(
 	target *agenttarget.Target,
 	req ReadDatabaseRequest,
 ) (*ReadDatabaseResponse, error) {
-	conn, err := dbschema.ConnectToDatabase(ctx, target.URL())
+	address, err := target.URL()
+	if err != nil {
+		return nil, agentdiag.Errorf(agentdiag.CodeConnectionFailed, "connect: %w", err)
+	}
+	conn, err := dbschema.ConnectToDatabase(ctx, address)
 	if err != nil {
 		return nil, connectionError(err)
 	}
@@ -677,7 +681,8 @@ func readDatabase(
 }
 
 // Only advise a retry when the connection failed before a server answered.
-// The same target and credentials back every call in this session.
+// The same target backs every call in this session, and its credentials change
+// only when the operator gave a reference to them.
 func connectionError(err error) error {
 	code := agentdiag.CodeConnectionFailed
 	switch errorkind.Classify(errorkind.TargetConnection(err)) {
