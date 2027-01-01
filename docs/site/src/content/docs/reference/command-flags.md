@@ -1971,7 +1971,9 @@ Read the columns as follows.
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--dialect` | `string` | `postgres` | `PTAH_DIALECT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
+| `--event-time` | `string` | — | `PTAH_EVENT_TIME` | — |
 | `--format` | `string` | `table` | `PTAH_FORMAT` | — |
+| `--namespace` | `string` | — | `PTAH_NAMESPACE` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |

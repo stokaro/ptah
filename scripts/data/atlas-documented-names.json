@@ -26,7 +26,7 @@
     },
     "cloud repo lingraph": {
       "status": "declined",
-      "note": "`ptah schema lineage` writes the graph of a schema."
+      "note": "`ptah schema lineage` writes the graph of a schema, also as OpenLineage."
     },
     "cloud repo list": {
       "status": "declined",

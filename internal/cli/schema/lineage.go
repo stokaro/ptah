@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/jsonreport"
+	"ptah.run/internal/openlineage"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/schemaload"
@@ -30,6 +31,8 @@ const (
 	lineageDialectFlag    = "dialect"
 	lineageFormatFlag     = "format"
 	lineageDBURLFlag      = "db-url"
+	lineageNamespaceFlag  = "namespace"
+	lineageEventTimeFlag  = "event-time"
 )
 
 type schemaLineageOptions struct {
@@ -40,6 +43,8 @@ type schemaLineageOptions struct {
 	schemas        string
 	dialect        string
 	format         string
+	namespace      string
+	eventTime      string
 	plainHTTP      bool
 	configPath     string
 	envName        string
@@ -78,7 +83,16 @@ whose body is a single SELECT resolves to the columns it reads. A procedural
 body is resolved for what it writes -- the tables and columns its INSERT,
 UPDATE, DELETE and TRUNCATE statements name -- and is always reported as
 undecided as well, because its reads are not derived and a silent routine would
-read as one that reads nothing.`,
+read as one that reads nothing.
+
+--format openlineage writes one OpenLineage event for each view, one JSON object
+on each line, for a data catalog to import. The view is the output dataset with
+its column lineage, and the tables it reads are the inputs. An event cannot say
+that a view is undecided, so such a view has none, and standard error names it
+with the reason. The format describes datasets, so routines are left out and named
+there too. --namespace names the server the datasets are on. With --db-url it
+defaults to the host and port of the database, and it never holds a user name or a
+password.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runSchemaLineage(cmd, opts)
@@ -96,7 +110,12 @@ read as one that reads nothing.`,
 		"Trace the schema of a live database instead of a schema source")
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
 	flags.StringVar(&opts.format, lineageFormatFlag, "table",
-		"Output format: table, json, or dot for a Graphviz digraph")
+		"Output format: table, json, dot for a Graphviz digraph, or openlineage for OpenLineage events")
+	flags.StringVar(&opts.namespace, lineageNamespaceFlag, "",
+		"OpenLineage namespace of the datasets, such as postgres://db.example:5432; "+
+			"required with --format openlineage unless --db-url names a server")
+	flags.StringVar(&opts.eventTime, lineageEventTimeFlag, "",
+		"Time of the OpenLineage events, as 2026-01-02T15:04:05Z (default 1970-01-01T00:00:00Z, so that equal schemas give equal output)")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
@@ -113,8 +132,12 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	opts.format = format
+	events, err := lineageEventOptions(cmd, opts)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if opts.dbURL != "" {
-		return runSchemaLineageLive(cmd, opts)
+		return runSchemaLineageLive(cmd, opts, events)
 	}
 	if cmd.Flags().Changed(dbcli.SchemasFlagName) {
 		return cmdutil.Fail(cmd, fmt.Errorf("--schemas requires --db-url"))
@@ -145,10 +168,12 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	document := lineageDocument{
-		Result:   schemalineage.DeriveForDialect(database, opts.dialect),
+		Result:   deriveViewLineage(opts.format, database, opts.dialect),
 		Routines: routines,
+		views:    lineageViews(database),
+		events:   events,
 	}
-	return writeLineage(cmd.OutOrStdout(), opts.format, document)
+	return writeLineage(cmd, opts.format, document)
 }
 
 // lineageFormats are the formats this command writes.
@@ -156,7 +181,7 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 // The list and the dispatch below must agree: a format accepted here and
 // unhandled there would fall through to the table, which is the quiet way a new
 // format ships as a synonym for the old one.
-var lineageFormats = []string{"table", "json", "dot"}
+var lineageFormats = []string{"table", "json", "dot", lineageFormatOpenLineage}
 
 // writeLineage renders the document in the format the operator named.
 //
@@ -164,8 +189,11 @@ var lineageFormats = []string{"table", "json", "dot"}
 // format separately is how a third format reaches one of them and not the other
 // -- the same shape as a fix landing on only the branch an issue happened to
 // name.
-func writeLineage(w io.Writer, format string, document lineageDocument) error {
+func writeLineage(cmd *cobra.Command, format string, document lineageDocument) error {
+	w := cmd.OutOrStdout()
 	switch format {
+	case lineageFormatOpenLineage:
+		return writeLineageEvents(cmd, document)
 	case "json":
 		return writeLineageJSON(w, document)
 	case "dot":
@@ -184,6 +212,10 @@ type lineageDocument struct {
 	jsonreport.Header
 	schemalineage.Result
 	Routines schemalineage.RoutineResult `json:"routines"`
+	// views are the views and materialized views of the schema, and events the
+	// options of their OpenLineage events. Only that format reads them.
+	views  []openlineage.View
+	events openlineage.Options
 }
 
 // runSchemaLineage traces the schema of a live database.
@@ -192,7 +224,7 @@ type lineageDocument struct {
 // declared in a file. It is the only route by which this analysis reaches a
 // database at all, which is what made integration coverage of it structurally
 // impossible before (stokaro/ptah#1270, criterion 8).
-func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
+func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions, events openlineage.Options) error {
 	schemas, err := dbcli.ParseSchemasForURLs(opts.schemas, opts.dbURL)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -240,10 +272,12 @@ func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	document := lineageDocument{
-		Result:   withUnreadViews(schemalineage.DeriveForDialect(database, dialect), unread),
+		Result:   withUnreadViews(deriveViewLineage(opts.format, database, dialect), unread),
 		Routines: routines,
+		views:    lineageViews(database),
+		events:   liveEventOptions(events, conn.Info(), opts.dbURL),
 	}
-	return writeLineage(cmd.OutOrStdout(), opts.format, document)
+	return writeLineage(cmd, opts.format, document)
 }
 
 // withUnreadViews adds to result one undecided entry for each view the read

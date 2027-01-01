@@ -248,7 +248,7 @@ compares the status of each command with the commands that `ptah-compat` has.
 | `cloud migration list` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
 | `cloud repo create` | Command | Not planned | A registry repository comes into being with the first push. |
 | `cloud repo describe` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
-| `cloud repo lingraph` | Command | Not planned | `ptah schema lineage` writes the graph of a schema. |
+| `cloud repo lingraph` | Command | Not planned | `ptah schema lineage` writes the graph of a schema, also as OpenLineage. |
 | `cloud repo list` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
 | `cloud repo secgraph` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
 | `config validate` | Command | Not planned | Every command that reads `atlas.hcl` refuses a construct it cannot evaluate, and names it. |
