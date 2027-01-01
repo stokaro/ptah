@@ -43,7 +43,7 @@ func TestMigrateCheckpointProjectSchemasLivePostgres(t *testing.T) {
 
 	runCheckpointCompat(c, "migrate", "checkpoint", "--env", "local", "scoped")
 
-	written, err := filepath.Glob(filepath.Join(root, "migrations", "*_scoped.sql"))
+	written, err := filepath.Glob(filepath.Join(root, "migrations", "*_checkpoint.sql"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(written, qt.HasLen, 1)
 	checkpoint, err := os.ReadFile(written[0])
