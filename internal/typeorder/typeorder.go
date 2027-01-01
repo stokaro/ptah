@@ -3,6 +3,7 @@
 package typeorder
 
 import (
+	"maps"
 	"slices"
 
 	"ptah.run/core/featureplan"
@@ -121,19 +122,17 @@ func RebuildNames(definitions []deporder.UserType, changed, replacements []strin
 	for _, name := range changed {
 		candidates[deporder.NormalizeTypeReference(name)] = true
 	}
-	references := deporder.UserTypeDependencies(definitions)
-	for grew := true; grew; {
-		grew = false
-		for name, refs := range references {
-			key := deporder.NormalizeTypeReference(name)
-			if _, found := rebuilt[key]; found || !candidates[key] {
-				continue
-			}
-			for _, ref := range refs {
-				if _, found := rebuilt[deporder.NormalizeTypeReference(ref)]; found {
-					rebuilt[key], grew = struct{}{}, true
-					break
-				}
+	dependents := make(map[string][]string)
+	for name, refs := range normalizedReferences(definitions) {
+		for _, ref := range refs {
+			dependents[ref] = append(dependents[ref], name)
+		}
+	}
+	for pending := slices.Collect(maps.Keys(rebuilt)); len(pending) > 0; pending = pending[1:] {
+		for _, name := range dependents[pending[0]] {
+			if _, found := rebuilt[name]; !found && candidates[name] {
+				rebuilt[name] = struct{}{}
+				pending = append(pending, name)
 			}
 		}
 	}

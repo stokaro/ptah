@@ -88,10 +88,11 @@ func UserTypesForDrop(userTypes []UserType) []string {
 // UserTypeDependencies resolves each type's references against the names in the
 // set and returns the edges the two sorts above run on.
 func UserTypeDependencies(userTypes []UserType) map[string][]string {
+	index := NewUserTypeIndex(userTypes)
 	dependencies := make(map[string][]string, len(userTypes))
 	for _, userType := range userTypes {
 		for _, reference := range userType.References {
-			name, ok := ResolveUserTypeReference(userTypes, reference)
+			name, ok := index.Resolve(reference)
 			if !ok || name == userType.Name || slices.Contains(dependencies[userType.Name], name) {
 				continue
 			}
@@ -109,39 +110,59 @@ func userTypeNames(userTypes []UserType) []string {
 	return names
 }
 
-// ResolveUserTypeReference maps one type spelling onto a name in the set,
-// without its array dimensions and type modifiers. A qualified spelling must
-// match a qualified name; an unqualified one falls back to the single type
-// carrying that bare name, and stays unresolved when two schemas offer it,
-// because guessing there would order the plan around a type the column does
-// not use.
-func ResolveUserTypeReference(userTypes []UserType, reference string) (string, bool) {
+// UserTypeIndex resolves type spellings onto the names of one set of types.
+// The names are normalized once, when [NewUserTypeIndex] builds the index, so
+// a reference costs the same however many types the set holds. The zero value
+// resolves nothing. An index is safe for concurrent use.
+type UserTypeIndex struct {
+	// named holds the types by the name [NormalizeTypeReference] gives them.
+	named map[string]string
+	// bare holds the one type that carries a name in any schema, and the empty
+	// string for a name that several types carry.
+	bare map[string]string
+}
+
+// NewUserTypeIndex returns the index of userTypes. Of two types whose names
+// normalize to one, the first is the one a reference resolves to.
+func NewUserTypeIndex(userTypes []UserType) UserTypeIndex {
+	index := UserTypeIndex{named: make(map[string]string, len(userTypes)), bare: make(map[string]string, len(userTypes))}
+	for _, userType := range userTypes {
+		key := NormalizeTypeReference(userType.Name)
+		if _, taken := index.named[key]; !taken {
+			index.named[key] = userType.Name
+		}
+		ref, ok := tableref.Parse(key)
+		if !ok {
+			continue
+		}
+		if _, taken := index.bare[ref.Name]; taken {
+			index.bare[ref.Name] = ""
+			continue
+		}
+		index.bare[ref.Name] = userType.Name
+	}
+	return index
+}
+
+// Resolve maps one type spelling onto a name in the set, without its array
+// dimensions and type modifiers. A qualified spelling must match a qualified
+// name; an unqualified one falls back to the single type carrying that bare
+// name, and stays unresolved when two schemas offer it, because guessing there
+// would order the plan around a type the column does not use.
+func (i UserTypeIndex) Resolve(reference string) (string, bool) {
 	key := NormalizeTypeReference(reference)
 	if key == "" {
 		return "", false
 	}
-	for _, userType := range userTypes {
-		if NormalizeTypeReference(userType.Name) == key {
-			return userType.Name, true
-		}
+	if name, found := i.named[key]; found {
+		return name, true
 	}
-	keyRef, parsed := tableref.Parse(key)
-	if !parsed || keyRef.Qualified {
+	ref, parsed := tableref.Parse(key)
+	if !parsed || ref.Qualified {
 		return "", false
 	}
-
-	var match string
-	for _, userType := range userTypes {
-		ref, ok := tableref.Parse(NormalizeTypeReference(userType.Name))
-		if !ok || ref.Name != keyRef.Name {
-			continue
-		}
-		if match != "" {
-			return "", false
-		}
-		match = userType.Name
-	}
-	return match, match != ""
+	name := i.bare[ref.Name]
+	return name, name != ""
 }
 
 // NormalizeTypeReference removes array dimensions and type modifiers while

@@ -23,11 +23,7 @@ import (
 // A spelling [tableref] does not accept, such as `character varying(10)`,
 // names no row type.
 func NamesRowType(spelled, relation string, semantics identifier.Semantics) bool {
-	spelled = strings.TrimSpace(spelled)
-	for strings.HasSuffix(spelled, "[]") {
-		spelled = strings.TrimSpace(strings.TrimSuffix(spelled, "[]"))
-	}
-	named, ok := tableref.Parse(spelled)
+	named, ok := rowTypeRef(spelled)
 	if !ok {
 		return false
 	}
@@ -40,4 +36,27 @@ func NamesRowType(spelled, relation string, semantics identifier.Semantics) bool
 		name = dottedName{foldName(named.Schema), foldName(named.Name)}
 	}
 	return namesSchema(name, ref, sessionResolution(semantics))
+}
+
+// RowTypeName returns the name [NamesRowType] compares of spelled, a type or a
+// relation, without its schema and array dimensions. A type names the row type
+// of a relation only where both have one name, so a caller with many of each
+// groups the relations by it. It reports false for a spelling that names no
+// row type.
+func RowTypeName(spelled string) (string, bool) {
+	named, ok := rowTypeRef(spelled)
+	if !ok {
+		return "", false
+	}
+	return foldName(named.Name), true
+}
+
+// rowTypeRef reads the name spelled gives a type, or the element type of an
+// array.
+func rowTypeRef(spelled string) (tableref.Ref, bool) {
+	spelled = strings.TrimSpace(spelled)
+	for strings.HasSuffix(spelled, "[]") {
+		spelled = strings.TrimSpace(strings.TrimSuffix(spelled, "[]"))
+	}
+	return tableref.Parse(spelled)
 }
