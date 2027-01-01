@@ -98,13 +98,13 @@ func renderSurface(ctx context.Context, service renderer.SchemaService) surface 
 // rather than once per worker.
 func measure(surface surface) ([]Observation, error) {
 	fixtures := Fixtures()
-	cells := capabilityprobe.Cells
+	groups := groupCells(capabilityprobe.Cells)
 	fields := Fields()
 
 	baselines := make([]map[string]string, len(fixtures))
 	baseline := func(index int) error {
 		fixture := fixtures[index]
-		answers, err := everyCell(surface, fixture.Schema, cells)
+		answers, err := everyCell(surface, fixture.Schema, groups)
 		if err != nil {
 			return fmt.Errorf("baseline %s: %w", fixture.Name, err)
 		}
@@ -122,7 +122,7 @@ func measure(surface surface) ([]Observation, error) {
 
 	observations := make([]Observation, len(fields))
 	err := inParallel(len(fields), func(index int) error {
-		observation, err := observe(surface, fields[index], fixtures, baselines, cells)
+		observation, err := observe(surface, fields[index], fixtures, baselines, groups)
 		observations[index] = observation
 		return err
 	})
@@ -139,7 +139,7 @@ func observe(
 	field string,
 	fixtures []Fixture,
 	baselines []map[string]string,
-	cells []capabilityprobe.Cell,
+	groups []cellGroup,
 ) (Observation, error) {
 	observation := Observation{Field: field}
 	for index, fixture := range fixtures {
@@ -147,7 +147,7 @@ func observe(
 			continue
 		}
 		observation.Covered = append(observation.Covered, fixture.Name)
-		ablated, err := everyCell(surface, Ablate(fixture.Schema, field), cells)
+		ablated, err := everyCell(surface, Ablate(fixture.Schema, field), groups)
 		if err != nil {
 			return Observation{}, fmt.Errorf("ablate %s from %s: %w", field, fixture.Name, err)
 		}
@@ -199,19 +199,23 @@ func inParallel(n int, work func(index int) error) error {
 // everyCell applies one surface to one schema against every declared release
 // line, keyed by cell name. A refusal is kept as its own text so an ablation
 // that changes WHICH refusal answers still counts as a change.
+//
+// Each group is asked once, and every line of the group gets that answer.
 func everyCell(
 	surface surface,
 	schema schemamodel.Database,
-	cells []capabilityprobe.Cell,
+	groups []cellGroup,
 ) (map[string]string, error) {
-	answers := make(map[string]string, len(cells))
+	answers := make(map[string]string, len(groups))
 	answerFor, done := surface(schema)
-	for _, cell := range cells {
-		answer, err := answerFor(cell)
+	for _, group := range groups {
+		answer, err := answerFor(group[0])
 		if err != nil {
-			return nil, fmt.Errorf("cell %s: %w", CellName(cell), err)
+			return nil, fmt.Errorf("cell %s: %w", CellName(group[0]), err)
 		}
-		answers[CellName(cell)] = answer
+		for _, cell := range group {
+			answers[CellName(cell)] = answer
+		}
 	}
 	if err := done(); err != nil {
 		return nil, err

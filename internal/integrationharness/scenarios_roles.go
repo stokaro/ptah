@@ -9,14 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 )
 
 // PostgreSQL roles belong to the server. Give each run its own names so a
 // concurrent scenario or an interrupted run cannot satisfy a later check.
 func checkRoleVersions(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder, versions ...string) (err error) {
-	if skipped, skipErr := skipNonPostgreSQLForRoles(conn, recorder); skipped || skipErr != nil {
-		return skipErr
+	if conn.Info().Dialect != platform.Postgres {
+		return notApplicable("Roles are PostgreSQL-only features")
 	}
 	vem, err := NewVersionedEntityManager(fixtures)
 	if err != nil {

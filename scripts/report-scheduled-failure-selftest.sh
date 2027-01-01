@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves report-nightly-failure.sh keeps one open issue for failed nightly runs.
+# Proves report-scheduled-failure.sh keeps one open issue per workflow.
 #
 # The script runs only on a night something failed, and a broken report looks
 # the same as a quiet night. So each case puts a stub gh first on PATH, answers
@@ -7,7 +7,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-title='Nightly run of "Atlas CE reference" failed'
+title='Scheduled run of "Atlas CE reference" failed'
 create="issue create --title $title --label bug --body-file -"
 
 dir="$(mktemp -d)"
@@ -32,15 +32,16 @@ failures=0
 cases=0
 
 fail() {
-	printf 'report-nightly-failure-selftest: %s: %s\n' "$1" "$2" >&2
+	printf 'report-scheduled-failure-selftest: %s: %s\n' "$1" "$2" >&2
 	failures=$((failures + 1))
 }
 
 run_report() {
 	: >"$dir/log"
 	PATH="$dir/bin:$PATH" STUB_LOG="$dir/log" STUB_ISSUES="$1" \
+		WORKFLOW="Atlas CE reference" SUMMARY="It holds the race run." \
 		RUN_URL=https://example.test/run/1 COMMIT=abc123 NEEDS="$needs" \
-		"$script_dir/report-nightly-failure.sh" >/dev/null 2>&1
+		"$script_dir/report-scheduled-failure.sh" >/dev/null 2>&1
 }
 
 # expect_write requires one write, the one named, carrying the run's details.
@@ -69,17 +70,23 @@ expect_write 'the issue is open' "$open" 'issue comment 7 --body-file -'
 expect_write 'a similar title is another issue' "$similar" "$create"
 expect_write 'two are open, the older takes the comment' "$two" 'issue comment 7 --body-file -'
 
+# The issue of another workflow stays alone.
+foreign="$(jq -cn '[{number: 7, title: "Scheduled run of \"End-of-Life Check\" failed"}]')"
+expect_write 'the open issue belongs to another workflow' "$foreign" "$create"
+grep -qF 'It holds the race run.' "$dir/log" || fail 'a new issue' 'the text leaves out the summary'
+
 cases=$((cases + 1))
 : >"$dir/log"
 if PATH="$dir/bin:$PATH" STUB_LOG="$dir/log" STUB_ISSUES='[]' STUB_LIST_FAILS=1 \
-	RUN_URL=https://example.test/run/1 COMMIT=abc123 NEEDS="$needs" \
-	"$script_dir/report-nightly-failure.sh" >/dev/null 2>&1; then
+	WORKFLOW="Atlas CE reference" SUMMARY="It holds the race run." \
+		RUN_URL=https://example.test/run/1 COMMIT=abc123 NEEDS="$needs" \
+	"$script_dir/report-scheduled-failure.sh" >/dev/null 2>&1; then
 	fail 'the listing fails' 'the script exited zero'
 fi
 [ ! -s "$dir/log" ] || fail 'the listing fails' 'the script wrote something'
 
 if [ "$failures" -ne 0 ]; then
-	printf 'report-nightly-failure-selftest: %d failures in %d cases\n' "$failures" "$cases" >&2
+	printf 'report-scheduled-failure-selftest: %d failures in %d cases\n' "$failures" "$cases" >&2
 	exit 1
 fi
-printf 'report-nightly-failure-selftest: OK (%d cases)\n' "$cases"
+printf 'report-scheduled-failure-selftest: OK (%d cases)\n' "$cases"

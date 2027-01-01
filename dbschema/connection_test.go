@@ -504,8 +504,8 @@ func TestConnectToDatabase_DeadlineExceeded(t *testing.T) {
 
 // TestDatabaseConnection_SeedsIsNilWhereSeedsRunAsStatements pins that an
 // engine whose seed files run as split statements hands the seeder no seed
-// service, so the seeder takes its own path there. YDB's service is driven by
-// the live seed tests, which a missing one would refuse.
+// service, so the seeder takes its own path there. A provider session
+// brings its own service.
 func TestDatabaseConnection_SeedsIsNilWhereSeedsRunAsStatements(t *testing.T) {
 	c := qt.New(t)
 	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://:memory:")

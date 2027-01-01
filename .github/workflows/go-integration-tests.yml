@@ -7,6 +7,10 @@ on:
         description: Run the tagged contour and the suite runner under the race detector.
         type: boolean
         default: false
+      atlas-fuzz-seed:
+        description: Seed of the random atlas.sum comparison. Empty keeps the fixed seeds.
+        type: string
+        default: ''
     # The Oracle 19c leg logs in to the Oracle Container Registry. A called
     # workflow receives only the secrets its caller passes.
     secrets:
@@ -1208,6 +1212,7 @@ jobs:
         env:
           PTAH_ATLAS_REFERENCE: "${{ runner.temp }}/ptah-atlas-ce/atlas"
           PTAH_ATLAS_FUZZ_N: "200"
+          PTAH_ATLAS_FUZZ_SEED: "${{ inputs.atlas-fuzz-seed }}"
           PTAH_ATLAS_REFERENCE_POSTGRES_DEV_URL: "postgres://ptah_user:ptah_password@localhost:5432/ptah_oracle_dev?sslmode=disable&search_path=public"
           PTAH_ATLAS_REFERENCE_POSTGRES_REALM_DEV_URL: "postgres://ptah_user:ptah_password@localhost:5432/ptah_oracle_realmdev?sslmode=disable"
           POSTGRES_TEST_DSN: "postgres://ptah_user:ptah_password@localhost:5432/ptah_test?sslmode=disable"

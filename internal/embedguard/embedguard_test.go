@@ -103,6 +103,72 @@ func TestExempt_EveryReasonSaysSomething(t *testing.T) {
 	}
 }
 
+// hatched names the declarations that only the interface rule keeps out of the
+// findings. Each one implements a method of an interface that the product calls.
+//
+// Before a declaration joins the list, check that a caller reaches it through
+// the interface. A name that only matches some other interface belongs in the
+// findings, and the declaration should be wired up or deleted.
+var hatched = []string{
+	"ptah.run/internal/embedbackend.Unwrap",
+	"ptah.run/internal/embedengine.Unwrap",
+	"ptah.run/internal/embedpg.AbandonRun",
+	"ptah.run/internal/embedpg.AppendEvent",
+	"ptah.run/internal/embedpg.CheckMode",
+	"ptah.run/internal/embedpg.ClaimRun",
+	"ptah.run/internal/embedpg.CreateRun",
+	"ptah.run/internal/embedpg.Current",
+	"ptah.run/internal/embedpg.Events",
+	"ptah.run/internal/embedpg.Maintain",
+	"ptah.run/internal/embedpg.Measure",
+	"ptah.run/internal/embedpg.MovePointer",
+	"ptah.run/internal/embedpg.MovePointerWithMaintenance",
+	"ptah.run/internal/embedpg.MovePointerWithRollback",
+	"ptah.run/internal/embedpg.Prune",
+	"ptah.run/internal/embedpg.QueryParameters",
+	"ptah.run/internal/embedpg.ReachPhase",
+	"ptah.run/internal/embedpg.RecordVerification",
+	"ptah.run/internal/embedpg.RegisterGeneration",
+	"ptah.run/internal/embedpg.RetireGeneration",
+	"ptah.run/internal/embedpg.RunsForGeneration",
+	"ptah.run/internal/embedpg.Search",
+	"ptah.run/internal/embedpg.Since",
+	"ptah.run/internal/embedpg.Unprocessed",
+	"ptah.run/internal/embedrpc.AppendEvent",
+	"ptah.run/internal/embedrpc.Commit",
+	"ptah.run/internal/embedrpc.CountGenerationRows",
+	"ptah.run/internal/embedrpc.Current",
+	"ptah.run/internal/embedrpc.Dialect",
+	"ptah.run/internal/embedrpc.EnsureRunIndex",
+	"ptah.run/internal/embedrpc.EnsureSchema",
+	"ptah.run/internal/embedrpc.Events",
+	"ptah.run/internal/embedrpc.GenerationIndexExists",
+	"ptah.run/internal/embedrpc.MaxChunksPerKey",
+	"ptah.run/internal/embedrpc.Measure",
+	"ptah.run/internal/embedrpc.NewSearcher",
+	"ptah.run/internal/embedrpc.NewSource",
+	"ptah.run/internal/embedrpc.NewTarget",
+	"ptah.run/internal/embedrpc.PrepareRun",
+	"ptah.run/internal/embedrpc.QueryParameters",
+	"ptah.run/internal/embedrpc.ReadStructure",
+	"ptah.run/internal/embedrpc.RunsForGeneration",
+	"ptah.run/internal/embedrpc.Scan",
+	"ptah.run/internal/embedrpc.Search",
+	"ptah.run/internal/embedrpc.VerificationCorpus",
+	"ptah.run/internal/embedrpc.WithResolvedRelations",
+}
+
+// TestHatchedByInterface_HoldsOnlyTheRecordedDeclarations bounds the interface
+// rule. The rule answers for a name rather than for a caller, so an interface
+// with an ordinary method name could hide a declaration that nothing calls.
+func TestHatchedByInterface_HoldsOnlyTheRecordedDeclarations(t *testing.T) {
+	c := qt.New(t)
+	reading, err := moduleReading()
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(reading.HatchedByInterface(), qt.DeepEquals, hatched)
+}
+
 // TestScan_StillReportsWhatNothingCalls is the control the call side did not
 // have, and the reason it needs one is that every other assertion here expects
 // ZERO findings.

@@ -534,24 +534,18 @@ func (dc *DatabaseConnection) readerScopedTo(schemas []string) (catalog.SchemaRe
 	return reader, func() { scoped.SetSchemas(nil) }
 }
 
-// Seeds returns the seed service of the engine the connection reaches: the
-// one that runs a seed file and lists the tables a seed run guards, for an
-// engine whose seed files do not run as split statements in one transaction.
-// It is nil for every other engine. A seed runs through the database driver,
-// so the service comes with the connection rather than with the rendering
-// runtime, which links no driver. On an executable provider's session it is
-// the provider's seed service, which keeps a ledger of its own. migration/seeder
-// refuses an engine whose descriptor asks for one (descriptor.Seeds.ByOwner)
-// when this is nil.
+// Seeds returns the seed service of an executable provider's session: the one
+// that runs a seed file, lists the tables a seed run guards and keeps a ledger
+// of its own. It is nil for an engine Ptah connects to itself, whose seed files
+// run as split statements in one transaction. A seed runs through the database
+// connection, so the service comes with the connection rather than with the
+// rendering runtime. migration/seeder refuses an engine whose descriptor asks
+// for a service (descriptor.Seeds.ByOwner) when this is nil.
 func (dc *DatabaseConnection) Seeds() dataext.Seeds {
-	if dc.native != nil {
-		owner, ok := dc.native.(nativeSeeds)
-		if !ok {
-			return nil
-		}
+	if owner, ok := dc.native.(nativeSeeds); ok {
 		return owner.Seeds()
 	}
-	return dc.engine().Seeds()
+	return nil
 }
 
 // nativeSeeds is a native session whose owner runs seed files itself.
@@ -835,7 +829,7 @@ func runIsolatedQuery(ctx context.Context, session *sql.Conn, service connector.
 	}
 	defer func() {
 		rollbackErr := tx.Rollback()
-		if rollbackErr == nil || errors.Is(rollbackErr, sql.ErrTxDone) || service.TransactionEnded(rollbackErr) || rollbackAfterCancel(ctx) {
+		if rollbackErr == nil || errors.Is(rollbackErr, sql.ErrTxDone) || rollbackAfterCancel(ctx) {
 			return
 		}
 		resultErr = errors.Join(resultErr, fmt.Errorf("roll back transaction: %w", rollbackErr))
@@ -853,8 +847,7 @@ func runIsolatedQuery(ctx context.Context, session *sql.Conn, service connector.
 // transaction with, and a statement to run first in it, for the read-only
 // request opts carries. A driver that cannot carry the request has its engine
 // move it to the server: Oracle sets the transaction read-only with a
-// statement, and YDB asks for the snapshot isolation a read-only transaction
-// needs there.
+// statement.
 func isolatedSessionReadOnly(service connector.Service, opts *sql.TxOptions) (*sql.TxOptions, string) {
 	if opts == nil || !opts.ReadOnly {
 		return opts, ""

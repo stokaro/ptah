@@ -151,3 +151,20 @@ jobs:
         run: |
           echo 'At least one engine could not be checked; the summary names it.' >&2
           exit 1
+
+  report-failure:
+    name: Report a failed scheduled run
+    # A canceled run is someone's decision and reports nothing. A job that ran
+    # out of time also reads as cancelled, and without canceling the run.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [refresh]
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It refreshes the server advisory data that Ptah ships, so that data stays as it is until a run succeeds.
+      needs: ${{ toJSON(needs) }}

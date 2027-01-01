@@ -17,15 +17,13 @@ import (
 
 // clauseEngine is one server the rows below run on: how to get an empty
 // database there, a database built from SQL with nothing of Ptah's in between,
-// the catalog query that reads back what each constraint of table ec says
-// about enforcement and its MATCH type, and the arguments `schema diff` needs
-// to plan for that server.
+// and the catalog query that reads back what each constraint of table ec says
+// about enforcement and its MATCH type.
 type clauseEngine struct {
 	name     string
 	emptyDB  func(c *qt.C) string
 	builtDB  func(c *qt.C, sql string) string
 	readBack string
-	diffArgs []string
 }
 
 // clauseEngines are MySQL and PostgreSQL, the engines that keep NOT ENFORCED
@@ -52,10 +50,6 @@ ORDER BY 1`,
 		},
 		builtDB:  databaseBuiltFrom,
 		readBack: `SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'ec'::regclass AND contype IN ('c', 'f') ORDER BY 1`,
-		// Without a server version, `schema diff` plans for the dialect's
-		// default preset, PostgreSQL 17, which has no NOT ENFORCED, even when
-		// it compares on a PostgreSQL 18 connection (stokaro/ptah#3910).
-		diffArgs: []string{"--server-version", "18"},
 	},
 }
 
@@ -173,8 +167,7 @@ func TestSchemaDiffFromADatabaseFindsEnforcementAndMatchSyncedE2E(t *testing.T) 
 			_, schema := writeRewrittenMigrationProject(c, sql, sql)
 			source := engine.builtDB(c, sql)
 
-			out := runPtahNative(c, append([]string{"schema", "diff", "--from", source, "--to", "file://" + schema},
-				engine.diffArgs...)...)
+			out := runPtahNative(c, "schema", "diff", "--from", source, "--to", "file://"+schema)
 
 			c.Assert(out, qt.Contains, "Schemas are synced")
 		})

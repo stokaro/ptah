@@ -688,11 +688,11 @@ func (p *Parser) readPathElement(start int) (pathElement, error) {
 	case token.Type == lexer.TokenIdentifier:
 		p.advance()
 		return pathElement{written: token.Value, name: strings.ToLower(token.Value)}, nil
-	case isDoubleQuotedIdentifierToken(token):
+	case token.Type == lexer.TokenString && isQuotedWith(token.Value, `"`):
 		p.advance()
 		name := strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`)
 		return pathElement{written: token.Value, name: name}, nil
-	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, "'"):
+	case token.Type == lexer.TokenString && isQuotedWith(token.Value, "'"):
 		p.advance()
 		name := strings.ReplaceAll(token.Value[1:len(token.Value)-1], "''", "'")
 		return pathElement{written: `"` + strings.ReplaceAll(name, `"`, `""`) + `"`, name: name}, nil
@@ -700,6 +700,13 @@ func (p *Parser) readPathElement(start int) (pathElement, error) {
 		return pathElement{}, ptaherr.At(token.Start, fmt.Errorf("unsupported SET search_path value in %s: %s",
 			p.rawStatementFragment(start, token.End), token.Value))
 	}
+}
+
+// isQuotedWith reports whether text opens and closes with quote. The lexer also
+// returns a token for a quote that the document never closes, which can be the
+// quote alone.
+func isQuotedWith(text, quote string) bool {
+	return len(text) >= 2*len(quote) && strings.HasPrefix(text, quote) && strings.HasSuffix(text, quote)
 }
 
 // parseResetSearchPath reads RESET search_path and RESET ALL, which select

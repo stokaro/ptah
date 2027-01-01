@@ -299,16 +299,4 @@ runs:
         SAFETY_EXIT_CODE: ${{ steps.run.outputs.safety-exit-code }}
         GENERATE_EXIT_CODE: ${{ steps.run.outputs.generate-exit-code }}
         LINT_EXIT_CODE: ${{ steps.run.outputs.lint-exit-code }}
-      run: |
-        if [[ "$PLAN_EXIT_CODE" != "0" ]]; then
-          exit "$PLAN_EXIT_CODE"
-        fi
-        if [[ "$SAFETY_EXIT_CODE" != "0" ]]; then
-          exit "$SAFETY_EXIT_CODE"
-        fi
-        if [[ "$GENERATE_EXIT_CODE" != "0" ]]; then
-          exit "$GENERATE_EXIT_CODE"
-        fi
-        if [[ "$LINT_EXIT_CODE" != "0" ]]; then
-          exit "$LINT_EXIT_CODE"
-        fi
+      run: "$GITHUB_ACTION_PATH/verdict.sh"

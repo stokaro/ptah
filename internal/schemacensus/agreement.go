@@ -2,6 +2,7 @@ package schemacensus
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -138,6 +139,36 @@ func emptyCatalogForCell(cell capabilityprobe.Cell) (*catalog.Database, error) {
 		current.FeatureCoverage = known
 	}
 	return current, nil
+}
+
+// cellGroup holds the declared release lines that every surface answers alike.
+// It is never empty.
+type cellGroup []capabilityprobe.Cell
+
+// groupCells puts the lines with the same inputs into one group, in the order
+// of their first line.
+func groupCells(cells []capabilityprobe.Cell) []cellGroup {
+	var groups []cellGroup
+	for _, cell := range cells {
+		index := slices.IndexFunc(groups, func(group cellGroup) bool { return sameInputs(group[0], cell) })
+		if index < 0 {
+			groups = append(groups, cellGroup{cell})
+			continue
+		}
+		groups[index] = append(groups[index], cell)
+	}
+	return groups
+}
+
+// sameInputs reports whether a render and a plan read the same values from two
+// release lines. The dialect and the preset are all a render reads. A plan also
+// reads the catalog that [emptyCatalogForCell] builds, and for ClickHouse that
+// depends on the line itself. A new use of cell.Line there needs a condition
+// here.
+func sameInputs(a, b capabilityprobe.Cell) bool {
+	return a.Dialect == b.Dialect &&
+		a.Preset().Equal(b.Preset()) &&
+		(a.Dialect != platform.ClickHouse || holdsWorkloadEntities(a.Line) == holdsWorkloadEntities(b.Line))
 }
 
 // holdsWorkloadEntities reports whether a ClickHouse release line such as

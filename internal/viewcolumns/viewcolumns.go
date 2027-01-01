@@ -222,8 +222,12 @@ func (i selectItem) expressionEnd() (int, error) {
 // expands reports whether the item is a star that stands for several columns:
 // `*`, `t.*`, or one of them with a modifier such as ClickHouse's EXCEPT. A star
 // that an operator follows is a single value, the whole row, as in `t.*::text`
-// and `t.* IS NOT NULL`.
+// and `t.* IS NOT NULL`. The empty item of `SELECT FROM t`, which PostgreSQL
+// reads as a query of no columns, is none.
 func (i selectItem) expands() bool {
+	if len(i.tokens) == 0 {
+		return false
+	}
 	at := 0
 	for at+2 < len(i.tokens) && i.tokens[at+1].Value == "." {
 		at += 2

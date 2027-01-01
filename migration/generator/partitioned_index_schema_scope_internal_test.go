@@ -225,11 +225,12 @@ func runConcurrentIndexSelectors(
 		dbSchema(),
 		postgresIndexDBInfo(),
 	)
-	out.policy, out.policyErr = concurrentIndexRefsForPolicy(
+	out.policy, out.policyErr = concurrentIndexCreateRefs(
 		additions(),
+		nil,
 		dbSchema(),
 		postgresIndexDBInfo(),
-		DiffPolicy{ConcurrentIndex: true},
+		ConcurrentIndexAll,
 	)
 	out.dropRefs, out.dropErr = concurrentIndexDropRefsForPolicy(
 		removals,

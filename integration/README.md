@@ -24,7 +24,7 @@ The integration test suite covers all aspects of the migration system as outline
 
 ### 🔀 Parallel Execution Smoke
 - Launch two migrate up processes in parallel
-- Verify at least one runner succeeds and the final migration state is consistent
+- Verify that both runners succeed where Ptah takes a migration lock, and that the final migration state is consistent
 - `migrate up` runs under a session-scoped advisory lock named `ptah_migrate`, so a second runner waits rather than interleaving; `--lock-timeout` bounds that wait
 - The lock is real on PostgreSQL, YugabyteDB, MySQL, MariaDB, SQL Server and Oracle (`internal/dblock.Supported`), and on an engine whose executable provider offers a lock service, such as YDB; every other dialect takes a no-op lock, so a deployment there still enforces a single runner outside Ptah
 
@@ -36,14 +36,19 @@ The integration test suite covers all aspects of the migration system as outline
 - Check that `applied_at` timestamps are stored correctly
 
 ### 📂 Manual Patch Detection
-- Detect manual schema changes via schema diff
+- Add a column by hand and verify that the comparison with the entities reports exactly that column
 
 ### 🔒 Permission Restrictions
-- Test behavior with limited database privileges
+- Run a migration under a new account that may only read the tables
+- Verify the refusal Ptah reports, and that the table and the migration history stay as they were
+- The scenario is skipped where the connected account may not create another one
 
 ### 🧹 Cleanup Support
 - Drop all tables and re-run from empty state on PostgreSQL, MySQL, MariaDB,
   ClickHouse, and SQL Server
+
+A scenario that does not apply to an engine is reported as skipped, with the
+reason. A run that selects no database or no scenario fails.
 
 The standalone integration runner reads scenario connections from
 `<DATABASE>_URL`. Set the optional matching `<DATABASE>_CLEANUP_URL` when

@@ -910,32 +910,21 @@ func revisionUpdateSQL(dialect, table, assignments string) string {
 }
 
 func (m *Migrator) forceAppliedMigrationSQL() string {
-	verb := "INSERT"
-	if m.forceAppliedUpserts() {
-		verb = "UPSERT"
-	}
 	if m.revisionTableFormat.isAtlas() {
-		return fmt.Sprintf(`%s INTO %s (%s)
+		return fmt.Sprintf(`INSERT INTO %s (%s)
 VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)
-%s`, verb, m.qualifiedMigrationsTable(), strings.Join(atlasRevisionColumns, ", "), m.forceAppliedConflictClause())
+%s`, m.qualifiedMigrationsTable(), strings.Join(atlasRevisionColumns, ", "), m.forceAppliedConflictClause())
 	}
-	return fmt.Sprintf(`%s INTO %s (version, description, applied_at, state, applied, total, error, error_stmt, execution_time_ms, checksum)
+	return fmt.Sprintf(`INSERT INTO %s (version, description, applied_at, state, applied, total, error, error_stmt, execution_time_ms, checksum)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
-%s`, verb, m.qualifiedMigrationsTable(), m.forceAppliedConflictClause())
-}
-
-// forceAppliedUpserts reports whether the target writes a forced revision
-// with UPSERT, which replaces the row a version already has, where the engine
-// has that statement in place of a conflict clause.
-func (m *Migrator) forceAppliedUpserts() bool {
-	return m.revisionTable().Upserts
+%s`, m.qualifiedMigrationsTable(), m.forceAppliedConflictClause())
 }
 
 // forceAppliedReplacesRow reports whether the forced-revision insert itself
 // replaces an existing row, so neither a read nor a DELETE has to come before
 // it.
 func (m *Migrator) forceAppliedReplacesRow() bool {
-	return m.forceAppliedUpserts() || m.forceAppliedConflictClause() != ""
+	return m.forceAppliedConflictClause() != ""
 }
 
 func (m *Migrator) insertAtlasRevisionSQL() string {
@@ -1256,17 +1245,11 @@ func (m *Migrator) atlasDistinctRevisionIdentityCount(ctx context.Context, ident
 	// An engine that refuses AS before a derived table's alias, or takes no
 	// SELECT without FROM, says so in its revision table.
 	table := m.revisionTable()
-	rowSource, aliasKeyword, column := table.LiteralRowSource, table.DerivedTableAs, ""
-	if table.UnionByName {
-		// A UNION ALL that pairs columns by name puts an unnamed literal in a
-		// column of its own, and COUNT(DISTINCT version) counts none of them.
-		column = " AS version"
-	}
 	for _, version := range identities {
-		fmt.Fprintf(&query, " UNION ALL SELECT %s%s%s",
-			atlasRevisionStringLiteral(m.connectionDialect(), version), column, rowSource)
+		fmt.Fprintf(&query, " UNION ALL SELECT %s%s",
+			atlasRevisionStringLiteral(m.connectionDialect(), version), table.LiteralRowSource)
 	}
-	query.WriteString(")" + aliasKeyword + " ptah_revision_identities")
+	query.WriteString(")" + table.DerivedTableAs + " ptah_revision_identities")
 	var distinct int
 	if err := m.conn.QueryRowContext(ctx, query.String()).Scan(&distinct); err != nil {
 		return 0, fmt.Errorf("failed to verify exact Atlas revision identities: %w", err)
@@ -2511,8 +2494,8 @@ func (m *Migrator) beginNativeMigrationRevisionOn(
 		RevisionStatePending,
 		alreadyApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
-		m.nullableText(""),
-		m.nullableText(""),
+		nullableText(""),
+		nullableText(""),
 		0,
 		m.dirtyRevisionChecksum(migration, MigrationDirectionUp, alreadyApplied),
 	)
@@ -3980,7 +3963,7 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 				setAppliedSQL,
 				revisionType.sqlArg(),
 				migrationRevisionHash(migration),
-				m.nullableText(setOperatorVersion(migration, revision.OperatorVersion)),
+				nullableText(setOperatorVersion(migration, revision.OperatorVersion)),
 				revision.RevisionVersion(),
 			); err != nil {
 				return fmt.Errorf("failed to mark dirty Atlas revision %d applied: %w", m.versionText(revision.Version), err)
@@ -4058,8 +4041,8 @@ func (m *Migrator) writePtahSetRevisionRows(
 			RevisionStateApplied,
 			total,
 			total,
-			m.nullableText(""),
-			m.nullableText(""),
+			nullableText(""),
+			nullableText(""),
 			0,
 			migrationRevisionHash(migration),
 		); err != nil {

@@ -7,11 +7,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
+	"ptah.run/internal/dblock"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -53,45 +55,85 @@ func testOperationPlanning(ctx context.Context, conn *dbschema.DatabaseConnectio
 	return nil
 }
 
-// testSchemaDiff tests comparing DB schema with entity definitions
+// testSchemaDiff compares the database with the entities it was built from, and
+// with the next version of them, and checks the exact difference.
 func testSchemaDiff(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS) error {
-	helper := NewDatabaseHelper(conn)
-
-	// Apply some migrations to create tables
-	migrationsFS, err := GetMigrationsFS(fixtures, conn, "basic")
+	vem, err := NewVersionedEntityManager(fixtures)
 	if err != nil {
-		return fmt.Errorf("failed to get migrations filesystem: %w", err)
+		return fmt.Errorf("failed to create versioned entity manager: %w", err)
 	}
-
-	if err := helper.ApplyMigrations(ctx, migrationsFS); err != nil {
-		return fmt.Errorf("failed to apply migrations: %w", err)
+	defer vem.Cleanup()
+	if err := vem.MigrateToVersion(ctx, conn, "000-initial", "Create initial tables"); err != nil {
+		return err
 	}
+	if err := validateSchemaConsistency(ctx, conn, vem, "000-initial"); err != nil {
+		return err
+	}
+	return expectSchemaDiff(ctx, conn, vem, "001-add-fields",
+		"index products.idx_products_active added",
+		"index products.idx_products_category added",
+		"index users.idx_users_active added",
+		"products: column active added",
+		"products: column category added",
+		"products: column description added",
+		"users: column active added",
+		"users: column age added",
+		"users: column bio added",
+	)
+}
 
-	// Read current schema
-	currentSchema, err := conn.Reader().ReadSchemaContext(ctx)
+// expectSchemaDiff compares the live database with one version of the entities
+// and requires exactly the given table, column and index changes.
+func expectSchemaDiff(ctx context.Context, conn *dbschema.DatabaseConnection, vem *VersionedEntityManager, versionDir string, want ...string) error {
+	if err := vem.LoadEntityVersion(versionDir); err != nil {
+		return fmt.Errorf("failed to load entity version %s: %w", versionDir, err)
+	}
+	expected, err := vem.GenerateSchemaFromEntities()
 	if err != nil {
-		return fmt.Errorf("failed to read current schema: %w", err)
+		return fmt.Errorf("failed to generate schema from entities: %w", err)
 	}
-
-	// Parse entity definitions
-	entityResult, err := initialSchema(fixtures)
+	actual, err := conn.Reader().ReadSchemaContext(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to parse entities: %w", err)
+		return fmt.Errorf("failed to read database schema: %w", err)
 	}
-
-	// Basic validation that we have both schemas
-	if len(currentSchema.Tables) == 0 {
-		return fmt.Errorf("current schema should have tables")
+	diff, err := schemadiff.CompareWithDatabase(ctx, conn, expected, actual, nil, vem.runtime)
+	if err != nil {
+		return fmt.Errorf("failed to compare schemas for version %s: %w", versionDir, err)
 	}
-
-	if len(entityResult.Tables) == 0 {
-		return fmt.Errorf("entity schema should have tables")
+	if got := schemaChanges(diff); !slices.Equal(got, want) {
+		return fmt.Errorf("comparing with %s found %q, want %q", versionDir, got, want)
 	}
-
-	// This is a basic test - in a real implementation, you'd use the differ package
-	// to compare schemas and generate a detailed diff
-
 	return nil
+}
+
+// schemaChanges lists the table, column and index changes of a diff, sorted.
+func schemaChanges(diff *difftypes.SchemaDiff) []string {
+	var changes []string
+	for _, table := range diff.TablesAdded {
+		changes = append(changes, "table "+table.Table.Name+" added")
+	}
+	for _, table := range diff.TablesRemoved {
+		changes = append(changes, "table "+table.Name+" removed")
+	}
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsAdded {
+			changes = append(changes, table.TableName+": column "+column.Name+" added")
+		}
+		for _, column := range table.ColumnsRemoved {
+			changes = append(changes, table.TableName+": column "+column.Name+" removed")
+		}
+		for _, column := range table.ColumnsModified {
+			changes = append(changes, table.TableName+": column "+column.ColumnName+" modified")
+		}
+	}
+	for _, index := range diff.IndexAdditions() {
+		changes = append(changes, "index "+index.TableName+"."+index.Name+" added")
+	}
+	for _, index := range diff.IndexRemovals() {
+		changes = append(changes, "index "+index.TableName+"."+index.Name+" removed")
+	}
+	slices.Sort(changes)
+	return changes
 }
 
 // testFailureDiagnostics tests handling of failing migrations
@@ -215,8 +257,10 @@ func testIdempotencyUpToDate(ctx context.Context, conn *dbschema.DatabaseConnect
 	return nil
 }
 
-// testParallelMigrateSmoke verifies final consistency when two runners race.
-// It exercises the migration-level advisory lock for dialects that support it.
+// testParallelMigrateSmoke runs the same migrations in two runners at once. On
+// an engine where Ptah takes a migration lock, the second runner waits and then
+// finds nothing to do, so neither may fail. Without a lock one of them can lose
+// the race, and the final version is what counts.
 func testParallelMigrateSmoke(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS) error {
 	migrationsFS, err := GetMigrationsFS(fixtures, conn, "basic")
 	if err != nil {
@@ -261,7 +305,9 @@ func testParallelMigrateSmoke(ctx context.Context, conn *dbschema.DatabaseConnec
 	err1 := <-errChan
 	err2 := <-errChan
 
-	// At least one should succeed, and if both succeed, that's also fine (idempotent)
+	if err := errors.Join(err1, err2); err != nil && dblock.Supported(conn.Info().Dialect) {
+		return fmt.Errorf("a runner failed although the migration lock serializes them: %w", err)
+	}
 	if failure := workerFailure(err1, err2); failure != nil {
 		return failure
 	}
@@ -642,32 +688,6 @@ func compareLiveSchema(ctx context.Context, conn *dbschema.DatabaseConnection, v
 	// Check if there are any differences
 	if hasSchemaChanges(diff) {
 		return fmt.Errorf("schema differences detected for version %s: %+v", versionDir, diff)
-	}
-
-	return nil
-}
-
-// rollbackToVersion performs a rollback to a specific version by generating and applying down migrations
-func rollbackToVersion(ctx context.Context, conn *dbschema.DatabaseConnection, vem *VersionedEntityManager, targetVersionDir, description string) error {
-	// Load target version entities
-	if err := vem.LoadEntityVersion(targetVersionDir); err != nil {
-		return fmt.Errorf("failed to load target version %s: %w", targetVersionDir, err)
-	}
-
-	// Generate migration SQL to reach target state
-	statements, _, err := vem.GenerateMigrationSQL(ctx, conn)
-	if err != nil {
-		return fmt.Errorf("failed to generate rollback migration SQL: %w", err)
-	}
-
-	// If no statements, we're already at the target state
-	if len(statements) == 0 {
-		return nil
-	}
-
-	// Apply the rollback migration
-	if err := vem.ApplyMigrationFromEntities(ctx, conn, description); err != nil {
-		return fmt.Errorf("failed to apply rollback migration: %w", err)
 	}
 
 	return nil
