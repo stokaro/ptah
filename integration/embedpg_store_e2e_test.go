@@ -756,7 +756,7 @@ func assertRetirementIsTerminal(
 ) {
 	c.Helper()
 	_, err := db.ExecContext(ctx, `CREATE TABLE public.retire_articles (
-		id BIGINT PRIMARY KEY, embedding_old_generation TEXT)`)
+		id BIGINT PRIMARY KEY, embedding_old TEXT, embedding_old_generation TEXT)`)
 	c.Assert(err, qt.IsNil)
 	_, err = store.RegisterGeneration(ctx, embedstore.Generation{
 		Identity: "gen-retire", SpecDigest: "spec-1", Reproducibility: "full", Dimension: 8,

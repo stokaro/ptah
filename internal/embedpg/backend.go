@@ -200,7 +200,7 @@ func (b *Backend) RetireGeneration(
 	if err != nil {
 		return embedbackend.Retirement{}, err
 	}
-	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt, Notes: release.StorageNotes}
+	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt}
 	if release.StorageGone {
 		retirement.Notes = append(retirement.Notes, "the generation's vector columns were already gone, so this run destroyed no vector")
 	}

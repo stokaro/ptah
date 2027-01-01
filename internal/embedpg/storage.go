@@ -12,19 +12,8 @@ import (
 	"ptah.run/internal/embedstore"
 )
 
-// generationStorage is what a retirement finds of a generation's storage.
-type generationStorage struct {
-	// rows is how many vectors the recorded columns hold.
-	rows int
-	// gone is whether the recorded columns are gone and nothing else in the
-	// database holds the generation.
-	gone bool
-	// notes are what a reader of the plan has to know about the search for the
-	// storage, such as a table Ptah could not read.
-	notes []string
-}
-
-// CountGenerationRows counts the vectors a generation holds.
+// CountGenerationRows counts the vectors a generation holds, for the plan of its
+// retirement.
 //
 // A generation whose storage is gone holds none. A relation or its vector
 // columns can be dropped outside Ptah, and a retirement still has to end such a
@@ -32,6 +21,10 @@ type generationStorage struct {
 // storage. Storage under another name is not gone, and a count that answered
 // none for it would let the registry record an end that did not happen, so it
 // is an error that names where the storage is.
+//
+// The search for that storage can read large tables and wait for a foreign
+// server. It happens here and not in the retirement, which locks the source
+// against every writer.
 func CountGenerationRows(
 	ctx context.Context, db *sql.DB, generation embedstore.Generation,
 ) (embedbackend.GenerationRows, error) {
@@ -40,47 +33,74 @@ func CountGenerationRows(
 		return embedbackend.GenerationRows{}, fmt.Errorf("count the rows of generation %s: %w", generation.Identity, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	storage, err := readGenerationStorage(ctx, tx, generation)
+	missing, err := missingColumns(ctx, tx, generation)
 	if err != nil {
 		return embedbackend.GenerationRows{}, err
 	}
-	return embedbackend.GenerationRows{Count: storage.rows, Notes: storage.notes}, nil
+	rows := embedbackend.GenerationRows{Missing: missing}
+	if missing.Vectors {
+		if err := refuseMovedTable(ctx, tx, generation); err != nil {
+			return embedbackend.GenerationRows{}, err
+		}
+		if rows.Notes, err = refuseRowsElsewhere(ctx, tx, generation, !missing.Generations); err != nil {
+			return embedbackend.GenerationRows{}, err
+		}
+	}
+	if rows.Count, err = recordedRows(ctx, tx, generation, missing); err != nil {
+		return embedbackend.GenerationRows{}, err
+	}
+	return rows, nil
 }
 
-func readGenerationStorage(
+// missingColumns asks the catalog which recorded columns of a generation are not
+// there, in a relation that may be gone itself.
+func missingColumns(
 	ctx context.Context, tx *sql.Tx, generation embedstore.Generation,
-) (generationStorage, error) {
-	const columns = `SELECT COALESCE(bool_or(attname = $2), false), COALESCE(bool_or(attname = $3), false)
+) (embedbackend.MissingColumns, error) {
+	const query = `SELECT NOT COALESCE(bool_or(attname = $2), false), NOT COALESCE(bool_or(attname = $3), false)
 		FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass($1) AND NOT attisdropped`
-	table := qualify(generation.TargetSchema, generation.TargetTable)
-	var vectors, identities bool
-	if err := tx.QueryRowContext(ctx, columns, table, generation.TargetColumn, generation.TargetColumn+GenerationSuffix).
-		Scan(&vectors, &identities); err != nil {
-		return generationStorage{}, fmt.Errorf("read the columns of generation %s: %w", generation.Identity, err)
+	var missing embedbackend.MissingColumns
+	if err := tx.QueryRowContext(ctx, query, qualify(generation.TargetSchema, generation.TargetTable),
+		generation.TargetColumn, generation.TargetColumn+GenerationSuffix).Scan(&missing.Vectors, &missing.Generations); err != nil {
+		return embedbackend.MissingColumns{}, fmt.Errorf("read the columns of generation %s: %w", generation.Identity, err)
 	}
-	var storage generationStorage
-	if !vectors {
-		if err := refuseMovedTable(ctx, tx, generation); err != nil {
-			return generationStorage{}, err
-		}
-		notes, err := refuseRowsElsewhere(ctx, tx, generation, identities)
-		if err != nil {
-			return generationStorage{}, err
-		}
-		storage = generationStorage{gone: !identities, notes: notes}
+	return missing, nil
+}
+
+// columnsNamed names the recorded columns that missing says are not there.
+func columnsNamed(generation embedstore.Generation, missing embedbackend.MissingColumns) string {
+	vectors, generations := generation.TargetColumn, generation.TargetColumn+GenerationSuffix
+	switch {
+	case missing.Both():
+		return "the columns " + vectors + " and " + generations + " are"
+	case missing.Vectors:
+		return "the column " + vectors + " is"
+	case missing.Generations:
+		return "the column " + generations + " is"
+	default:
+		return "no column is"
 	}
-	if storage.gone {
-		return storage, nil
+}
+
+// recordedRows counts the rows that name the generation in its recorded column,
+// and answers none where nothing of its storage is left. A vector column without
+// that column is storage nobody can count, and the statement then fails and
+// names the missing one.
+func recordedRows(
+	ctx context.Context, tx *sql.Tx, generation embedstore.Generation, missing embedbackend.MissingColumns,
+) (int, error) {
+	if missing.Both() {
+		return 0, nil
 	}
-	// One of the two columns left behind is storage nobody can count when it is
-	// the vector column, and the statement then fails and names the other one.
 	// #nosec G201 -- relation and column names from the registry, through
 	// qualify and quoteIdentifier.
-	count := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = $1", table, quoteIdentifier(generation.TargetColumn+GenerationSuffix))
-	if err := tx.QueryRowContext(ctx, count, generation.Identity).Scan(&storage.rows); err != nil {
-		return generationStorage{}, fmt.Errorf("count the rows of generation %s: %w", generation.Identity, err)
+	query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = $1",
+		qualify(generation.TargetSchema, generation.TargetTable), quoteIdentifier(generation.TargetColumn+GenerationSuffix))
+	var count int
+	if err := tx.QueryRowContext(ctx, query, generation.Identity).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count the rows of generation %s: %w", generation.Identity, err)
 	}
-	return storage, nil
+	return count, nil
 }
 
 // refuseMovedTable refuses a generation whose vector column is not where the
@@ -272,8 +292,8 @@ type serverAnswer interface {
 //
 // failure is what the server answered when it could not finish reading the
 // table, as with a partition on a foreign server that is down. The read runs
-// under a savepoint, because an error ends the work of the transaction
-// otherwise.
+// under a savepoint that is always rolled back: an error ends the work of the
+// transaction otherwise, and a read keeps its lock on the table to the end of it.
 func namingColumn(
 	ctx context.Context, tx *sql.Tx, table vectorTable, generation embedstore.Generation,
 ) (column string, failure serverAnswer, err error) {
@@ -287,13 +307,11 @@ func namingColumn(
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
-	end := "RELEASE SAVEPOINT " + searchSavepoint
 	if errors.As(err, &failure) && ctx.Err() == nil {
 		err = nil
-		end = "ROLLBACK TO SAVEPOINT " + searchSavepoint + "; " + end
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, end)
+		_, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+searchSavepoint+"; RELEASE SAVEPOINT "+searchSavepoint)
 	}
 	if err != nil {
 		return "", nil, table.unsearched(generation, err)

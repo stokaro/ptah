@@ -242,6 +242,10 @@ type PrepareResult struct {
 type RetirementDestruction struct {
 	// IndexExists is the index state the retirement was approved against.
 	IndexExists bool
+	// Missing are the recorded columns the retirement was approved without. The
+	// search for them elsewhere belongs to the plan, which holds no lock on the
+	// source; the retirement only refuses when other columns are missing.
+	Missing MissingColumns
 	// DropColumns removes the vector column and its metadata columns from a
 	// relation the application keeps.
 	DropColumns bool
@@ -249,10 +253,27 @@ type RetirementDestruction struct {
 	DropTable bool
 }
 
+// MissingColumns says which recorded columns of a generation are not where the
+// registry says. Somebody can drop them, or their table, outside Ptah.
+type MissingColumns struct {
+	// Vectors is the vector column.
+	Vectors bool
+	// Generations is the column that names the generation of each row.
+	Generations bool
+}
+
+// Both reports whether nothing of the generation's storage is left to count.
+func (m MissingColumns) Both() bool {
+	return m.Vectors && m.Generations
+}
+
 // GenerationRows is what a retirement plan says about a generation's vectors.
 type GenerationRows struct {
 	// Count is how many vectors the generation holds.
 	Count int
+	// Missing are the recorded columns that are not there and that the engine
+	// did not find elsewhere.
+	Missing MissingColumns
 	// Notes are sentences an operator is told beside the count, such as the
 	// tables that were not searched for vectors missing from their place.
 	Notes []string

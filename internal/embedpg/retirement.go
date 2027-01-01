@@ -26,7 +26,10 @@ import (
 //
 // Storage that was dropped outside Ptah is no reason to refuse. The generation
 // then holds no row, and what is left to end is its registry row, its runs and
-// its claim on the source's change capture.
+// its claim on the source's change capture. [CountGenerationRows] looks for that
+// storage under another name, and destruction.Missing is what it found missing.
+// Only that is read again here, because the search can take minutes and every
+// writer of the source waits behind this transaction.
 //
 // Every run is fenced and completed because its generation no longer exists.
 // A phase that directly leads to PhaseRetired records that phase; an earlier
@@ -69,9 +72,8 @@ func (s *Store) RetireGenerationObjects(
 	if err := lockGenerationRelations(ctx, tx, generation); err != nil {
 		return OutboxRelease{}, err
 	}
-	facts := retirementFacts{rows: expectedRows, indexExists: destruction.IndexExists}
-	storage, err := validateRetirementArtifacts(ctx, tx, generation, facts)
-	if err != nil {
+	facts := retirementFacts{rows: expectedRows, missing: destruction.Missing, indexExists: destruction.IndexExists}
+	if err := validateRetirementArtifacts(ctx, tx, generation, facts); err != nil {
 		return OutboxRelease{}, err
 	}
 	release, err := releaseOutboxForRetirement(ctx, tx, s.db, generation)
@@ -98,7 +100,7 @@ func (s *Store) RetireGenerationObjects(
 		return OutboxRelease{}, fmt.Errorf("retire generation %s: %w", identity, err)
 	}
 	release.RetiredAt = retiredAt
-	release.StorageGone, release.StorageNotes = storage.gone, storage.notes
+	release.StorageGone = destruction.Missing.Both()
 	return release, nil
 }
 
@@ -146,6 +148,7 @@ func validateRetirementEligibility(
 
 type retirementFacts struct {
 	rows        int
+	missing     embedbackend.MissingColumns
 	indexExists bool
 }
 
@@ -154,26 +157,34 @@ func validateRetirementArtifacts(
 	tx *sql.Tx,
 	generation embedstore.Generation,
 	expected retirementFacts,
-) (generationStorage, error) {
-	storage, err := readGenerationStorage(ctx, tx, generation)
+) error {
+	missing, err := missingColumns(ctx, tx, generation)
 	if err != nil {
-		return generationStorage{}, err
+		return err
 	}
-	if storage.rows != expected.rows {
-		return generationStorage{}, fmt.Errorf(
+	if missing != expected.missing {
+		return fmt.Errorf("%w: the plan to retire generation %s found that %s missing, and now %s missing; plan the retirement again",
+			embedstore.ErrConflict, generation.Identity, columnsNamed(generation, expected.missing), columnsNamed(generation, missing))
+	}
+	rows, err := recordedRows(ctx, tx, generation, missing)
+	if err != nil {
+		return err
+	}
+	if rows != expected.rows {
+		return fmt.Errorf(
 			"%w: generation %s row count changed from approved %d to %d",
-			embedstore.ErrConflict, generation.Identity, expected.rows, storage.rows)
+			embedstore.ErrConflict, generation.Identity, expected.rows, rows)
 	}
 	indexExists, err := GenerationIndexExists(ctx, tx, generation)
 	if err != nil {
-		return generationStorage{}, err
+		return err
 	}
 	if indexExists != expected.indexExists {
-		return generationStorage{}, fmt.Errorf(
+		return fmt.Errorf(
 			"%w: generation %s index state changed from approved %t to %t",
 			embedstore.ErrConflict, generation.Identity, expected.indexExists, indexExists)
 	}
-	return storage, nil
+	return nil
 }
 
 func markGenerationRetired(

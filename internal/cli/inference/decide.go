@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -665,6 +666,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 		ctx, options.generation, facts.pointer, plan.RowCount,
 		embedbackend.RetirementDestruction{
 			IndexExists: plan.DropsIndex,
+			Missing:     rows.Missing,
 			DropColumns: plan.DropsColumn,
 			DropTable:   plan.DropsTable,
 		})
@@ -673,7 +675,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 	}
 	retiredAt := retirement.RetiredAt
 	lines := []string{retirementSummary(options.generation, rows.Count, plan)}
-	for _, note := range retirement.Notes {
+	for _, note := range slices.Concat(rows.Notes, retirement.Notes) {
 		lines = append(lines, bullet(note))
 	}
 	if err := writeLines(out, lines...); err != nil {

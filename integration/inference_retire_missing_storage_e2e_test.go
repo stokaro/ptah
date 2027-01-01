@@ -12,11 +12,15 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/embedbackend"
+	"ptah.run/internal/embedpg"
+	"ptah.run/internal/embedstore"
 )
 
 // preparedGeneration is a database whose articles carry one backfilled
@@ -529,6 +533,70 @@ func TestInferenceWaitsForATableThatIsLockedE2E(t *testing.T) {
 
 			c.Assert(refusal, qt.ErrorMatches, `(?s).*look for generation `+generation+` in archive: .*`+test.state+`.*`)
 			c.Assert(planned, qt.Contains, "(0 rows)")
+		})
+	}
+}
+
+// TestInferenceRetirementSearchesNothingUnderItsLockE2E retires a generation
+// whose vector columns are gone while another session holds a lock on a table
+// with vectors. The plan searches such a table, and the retirement does not: it
+// locks the source, and every writer would wait for the search.
+func TestInferenceRetirementSearchesNothingUnderItsLockE2E(t *testing.T) {
+	c := qt.New(t)
+	db, _, _, generation := preparedGeneration(c, "outbox", "public", "source_columns", "articles")
+	_, err := db.ExecContext(c.Context(), "CREATE TABLE archive (note text, hidden vector(3)); "+dropBoth)
+	c.Assert(err, qt.IsNil)
+	lockTable(c, db, "archive")
+	ctx, cancel := context.WithTimeout(c.Context(), 20*time.Second)
+	defer cancel()
+
+	release, err := embedpg.NewStore(db).RetireGenerationObjects(ctx, generation, embedstore.Pointer{}, 0,
+		embedbackend.RetirementDestruction{Missing: embedbackend.MissingColumns{Vectors: true, Generations: true}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(release.StorageGone, qt.IsTrue)
+	c.Assert(release.Removed, qt.IsTrue)
+}
+
+// TestInferenceRetirementRefusesOtherMissingColumnsThanItsPlanE2E changes which
+// recorded columns are there between the plan of a retirement and its run. The
+// plan searched for the columns it found missing and for no others, so the run
+// refuses and the generation stays.
+func TestInferenceRetirementRefusesOtherMissingColumnsThanItsPlanE2E(t *testing.T) {
+	both := embedbackend.MissingColumns{Vectors: true, Generations: true}
+	for _, test := range []struct {
+		name, changed, wantErr string
+		planned                embedbackend.MissingColumns
+		rows                   int
+	}{
+		{
+			name: "both dropped since", changed: dropBoth, rows: 3,
+			wantErr: "no column is missing, and now the columns embedding and embedding_generation are missing",
+		},
+		{
+			name: "the vector column renamed since", changed: "ALTER TABLE articles RENAME embedding TO kept", rows: 3,
+			wantErr: "no column is missing, and now the column embedding is missing",
+		},
+		{
+			name: "both back since", changed: "SELECT 1", planned: both,
+			wantErr: "the columns embedding and embedding_generation are missing, and now no column is missing",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, _, _, generation := preparedGeneration(c, "outbox", "public", "source_columns", "articles")
+			_, err := db.ExecContext(c.Context(), test.changed)
+			c.Assert(err, qt.IsNil)
+			store := embedpg.NewStore(db)
+
+			_, err = store.RetireGenerationObjects(c.Context(), generation, embedstore.Pointer{}, test.rows,
+				embedbackend.RetirementDestruction{DropColumns: true, Missing: test.planned})
+			registered, readErr := store.Generation(c.Context(), generation)
+
+			c.Assert(err, qt.ErrorIs, embedstore.ErrConflict)
+			c.Assert(err, qt.ErrorMatches, ".*the plan to retire generation "+generation+" found that "+test.wantErr+"; plan the retirement again")
+			c.Assert(readErr, qt.IsNil)
+			c.Assert(registered.Retired(), qt.IsFalse)
 		})
 	}
 }
