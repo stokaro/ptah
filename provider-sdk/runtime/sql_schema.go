@@ -14,14 +14,23 @@ import (
 // ReadSQLSchema reads the SQL documents of a DOCUMENT engine offline. The
 // reply is validated against the request. Cancellation, refusal, transport
 // errors and malformed replies return no schema. A reply with complete false is
-// returned with its error diagnostics for the caller to refuse the load.
+// returned with its error diagnostics for the caller to refuse the load. A role
+// of the returned schema lists each group once.
 func (c *Client) ReadSQLSchema(ctx context.Context, request *protocol.ReadSQLSchemaRequest) (*protocol.SQLSchema, error) {
-	return callOffline(ctx, c.description, proto.CloneOf(request), "read SQL schema", provider.ValidateReadSQLSchemaRequest, provider.ValidateSQLSchemaReply, c.rpc.ReadSQLSchema)
+	result, err := callOffline(ctx, c.description, proto.CloneOf(request), "read SQL schema", provider.ValidateReadSQLSchemaRequest, provider.ValidateSQLSchemaReply, c.rpc.ReadSQLSchema)
+	if err != nil {
+		return nil, err
+	}
+	return provider.WithoutRepeatedMemberships(result), nil
 }
 
 func (s *serverAdapter) ReadSQLSchema(ctx context.Context, request *protocol.ReadSQLSchemaRequest) (*protocol.SQLSchema, error) {
 	if s.server.SQLSchemaReader == nil {
 		return nil, status.Error(codes.Unimplemented, "SQL schema reading is unavailable")
 	}
-	return serveOffline(ctx, s, request, provider.ValidateReadSQLSchemaRequest, provider.ValidateSQLSchemaReply, s.server.SQLSchemaReader.ReadSQLSchema)
+	result, err := serveOffline(ctx, s, request, provider.ValidateReadSQLSchemaRequest, provider.ValidateSQLSchemaReply, s.server.SQLSchemaReader.ReadSQLSchema)
+	if err != nil {
+		return nil, err
+	}
+	return provider.WithoutRepeatedMemberships(result), nil
 }

@@ -433,3 +433,45 @@ func dialectSpan(text string, from, to int) *protocol.SourceSpan {
 	}
 	return &protocol.SourceSpan{Start: position(from), End: position(to)}
 }
+
+// membershipReader reads each document as one role that the document grants
+// one group twice.
+type membershipReader struct{}
+
+func (membershipReader) ReadSQLSchema(context.Context, *protocol.ReadSQLSchemaRequest) (*protocol.SQLSchema, error) {
+	return &protocol.SQLSchema{Complete: true,
+		Roles:        []*protocol.SQLRole{{Name: "r", MemberOf: []string{"g", "g"}}},
+		Declarations: []*protocol.SQLDocumentDeclarations{{DocumentId: "one"}},
+		Coverage:     &protocol.ModelCoverage{Representation: protocol.ValueInput_DESIRED},
+		Traces: []*protocol.SQLObjectTrace{{Collection: protocol.SQLObjectTrace_ROLES, Source: &protocol.SourceTrace{DocumentId: "one",
+			Span: &protocol.SourceSpan{Start: &protocol.SourcePosition{Line: 1, Column: 1}, End: &protocol.SourcePosition{ByteOffset: 5, Line: 1, Column: 6}}}}},
+	}, nil
+}
+
+// membershipPeer is a provider outside this SDK that answers as
+// membershipReader does.
+type membershipPeer struct{ protocol.ProviderClient }
+
+func (membershipPeer) ReadSQLSchema(ctx context.Context, request *protocol.ReadSQLSchemaRequest, _ ...grpc.CallOption) (*protocol.SQLSchema, error) {
+	return membershipReader{}.ReadSQLSchema(ctx, request)
+}
+
+// Each end alone hands a role's repeated group on once: the SDK server to a
+// host of any release, and the client from a provider of any release.
+func TestSQLSchemaRepeatedMembershipCrossesOnce(t *testing.T) {
+	request := sqlSchemaRequest("GRANT g TO r; GRANT g TO r;")
+	t.Run("the server", func(t *testing.T) {
+		c := qt.New(t)
+		server := &serverAdapter{server: Server{Description: sqlSchemaDescription(), SQLSchemaReader: membershipReader{}}}
+		result, err := server.ReadSQLSchema(c.Context(), request)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.GetRoles()[0].GetMemberOf(), qt.DeepEquals, []string{"g"})
+	})
+	t.Run("the client", func(t *testing.T) {
+		c := qt.New(t)
+		client := &Client{description: sqlSchemaDescription(), rpc: membershipPeer{}}
+		result, err := client.ReadSQLSchema(c.Context(), request)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.GetRoles()[0].GetMemberOf(), qt.DeepEquals, []string{"g"})
+	})
+}

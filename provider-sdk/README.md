@@ -1406,9 +1406,10 @@ native object, a duplicate object under the engine's identifier rules,
 missing coverage, a missing or repeated trace, and an incomplete reply without
 an error diagnostic. Views, sequences, roles and grants follow the rules of a
 declaration in [Common objects](#common-objects), and sequence and enum names
-the rule for table names. So a reading with a membership that is empty,
-repeated or the role itself is refused, and so is a grant whose target has no
-name, other than a grant on the database.
+the rule for table names. So a reading with a membership that is empty or the
+role itself is refused, and so is a grant whose target has no name, other than a
+grant on the database. A role may list one group twice, as a document with two
+GRANT statements states it. Both ends of the transport keep the group once.
 
 Every field of the host's common database model has a home in the reply or is
 refused by name:
