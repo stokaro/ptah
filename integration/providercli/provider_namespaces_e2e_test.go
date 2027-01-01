@@ -99,15 +99,29 @@ func TestProviderNamespacesOfACreatedTable(t *testing.T) {
 	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
 }
 
+// createdSchemas are the schemas a render or a dry run creates. The dry run
+// prints its statements in JSON, where each quote is escaped.
+func createdSchemas(output string) []string {
+	return regexp.MustCompile(`FIXTURE CREATE SCHEMA "[^"]*"`).FindAllString(strings.ReplaceAll(output, `\"`, `"`), -1)
+}
+
+// renderNamespaces renders the fixture's schema document from nothing.
+func (f devCLI) renderNamespaces(c *qt.C) (stdout, stderr string, exitCode int) {
+	c.Helper()
+	return executeProviderCLI(c.Context(), []string{"schema", "render", "--provider-config", f.manifestPath, "--dialect", "fixture", "--schema-file", f.schemaPath})
+}
+
 // The fixture engine ignores ASCII case, so two spellings of a name are one
-// schema. A render creates it once, and never the default schema main.
-func TestProviderNamespacesRenderEachSchemaOnce(t *testing.T) {
+// schema. A render and a plan from an empty database create it once, and never
+// the default schema main.
+func TestProviderNamespacesCreateEachSchemaOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string
 		want        []string
 	}{
 		{name: "a declared schema and a table in it", input: "CREATE SCHEMA app;\nCREATE TABLE App.t (id INTEGER NOT NULL PRIMARY KEY);\n",
-			want: []string{`FIXTURE CREATE SCHEMA "app";`}},
+			want: []string{`FIXTURE CREATE SCHEMA "app"`}},
+		{name: "two spellings of an empty schema", input: "CREATE SCHEMA app;\nCREATE SCHEMA App;\n", want: []string{`FIXTURE CREATE SCHEMA "app"`}},
 		{name: "the default schema", input: "CREATE SCHEMA Main;\nCREATE TABLE p (id INTEGER NOT NULL PRIMARY KEY);\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,13 +129,32 @@ func TestProviderNamespacesRenderEachSchemaOnce(t *testing.T) {
 			f := namespacesFixture(c, "")
 			f.declare(c, tc.input)
 
-			out, diagnostics, code := executeProviderCLI(c.Context(), []string{"schema", "render", "--provider-config", f.manifestPath,
-				"--dialect", "fixture", "--schema-file", f.schemaPath})
-
+			rendered, diagnostics, code := f.renderNamespaces(c)
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
-			c.Assert(regexp.MustCompile(`FIXTURE CREATE SCHEMA .*`).FindAllString(out, -1), qt.DeepEquals, tc.want)
+			planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--dry-run")
+
+			c.Assert(createdSchemas(rendered), qt.DeepEquals, tc.want)
+			c.Assert(createdSchemas(planned), qt.DeepEquals, tc.want)
 		})
 	}
+}
+
+// Two spellings of one schema with different comments have no one answer, so
+// a render and a plan refuse them alike.
+func TestProviderNamespacesOfTwoSpellings_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := namespacesFixture(c, "")
+	f.schemaPath = filepath.Join(filepath.Dir(f.schemaPath), "schema.hcl")
+	f.declare(c, "schema \"app\" {}\nschema \"App\" {\n  comment = \"second\"\n}\n")
+
+	_, rendered, renderCode := f.renderNamespaces(c)
+	_, planned, planCode := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--dry-run")
+
+	const refusal = `schemas "app" and "App" are one schema on the fixture engine, and their declarations differ`
+	c.Assert(renderCode, qt.Not(qt.Equals), 0)
+	c.Assert(rendered, qt.Contains, refusal)
+	c.Assert(planCode, qt.Not(qt.Equals), 0)
+	c.Assert(planned, qt.Contains, refusal)
 }
 
 // A schema the database holds and the declaration no longer names stays, as

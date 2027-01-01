@@ -125,6 +125,7 @@ func (p *namespaces) Inspect(ctx context.Context, request *protocol.InspectReque
 			for _, identity := range []*protocol.Reference{table.GetIdentity(), table.GetNormalizedIdentity()} {
 				identity.Schema, identity.Name = schema, name
 			}
+			table.NormalizedIdentity.Schema = backend.NormalizeCommonIdentifier(schema)
 			table.Identity.DisplayName = name
 			table.NormalizedIdentity.Name = backend.NormalizeCommonIdentifier(name)
 		}
@@ -137,7 +138,7 @@ func (p *namespaces) Inspect(ctx context.Context, request *protocol.InspectReque
 	for _, selector := range scope {
 		bound := &protocol.NamespaceComponent{}
 		if selector != defaultSchema {
-			bound = &protocol.NamespaceComponent{Source: selector, Normalized: selector}
+			bound = &protocol.NamespaceComponent{Source: selector, Normalized: backend.NormalizeCommonIdentifier(selector)}
 		}
 		snapshot.ScopeBindings = append(snapshot.ScopeBindings, &protocol.InspectionScopeBinding{Selector: selector, Namespaces: []*protocol.ModelNamespace{{
 			Database: &protocol.NamespaceComponent{Source: path, Normalized: path}, Catalog: &protocol.NamespaceComponent{}, Schema: bound,

@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -274,6 +275,7 @@ func TestDeclaredNamespaceCreations_FailurePath(t *testing.T) {
 			uncarriedApp},
 		{"a character set", namespaceTarget(), &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app", Charset: "utf8mb4"}}},
 			`.*does not support Schema\.Charset`},
+
 		{"a comment on the default schema", namespaceTarget(), &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "main", Comment: "Default"}}},
 			`.*does not support Schema\.Comment`},
 	} {
@@ -281,6 +283,48 @@ func TestDeclaredNamespaceCreations_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := row.target.declaredNamespaceCreations(row.source, identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact})
 			c.Assert(err, qt.ErrorMatches, row.want)
+			c.Assert(nodes, qt.IsNil)
+		})
+	}
+}
+
+// twoSpellings declares one schema of an engine that ignores ASCII case
+// twice, first as first states and then as second states.
+func twoSpellings(first, second schemamodel.Schema) *schemamodel.Database {
+	first.Name, second.Name = "app", "App"
+	return &schemamodel.Database{Schemas: []schemamodel.Schema{first, second}}
+}
+
+// Two spellings that are declared alike are one schema, created once with
+// what both state.
+func TestTwoSpellingsOfOneSchema_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	rules := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
+	declared := twoSpellings(schemamodel.Schema{Comment: "Application"}, schemamodel.Schema{Comment: "Application"})
+
+	nodes, err := namespaceTarget().declaredNamespaceCreations(declared, rules)
+	c.Assert(err, qt.IsNil)
+	c.Assert(createdNames(nodes), qt.DeepEquals, [][2]string{{"app", "Application"}})
+}
+
+// What only one of two spellings states has no place in the one creation.
+func TestTwoSpellingsOfOneSchema_FailurePath(t *testing.T) {
+	rules := identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonASCIIInsensitive}
+	const refusal = `duplicate feature identity: schemas "app" and "App" are one schema on the fixture engine, and their declarations differ`
+	for _, row := range []struct {
+		name          string
+		first, second schemamodel.Schema
+	}{
+		{name: "a comment on the second", second: schemamodel.Schema{Comment: "second"}},
+		{name: "a comment on the first", first: schemamodel.Schema{Comment: "first"}},
+		{name: "two comments", first: schemamodel.Schema{Comment: "first"}, second: schemamodel.Schema{Comment: "second"}},
+		{name: "a character set", second: schemamodel.Schema{Charset: "utf8mb4"}},
+		{name: "a collation", second: schemamodel.Schema{Collate: "binary"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			nodes, err := namespaceTarget().declaredNamespaceCreations(twoSpellings(row.first, row.second), rules)
+			c.Assert(err, qt.ErrorMatches, refusal)
 			c.Assert(nodes, qt.IsNil)
 		})
 	}

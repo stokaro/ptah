@@ -787,6 +787,11 @@ in it, without `CASCADE`. This also covers a schema inferred from a table.
 A schema the database already held survives the down file. A rehearsal on a dev database removes the schemas it
 created when it cleans up.
 
+The engine's identifier rules decide which names are one schema, and that schema
+is created once. Two spellings of one schema that are not declared alike, such as
+`schema "app" {}` beside `schema "App"` with a comment, are refused by a render
+and by a comparison, since one creation cannot carry both.
+
 A rehearsal of a comparison narrowed to some schemas recreates on the dev
 database the objects of the target that its statements name outside the
 comparison. With the feature, Ptah finds them through the filtered inspection
