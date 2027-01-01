@@ -5,7 +5,7 @@
 removed the prototype from the tree. The tag `prototype/canonical-core` keeps
 its two packages, `internal/schemastate` and `internal/schemachange`, and the
 present tense below describes the code at that tag. The package that is named
-`internal/schemastate` in the tree resolves the two sides of a comparison and
+`internal/schemastate` in the tree reads schema states from open databases and
 shares only the name.
 
 This page records what the [ADR 0001](adr/0001-canonical-schema-state-and-pipeline-boundaries.md)

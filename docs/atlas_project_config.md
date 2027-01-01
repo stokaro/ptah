@@ -8,10 +8,10 @@ invocations in this document run the separate `ptah-compat` drop-in binary.
 
 ## Supported subset
 
-Ptah accepts top-level `variable`, `locals`, `data "hcl_schema"`,
-`data "external_schema"`, `data "composite_schema"`, `data "sql"`, `data "external"`,
-`data "runtimevar"`, `data "template_dir"`, `env`, `lint`, and `diff`
-blocks. `env` blocks may have either one label or no label:
+Ptah accepts top-level `variable`, `locals`, `data`, `env`, `dev`, `docker`,
+`lint`, `diff` and `exporter` blocks.
+[Project config](site/src/content/docs/atlas/project-config.md) lists the data
+sources. `env` blocks may have either one label or no label:
 
 ```hcl
 lint {

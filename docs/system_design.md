@@ -206,7 +206,8 @@ The declarations are the reference for the fields; each has a comment.
 
 ## Supported Databases
 
-Ptah has built-in support for the engines below. The
+Ptah has built-in support for the engines below, except Spanner, which an
+executable provider serves. The
 [feature matrix](site/src/content/docs/atlas/feature-matrix.md) and
 [Capabilities](capabilities.md) say what each one supports.
 

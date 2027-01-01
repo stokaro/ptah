@@ -353,7 +353,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah inference retire` | Generation destroyed. | Not used. | Usage error, connection failure, a refused retirement, a missing or mismatched approval, or a drop failure. |
 | `ptah seed` | Seed files applied or already applied. | Not used. | Usage error, protected environment rejection, connection failure, invalid seed files, or seed execution failure. |
 | `ptah project inspect` | What Ptah reads from the project file, and what it ignores, printed. | Not used. | Usage error, or an unreadable or invalid project file. |
-| `ptah project adopt` | Project file rewritten, nothing to rewrite, or `--check` found the project native-ready. | Not used. | Usage error, an unreadable or invalid project file, a setting Ptah does not act on, a project that `--check` finds not native-ready, or a database that `--preflight` finds not ready. |
+| `ptah project adopt` | Project file rewritten, nothing to rewrite, or `--check` found the project native-ready. | Not used. | Usage error, an unreadable or invalid project file, a setting Ptah does not act on, a compatibility setting with no native spelling, a project that `--check` finds not native-ready, or a database that `--preflight` finds not ready. |
 | `ptah providers list` | Catalog and configured providers listed. | Not used. | Usage error, or an invalid provider manifest. |
 | `ptah providers install` | Provider stored, or already in the store. | Not used. | Usage error, an engine with no catalog entry, download failure, a checksum that does not match, or write error. |
 | `ptah providers check` | Provider started and its identity confirmed. | Not used. | Usage error, an invalid provider manifest, or a provider that did not start or reported another identity. |
@@ -361,10 +361,10 @@ root-level command spellings are removed instead of preserved.
 | `ptah skill install` | Skills installed, or already in place. | Not used. | Usage error, an unknown skill, a file with other content without `--overwrite`, or write error. |
 | `ptah mcp` | The client closed the session. | Not used. | Usage error, or a workspace or database setting that is refused. |
 | `ptah assist` | The conversation ended, including one in which a request failed. | Not used. | Usage error, a profile that is missing or has no credential, or a refused workspace setting. |
-| `ptah assist explain` | The model answered. | The run started and ended with an error, such as a lost endpoint or a reached tool-call limit. The result up to that point is printed. | Usage error, a profile that is missing or has no credential, or a refused workspace setting. |
+| `ptah assist explain` | The model answered. | The run started and ended with an error, such as a lost endpoint or a reached tool-call limit. The result up to that point is printed. | Usage error, a profile that is missing or has no credential, a session that does not exist, or a refused workspace setting. |
 | `ptah assist context` | What the question would send printed. | Not used. | Usage error, or a profile that is missing or has no credential. |
 | `ptah assist provider list` | Profiles listed. | Not used. | Usage error, or an invalid configuration file. |
-| `ptah assist provider test` | The profile can be used. | The endpoint did not answer, refused the credential, or serves a model that cannot call a tool. | Usage error, or a profile that is missing or has no credential. |
+| `ptah assist provider test` | The profile can be used. | The endpoint did not answer, answered with an error, refused the credential, or serves a model that cannot call a tool. | Usage error, or a profile that is missing or has no credential. |
 | `ptah assist sessions list` | Conversations listed. | Not used. | Usage error, or an unreadable session directory. |
 | `ptah assist sessions show` | Conversation printed. | Not used. | Usage error, or a conversation that does not exist. |
 | `ptah assist sessions delete` | Conversation removed. | Not used. | Usage error, a conversation that does not exist, or a delete failure. |

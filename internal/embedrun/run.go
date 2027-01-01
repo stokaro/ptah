@@ -203,8 +203,8 @@ type Progress struct {
 	// reported no usage at all, which the two counts above cannot say on their
 	// own -- they are zero for that and for a provider reporting zero alike.
 	ProviderUsageBatches int64
-	// RetryCount is stored and sent to an embedding provider as retry_count,
-	// which the provider contract and the run table declare. Ptah retries no
+	// RetryCount is stored in the run table, and sent as retry_count to an
+	// executable provider that stores the run. Both declare it. Ptah retries no
 	// batch, because every provider error stops the run, so the value is zero
 	// and no status reports it.
 	RetryCount int

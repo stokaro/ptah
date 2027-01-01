@@ -1726,9 +1726,9 @@ supported.
 
 Parent-relative paths that resolve outside the project root, absolute paths
 outside it, and symbolic links that leave it fail as `outside allowed root`.
-Non-local URI schemes in `migration.dir` fail explicitly when a command needs
-that configured value; an explicit CLI path flag still wins before URI
-validation. A `schema.src` value with a scheme is classified as `--to
+A `migration.dir` with `oci://`, `s3://`, `gs://`, `azureblob://` or `atlas://`
+is read from that storage. Any other URI scheme fails when a command needs the
+value; an explicit CLI path flag still wins before URI validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails
 explicitly.
 

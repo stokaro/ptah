@@ -467,6 +467,10 @@ spec:
                   exit "$status"
 ```
 
+A registry that asks for a login needs a Docker `config.json` in the container.
+Mount it from a secret and name its directory in `DOCKER_CONFIG`; see
+[OCI registry](../../operate/oci-registry/).
+
 `backoffLimit: 0` keeps a failed Job from running again and sending the message
 twice. A missed message looks like a match, so watch the schedule itself too:
 alert when the last successful or failed Job is older than the schedule allows.

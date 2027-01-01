@@ -50,6 +50,14 @@ export PTAH_DB_URL='postgres://app:p%40ss@db.example.com:5432/app?sslmode=requir
 ptah migrations status --env prod
 ```
 
+A password typed on a command line stays in the history of the shell. Let the
+secret store of your CI set the variable, or read it with `read -rs PTAH_DB_URL`
+and export it after that.
+
+`sslmode=require` encrypts the connection and does not check who answers. Where
+another host could answer, use `sslmode=verify-full` with `sslrootcert` and the
+certificate authority of the server.
+
 Escape the password for a URL: `@` is `%40`, `/` is `%2F` and `:` is `%3A`.
 
 ## Read an environment variable in atlas.hcl
@@ -129,9 +137,12 @@ data "aws_rds_token" "db" {
 }
 
 env "aws" {
-  url = urluserinfo("postgres://app.abc123.us-east-1.rds.amazonaws.com:5432/app?sslmode=require", "app", data.aws_rds_token.db)
+  url = urluserinfo("postgres://app.abc123.us-east-1.rds.amazonaws.com:5432/app?sslmode=verify-full&sslrootcert=/etc/ssl/rds-global-bundle.pem", "app", data.aws_rds_token.db)
 }
 ```
+
+An RDS token is a password that works for 15 minutes, so the example checks the
+server against the certificate bundle that AWS publishes for RDS.
 
 ```hcl
 data "gcp_cloudsql_token" "db" {}
@@ -141,8 +152,16 @@ env "gcp" {
 }
 ```
 
+```hcl
+data "azure_db_token" "db" {}
+
+env "azure" {
+  url = urluserinfo("postgres://myserver.postgres.database.azure.com:5432/app?sslmode=require", "app@contoso.onmicrosoft.com", data.azure_db_token.db)
+}
+```
+
 [Cloud database tokens](../../atlas/project-config/#cloud-database-tokens) has
-the Azure and Databricks examples and every attribute.
+every attribute and a Databricks example.
 
 ## Run a vendor command
 

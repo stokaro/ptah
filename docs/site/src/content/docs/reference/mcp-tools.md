@@ -115,7 +115,7 @@ The outcome of a write may be unknown. Inspect the files before retrying.
 | `artifact` | string | Required: `migrations`, `schema`, or `tests`. |
 | `path` | string | A file inside the configured directory; omit to list it. |
 
-In contract `2026-12-31`, `entries` appears only in a directory listing.
+`entries` appears only in a directory listing.
 A file response includes the path, content, content digest, artifact digest
 and notice. The 1 MiB file limit applies to agent content reads and writes.
 A listing includes larger files. If a listing fails, `describe_session`

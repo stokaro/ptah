@@ -369,11 +369,10 @@ control or a recorded mutation run — an invariant nobody has seen fail is not
 evidence.
 
 **Three of the seven lost their holder** when [ADR 0012](adr/0012-the-canonical-core-is-removed-and-the-shipping-pipeline-migrates-in-place.md)
-removed the core that held them. They are recorded here as unheld rather than
-quietly dropped: the mutation sweeps that killed 27 mutants between them
-measured a prototype, and a property measured only where the product does not
-run was never a property of the product. All three are held on the shipping
-path: the row for each names the test and the control that make it evidence.
+removed the core that held them. The mutation sweeps over that core measured a
+prototype, and a property measured only where the product does not run is no
+property of the product. All three are held on the shipping path: the row for
+each names the test and the control that make it evidence.
 
 | Property | Held by | Evidence |
 | --- | --- | --- |
