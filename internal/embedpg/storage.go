@@ -135,13 +135,13 @@ func refuseMovedTable(ctx context.Context, tx *sql.Tx, generation embedstore.Gen
 type vectorTable struct {
 	// name is the table, as a statement of this connection spells it.
 	name string
-	// search is the statement that answers which text column of the table names a
+	// search is the statement that answers which string column of the table names a
 	// generation in some row. It is "" when this role can read no such column.
 	search string
 	// commented is the column whose comment names the generation, and "" when the
 	// table has none. Ptah writes that comment on the vector column.
 	commented string
-	// whole is whether this role reads every row of every text column.
+	// whole is whether this role reads every row of every string column.
 	whole bool
 }
 
@@ -207,6 +207,9 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 // is left out. A partition and a child table repeat their parent's columns, and
 // the parent answers for them.
 //
+// Ptah writes the generation into a column of type text, and somebody can give
+// it another string type later. So every column of the string category is read.
+//
 // A table with the comment of this generation on a column is always in the list.
 // A generation can have its column in a table Ptah created for another one, and
 // a table with that comment can have become a partition since.
@@ -220,8 +223,9 @@ func vectorTables(ctx context.Context, tx *sql.Tx, generation embedstore.Generat
 			SELECT string_agg(quote_ident(attname), ', ') FILTER (WHERE readable) AS names,
 				string_agg(format('WHEN %I THEN %L', attname, quote_ident(attname)), ' ') FILTER (WHERE readable) AS cases,
 				COALESCE(bool_and(readable), true) AS whole
-			FROM (SELECT attname, has_column_privilege(attrelid, attnum, 'SELECT') AS readable FROM pg_catalog.pg_attribute
-				WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped AND atttypid = 'pg_catalog.text'::regtype) a) texts
+			FROM (SELECT attname, has_column_privilege(attrelid, attnum, 'SELECT') AS readable
+				FROM pg_catalog.pg_attribute JOIN pg_catalog.pg_type ON pg_type.oid = atttypid AND typcategory = 'S'
+				WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped) a) texts
 		CROSS JOIN LATERAL (
 			SELECT min(quote_ident(v.attname)) AS commented
 			FROM pg_catalog.pg_description d JOIN pg_catalog.pg_attribute v ON v.attrelid = d.objoid AND v.attnum = d.objsubid
@@ -287,7 +291,7 @@ type serverAnswer interface {
 	SQLState() string
 }
 
-// namingColumn is the text column of table whose rows name the generation, and
+// namingColumn is the string column of table whose rows name the generation, and
 // "" when no row this role reads does.
 //
 // failure is what the server answered when it could not finish reading the

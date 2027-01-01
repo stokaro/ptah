@@ -137,9 +137,9 @@ it:
 
 - **With `layout: own_table`**, the table Ptah created is found by its comment.
 - **With both layouts**, renamed columns and a renamed source table are found by
-  the rows. Every row Ptah writes names its generation, so Ptah reads the text
+  the rows. Every row Ptah writes names its generation, so Ptah reads the string
   columns of every table that has a vector column. A table whose comments name
-  another generation is left out.
+  only other generations is left out.
 - **When only the vector column is missing**, the recorded rows still name the
   generation, and the plan counts them. Ptah then looks for a vector column that
   has the comment it writes, beside rows that name the generation.
@@ -150,7 +150,7 @@ again.
 A copy of the table can look like storage under another name:
 
 - **A copy with rows**, for example from `CREATE TABLE ... AS`, can stop the
-  retirement, because a text column in it names the generation. To keep such a
+  retirement, because a column in it names the generation. To keep such a
   copy, drop its `<column>_generation` column.
 - **A copy without rows**, for example from `CREATE TABLE ... (LIKE ... INCLUDING
   ALL)`, takes only the column comment along. It does not stop the retirement, and

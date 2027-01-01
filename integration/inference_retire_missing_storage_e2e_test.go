@@ -142,6 +142,20 @@ func TestInferenceDoesNotRetireAGenerationItFindsElsewhereE2E(t *testing.T) {
 			restore: "ALTER TABLE articles RENAME kept TO embedding; ALTER TABLE articles RENAME kept_generation TO embedding_generation",
 		},
 		{
+			name: "the vector columns, renamed without the comment and the generation as varchar", mode: "immutable", layout: "source_columns", table: "articles",
+			rename: "COMMENT ON COLUMN articles.embedding IS NULL; ALTER TABLE articles RENAME embedding TO kept; " +
+				"ALTER TABLE articles RENAME embedding_generation TO kept_generation; ALTER TABLE articles ALTER kept_generation TYPE varchar(64)",
+			wantErr: `is not there, and rows of articles name it in column kept_generation; ` + columnsBack,
+			restore: "ALTER TABLE articles RENAME kept TO embedding; ALTER TABLE articles RENAME kept_generation TO embedding_generation",
+		},
+		{
+			name: "the vector columns, renamed without the comment and the generation as char", mode: "immutable", layout: "source_columns", table: "articles",
+			rename: "COMMENT ON COLUMN articles.embedding IS NULL; ALTER TABLE articles RENAME embedding TO kept; " +
+				"ALTER TABLE articles RENAME embedding_generation TO kept_generation; ALTER TABLE articles ALTER kept_generation TYPE char(64)",
+			wantErr: `is not there, and rows of articles name it in column kept_generation; ` + columnsBack,
+			restore: "ALTER TABLE articles RENAME kept TO embedding; ALTER TABLE articles RENAME kept_generation TO embedding_generation",
+		},
+		{
 			name: "the vector column alone, renamed", mode: "outbox", layout: "source_columns", table: "articles",
 			rename:  "ALTER TABLE articles RENAME embedding TO kept",
 			wantErr: `rows of articles name it in column embedding_generation beside its vector column kept; ` + columnsBack,
