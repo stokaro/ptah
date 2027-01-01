@@ -327,7 +327,9 @@ func TestExecuteStatement_GhostCarriesTheTLSOfTheAddress(t *testing.T) {
 		want  []string
 	}{
 		{name: "a CA bundle", query: "?ssl-ca=/etc/mysql/my%20ca.pem", want: []string{"--ssl", "--ssl-ca=/etc/mysql/my ca.pem"}},
+		{name: "a CA bundle and every check spelled out", query: "?ssl-ca=/ca.pem&ssl-mode=VERIFY_IDENTITY", want: []string{"--ssl", "--ssl-ca=/ca.pem"}},
 		{name: "the system's authorities", query: "?tls=true", want: []string{"--ssl"}},
+		{name: "the system's authorities by ssl-mode", query: "?ssl-mode=VERIFY_IDENTITY", want: []string{"--ssl"}},
 		{name: "encryption alone", query: "?tls=skip-verify", want: []string{"--ssl", "--ssl-allow-insecure"}},
 		{name: "no demand", query: ""},
 		{name: "TLS where the server has it", query: "?tls=preferred"},
@@ -385,6 +387,59 @@ func TestExecuteStatement_PTOSCRefusesAnAddressThatDemandsTLS(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, "cannot build pt-online-schema-change invocation: the database URL demands TLS, .*"+
 				"use gh-ost, .*online_ddl_fallback=plain or with fallback: plain under online_ddl; no ALTER TABLE was applied")
 			c.Assert(err, qt.Not(qt.ErrorMatches), ".*s3cr.*")
+			c.Assert(handled, qt.IsFalse)
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
+// Neither tool verifies the certificate authority without the host name, so an
+// address that asks for exactly that is refused, in a dry run too.
+func TestExecuteStatement_ToolsRefuseAnAddressWithoutTheHostName(t *testing.T) {
+	tests := []struct {
+		name       string
+		config     Config
+		directives map[string]string
+		dryRun     bool
+		wantTool   string
+	}{
+		{name: "gh-ost", directives: map[string]string{DirectiveTool: ToolGhost}, wantTool: "gh-ost"},
+		{name: "gh-ost in a dry run", directives: map[string]string{DirectiveTool: ToolGhost}, dryRun: true, wantTool: "gh-ost"},
+		{name: "gh-ost for a table over the threshold", config: Config{Tool: ToolGhost, ThresholdRows: 10}, wantTool: "gh-ost"},
+		{name: "pt-online-schema-change", directives: map[string]string{DirectiveTool: ToolPTOSC}, wantTool: "pt-online-schema-change"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(test.config, &ran, nil, 100, nil).WithDryRun(test.dryRun)
+			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app:" + "s3cr%25et%2Fpw" + "@db.internal/shop?ssl-ca=/ca.pem&ssl-mode=VERIFY_CA"}}
+
+			handled, err := e.executeStatement(context.Background(), conn, "ALTER TABLE users ADD COLUMN bio TEXT", test.directives)
+
+			c.Assert(err, qt.ErrorMatches, "cannot build "+test.wantTool+" invocation: the database URL leaves out the host name with ssl-mode=VERIFY_CA, .*"+
+				"remove ssl-mode and use gh-ost .*online_ddl_fallback=plain or with fallback: plain under online_ddl; no ALTER TABLE was applied")
+			c.Assert(err, qt.Not(qt.ErrorMatches), ".*s3cr.*")
+			c.Assert(handled, qt.IsFalse)
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
+// The plain ALTER TABLE runs on Ptah's own connection, which follows the TLS of
+// the address, so a policy that allows it takes the statement over.
+func TestExecuteStatement_ToolsFallBackWithoutTheHostName(t *testing.T) {
+	for _, tool := range []string{ToolGhost, ToolPTOSC} {
+		t.Run(tool, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{Fallback: FallbackPlain}, &ran, nil, 100, nil)
+			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app@db.internal/shop?ssl-ca=/ca.pem&ssl-mode=VERIFY_CA"}}
+
+			handled, err := e.executeStatement(context.Background(), conn, "ALTER TABLE users ADD COLUMN bio TEXT",
+				map[string]string{DirectiveTool: tool})
+
+			c.Assert(err, qt.IsNil)
 			c.Assert(handled, qt.IsFalse)
 			c.Assert(ran, qt.HasLen, 0)
 		})

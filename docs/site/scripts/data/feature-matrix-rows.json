@@ -1369,6 +1369,15 @@
   },
   {
     "area": "Database engines",
+    "feature": "Server verification without the host name for MySQL and MariaDB (`ssl-mode`)",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "unknown",
+    "note": "`ssl-mode=VERIFY_CA` checks the certificate against `ssl-ca` and leaves out the host name. The community binary sends it to the server as a variable; strict mode refuses it.",
+    "evidence": "Measured 2027-01-01 with the pinned community binary v1.4.0, `schema inspect -u` against MySQL 8.4.13 serving a certificate a private CA signed for another host: `ssl-mode=VERIFY_CA` fails with Error 1064 because the driver sends it as `SET ssl-mode=...`, and so does `ssl-mode=VERIFY_IDENTITY` beside `tls=skip-verify`; `ssl-mode=VERIFY_CA` with `ssl-ca` and `tls=true` fails the handshake with `x509: certificate signed by unknown authority`. Ptah db read reads the same server with `ssl-ca` and `ssl-mode=VERIFY_CA`, and MariaDB 12.3.3 and 10.11.20 in the same setup; it refuses them without `ssl-mode` and with VERIFY_IDENTITY for the host name, and with VERIFY_CA an unrelated CA, a self-signed certificate, an expired certificate and a server without TLS. See integration/mysql_ca_bundle_e2e_test.go and internal/connector/mysqlconnect/verify_ca_test.go."
+  },
+  {
+    "area": "Database engines",
     "feature": "SQLite (sqlite, sqlite3)",
     "ptah": "yes",
     "atlas_oss": "yes",

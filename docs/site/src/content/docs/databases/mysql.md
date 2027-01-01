@@ -1369,8 +1369,11 @@ mysql://app:secret@db.internal:3306/shop?ssl-ca=/etc/ptah/mysql-ca.pem
 
 `ssl-ca` requires TLS and verifies two properties: the server's certificate
 chains to a certificate in the bundle, and the certificate names the URL's
-host. That is what the MySQL client's `--ssl-mode=VERIFY_IDENTITY` checks. The
-bundle replaces the system roots for this connection only. The process trust
+host. That is what the MySQL client's `--ssl-mode=VERIFY_IDENTITY` checks.
+[`ssl-mode=VERIFY_CA`](#verify-the-authority-without-the-host-name) leaves out
+the host name.
+
+The bundle replaces the system roots for this connection only. The process trust
 store is neither read nor changed, so two URLs naming different bundles connect
 side by side. `mariadb://`, `maria://` and the Go-driver form
 `mysql://app:secret@tcp(db.internal:3306)/shop?ssl-ca=...` take the parameter
@@ -1451,8 +1454,9 @@ the ssl-ca parameter names a CA bundle Ptah cannot use: CA bundle /work/tls/serv
 ```
 
 A server certificate issued for another host name fails the handshake with
-`x509: certificate is valid for ..., not ...`. No failure falls back to an
-unverified or an unencrypted connection, and no message repeats the password.
+`x509: certificate is valid for ..., not ...`, unless the URL sets
+`ssl-mode=VERIFY_CA`. No failure falls back to an unverified or an unencrypted
+connection, and no message repeats the password.
 
 Ptah refuses a URL that contradicts `ssl-ca`, before it connects:
 
@@ -1460,18 +1464,56 @@ Ptah refuses a URL that contradicts `ssl-ca`, before it connects:
   `allowFallbackToPlaintext=true`, each of which leaves the connection
   unverified or unencrypted;
 - a socket address, `mysql+unix://` or `unix(...)`, which names no host to
-  verify;
-- a port with no host, as in `mysql://app@:3306/shop`. A URL that names no
-  address at all dials `127.0.0.1:3306`, and the certificate must name
-  `127.0.0.1`;
+  verify. `ssl-mode=VERIFY_CA` applies to TCP connections only, too;
+- a port with no host, as in `mysql://app@:3306/shop`, unless the URL sets
+  `ssl-mode=VERIFY_CA`. A URL that names no address at all dials
+  `127.0.0.1:3306`, and the certificate must name `127.0.0.1`;
 - an empty `ssl-ca`, or `ssl-ca` given twice, in any spelling.
 
 Every URL parameter whose name starts with `ssl-` or `ssl_`, in any case,
-belongs to Ptah. Ptah reads `ssl-ca`, `ssl-cert` and `ssl-key`. It refuses
-other names in that group, such as `ssl-mode`, before it connects.
+belongs to Ptah. Ptah reads `ssl-ca`, `ssl-cert`, `ssl-key` and `ssl-mode`. It
+refuses other names in that group, such as `ssl-cipher`, before it connects.
 The driver would send such a parameter to the server as a
 session variable, which the server refuses with an error that carries the
 value. So the URL cannot set a session variable whose name starts with `ssl_`.
+
+### Verify the authority without the host name
+
+The `ssl-mode` URL parameter says which checks the server's certificate has to
+pass. It takes two values of the MySQL client option with the same name:
+
+| Value | Chain, validity dates and use as a server | Host name |
+| --- | --- | --- |
+| `VERIFY_IDENTITY` | verified | verified |
+| `VERIFY_CA` | verified | not compared |
+
+A URL with `ssl-ca` and no `ssl-mode` verifies both, as `VERIFY_IDENTITY` does.
+Set `VERIFY_CA` for a server whose certificate names another host or none:
+
+```text
+mysql://app:secret@db.internal:3306/shop?ssl-ca=/etc/ptah/mysql-ca.pem&ssl-mode=VERIFY_CA
+```
+
+PostgreSQL calls this level `sslmode=verify-ca`. The connection still requires
+TLS. Ptah accepts every server that presents a certificate of an authority in
+the bundle, so name a bundle whose authorities sign for your database servers
+only. Give the server a certificate for its host name where you can, and leave
+`ssl-mode` out.
+
+- `VERIFY_CA` needs `ssl-ca`. Public authorities sign certificates for every
+  host, so a certificate of theirs says nothing about the server unless its host
+  name is compared.
+- `VERIFY_IDENTITY` without `ssl-ca` verifies the server against the certificate
+  authorities of the system, as `tls=true` does.
+- Case does not matter, and `verify-ca` is the same value as `VERIFY_CA`. An
+  empty value, a repeated parameter and any other value are refused. The `tls`
+  parameter sets the other levels of encryption.
+- Both values work with a client certificate, and both refuse the `tls` values
+  listed above.
+
+The pinned Atlas CLI community binary sends `ssl-mode` to the server as a session
+variable, and the server answers `Error 1064`. `PTAH_ATLAS_STRICT_COMPAT=1`
+refuses the parameter.
 
 ### Where the path is read
 
@@ -1514,7 +1556,8 @@ password. Each connection in the pool and each scratch database on that
 server uses the pair. A missing file, a damaged pair or a key that does
 not match the certificate stops the connection before the first dial.
 
-Ptah's built-in connector checks the server's host name and certificate chain.
+Ptah's built-in connector checks the server's certificate chain, and its host
+name unless the URL sets `ssl-mode=VERIFY_CA`.
 Without `ssl-ca`, Ptah trusts the system authorities. With `ssl-ca`, it trusts
 only that bundle. The same rules for TCP, path spelling, repeated parameters
 and conflicting TLS options apply to the pair. Both `ptah` and the default
@@ -1524,7 +1567,8 @@ A MySQL server started without certificates generates its own, and the
 generated server certificate names no host. Host name verification cannot pass
 against it, so give the server a certificate whose `subjectAltName` holds the
 host name or address the URL uses. Ptah does not read a host name from the
-certificate's common name.
+certificate's common name. To keep the generated certificate, copy `ca.pem` from
+the server's data directory, name it in `ssl-ca` and set `ssl-mode=VERIFY_CA`.
 
 ### Tools Ptah starts
 
@@ -1535,9 +1579,10 @@ the URL demands, or refuses to start it:
 | The URL sets | `mysqldump` of MySQL | `mysqldump` of MariaDB | gh-ost | pt-online-schema-change |
 | --- | --- | --- | --- | --- |
 | `ssl-ca` | `--ssl-mode=VERIFY_IDENTITY --ssl-ca` | `--ssl --ssl-verify-server-cert --ssl-ca` | `--ssl --ssl-ca` | refused |
+| `ssl-ca` and `ssl-mode=VERIFY_CA` | `--ssl-mode=VERIFY_CA --ssl-ca` | refused | refused | refused |
 | Client pair with `ssl-ca` | CA options plus `--ssl-cert` and `--ssl-key` | CA options plus `--ssl-cert` and `--ssl-key` | refused | refused |
 | Client pair with system roots | refused | refused | refused | refused |
-| `tls=true` alone | refused | refused | `--ssl` | refused |
+| `tls=true` or `ssl-mode=VERIFY_IDENTITY` alone | refused | refused | `--ssl` | refused |
 | `tls=skip-verify` | `--ssl-mode=REQUIRED` | refused | `--ssl --ssl-allow-insecure` | refused |
 | no `tls`, `tls=false`, `tls=preferred` | no option | no option | no option | no option |
 
@@ -1550,6 +1595,12 @@ no TLS setting to give pt-online-schema-change. A migration that this tool shoul
 run is refused, also when a row threshold chose the tool. Use gh-ost, or write
 `fallback: plain` under `online_ddl` or the directive `online_ddl_fallback=plain`:
 a plain `ALTER TABLE` then runs on Ptah's own connection.
+
+The MariaDB program and gh-ost have no option that verifies the authority and
+leaves out the host name. Ptah refuses both for `ssl-mode=VERIFY_CA` instead of
+starting them with a weaker check. Remove `ssl-mode` where the server's
+certificate names the URL's host. For gh-ost, `fallback: plain` works as
+described above.
 
 For a client certificate, choose the built-in connection directly. If Ptah
 selects an installed online-DDL tool, it refuses the client identity before
@@ -1565,8 +1616,8 @@ Use the hook only with a program you trust to read those files.
 A provider manifest can claim a MySQL-family engine, such as `mysql`, and a
 command can name it with `--provider-engine`. The provider is then handed the URL as
 text, and Ptah's connector does not take part. Ptah refuses a URL with
-`ssl-ca`, `ssl-cert` or `ssl-key` before the provider receives it. The provider
-contract cannot require these checks or the client identity.
+`ssl-ca`, `ssl-cert`, `ssl-key` or `ssl-mode` before the provider receives it.
+The provider contract cannot require these checks or the client identity.
 
 ## What the connecting account needs
 

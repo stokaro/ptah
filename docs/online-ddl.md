@@ -144,7 +144,9 @@ Fallback behavior depends on how the tool was selected:
   starts. The default of threshold routing does not count here: a plain
   `ALTER TABLE` runs on Ptah's own connection, which follows the URL, only when
   the configuration or the directive says `plain`. gh-ost gets the TLS settings
-  of the URL for server verification. Ptah refuses both external tools when
+  of the URL for server verification. It has no option that leaves out only the
+  host name, so a URL with `ssl-mode=VERIFY_CA` is refused for gh-ost under the
+  same rules as for pt-online-schema-change. Ptah refuses both external tools when
   the URL requires a client certificate with `ssl-cert` and `ssl-key`.
   If the selected tool is installed, this refusal also applies with
   `fallback: plain`. Use the built-in connection directly for that change.

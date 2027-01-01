@@ -97,6 +97,11 @@ Strict mode also refuses `ssl-cert` and `ssl-key` on MySQL and MariaDB URLs.
 The default mode uses the pair for client authentication and verifies the
 server against the system authorities or the bundle in `ssl-ca`.
 
+Strict mode refuses `ssl-mode` on these URLs too. The pinned binary sends it to
+the server as a session variable, and the server answers `Error 1064`. In the
+default mode, `ssl-mode=VERIFY_CA` verifies the server against the bundle in
+`ssl-ca` without its host name.
+
 Strict mode refuses a PostgreSQL `search_path` that the pinned binary and the
 server read as different schemas. The pinned binary reads the whole value as
 one schema name, byte for byte, so a space around it, a capital letter and a

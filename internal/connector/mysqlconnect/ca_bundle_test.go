@@ -44,6 +44,9 @@ type fakeServer struct {
 	accepted atomic.Int32
 	// handshakes counts the TLS handshakes a client completed.
 	handshakes atomic.Int32
+	// logins counts the logins a client sent in plaintext to a server that
+	// offers no TLS.
+	logins atomic.Int32
 }
 
 // startFakeServer starts a server on 127.0.0.1 presenting certificate until
@@ -60,6 +63,15 @@ func startFakeServerOn(c *qt.C, ip string, certificate tls.Certificate) *fakeSer
 	return startTLSServer(c, ip, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
 }
 
+// startPlaintextServer starts a server on 127.0.0.1 that offers no TLS until
+// the test ends.
+func startPlaintextServer(c *qt.C) *fakeServer {
+	c.Helper()
+	return startTLSServer(c, "127.0.0.1", nil)
+}
+
+// startTLSServer starts a server on the loopback address ip. It offers no TLS
+// when config is nil.
 func startTLSServer(c *qt.C, ip string, config *tls.Config) *fakeServer {
 	c.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
@@ -106,9 +118,19 @@ const (
 	sslRequestPayload        = 32
 )
 
-// serve offers TLS, completes the handshake, and refuses the login.
+// serve offers TLS, completes the handshake, and refuses the login. Without a
+// config it offers no TLS and counts a login that arrives in plaintext.
 func (s *fakeServer) serve(conn net.Conn, config *tls.Config) {
-	if writePacket(conn, 0, handshakePacket()) != nil {
+	if config == nil {
+		if writePacket(conn, 0, handshakePacket(0)) != nil {
+			return
+		}
+		if _, err := io.ReadFull(conn, make([]byte, 4)); err == nil {
+			s.logins.Add(1)
+		}
+		return
+	}
+	if writePacket(conn, 0, handshakePacket(clientSSL)) != nil {
 		return
 	}
 	request := make([]byte, 4+sslRequestPayload)
@@ -134,15 +156,16 @@ func (s *fakeServer) serve(conn net.Conn, config *tls.Config) {
 	_, _ = io.Copy(io.Discard, server)
 }
 
-// handshakePacket is a protocol 10 initial handshake that offers TLS.
-func handshakePacket() []byte {
+// handshakePacket is a protocol 10 initial handshake. offered is clientSSL for
+// a server with TLS, and 0 for one without.
+func handshakePacket(offered uint16) []byte {
 	payload := []byte{10}
 	payload = append(payload, "8.4.0-fake"...)
 	payload = append(payload, 0)
 	payload = binary.LittleEndian.AppendUint32(payload, 1)
 	payload = append(payload, "abcdefgh"...)
 	payload = append(payload, 0)
-	payload = binary.LittleEndian.AppendUint16(payload, clientMySQL|clientProtocol41|clientSecureConn|clientSSL)
+	payload = binary.LittleEndian.AppendUint16(payload, clientMySQL|clientProtocol41|clientSecureConn|offered)
 	payload = append(payload, 255)
 	payload = binary.LittleEndian.AppendUint16(payload, 2)
 	payload = binary.LittleEndian.AppendUint16(payload, clientPluginAuth)
