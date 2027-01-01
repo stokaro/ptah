@@ -1148,9 +1148,11 @@ An empty request reaches every RPC, and the run passes any answer to it but
 each offered service with the RPCs that received nothing else, and each offered
 feature without an RPC that no message of the run used. A message uses a feature
 when its `target_features` names it, or when it sets a field or a value that the
-feature adds, such as the `FILE` form of a render. Its status is then
-`not-applicable`, and `passed` when nothing was left out. It never fails a
-provider, because the configuration decides what a run exercises.
+feature adds, such as the `FILE` form of a render. A complete read that finds
+nothing counts too. The copy of a claim that comes with a source fragment does
+not: the fragment has to write what the claim reads. The status is then
+`not-applicable`, and `passed` when nothing was left out. The check never fails
+a provider, because the configuration decides what a run exercises.
 
 A feature that adds to the description alone, such as `engine.rounding`, is
 checked with the description and is not listed. A feature that promises how the

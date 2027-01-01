@@ -293,6 +293,30 @@ func TestConformanceCommandLiveCalls(t *testing.T) {
 	})
 }
 
+// exercisedDetail runs the suite and returns what it names as not put to use.
+func exercisedDetail(c *qt.C, config conformance.Config) string {
+	c.Helper()
+	report, err := conformance.Check(c.Context(), config)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Err(), qt.IsNil)
+	position := slices.IndexFunc(report.Results, func(result conformance.Result) bool { return result.ID == "services.exercised" })
+	return report.Results[position].Detail
+}
+
+// A read that covers the owners of a database completely used
+// schema.common-access, although the database holds nothing to own.
+func TestConformanceCountsACompleteReadOfNoOwner(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "common-objects")
+	target := conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_VIEW_OWNER=ada"}})
+
+	detail := exercisedDetail(c, conformance.Config{Target: target, ProviderID: "example.org/fixture", RequiredFeatures: fixtureRequiredFeatures(),
+		Live: &conformance.Live{Address: fixtureDatabase(c)}})
+
+	c.Assert(detail, qt.Contains, "PrepareCommonObjects received no request but an empty one")
+	c.Assert(detail, qt.Not(qt.Contains), provider.CommonAccessFeature)
+}
+
 // A typed argument of a live call uses sessions.typed-arguments, which has no
 // RPC of its own and no target_features to name it.
 func TestConformanceCommandCountsATypedArgumentAsUsed(t *testing.T) {

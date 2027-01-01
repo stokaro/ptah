@@ -52,20 +52,60 @@ var shownFeatures = map[string][]string{
 	provider.IndexKindsFeature:             {"SourceFragment.index_kind"},
 	provider.HCLSourceFeature:              {"SourceFragment.hcl_block"},
 	provider.HCLPlatformFeature:            {"HCLSourceBlock.TABLE_PLATFORM"},
-	provider.HCLNumbersFeature:             {"HCLSourceAttribute.NUMBER"},
-	provider.EntryKeysFeature:              {"YAMLSourceKey.COLUMN", "YAMLSourceKey.INDEX", "YAMLSourceKey.inherited", "GoSourceDirective.inherited"},
-	provider.SourceLimitsFeature:           {"SourceDocument.limits", "EncodedSource.limits"},
-	provider.EncodeGroupsFeature:           {"EncodedSource.groups"},
-	provider.GoPlacementsFeature:           {"EncodedFragment.GO_AFTER_SCHEMAS", "EncodedFragment.GO_AFTER_VIEWS", "EncodedFragment.GO_AFTER_PRIVILEGES"},
-	provider.LintTransactionOwnerFeature:   {"CheckLintRequest.transaction_owner"},
-	provider.LintStatementFactsFeature:     {"LINT_FACT_STATEMENT_KIND", "LINT_FACT_MISSING_PRIMARY_KEY", "LINT_FACT_REQUIRED_CAPABILITY"},
-	provider.TypedArgumentsFeature:         {"RunStatementRequest.typed_arguments"},
-	provider.StatementTimeoutFeature:       {"ExecuteRequest.statement_timeout_nanoseconds"},
-	provider.AddressBaseFeature:            {"OpenRequest.address_base_directory", "DatabaseContextRequest.address_base_directory", "ProvisionDevRequest.address_base_directory"},
-	provider.ReplayTrustFeature:            {"OpenRequest.trusted_sql", "ReplayScope.trusted_sql"},
-	provider.DevRealmsFeature:              {"ProvisionDevRequest.address"},
+
+	provider.SourceLimitsFeature:         {"SourceDocument.limits", "EncodedSource.limits"},
+	provider.EncodeGroupsFeature:         {"EncodedSource.groups"},
+	provider.GoPlacementsFeature:         {"EncodedFragment.GO_AFTER_SCHEMAS", "EncodedFragment.GO_AFTER_VIEWS", "EncodedFragment.GO_AFTER_PRIVILEGES"},
+	provider.LintTransactionOwnerFeature: {"CheckLintRequest.transaction_owner"},
+	provider.LintStatementFactsFeature:   {"LINT_FACT_STATEMENT_KIND", "LINT_FACT_MISSING_PRIMARY_KEY", "LINT_FACT_REQUIRED_CAPABILITY"},
+	provider.TypedArgumentsFeature:       {"RunStatementRequest.typed_arguments"},
+	provider.StatementTimeoutFeature:     {"ExecuteRequest.statement_timeout_nanoseconds"},
+	provider.AddressBaseFeature:          {"OpenRequest.address_base_directory", "DatabaseContextRequest.address_base_directory", "ProvisionDevRequest.address_base_directory"},
+	provider.ReplayTrustFeature:          {"OpenRequest.trusted_sql", "ReplayScope.trusted_sql"},
+	provider.DevRealmsFeature:            {"ProvisionDevRequest.address"},
 	// A reason reaches the run as a status detail too; see [run.reasonUsed].
 	provider.ErrorReasonsFeature: {"Execution.diagnostic", "TransactionResult.diagnostic", "LockResult.diagnostic"},
+}
+
+// writtenFeatures say what a source fragment of a document in the given format
+// has to write to use a feature. A fragment holds a copy of the claim that
+// reads it, with everything the claim may read, so the claim alone shows no use.
+var writtenFeatures = map[string]func(*protocol.SourceFragment, protocol.SourceDocument_Format) bool{
+	provider.HCLNumbersFeature: writesClaimedNumber,
+	provider.EntryKeysFeature:  writesEntryKey,
+}
+
+// writesClaimedNumber reports a number that a claim on HCL reads. YAML and an
+// HCL fragment without a claim hold numbers without the feature.
+func writesClaimedNumber(fragment *protocol.SourceFragment, format protocol.SourceDocument_Format) bool {
+	if fragment.GetHclBlock() == nil && (fragment.GetIndexKind() == nil || format != protocol.SourceDocument_HCL) {
+		return false
+	}
+	numbered := func(attributes *protocol.SourceMapping) bool {
+		return slices.ContainsFunc(attributes.GetEntries(), func(entry *protocol.SourceEntry) bool { return entry.GetValue().GetNumber() != "" })
+	}
+	return numbered(fragment.GetValue().GetMapping()) || numbered(fragment.GetBlock().GetAttributes()) ||
+		slices.ContainsFunc(fragment.GetBlock().GetChildren(), func(child *protocol.SourceBlock) bool { return numbered(child.GetAttributes()) })
+}
+
+// writesEntryKey reports a key of a YAML column or index entry, or a common
+// attribute that a YAML or Go claim reads with its own. The inherited
+// attributes of an index kind belong to that claim instead.
+func writesEntryKey(fragment *protocol.SourceFragment, format protocol.SourceDocument_Format) bool {
+	if fragment.GetIndexKind() != nil {
+		return format == protocol.SourceDocument_YAML && len(fragment.GetValue().GetMapping().GetEntries()) != 0
+	}
+	scope := fragment.GetYamlKey().GetScope()
+	claimed := fragment.GetYamlKey() != nil || fragment.GetGoDirective() != nil
+	return scope == protocol.YAMLSourceKey_COLUMN || scope == protocol.YAMLSourceKey_INDEX ||
+		claimed && len(fragment.GetInheritedAttributes().GetEntries()) != 0
+}
+
+// coveredFeatures are the common kinds a read covers under a feature of their
+// own. A complete read that finds no object of the kind used the feature too.
+var coveredFeatures = map[protocol.CommonObjectSupport_Kind]string{
+	protocol.CommonObjectSupport_OBJECT_OWNER: provider.CommonAccessFeature, protocol.CommonObjectSupport_ROLE_MEMBERSHIP: provider.CommonAccessFeature,
+	protocol.CommonObjectSupport_SCHEMA: provider.CommonNamespacesFeature,
 }
 
 // plannedFeatures say how a planning service reads a table or what it plans.
@@ -121,8 +161,13 @@ func newUsage() usage {
 func (r *run) used(c *conn, method string, messages ...proto.Message) {
 	found := newUsage()
 	found.methods[method] = true
+	// The reply of an encoding leaves its format to the request.
+	format := protocol.SourceDocument_FORMAT_UNSPECIFIED
 	for _, message := range messages {
-		found.read(message.ProtoReflect())
+		if encoded, encodes := message.(*protocol.EncodeSourceRequest); encodes {
+			format = encoded.GetFormat()
+		}
+		found.read(message.ProtoReflect(), format)
 		if planned, isPlan := message.(*protocol.PlanFeaturesRequest); isPlan {
 			found.plan(c.description, planned)
 		}
@@ -141,14 +186,29 @@ func (u usage) add(other usage) {
 }
 
 // read records the features message names in a target_features, and each
-// field and enum value set in it or below it.
-func (u usage) read(message protoreflect.Message) {
+// field and enum value set in it or below it. format is the format of the
+// source document message is part of.
+func (u usage) read(message protoreflect.Message, format protocol.SourceDocument_Format) {
+	switch typed := message.Interface().(type) {
+	case *protocol.SourceDocument:
+		format = typed.GetFormat()
+	case *protocol.SourceFragment:
+		for feature, writes := range writtenFeatures {
+			if writes(typed, format) {
+				u.features[feature] = true
+			}
+		}
+	case *protocol.CommonObjectCoverage:
+		if feature, covered := coveredFeatures[typed.GetKind()]; covered && typed.GetKnowledge().GetState() == protocol.ModelKnowledge_COMPLETE {
+			u.features[feature] = true
+		}
+	}
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
 		u.shown[relativeName(field.FullName())] = true
 		switch {
 		case field.IsMap():
 			value.Map().Range(func(_ protoreflect.MapKey, entry protoreflect.Value) bool {
-				u.element(field.MapValue(), entry)
+				u.element(field.MapValue(), entry, format)
 				return true
 			})
 		case field.IsList():
@@ -157,18 +217,18 @@ func (u usage) read(message protoreflect.Message) {
 				if field.Name() == "target_features" {
 					u.features[element.String()] = true
 				}
-				u.element(field, element)
+				u.element(field, element, format)
 			}
 		default:
-			u.element(field, value)
+			u.element(field, value, format)
 		}
 		return true
 	})
 }
 
-func (u usage) element(field protoreflect.FieldDescriptor, value protoreflect.Value) {
+func (u usage) element(field protoreflect.FieldDescriptor, value protoreflect.Value, format protocol.SourceDocument_Format) {
 	if field.Message() != nil {
-		u.read(value.Message())
+		u.read(value.Message(), format)
 	}
 	if field.Enum() != nil {
 		if known := field.Enum().Values().ByNumber(value.Enum()); known != nil {
