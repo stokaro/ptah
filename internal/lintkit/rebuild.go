@@ -7,8 +7,9 @@ import (
 	"unicode/utf8"
 
 	"ptah.run/core/lintext"
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/descriptortable"
 )
 
 // A table rebuild replaces a table with a copy that holds its rows: a new
@@ -255,14 +256,20 @@ type rebuildTemporaryName struct {
 	name  TableName
 }
 
+// rebuildSequenceTables holds the table in which each dialect keeps the
+// counters a rebuild moves. Migration lint builds several readers for every
+// file, so the name is kept rather than read from a copy of the descriptor.
+var rebuildSequenceTables = descriptortable.New(func(described descriptor.Dialect) string {
+	return described.Lint.RebuildSequenceTable
+})
+
 func newRebuildReader(dialect string, start Session, statements []lintext.Statement) rebuildReader {
 	objects := make([]ObjectStatement, len(statements))
 	for i := range statements {
 		objects[i].Statement = &statements[i]
 	}
-	described, _ := platform.Lookup(dialect)
 	reader := rebuildReader{
-		sequenceTable: nameReadings.Get(dialect).fold(described.Lint.RebuildSequenceTable),
+		sequenceTable: nameReadings.Get(dialect).fold(rebuildSequenceTables.Get(dialect)),
 		dialect:       dialect, statements: statements, sessions: SessionsOf(dialect, start, objects),
 		temporary: make(map[string][]rebuildTemporaryName),
 	}
