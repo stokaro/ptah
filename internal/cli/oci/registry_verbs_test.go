@@ -2,7 +2,6 @@ package oci_test
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -153,7 +152,7 @@ func TestTag_Registry_NamesTheAliasesMovedBeforeAFailure(t *testing.T) {
 	out, stderr, err := runVerb(c, "tag", registry.Reference("v2"), "staging", "production", "later", "--plain-http")
 
 	var partial *ociartifact.PartialPushError
-	c.Assert(errors.As(err, &partial), qt.IsTrue)
+	c.Assert(err, qt.ErrorAs, &partial)
 	c.Assert(partial.FailedTag, qt.Equals, "production")
 	c.Assert(partial.AppliedTags, qt.DeepEquals, []string{"staging"})
 	c.Assert(stderr, qt.Contains, "Applied before the failure: [staging]\n")
@@ -221,7 +220,7 @@ func TestCapabilities_Registry(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		document := decodeDocument(c, out)
 		c.Assert(document["reference"], qt.Equals, registry.Reference("v1"))
-		c.Assert(document["referrers_api"], qt.Equals, false)
+		c.Assert(document["referrers_api"], qt.IsFalse)
 		c.Assert(document["detail"], qt.Matches, ".+")
 	})
 }

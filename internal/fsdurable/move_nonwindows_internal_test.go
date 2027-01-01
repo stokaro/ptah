@@ -7,7 +7,6 @@ package fsdurable
 // The two operations are replaced with ones that report themselves unsupported.
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -90,7 +89,7 @@ func TestClassifyConditionalRename_Unsupported(t *testing.T) {
 
 			err := classifyConditionalRename("renameat-noreplace", "old", "new", number)
 
-			c.Assert(errors.Is(err, ErrConditionalPublicationUnsupported), qt.IsTrue)
+			c.Assert(err, qt.ErrorIs, ErrConditionalPublicationUnsupported)
 		})
 	}
 }
