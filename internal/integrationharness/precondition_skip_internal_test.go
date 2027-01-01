@@ -44,6 +44,14 @@ func TestApplyScenarioOutcomePreconditionSkips(t *testing.T) {
 			wantError:   "",
 		},
 		{
+			name:        "another engine's scenario is skipped",
+			err:         notApplicable("roles are PostgreSQL-only features"),
+			wantSkipped: true,
+			wantSuccess: false,
+			wantReason:  "scenario does not apply to this engine: roles are PostgreSQL-only features",
+			wantError:   "",
+		},
+		{
 			name:        "an ordinary failure still fails",
 			err:         errors.New("restricted connection unexpectedly read mysql.user"),
 			wantSkipped: false,

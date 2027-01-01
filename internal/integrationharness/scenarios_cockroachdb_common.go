@@ -19,9 +19,7 @@ import (
 // advisory locks, or CREATE INDEX CONCURRENTLY.
 func testCockroachDBCommonSubset(ctx context.Context, conn *dbschema.DatabaseConnection, _ fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != platform.CockroachDB {
-		return recorder.RecordStep("Skip Non-CockroachDB", "Common subset scenario is CockroachDB-only", func() error {
-			return nil
-		})
+		return notApplicable("Common subset scenario is CockroachDB-only")
 	}
 
 	return testPostgresDistributedCommonSubset(
@@ -43,9 +41,7 @@ func testCockroachDBCommonSubset(ctx context.Context, conn *dbschema.DatabaseCon
 // common subset against a live YugabyteDB YSQL connection.
 func testYugabyteDBCommonSubset(ctx context.Context, conn *dbschema.DatabaseConnection, _ fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != platform.YugabyteDB {
-		return recorder.RecordStep("Skip Non-YugabyteDB", "Common subset scenario is YugabyteDB-only", func() error {
-			return nil
-		})
+		return notApplicable("Common subset scenario is YugabyteDB-only")
 	}
 
 	return testPostgresDistributedCommonSubset(

@@ -35,9 +35,7 @@ func testDynamicSQLServerIdentitySchemaBracketReservedWords(
 	recorder *StepRecorder,
 ) error {
 	if platform.NormalizeDialect(conn.Info().Dialect) != platform.SQLServer {
-		return recorder.RecordStep("Skip Non-SQL-Server", "SQL Server acceptance scenario is SQL Server-only", func() error {
-			return nil
-		})
+		return notApplicable("SQL Server acceptance scenario is SQL Server-only")
 	}
 
 	return recorder.RecordStep("Apply SQL Server Schema", "Render and apply T-SQL for schema, IDENTITY, and reserved identifiers", func() error {
