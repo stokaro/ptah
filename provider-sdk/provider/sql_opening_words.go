@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -10,61 +12,99 @@ import (
 // opensWithClaim reports whether the text of an engine's clause or statement
 // opens with the words of its claim. The host matches a claim against the
 // tokens of its lexer, so white space and comments may stand in front of each
-// word. An engine without lexical rules has text the host may read by rules
-// the SDK does not know, so either reading of a nested block comment is
-// enough there, and a # opens a comment, as it does in the host's lexer.
+// word, as the engine's lexical rules read them. An engine without lexical
+// rules has text the host may read by rules the SDK does not know, so either
+// reading of a nested block comment is enough there, and a # opens a comment,
+// as it does in the host's lexer.
 //
 // It checks the claimed words alone. The shared frontend and the provider's
 // own grammar decide how to read the rest.
 func opensWithClaim(engine *protocol.Engine, text string, words []string) bool {
 	if lexical := engine.GetQueryDialect().GetLexical(); lexical != nil {
-		return opensWith(text, words, sqlTrivia{nested: lexical.GetNestedComments()})
+		return opensWith(text, words, statedReading(lexical))
 	}
-	return opensWith(text, words, sqlTrivia{hash: true}) || opensWith(text, words, sqlTrivia{hash: true, nested: true})
+	unstated := claimReading{markers: []string{"#"}}
+	nested := unstated
+	nested.nested = true
+	return opensWith(text, words, unstated) || opensWith(text, words, nested)
 }
 
-// opensWith reports whether text opens with words, each after the trivia it
-// may have in front.
-func opensWith(text string, words []string, trivia sqlTrivia) bool {
+// statedReading is how the host's lexer separates words under lexical.
+func statedReading(lexical *protocol.QueryLexical) claimReading {
+	return claimReading{nested: lexical.GetNestedComments(), markers: lexical.GetLineComments(), lineFeed: lexical.GetLineCommentsEndAtLineFeed(),
+		spaces: lexical.GetWhitespace(), dollarNames: lexical.GetDollarNames(), nonASCIINames: lexical.GetNonAsciiNames()}
+}
+
+// opensWith reports whether text opens with words, each after the white space
+// and comments it may have in front.
+func opensWith(text string, words []string, reading claimReading) bool {
 	for _, word := range words {
-		text = trivia.skip(text)
+		text = reading.skip(text)
 		if len(text) < len(word) || !strings.EqualFold(text[:len(word)], word) {
 			return false
 		}
 		text = text[len(word):]
-		if text != "" && wordByte(text[0]) {
+		if text != "" && reading.continues(text[0]) {
 			return false
 		}
 	}
 	return true
 }
 
-// wordByte reports whether b continues a claim word.
-func wordByte(b byte) bool {
-	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
+// claimReading is how a claim's words stand in SQL text. Its fields are the
+// rules of protocol.QueryLexical that decide it.
+type claimReading struct {
+	// nested reports that a block comment holds block comments of its own.
+	nested bool
+	// markers open a line comment, as -- does.
+	markers []string
+	// lineFeed reports that a carriage return ends no line comment.
+	lineFeed bool
+	// spaces is the white space outside ASCII, where it is not the Unicode set.
+	spaces string
+	// dollarNames and nonASCIINames report that a dollar sign, or a character
+	// outside ASCII, continues a word.
+	dollarNames, nonASCIINames bool
 }
 
-// sqlTrivia is what separates two words of SQL beside white space: a --
-// comment, a block comment, which holds block comments of its own where nested
-// is set, and a # comment where hash is set.
-type sqlTrivia struct {
-	nested, hash bool
+// continues reports whether b continues a claim word.
+func (r claimReading) continues(b byte) bool {
+	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' ||
+		r.dollarNames && b == '$' || r.nonASCIINames && b >= utf8.RuneSelf
+}
+
+func (r claimReading) space(ch rune) bool {
+	switch {
+	case ch < utf8.RuneSelf, r.spaces == "" && !r.nonASCIINames:
+		return unicode.IsSpace(ch)
+	default:
+		return strings.ContainsRune(r.spaces, ch)
+	}
+}
+
+// opensLineComment reports whether text opens with -- or one of the markers.
+func (r claimReading) opensLineComment(text string) bool {
+	return strings.HasPrefix(text, "--") || slices.ContainsFunc(r.markers, func(marker string) bool { return strings.HasPrefix(text, marker) })
 }
 
 // skip returns text without the white space and comments it opens with. A
 // block comment nothing closes takes the rest of the text.
-func (t sqlTrivia) skip(text string) string {
+func (r claimReading) skip(text string) string {
+	lineEnds := "\r\n"
+	if r.lineFeed {
+		lineEnds = "\n"
+	}
 	for {
-		text = strings.TrimLeftFunc(text, unicode.IsSpace)
+		text = strings.TrimLeftFunc(text, r.space)
 		switch {
-		case strings.HasPrefix(text, "--"), t.hash && strings.HasPrefix(text, "#"):
-			line := strings.IndexAny(text, "\r\n")
+		case r.opensLineComment(text):
+			line := strings.IndexAny(text, lineEnds)
 			if line < 0 {
 				return ""
 			}
 			text = text[line:]
 		case strings.HasPrefix(text, "/*"):
-			text = t.afterBlockComment(text[len("/*"):])
+			text = r.afterBlockComment(text[len("/*"):])
 		default:
 			return text
 		}
@@ -73,13 +113,13 @@ func (t sqlTrivia) skip(text string) string {
 
 // afterBlockComment returns what follows the block comment whose content text
 // opens with.
-func (t sqlTrivia) afterBlockComment(text string) string {
+func (r claimReading) afterBlockComment(text string) string {
 	for depth := 1; depth > 0; {
 		closing := strings.Index(text, "*/")
 		if closing < 0 {
 			return ""
 		}
-		if opening := strings.Index(text, "/*"); t.nested && opening >= 0 && opening < closing {
+		if opening := strings.Index(text, "/*"); r.nested && opening >= 0 && opening < closing {
 			depth++
 			text = text[opening+len("/*"):]
 			continue
