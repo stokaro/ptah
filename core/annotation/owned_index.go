@@ -97,12 +97,12 @@ type EncodedIndex struct {
 // table the request does not hold, without a name or a column, twice at one
 // table, of a type the extension does not read, or with an attribute without
 // a name, written twice or one the extension does not add to the directive.
-func (s Set) checkEncodedIndexes(index int, request EncodeRequest, indexes []EncodedIndex) error {
+func (s Set) checkEncodedIndexes(index int, request handed, indexes []EncodedIndex) error {
 	extension := s.extensions[index]
 	written := make(map[[2]string]bool, len(indexes))
 	for _, encoded := range indexes {
 		key := [2]string{encoded.Table.QualifiedName(), encoded.Name}
-		if !slices.Contains(request.Tables, encoded.Table) || strings.TrimSpace(encoded.Name) == "" || len(encoded.Columns) == 0 || written[key] ||
+		if !request.tables[encoded.Table] || strings.TrimSpace(encoded.Name) == "" || len(encoded.Columns) == 0 || written[key] ||
 			extension.ReadsIndex == nil || !extension.ReadsIndex(encoded.Type) {
 			return fmt.Errorf("%w: Go annotation encoder of %s wrote index %q of type %q at a table the source does not write, without a column, twice or of a type it does not read",
 				schemaext.ErrInvalidValue, extension.Owner, encoded.Name, encoded.Type)

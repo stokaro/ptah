@@ -273,14 +273,21 @@ func linkSteps(run []*step) {
 // that hold only together, which stand side by side in the order the planner gives.
 func unitsOf(run []*step) [][]*step {
 	var units [][]*step
-	for at, s := range run {
-		if at > 0 && s.whole != nil && s.whole == run[at-1].whole {
-			units[len(units)-1] = append(units[len(units)-1], s)
-			continue
-		}
-		units = append(units, []*step{s})
+	for len(run) > 0 {
+		unit := firstUnit(run)
+		units = append(units, unit)
+		run = run[len(unit):]
 	}
 	return units
+}
+
+// firstUnit is the unit at the start of run, which holds a step.
+func firstUnit(run []*step) []*step {
+	end := 1
+	for end < len(run) && run[end].whole != nil && run[end].whole == run[end-1].whole {
+		end++
+	}
+	return run[:end:end]
 }
 
 // linearizeUnits orders the steps of a run by their places, each unit of [unitsOf] as one
@@ -754,7 +761,7 @@ func (how arrangement) statements(order []*step) []ast.Node {
 // joins reports that the first step of rest goes into the statement of group. A unit of
 // [unitsOf] joins with all of its steps or starts a statement of its own.
 func (how arrangement) joins(group, rest []*step) bool {
-	return !slices.ContainsFunc(unitsOf(rest)[0], func(next *step) bool { return !how.together(group, next) })
+	return !slices.ContainsFunc(firstUnit(rest), func(next *step) bool { return !how.together(group, next) })
 }
 
 func (how arrangement) together(group []*step, next *step) bool {

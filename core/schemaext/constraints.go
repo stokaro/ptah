@@ -31,12 +31,10 @@ type ConstraintDefiner interface {
 // the values and return ErrInvalidValue for changed identities or absent parents.
 func DefinedConstraints(objects Objects) []DefinedConstraint {
 	var result []DefinedConstraint
-	for _, ref := range objects.Refs() {
-		if definer, ok := objects.values[ref.Key()].Value.(ConstraintDefiner); ok {
-			definition := definer.DefinedConstraint(ref)
-			definition.Expressions = slices.Clone(definition.Expressions)
-			result = append(result, definition)
-		}
+	for _, object := range objects.orderedWhere(implements[ConstraintDefiner]) {
+		definition := object.Value.(ConstraintDefiner).DefinedConstraint(object.Ref)
+		definition.Expressions = slices.Clone(definition.Expressions)
+		result = append(result, definition)
 	}
 	return result
 }

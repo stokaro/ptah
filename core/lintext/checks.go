@@ -98,7 +98,10 @@ func (c Checks) CheckMigrations(ctx context.Context, request CheckRequest) (Chec
 			result.Findings = append(result.Findings, check.run(request, index)...)
 		}
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return CheckResult{}, err
+	}
+	return result, nil
 }
 
 // run is one check over one file of request.

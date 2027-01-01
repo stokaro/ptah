@@ -14,13 +14,12 @@ import (
 // it can report two different databases as synced. [pgcatalogview] says what
 // was measured.
 //
-// The two targets left on information_schema do not have this problem or cannot
-// take the other read. CockroachDB's lists a relation to a role with no privilege
-// on it: measured on v26.3.5, such a role is refused SELECT on a table and reads
-// the same description of it as root. Spanner's pg_catalog is an emulation without
-// the helper functions.
+// CockroachDB stays on information_schema, which does not have this problem
+// there: it lists a relation to a role with no privilege on it. Measured on
+// v26.3.5, such a role is refused SELECT on a table and reads the same
+// description of it as root.
 func (r *Reader) readsCatalogUnfiltered() bool {
-	return r.caps.Has(capability.PostgresCatalogFunctions) && r.dialect != platform.CockroachDB
+	return r.dialect != platform.CockroachDB
 }
 
 // tablesSource is what the table read selects its base tables from.

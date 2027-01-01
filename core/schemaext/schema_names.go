@@ -39,10 +39,12 @@ type SchemaNameHolder interface {
 // default collation, and Ptah's constraint naming does the same.
 func SchemaNames(objects Objects) []objectidentity.ID {
 	var result []objectidentity.ID
-	for _, ref := range objects.Refs() {
-		if holder, ok := objects.values[ref.Key()].Value.(SchemaNameHolder); ok && holder.HoldsSchemaName() {
-			result = append(result, ref)
-		}
+	holds := func(value Value) bool {
+		holder, ok := value.(SchemaNameHolder)
+		return ok && holder.HoldsSchemaName()
+	}
+	for _, object := range objects.orderedWhere(holds) {
+		result = append(result, object.Ref)
 	}
 	return result
 }

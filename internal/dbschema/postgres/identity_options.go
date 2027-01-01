@@ -57,7 +57,7 @@ const yugabyteSequenceCacheFloor = 100
 // WITH 1000 INCREMENT BY -1 MAXVALUE 1000 cannot be created at all, since a
 // descending sequence takes -1 as its largest value by default.
 func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, columnsByTable map[string][]catalog.Column) error {
-	if !r.caps.Has(capability.Sequences) || !r.caps.Has(capability.PostgresCatalogFunctions) || !holdsIdentity(columnsByTable) {
+	if !r.caps.Has(capability.Sequences) || !holdsIdentity(columnsByTable) {
 		return nil
 	}
 	rows, err := r.catalogQuery(ctx, identityOptionsQuery, schemaName)

@@ -117,24 +117,37 @@ func (i forwardIndex) places(how arrangement) func(run []*step) {
 // see [unitsOf].
 func (i forwardIndex) namesFreedFirst(how arrangement) func(run []*step) []*step {
 	return func(run []*step) []*step {
-		out := unitsOf(run)
-		for at := len(out) - 2; at >= 0; at-- {
-			takes := out[at]
-			frees := slices.IndexFunc(out[at+1:], func(later []*step) bool {
-				return anyPair(later, takes, func(frees, takes *step) bool { return i.freesANameFor(how, frees, takes) })
-			})
-			if frees < 0 {
+		units := unitsOf(run)
+		uses := i.nameUses(how, units)
+		// order holds the units as they stand, by their index in units, and
+		// stands where each of them is.
+		order, stands := make([]int, len(units)), make([]int, len(units))
+		for unit := range units {
+			order[unit], stands[unit] = unit, unit
+		}
+		for at := len(order) - 2; at >= 0; at-- {
+			takes := order[at]
+			freed := uses.freedAfter(takes, at, stands)
+			if freed < 0 {
 				continue
 			}
-			over := out[at+1 : at+1+frees+1]
-			if !slices.ContainsFunc(over, func(later []*step) bool {
-				return anyPair(takes, later, func(a, b *step) bool { return a.access.conflictsBesidesNames(b.access) })
+			over := order[at+1 : freed+1]
+			if slices.ContainsFunc(over, func(later int) bool {
+				return anyPair(units[takes], units[later], func(a, b *step) bool { return a.access.conflictsBesidesNames(b.access) })
 			}) {
-				moved := append(slices.Clone(over), takes)
-				copy(out[at:], moved)
+				continue
+			}
+			copy(order[at:], over)
+			order[freed] = takes
+			for moved := at; moved <= freed; moved++ {
+				stands[order[moved]] = moved
 			}
 		}
-		return slices.Concat(out...)
+		out := make([]*step, 0, len(run))
+		for _, unit := range order {
+			out = append(out, units[unit]...)
+		}
+		return out
 	}
 }
 
@@ -144,15 +157,63 @@ func anyPair(as, bs []*step, holds func(a, b *step) bool) bool {
 	})
 }
 
-// freesANameFor reports two steps that share a name and that undo steps of forward in
-// the order frees then takes.
-func (i forwardIndex) freesANameFor(how arrangement, frees, takes *step) bool {
-	undoneFree, found := i[how.ownKey(frees)]
-	if !found {
-		return false
+// nameUse is a step that gives or frees a name, with the unit it belongs to
+// and the place in forward of what it undoes.
+type nameUse struct {
+	unit   int
+	undoes int
+}
+
+// nameUses says which steps of a rollback give or free each name, and which
+// names each unit does. A step that undoes nothing in forward is not in it.
+type nameUses struct {
+	of     map[string][]nameUse
+	byUnit [][]nameUseOf
+}
+
+// nameUseOf is one name a unit gives or frees.
+type nameUseOf struct {
+	name   string
+	undoes int
+}
+
+// nameUses reads the names the steps of units give or free. Each step is
+// looked up in forward once, so the steps that share no name cost nothing
+// more.
+func (i forwardIndex) nameUses(how arrangement, units [][]*step) nameUses {
+	uses := nameUses{of: make(map[string][]nameUse), byUnit: make([][]nameUseOf, len(units))}
+	for unit, steps := range units {
+		for _, s := range steps {
+			names := s.access.names()
+			if len(names) == 0 {
+				continue
+			}
+			undoes, found := i[how.ownKey(s)]
+			if !found {
+				continue
+			}
+			for _, name := range names {
+				uses.of[name] = append(uses.of[name], nameUse{unit: unit, undoes: undoes})
+				uses.byUnit[unit] = append(uses.byUnit[unit], nameUseOf{name: name, undoes: undoes})
+			}
+		}
 	}
-	undoneTake, found := i[how.ownKey(takes)]
-	return found && undoneFree > undoneTake && frees.access.sharesAName(takes.access)
+	return uses
+}
+
+// freedAfter is where the first unit behind at stands that frees a name takes
+// gives, or -1 where none does: the two undo steps of forward in the order
+// frees then takes.
+func (u nameUses) freedAfter(takes, at int, stands []int) int {
+	first := -1
+	for _, taken := range u.byUnit[takes] {
+		for _, freed := range u.of[taken.name] {
+			if place := stands[freed.unit]; freed.undoes > taken.undoes && place > at && (first < 0 || place < first) {
+				first = place
+			}
+		}
+	}
+	return first
 }
 
 // ownKey names a step of a rollback. undoingKey names, for a step of forward, the

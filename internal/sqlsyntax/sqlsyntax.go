@@ -13,7 +13,6 @@ package sqlsyntax
 
 import (
 	"ptah.run/core/ast"
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/parser"
@@ -28,9 +27,15 @@ func Reads(dialect string) bool {
 	if dialect == "" {
 		return true
 	}
-	described, known := platform.Lookup(dialect)
-	return known && ReadsDescribed(described)
+	return readable.Get(dialect)
 }
+
+// readable are the dialects [Reads] holds a grammar for, which migration lint
+// asks for at every statement it could not parse. The descriptor of an unknown
+// dialect has no name.
+var readable = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Name != "" && ReadsDescribed(described)
+})
 
 // ReadsDescribed is [Reads] for a descriptor. A dialect whose descriptor names a
 // lexer no built-in service serves is read by its engine's provider.

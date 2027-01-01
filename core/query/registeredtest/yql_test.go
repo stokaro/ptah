@@ -218,52 +218,52 @@ func TestRegisteredYQLDialect_FailurePath_RefusesWhatTheTargetLacks(t *testing.T
 	}{
 		{name: "a WITH clause", caps: yql262,
 			render:  selectFor(query.Select("id").With("c", query.Select("id").From("app/users")).From("c")),
-			wantErr: "renderer: a WITH clause, which requires target capability common_table_expressions, unavailable on this ydb target"},
+			wantErr: "query: a WITH clause, which requires target capability common_table_expressions, unavailable on this ydb target"},
 		{name: "a correlated EXISTS", caps: yql262,
 			render: selectFor(query.Select("id").FromAs("app/users", "u").Where(query.Exists(
 				query.Select("id").FromAs("app/orders", "o").Where(query.Col("o", "user_id").EqCol(query.Col("u", "id")))))),
-			wantErr: `renderer: a subquery that reads "u" from the query around it, which requires target capability correlated_subqueries, unavailable on this ydb target`},
+			wantErr: `query: a subquery that reads "u" from the query around it, which requires target capability correlated_subqueries, unavailable on this ydb target`},
 		{name: "a correlated IN", caps: yql262,
 			render: selectFor(query.Select("id").FromAs("app/users", "u").Where(query.InQuery("id",
 				query.Select("user_id").FromAs("app/orders", "o").Where(query.Col("u", "active").Eq(true))))),
-			wantErr: `renderer: a subquery that reads "u" from the query around it, which requires target capability correlated_subqueries, unavailable on this ydb target`},
+			wantErr: `query: a subquery that reads "u" from the query around it, which requires target capability correlated_subqueries, unavailable on this ydb target`},
 		{name: "a subquery whose own subquery reads the outer query", caps: yql262,
 			render: selectFor(query.Select("id").FromAs("app/users", "u").Where(query.Exists(
 				query.Select("id").FromAs("app/orders", "o").Where(query.NotExists(
 					query.Select("id").FromAs("app/refunds", "r").Where(query.Col("r", "user_id").EqCol(query.Col("u", "id")))))))),
-			wantErr: `renderer: a subquery that reads "u" from the query around it, which requires target capability correlated_subqueries, unavailable on this ydb target`},
+			wantErr: `query: a subquery that reads "u" from the query around it, which requires target capability correlated_subqueries, unavailable on this ydb target`},
 		{name: "a join on an inequality", caps: yql262,
 			render: selectFor(query.Select().Columns(query.Col("u", "id")).FromAs("app/users", "u").
 				InnerJoin("app/orders", "o", &query.Comparison{Left: &query.ColumnRef{Qualifier: "o", Name: "total"},
 					Operator: query.OpLessThan, Right: &query.ColumnRef{Qualifier: "u", Name: "limit"}})),
-			wantErr: "renderer: a JOIN condition other than equalities between columns of the joined tables, " +
+			wantErr: "query: a JOIN condition other than equalities between columns of the joined tables, " +
 				"which requires target capability non_equi_joins, unavailable on this ydb target"},
 		{name: "a join on a value", caps: yql262,
 			render: selectFor(query.Select().Columns(query.Col("u", "id")).FromAs("app/users", "u").InnerJoin("app/orders", "o", query.And(
 				query.Col("o", "user_id").EqCol(query.Col("u", "id")),
 				query.Col("o", "status").Eq("paid"),
 			))),
-			wantErr: "renderer: a JOIN condition other than equalities between columns of the joined tables, " +
+			wantErr: "query: a JOIN condition other than equalities between columns of the joined tables, " +
 				"which requires target capability non_equi_joins, unavailable on this ydb target"},
 		{name: "a join on a disjunction", caps: yql262,
 			render: selectFor(query.Select().Columns(query.Col("u", "id")).FromAs("app/users", "u").InnerJoin("app/orders", "o", query.Or(
 				query.Col("o", "user_id").EqCol(query.Col("u", "id")),
 				query.Col("o", "owner_id").EqCol(query.Col("u", "id")),
 			))),
-			wantErr: "renderer: a JOIN condition other than equalities between columns of the joined tables, " +
+			wantErr: "query: a JOIN condition other than equalities between columns of the joined tables, " +
 				"which requires target capability non_equi_joins, unavailable on this ydb target"},
 		{name: "an OFFSET without a LIMIT", caps: yql262,
 			render:  selectFor(query.Select("id").From("app/users").OrderBy(query.Asc("id")).Offset(5)),
-			wantErr: "renderer: an OFFSET without a LIMIT, which requires target capability offset_without_limit, unavailable on this ydb target"},
+			wantErr: "query: an OFFSET without a LIMIT, which requires target capability offset_without_limit, unavailable on this ydb target"},
 		{name: "an insert returning on 25.1", caps: yql251,
 			render:  insertFor(query.InsertInto("app/users").Columns("id").Values(int64(1)).Returning("id")),
-			wantErr: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this ydb target"},
+			wantErr: "query: RETURNING, which requires target capability returning_clause, unavailable on this ydb target"},
 		{name: "an update returning on 25.1", caps: yql251,
 			render:  updateFor(query.Update("app/users").Set("name", "x").Where(query.Eq("id", int64(1))).Returning("id")),
-			wantErr: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this ydb target"},
+			wantErr: "query: RETURNING, which requires target capability returning_clause, unavailable on this ydb target"},
 		{name: "a delete returning on 25.1", caps: yql251,
 			render:  deleteFor(query.DeleteFrom("app/users").Where(query.Eq("id", int64(1))).Returning("id")),
-			wantErr: "renderer: RETURNING, which requires target capability returning_clause, unavailable on this ydb target"},
+			wantErr: "query: RETURNING, which requires target capability returning_clause, unavailable on this ydb target"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -288,19 +288,19 @@ func TestRegisteredYQLDialect_FailurePath_RefusesWhatYQLHasNoSpellingFor(t *test
 	}{
 		{name: "on conflict do nothing",
 			render:  insertFor(query.InsertInto("app/users").Columns("id").Values(int64(1)).OnConflictDoNothing()),
-			wantErr: "renderer: YDB has no ON CONFLICT: UpsertInto writes each row over the row with the same primary key, and the server refuses INSERT OR IGNORE"},
+			wantErr: "query: YDB has no ON CONFLICT: UpsertInto writes each row over the row with the same primary key, and the server refuses INSERT OR IGNORE"},
 		{name: "on conflict do update",
 			render:  insertFor(query.InsertInto("app/users").Columns("id", "name").Values(int64(1), "a").OnConflictDoUpdate([]string{"id"}, "name")),
-			wantErr: "renderer: YDB has no ON CONFLICT: UpsertInto writes each row over the row with the same primary key, and the server refuses INSERT OR IGNORE"},
+			wantErr: "query: YDB has no ON CONFLICT: UpsertInto writes each row over the row with the same primary key, and the server refuses INSERT OR IGNORE"},
 		{name: "an upsert with an on conflict clause",
 			render:  insertFor(query.UpsertInto("app/users").Columns("id", "name").Values(int64(1), "a").OnConflictDoNothing()),
-			wantErr: "renderer: an UPSERT carries no ON CONFLICT clause: it already writes each row over the row with the same primary key"},
+			wantErr: "query: an UPSERT carries no ON CONFLICT clause: it already writes each row over the row with the same primary key"},
 		{name: "a negative limit",
 			render:  selectFor(query.Select("id").From("app/users").Limit(-1)),
-			wantErr: "renderer: ydb binds LIMIT as an unsigned integer, and -1 is negative"},
+			wantErr: "query: ydb binds LIMIT as an unsigned integer, and -1 is negative"},
 		{name: "a negative offset",
 			render:  selectFor(query.Select("id").From("app/users").Limit(1).Offset(-2)),
-			wantErr: "renderer: ydb binds OFFSET as an unsigned integer, and -2 is negative"},
+			wantErr: "query: ydb binds OFFSET as an unsigned integer, and -2 is negative"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

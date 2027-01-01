@@ -37,14 +37,12 @@ func cleanupQueryFor(c *qt.C, caps capability.Capabilities) string {
 }
 
 // fullCatalogCaps is a server whose catalog answers everything the cleanup can
-// ask, which is every PostgreSQL-family engine except Spanner.
+// ask.
 func fullCatalogCaps() capability.Capabilities {
 	return capability.Of(map[capability.Capability]bool{
 		capability.DDLInsideTransaction:     true,
 		capability.CatalogRecursiveCTE:      true,
-		capability.CatalogDependencies:      true,
 		capability.CatalogDefaultPrivileges: true,
-		capability.PostgresCatalogFunctions: true,
 		capability.Functions:                true,
 		capability.Procedures:               true,
 		capability.DomainTypes:              true,
@@ -66,11 +64,6 @@ func TestCleanupQuery_OmitsRelationsTheCatalogLacks(t *testing.T) {
 		off      capability.Capability
 		relation string
 	}{
-		{
-			name:     "pg_depend",
-			off:      capability.CatalogDependencies,
-			relation: "pg_depend",
-		},
 		{
 			name:     "pg_default_acl",
 			off:      capability.CatalogDefaultPrivileges,
@@ -99,32 +92,28 @@ func TestCleanupQuery_OmitsRelationsTheCatalogLacks(t *testing.T) {
 //
 // Without it, a change that dropped the whole query on a missing capability
 // would satisfy every assertion above. The branches named here are the ones a
-// server without pg_depend still has.
+// server without pg_default_acl still has.
 func TestCleanupQuery_KeepsEveryOtherBranchWhenOneIsOmitted(t *testing.T) {
 	c := qt.New(t)
 	caps := fullCatalogCaps()
-	caps = caps.With(capability.CatalogDependencies, false)
 	caps = caps.With(capability.CatalogDefaultPrivileges, false)
 
 	query := cleanupQueryFor(c, caps)
 
 	for _, kept := range []string{
 		"pg_class", "pg_namespace", "pg_extension", "pg_constraint",
-		"pg_proc", "pg_type", "pg_collation", "cleanup_objects",
+		"pg_proc", "pg_type", "pg_collation", "pg_depend", "cleanup_objects",
 	} {
 		c.Assert(query, qt.Contains, kept)
 	}
-	// The routine branch survives; only its extension filter is gone.
 	c.Assert(query, qt.Contains, "p.prokind = 'f' OR p.prokind = 'p'")
 }
 
 // TestNewPostgreSQLWriterForRunner_DeclaresTheCatalogItAssumes pins the default
 // capability set the plain constructor hands out.
 //
-// The constructor's doc says every PostgreSQL-family engine except Spanner has
-// these, and a Spanner caller passes its own set. Leaving a key out of that
-// default silently removed the branch it gates from every caller using this
-// constructor — which is most of them — on servers that do have the relation.
+// A key left out of that default silently removes the branch it gates from
+// every caller using this constructor, on servers that do have the relation.
 func TestNewPostgreSQLWriterForRunner_DeclaresTheCatalogItAssumes(t *testing.T) {
 	c := qt.New(t)
 

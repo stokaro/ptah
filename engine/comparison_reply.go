@@ -20,18 +20,20 @@ func (r *Runtime) validateComparisonReply(ctx context.Context, service int, requ
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
-	if err := comparisonDesired(request, result.Desired); err != nil {
+	subjects := newComparedSubjects(request)
+	if err := comparisonDesired(subjects, result.Desired); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	result.Changes, err = r.codecs.SnapshotChanges(ctx, result.Changes)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
-	var detached map[objectidentity.Key]bool
+	// A detached subject is one the current side alone holds, so it may be
+	// changed, and never declared: the check above runs without them.
 	if r.comparisonServices[service].OutlivesParent {
-		detached = detachedSubjects(request)
+		subjects.detached = detachedSubjects(subjects)
 	}
-	seen, err := comparisonChanges(request, r.comparisonServices[service].ChangeKinds, result.Changes, detached)
+	seen, err := comparisonChanges(subjects, r.comparisonServices[service].ChangeKinds, result.Changes)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
@@ -44,7 +46,7 @@ func (r *Runtime) validateComparisonReply(ctx context.Context, service int, requ
 	for _, diagnostic := range result.Undecided {
 		key := diagnosticKey{diagnostic.Kind, diagnostic.Subject.Key()}
 		if !slices.Contains(request.Kinds, diagnostic.Kind) ||
-			strings.TrimSpace(diagnostic.Reason) == "" || !comparisonDiagnosticSubject(request, diagnostic, detached) ||
+			strings.TrimSpace(diagnostic.Reason) == "" || !comparisonDiagnosticSubject(subjects, diagnostic) ||
 			diagnostics[key] || seen[diagnostic.Subject.Key()] {
 			return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: invalid comparison diagnostic for %s", schemaext.ErrInvalidValue, diagnostic.Subject)
 		}
@@ -64,19 +66,58 @@ func (r *Runtime) validateComparisonReply(ctx context.Context, service int, requ
 	return result, nil
 }
 
+// comparedSubjects is a comparison request with its parents keyed by identity,
+// so that a check of one subject costs the same however many the request holds.
+type comparedSubjects struct {
+	schemaext.ObjectComparisonRequest
+	parents comparedParents
+	// detached holds the subjects of a comparison that outlives its parent
+	// (see [detachedSubjects]), and nothing for any other comparison.
+	detached map[objectidentity.Key]bool
+}
+
+func newComparedSubjects(request schemaext.ObjectComparisonRequest) comparedSubjects {
+	return comparedSubjects{ObjectComparisonRequest: request, parents: newComparedParents(request.Parents)}
+}
+
+// comparedParents holds the tables a comparison request names, by identity.
+type comparedParents map[objectidentity.Key]schemaext.ParentState
+
+func newComparedParents(parents []schemaext.ParentState) comparedParents {
+	byKey := make(comparedParents, len(parents))
+	for _, parent := range parents {
+		byKey[parent.Subject.Key()] = parent
+	}
+	return byKey
+}
+
+// of returns the table subject stands below, where the request names it.
+func (p comparedParents) of(subject objectidentity.ID) (schemaext.ParentState, bool) {
+	if subject.Parent.Empty() {
+		return schemaext.ParentState{}, false
+	}
+	table := objectidentity.ID{Kind: objectidentity.KindTable, Database: subject.Database, Namespace: subject.Namespace, Catalog: subject.Catalog, Schema: subject.Schema, Name: subject.Parent}
+	parent, found := p[table.Key()]
+	return parent, found
+}
+
+// names reports whether subject is one of the tables.
+func (p comparedParents) names(subject objectidentity.ID) bool {
+	_, found := p[subject.Key()]
+	return found
+}
+
 // comparisonChanges refuses a change of a kind the service does not own, for
 // a subject the request does not hold, for a subject changed twice, or for an
-// object a table's transition owns, unless it is among detached (see
+// object a table's transition owns, unless it is detached (see
 // [detachedSubjects]). It returns the subjects changed.
-func comparisonChanges(request schemaext.ObjectComparisonRequest, kinds []schemaext.Kind, changes []schemaext.ChangeRecord,
-	detached map[objectidentity.Key]bool,
-) (map[objectidentity.Key]bool, error) {
+func comparisonChanges(request comparedSubjects, kinds []schemaext.Kind, changes []schemaext.ChangeRecord) (map[objectidentity.Key]bool, error) {
 	seen := make(map[objectidentity.Key]bool, len(changes))
 	for _, change := range changes {
-		if !slices.Contains(kinds, change.Value.Kind()) || !comparisonSubject(request, change.Subject, detached) || seen[change.Subject.Key()] {
+		if !slices.Contains(kinds, change.Value.Kind()) || !comparisonSubject(request, change.Subject) || seen[change.Subject.Key()] {
 			return nil, fmt.Errorf("%w: comparison returned an unrelated or duplicate change for %s", schemaext.ErrInvalidValue, change.Subject)
 		}
-		if parent, found := comparisonParent(request.Parents, change.Subject); found && (!parent.Desired || !parent.Current) && !detached[change.Subject.Key()] {
+		if parent, found := request.parents.of(change.Subject); found && (!parent.Desired || !parent.Current) && !request.detached[change.Subject.Key()] {
 			return nil, fmt.Errorf("%w: parent transition already owns change for %s", schemaext.ErrInvalidValue, change.Subject)
 		}
 		seen[change.Subject.Key()] = true
@@ -195,7 +236,7 @@ func comparisonResolved(request schemaext.ObjectComparisonRequest, resolved []sc
 	return slices.Clone(resolved), nil
 }
 
-func comparisonDesired(request schemaext.ObjectComparisonRequest, result schemaext.ObjectState) error {
+func comparisonDesired(request comparedSubjects, result schemaext.ObjectState) error {
 	for _, ref := range request.Desired.Objects.Refs() {
 		original, _, err := request.Desired.Objects.Get(ref)
 		if err != nil {
@@ -210,37 +251,37 @@ func comparisonDesired(request schemaext.ObjectComparisonRequest, result schemae
 		}
 	}
 	for _, ref := range result.Objects.Refs() {
-		if !slices.Contains(request.Kinds, schemaext.Kind(ref.Kind)) || !comparisonSubject(request, ref, nil) {
+		if !slices.Contains(request.Kinds, schemaext.Kind(ref.Kind)) || !comparisonSubject(request, ref) {
 			return fmt.Errorf("%w: comparison invented an unrelated desired object %s", schemaext.ErrInvalidValue, ref)
 		}
-		if parent, found := comparisonParent(request.Parents, ref); found && !parent.Desired {
+		if parent, found := request.parents.of(ref); found && !parent.Desired {
 			return fmt.Errorf("%w: comparison preserved an object below a removed parent %s", schemaext.ErrInvalidValue, ref)
 		}
 	}
 	return comparisonCoverage(request, result.Coverage)
 }
 
-func comparisonCoverage(request schemaext.ObjectComparisonRequest, result schemaext.Coverage) error {
+func comparisonCoverage(request comparedSubjects, result schemaext.Coverage) error {
 	return validateComparisonCoverage(comparisonCoverageInput{
 		kinds: request.Kinds, desired: request.Desired.Coverage, current: request.Current.Coverage,
 		related: func(record schemaext.SubjectCoverage) bool { return comparisonCoverageSubject(request, record) },
 		observedValue: func(_ schemaext.Kind, subject objectidentity.ID) bool {
-			return slices.ContainsFunc(request.Current.Objects.Refs(), func(ref objectidentity.ID) bool { return ref.Key() == subject.Key() })
+			return request.Current.Objects.Has(subject)
 		},
 	}, result)
 }
 
-func comparisonCoverageSubject(request schemaext.ObjectComparisonRequest, record schemaext.SubjectCoverage) bool {
+func comparisonCoverageSubject(request comparedSubjects, record schemaext.SubjectCoverage) bool {
 	if !slices.Contains(request.Kinds, record.Kind) {
 		return false
 	}
 	if record.Subject.Kind == objectidentity.Kind(record.Kind) {
-		return comparisonSubject(request, record.Subject, nil)
+		return comparisonSubject(request, record.Subject)
 	}
-	return slices.ContainsFunc(request.Parents, func(parent schemaext.ParentState) bool { return parent.Subject.Key() == record.Subject.Key() })
+	return request.parents.names(record.Subject)
 }
 
-func comparisonDiagnosticSubject(request schemaext.ObjectComparisonRequest, diagnostic schemaext.UndecidedChange, detached map[objectidentity.Key]bool) bool {
+func comparisonDiagnosticSubject(request comparedSubjects, diagnostic schemaext.UndecidedChange) bool {
 	subject := diagnostic.Subject
 	if subject == (objectidentity.ID{}) {
 		for _, state := range []schemaext.ObjectState{request.Desired, request.Current} {
@@ -254,24 +295,23 @@ func comparisonDiagnosticSubject(request schemaext.ObjectComparisonRequest, diag
 	if subject.Kind != objectidentity.KindTable && subject.Kind != objectidentity.Kind(diagnostic.Kind) {
 		return false
 	}
-	return slices.ContainsFunc(request.Parents, func(parent schemaext.ParentState) bool { return parent.Subject.Key() == subject.Key() }) || comparisonSubject(request, subject, detached)
+	return request.parents.names(subject) || comparisonSubject(request, subject)
 }
 
 // comparisonSubject reports whether subject is one the request holds: an
 // object or a coverage record of a requested kind on either side, below a
-// table the request names or among detached, the subjects of a comparison
-// that outlives its parent (see [detachedSubjects]). detached may be nil.
-func comparisonSubject(request schemaext.ObjectComparisonRequest, subject objectidentity.ID, detached map[objectidentity.Key]bool) bool {
+// table the request names or detached from any (see [detachedSubjects]).
+func comparisonSubject(request comparedSubjects, subject objectidentity.ID) bool {
 	if !slices.Contains(request.Kinds, schemaext.Kind(subject.Kind)) {
 		return false
 	}
 	if !subject.Parent.Empty() {
-		if _, found := comparisonParent(request.Parents, subject); !found && !detached[subject.Key()] {
+		if _, found := request.parents.of(subject); !found && !request.detached[subject.Key()] {
 			return false
 		}
 	}
 	for _, state := range []schemaext.ObjectState{request.Desired, request.Current} {
-		if slices.ContainsFunc(state.Objects.Refs(), func(ref objectidentity.ID) bool { return ref.Key() == subject.Key() }) {
+		if state.Objects.Has(subject) {
 			return true
 		}
 		if _, found := state.Coverage.SubjectKnowledge(schemaext.Kind(subject.Kind), subject); found {
@@ -285,13 +325,13 @@ func comparisonSubject(request schemaext.ObjectComparisonRequest, subject object
 // as coverage records, below a table it does not hold: the ones a comparison
 // that outlives its parent compares as objects of their own (see
 // [ObjectComparison.OutlivesParent]).
-func detachedSubjects(request schemaext.ObjectComparisonRequest) map[objectidentity.Key]bool {
+func detachedSubjects(request comparedSubjects) map[objectidentity.Key]bool {
 	detached := make(map[objectidentity.Key]bool)
 	add := func(subject objectidentity.ID) {
 		if subject.Parent.Empty() {
 			return
 		}
-		if parent, found := comparisonParent(request.Parents, subject); !found || !parent.Current {
+		if parent, found := request.parents.of(subject); !found || !parent.Current {
 			detached[subject.Key()] = true
 		}
 	}
@@ -304,19 +344,6 @@ func detachedSubjects(request schemaext.ObjectComparisonRequest) map[objectident
 		}
 	}
 	return detached
-}
-
-func comparisonParent(parents []schemaext.ParentState, subject objectidentity.ID) (schemaext.ParentState, bool) {
-	if subject.Parent.Empty() {
-		return schemaext.ParentState{}, false
-	}
-	ref := objectidentity.ID{Kind: objectidentity.KindTable, Database: subject.Database, Namespace: subject.Namespace, Catalog: subject.Catalog, Schema: subject.Schema, Name: subject.Parent}
-	for _, parent := range parents {
-		if parent.Subject.Key() == ref.Key() {
-			return parent, true
-		}
-	}
-	return schemaext.ParentState{}, false
 }
 
 // comparisonUnmanaged validates the objects a reply says the desired state

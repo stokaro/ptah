@@ -393,13 +393,14 @@ func (s Set) Encode(ctx context.Context, document EncodeRequest) (EncodeResult, 
 		if err := s.bindEncodedDialects(index, result.Blocks, document.Target); err != nil {
 			return EncodeResult{}, err
 		}
-		if err := checkEncodeResult(extension, request, result); err != nil {
+		handed := request.handed()
+		if err := checkEncodeResult(extension, handed, result); err != nil {
 			return EncodeResult{}, err
 		}
 		if err := claimSlotAttributes(writers, extension, result.Attributes); err != nil {
 			return EncodeResult{}, err
 		}
-		if err := s.checkEncodedIndexes(index, request, result.Indexes); err != nil {
+		if err := s.checkEncodedIndexes(index, handed, result.Indexes); err != nil {
 			return EncodeResult{}, err
 		}
 		encoded.Indexes = append(encoded.Indexes, result.Indexes...)
@@ -414,7 +415,7 @@ func (s Set) Encode(ctx context.Context, document EncodeRequest) (EncodeResult, 
 // table the request does not hold, without a name or a column, twice at one
 // table, of a type the extension does not read, or with an attribute its
 // shape of the index block does not name or the writer cannot write.
-func (s Set) checkEncodedIndexes(index int, request EncodeRequest, indexes []EncodedIndex) error {
+func (s Set) checkEncodedIndexes(index int, handed handedSlots, indexes []EncodedIndex) error {
 	extension := s.extensions[index]
 	var names []string
 	if routes, ok := s.blocks[blockKey{site: IndexAttributes, block: "index"}]; ok {
@@ -427,8 +428,7 @@ func (s Set) checkEncodedIndexes(index int, request EncodeRequest, indexes []Enc
 	written := make(map[[3]string]bool, len(indexes))
 	for _, encoded := range indexes {
 		key := [3]string{encoded.Table.Schema, encoded.Table.Name, encoded.Name}
-		held := slices.ContainsFunc(request.Tables, func(table TableFacets) bool { return table.Table == encoded.Table })
-		if !held || strings.TrimSpace(encoded.Name) == "" || len(encoded.Columns) == 0 || written[key] || extension.ReadsIndex == nil ||
+		if !handed.tables[encoded.Table] || strings.TrimSpace(encoded.Name) == "" || len(encoded.Columns) == 0 || written[key] || extension.ReadsIndex == nil ||
 			!extension.ReadsIndex(encoded.Type) {
 			return fmt.Errorf("%w: HCL encoder of %s wrote index %q of type %q at a table it was not handed, without a column, twice or of a type it does not read",
 				schemaext.ErrInvalidValue, extension.Owner, encoded.Name, encoded.Type)
@@ -542,7 +542,7 @@ func (e Extension) selectFacets(facets schemaext.Facets) schemaext.Facets {
 // checkEncodeResult refuses a result the writer cannot write: a block it
 // cannot write, a header line that is empty or holds a line break, or
 // attributes it cannot write to one of its blocks.
-func checkEncodeResult(extension Extension, request EncodeRequest, result EncodeResult) error {
+func checkEncodeResult(extension Extension, handed handedSlots, result EncodeResult) error {
 	for _, block := range result.Blocks {
 		if err := checkEncodedBlock(extension, block); err != nil {
 			return err
@@ -556,7 +556,7 @@ func checkEncodeResult(extension Extension, request EncodeRequest, result Encode
 	}
 	written := make(map[Slot]bool, len(result.Attributes))
 	for _, slot := range result.Attributes {
-		if !request.hands(slot.Slot) || written[slot.Slot] {
+		if !handed.holds(slot.Slot) || written[slot.Slot] {
 			return fmt.Errorf("%w: HCL encoder of %s wrote attributes for %s, which it was not handed or wrote twice",
 				schemaext.ErrInvalidValue, extension.Owner, slot.Slot)
 		}
@@ -568,27 +568,33 @@ func checkEncodeResult(extension Extension, request EncodeRequest, result Encode
 	return nil
 }
 
-// hands reports whether the request hands the encoder the writer's block slot.
-func (r EncodeRequest) hands(slot Slot) bool {
-	handed := func(slots []SlotFacets) bool {
-		return slices.ContainsFunc(slots, func(entry SlotFacets) bool { return entry.Slot == slot })
+// handedSlots are the writer's blocks one encoder was handed, by identity. An
+// encoder may answer for every column of the document, so each is looked up
+// rather than searched for.
+type handedSlots struct {
+	tables map[Table]bool
+	slots  map[Slot]bool
+}
+
+func (r EncodeRequest) handed() handedSlots {
+	handed := handedSlots{tables: make(map[Table]bool, len(r.Tables)), slots: make(map[Slot]bool, len(r.Columns))}
+	for _, entry := range r.Tables {
+		handed.tables[entry.Table] = true
 	}
-	switch slot.Kind {
-	case SlotTable:
-		return slot.Name == "" && !slot.Primary && slices.ContainsFunc(r.Tables, func(entry TableFacets) bool { return entry.Table == slot.Table })
-	case SlotColumn:
-		return handed(r.Columns)
-	case SlotIndex:
-		return handed(r.Indexes)
-	case SlotKey:
-		return handed(r.Keys)
-	case SlotFunction, SlotProcedure:
-		return handed(r.Routines)
-	case SlotMaterializedView:
-		return handed(r.MaterializedViews)
-	default:
-		return false
+	for _, slots := range [][]SlotFacets{r.Columns, r.Indexes, r.Keys, r.Routines, r.MaterializedViews} {
+		for _, entry := range slots {
+			handed.slots[entry.Slot] = true
+		}
 	}
+	return handed
+}
+
+// holds reports whether the encoder was handed the block slot.
+func (h handedSlots) holds(slot Slot) bool {
+	if slot.Kind == SlotTable {
+		return slot.Name == "" && !slot.Primary && h.tables[slot.Table]
+	}
+	return h.slots[slot]
 }
 
 // checkSlotAttributes refuses an attribute without a name or written twice,

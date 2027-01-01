@@ -10,12 +10,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
 	"ptah.run/catalog"
-	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -489,24 +487,12 @@ func (r *Reader) readSchemas(ctx context.Context) ([]catalog.Schema, error) {
 }
 
 func (r *Reader) readSchemaInfo(ctx context.Context, schemaName string) (catalog.Schema, error) {
-	schemasQuery := `
+	const schemasQuery = `
 		SELECT
 			n.nspname,
 			COALESCE(obj_description(n.oid, 'pg_namespace'), '') AS schema_comment
 		FROM pg_namespace n
 		WHERE n.nspname = $1`
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		// A catalog that refuses obj_description refuses the whole statement,
-		// so asking for the comment costs the schema. Reading without it
-		// returns a schema with no comment, which is what a catalog that
-		// cannot store one has (stokaro/ptah#942).
-		schemasQuery = `
-		SELECT
-			n.nspname,
-			'' AS schema_comment
-		FROM pg_namespace n
-		WHERE n.nspname = $1`
-	}
 
 	var schema catalog.Schema
 	err := r.db.QueryRowContext(ctx, schemasQuery, schemaName).Scan(&schema.Name, &schema.Comment)
@@ -544,13 +530,9 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 	return tables, nil
 }
 
-// rowStatsUnknownStatisticsOnly is the part of the tri-state a server with the
-// statistics views can answer: the statistics carry no usable row count.
+// rowStatsUnknownStatisticsOnly is the part of the tri-state the statistics
+// answer: they carry no usable row count.
 const rowStatsUnknownStatisticsOnly = `NOT COALESCE(c.reltuples >= 0 OR COALESCE(st.n_live_tup, 0) > 0, false)`
-
-// rowStatsUnknownReltuplesOnly is the same question on a catalog with no
-// statistics views, where pg_class.reltuples is the only estimate there is.
-const rowStatsUnknownReltuplesOnly = `NOT COALESCE(c.reltuples >= 0, false)`
 
 // rowStatsUnknownProjection builds the row_stats_unknown projection for the
 // server at hand.
@@ -581,20 +563,14 @@ const rowStatsUnknownReltuplesOnly = `NOT COALESCE(c.reltuples >= 0, false)`
 // projection degrades to the statistics-only test on a server without the
 // function instead of failing the read.
 func (r *Reader) rowStatsUnknownProjection(ctx context.Context) (string, error) {
-	// A catalog with no statistics views has no st to read, and asking for one
-	// is a missing-FROM-clause error rather than a null (stokaro/ptah#942).
-	statistics := rowStatsUnknownStatisticsOnly
-	if !r.caps.Has(capability.CatalogRowStatistics) {
-		statistics = rowStatsUnknownReltuplesOnly
-	}
 	hasRelationSize, err := r.supportsRelationSize(ctx)
 	if err != nil {
 		return "", err
 	}
 	if !hasRelationSize {
-		return statistics, nil
+		return rowStatsUnknownStatisticsOnly, nil
 	}
-	return `(` + statistics + `)
+	return `(` + rowStatsUnknownStatisticsOnly + `)
 		           AND COALESCE(pg_relation_size(c.oid), 0) > 0`, nil
 }
 
@@ -668,8 +644,8 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 	}
 	tablesQuery := `
 		SELECT table_schema, table_name, table_type,
-		       ` + r.tableCommentExpr() + `,
-		       ` + r.estimatedRowsExpr() + `,
+		       ` + tableCommentExpr + `,
+		       COALESCE(GREATEST(c.reltuples::bigint, st.n_live_tup, 0), 0) AS estimated_rows,
 		       ` + rowStatsUnknown + ` AS row_stats_unknown,
 		       COALESCE(c.relkind = 'p', false) AS partitioned,
 		       COALESCE(c.relrowsecurity, false) AS rls_enabled,
@@ -679,7 +655,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 			FROM ` + r.tablesSource() + ` t
 			LEFT JOIN pg_namespace n ON n.nspname = t.table_schema
 			LEFT JOIN pg_class c ON ` + relationByName("c", "n.oid", "t.table_name") + `
-			` + r.rowStatisticsJoin() + `
+			LEFT JOIN pg_stat_all_tables st ON st.relid = c.oid
 			WHERE t.table_schema = $1
 			AND t.table_type = 'BASE TABLE'
 			ORDER BY table_schema, table_name`
@@ -763,40 +739,21 @@ func (r *Reader) generatedKindExpr() string {
 }
 
 // generatedExpressionExpr renders the projection carrying a generated column's
-// expression, or a constant where pg_catalog's helpers do not resolve. See
-// [Reader.formattedTypeExpr] for why a CASE is not enough.
-//
-// It takes the second key for the reason [Reader.generatedKindExpr] gives: the
-// CASE reads attgenerated, so a target without that column refuses this
+// expression, or a constant for the reason [Reader.generatedKindExpr] gives:
+// the CASE reads attgenerated, so a target without that column refuses this
 // projection too, and gating only the kind would move the same error one line
 // down the SELECT.
 func (r *Reader) generatedExpressionExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) || !r.caps.Has(capability.GeneratedColumns) {
+	if !r.caps.Has(capability.GeneratedColumns) {
 		return "'' AS generated_expression"
 	}
 	return `COALESCE(CASE WHEN a.attgenerated <> '' THEN pg_get_expr(ad.adbin, ad.adrelid) ELSE '' END, '') AS generated_expression`
 }
 
-// columnCommentExpr projects a column's own comment, where the target has the
-// catalog helper that reads one.
-//
-// information_schema has no column for it, so col_description over the
-// pg_attribute join this query already carries is the way to reach it without a
-// second query. That function is pg_catalog's, and a target emulating the
-// catalog does not necessarily have it: measured on Spanner through PGAdapter,
-// which builds pg_class and pg_attribute as views over information_schema and
-// answers `function col_description(bigint, bigint) does not exist` (SQLSTATE
-// 42883). The projection is one expression in a shared query, so its absence
-// took the whole column read with it rather than one field
-// (stokaro/ptah#2101).
-//
-// A target without the helper reports every comment empty.
-func (r *Reader) columnCommentExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS column_comment"
-	}
-	return "COALESCE(col_description(cls.oid, a.attnum), '') AS column_comment"
-}
+// columnCommentExpr projects a column's own comment. information_schema has no
+// column for it, so col_description over the pg_attribute join the column read
+// already carries reaches it without a second query.
+const columnCommentExpr = "COALESCE(col_description(cls.oid, a.attnum), '') AS column_comment"
 
 // declaredCollationExpr projects the collation a column declares, empty for one
 // it takes from its type. attcollation equals typcollation exactly when the
@@ -843,10 +800,7 @@ func typeCollationExpr(collation, typ string) string {
 // one, which is any type the search path finds, an array's element type for an
 // array. It is empty for a type of pg_catalog and for one that is printed with
 // its schema. [Reader.namedType] reads it.
-func (r *Reader) bareTypeSchemaExpr(typ string) string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS type_schema"
-	}
+func bareTypeSchemaExpr(typ string) string {
 	return `COALESCE((
 				SELECT bare_schema.nspname
 				FROM pg_type held_type
@@ -925,20 +879,8 @@ func (r *Reader) notNullConstraintNameExpr() string {
 
 // ownedSequenceExpr renders the projection naming the sequence a serial column
 // owns, or a constant on a target without sequences.
-//
-// It takes two keys, because it asks two questions. A target with no sequences
-// has no answer to give, and a target without pg_catalog's helpers has no way
-// to fetch one: Spanner refuses this projection twice over, and
-// `Postgres function format(text, text, text) is not supported` comes first,
-// before pg_get_serial_sequence is even reached (stokaro/ptah#942).
-//
-// The second key is redundant only on a target that declares no sequences at
-// all. It stops being redundant the moment the standalone object is earned on
-// that target and the shorthand is not: a serial column is refused
-// while a CREATE SEQUENCE is rendered, so "has sequences" no longer implies
-// "can be asked which sequence a serial column owns" (stokaro/ptah#1856).
 func (r *Reader) ownedSequenceExpr() string {
-	if !r.caps.Has(capability.Sequences) || !r.caps.Has(capability.PostgresCatalogFunctions) {
+	if !r.caps.Has(capability.Sequences) {
 		return "'' AS owned_sequence_name"
 	}
 	if r.readsCatalogUnfiltered() {
@@ -953,8 +895,7 @@ func (r *Reader) ownedSequenceExpr() string {
 			) AS owned_sequence_name`
 }
 
-// tableCommentExpr renders the projection carrying a table's stored comment,
-// or a constant where pg_catalog's helpers do not resolve.
+// tableCommentExpr is the projection carrying a table's stored comment.
 //
 // The catalog is named. `obj_description(oid)` with one argument searches every
 // system catalog, and PostgreSQL's own documentation deprecates it for that
@@ -971,100 +912,13 @@ func (r *Reader) ownedSequenceExpr() string {
 // against every CockroachDB table (stokaro/ptah#2168).
 //
 // The schema projection above has always named its catalog.
-func (r *Reader) tableCommentExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' as table_comment"
-	}
-	return "COALESCE(obj_description(c.oid, 'pg_class'), '') as table_comment"
-}
-
-// estimatedRowsExpr renders the row-count estimate, falling back to pg_class
-// alone where the statistics views are absent.
-//
-// reltuples survives on a catalog with no pg_stat_all_tables -- measured on
-// Spanner, which answers `0.0` for it and `relation "pg_stat_all_tables" does
-// not exist` for the view. Keeping the pg_class half rather than dropping the
-// estimate entirely is what lets the tri-state below still mean something
-// (stokaro/ptah#942).
-func (r *Reader) estimatedRowsExpr() string {
-	if !r.caps.Has(capability.CatalogRowStatistics) {
-		return "COALESCE(GREATEST(c.reltuples::bigint, 0), 0) AS estimated_rows"
-	}
-	return "COALESCE(GREATEST(c.reltuples::bigint, st.n_live_tup, 0), 0) AS estimated_rows"
-}
-
-// rowStatisticsJoin joins the statistics view the estimate reads, or nothing.
-func (r *Reader) rowStatisticsJoin() string {
-	if !r.caps.Has(capability.CatalogRowStatistics) {
-		return ""
-	}
-	return "LEFT JOIN pg_stat_all_tables st ON st.relid = c.oid"
-}
-
-// domainBaseTypeExpr renders a domain's base type as the server spells it, or
-// a constant where pg_catalog's helpers do not resolve.
-//
-// A catalog without format_type has no domains either -- domains are a
-// PostgreSQL type-system feature -- so the query returns no rows and the
-// constant is never read. It exists because the function name is resolved
-// before the empty result is (stokaro/ptah#942).
-func (r *Reader) domainBaseTypeExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS base_type"
-	}
-	return "format_type(t.typbasetype, t.typtypmod) AS base_type"
-}
-
-// The projections below all read a pg_catalog helper, and all answer with a
-// constant where those helpers do not resolve. Each is separate rather than one
-// switch because the SQL differs; the decision they share is one capability.
-// See [capability.PostgresCatalogFunctions].
-
-func (r *Reader) domainCheckExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS check_expr"
-	}
-	return `COALESCE((
-				SELECT string_agg(pg_get_expr(c.conbin, c.conrelid), ' AND ')
-				FROM pg_constraint c
-				WHERE c.contypid = t.oid AND c.contype = 'c'
-			), '') AS check_expr`
-}
-
-func (r *Reader) indexCommentExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' as index_comment"
-	}
-	return "COALESCE(obj_description(i.oid, 'pg_class'), '') as index_comment"
-}
-
-func (r *Reader) indexPredicateExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' as predicate"
-	}
-	return "COALESCE(pg_get_expr(ix.indpred, ix.indrelid), '') as predicate"
-}
-
-func (r *Reader) constraintCheckExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "''"
-	}
-	return `COALESCE(max(CASE
-					WHEN pc.contype = 'c' THEN pg_get_expr(pc.conbin, pc.conrelid)
-				END), '')`
-}
-
-func (r *Reader) constraintDefinitionExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "''"
-	}
-	return "COALESCE(max(pg_get_constraintdef(pc.oid)), '')"
-}
+const tableCommentExpr = "COALESCE(obj_description(c.oid, 'pg_class'), '') as table_comment"
 
 // formattedTypeExpr renders the projection that spells a column's type the way
-// the server does, or a constant where pg_catalog's helpers do not resolve.
+// the server does, for a column whose type information_schema does not spell
+// whole.
 //
-// A third shape reads it: a column whose type belongs to an extension. Such a
+// An array and a domain column are two such shapes. A third is a column whose type belongs to an extension. Such a
 // type is reported by information_schema as the bare category USER-DEFINED with
 // no modifier in any field, so vector(384) came back as vector and the
 // dimension -- the only part that makes the column indexable -- was gone. The
@@ -1092,16 +946,7 @@ func (r *Reader) constraintDefinitionExpr() string {
 //
 // A type outside the schemas read and the search path needs its schema.
 // [Reader.typeOffThePath] asks the server for that spelling.
-//
-// The expression it replaces reads format_type inside a CASE that only an array
-// or a domain column takes. That is not enough on a catalog without the
-// function: the name is resolved before any row is, so a branch no row would
-// take still refuses the statement. Spanner has neither arrays nor domains, so
-// the constant loses nothing there (stokaro/ptah#942).
 func (r *Reader) formattedTypeExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS formatted_type"
-	}
 	if r.dialect == platform.CockroachDB {
 		// format_type answers `interval` for `interval year to month` here, and the
 		// catalog's own column keeps the fields. It answers `text(9)[]` for a
@@ -1226,7 +1071,7 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 			` + r.generatedKindExpr() + `,
 			` + r.generatedExpressionExpr() + `,
 			COALESCE(a.attidentity, '') AS identity_kind,
-			` + r.columnCommentExpr() + `,
+			` + columnCommentExpr + `,
 			` + r.notNullConstraintNameExpr() + `,
 			` + r.ownedSequenceExpr() + `,
 			-- udt_name says which type a user-defined column has and not
@@ -1249,11 +1094,7 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		` + r.hiddenColumnFilter() + `
 		ORDER BY col.table_name, col.ordinal_position`
 
-	args := []any{schemaName}
-	if r.caps.Has(capability.PostgresCatalogFunctions) {
-		args = append(args, stringsToAny(r.schemasToRead())...)
-	}
-	rows, err := r.catalogQuery(ctx, columnsQuery, schemaName, args[1:]...)
+	rows, err := r.catalogQuery(ctx, columnsQuery, schemaName, stringsToAny(r.schemasToRead())...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query columns: %w", err)
 	}
@@ -1575,12 +1416,12 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 		SELECT
 			t.typname AS enum_name,
 			e.enumlabel AS enum_value,
-			` + r.typeCommentExpr() + `,
+			` + typeCommentExpr + `,
 			` + r.enumAccessExpr() + `
 		FROM pg_type t
 		LEFT JOIN pg_enum e ON t.oid = e.enumtypid
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-		WHERE t.typtype = 'e' AND n.nspname = $1` + r.extensionOwnedTypeFilter() + `
+		WHERE t.typtype = 'e' AND n.nspname = $1` + extensionOwnedTypeExclusion + `
 		ORDER BY t.typname, e.enumsortorder`
 
 	rows, err := r.catalogQuery(ctx, enumsQuery, schemaName)
@@ -1660,33 +1501,6 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 // and assigns them onto schema. Split out of ReadSchema to keep that method's
 // cyclomatic complexity manageable.
 func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database) error {
-	// The whole read is skipped rather than gated projection by projection: it
-	// joins pg_depend, and a missing relation is not something a constant can
-	// stand in for the way a missing function is. A target without the type
-	// system has nothing here to find either way (stokaro/ptah#942).
-	//
-	// A domain or composite type the target holds but this read cannot reach
-	// is recorded as a common not-described kind, as an extension is: the
-	// common record is the one every document writes, and the owner folds it
-	// into its coverage before it compares. A range limit is the owner's own.
-	if !r.caps.Has(capability.CatalogDependencies) {
-		for _, entry := range []struct {
-			kind  coverage.Kind
-			holds capability.Capability
-		}{
-			{coverage.Domain, capability.DomainTypes}, {coverage.Composite, capability.CompositeTypes},
-		} {
-			if r.caps.Has(entry.holds) {
-				schema.NotDescribed = schema.NotDescribed.With(coverage.Object{Kind: entry.kind, Reason: coverage.Unsupported,
-					Provenance: coverage.DerivedFromTarget})
-			}
-		}
-		knowledge := schemaext.Knowledge{State: schemaext.Complete}
-		if r.caps.Has(capability.RangeTypes) {
-			knowledge = schemaext.Knowledge{State: schemaext.Uninspected, Reason: "range type dependencies are unavailable"}
-		}
-		return recordTypeCoverage(schema, knowledge)
-	}
 	domains, err := r.readDomains(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read domains: %w", err)
@@ -1708,7 +1522,7 @@ func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database
 		}
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, empty...)
-	return recordTypeCoverage(schema, schemaext.Knowledge{State: schemaext.Complete}, r.emptyComposites(empty)...)
+	return recordTypeCoverage(schema, r.emptyComposites(empty)...)
 }
 
 // extensionOwnedTypeExclusion is the correlated NOT EXISTS that keeps a type an
@@ -1751,31 +1565,14 @@ const extensionOwnedTypeExclusion = `
 			  AND extdep.deptype = 'e'
 		)`
 
-// extensionOwnedTypeFilter is [extensionOwnedTypeExclusion] for a read that
-// also runs on a target without pg_depend, where it filters nothing: the
-// relation is resolved before any row is, and a target without it has no
-// extension to own a type.
-func (r *Reader) extensionOwnedTypeFilter() string {
-	if !r.caps.Has(capability.CatalogDependencies) {
-		return ""
-	}
-	return extensionOwnedTypeExclusion
-}
-
-// typeCommentExpr renders the projection carrying a domain's, a composite's or
-// a range's own comment, correlated on the query's pg_type row `t`, or a
-// constant where pg_catalog's helpers do not resolve.
+// typeCommentExpr is the projection carrying a type's own comment, correlated
+// on the query's pg_type row `t`.
 //
 // The catalog is named for the reason tableCommentExpr gives. On CockroachDB
 // the function answers NULL for every type, because the comment is stored
 // under the type's descriptor ID rather than its pg_type OID; the comparison
 // does not read type comments there (capability.TypeComments).
-func (r *Reader) typeCommentExpr() string {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return "'' AS type_comment"
-	}
-	return "COALESCE(obj_description(t.oid, 'pg_type'), '') AS type_comment"
-}
+const typeCommentExpr = "COALESCE(obj_description(t.oid, 'pg_type'), '') AS type_comment"
 
 // readDomains reads PostgreSQL domain types (typtype='d').
 func (r *Reader) readDomains(ctx context.Context) ([]schemaext.Object, error) {
@@ -1800,18 +1597,22 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 		SELECT
 			n.nspname AS schema_name,
 			t.typname AS domain_name,
-			` + r.domainBaseTypeExpr() + `,
-			` + r.bareTypeSchemaExpr("t.typbasetype") + `,
+			format_type(t.typbasetype, t.typtypmod) AS base_type,
+			` + bareTypeSchemaExpr("t.typbasetype") + `,
 			` + typeCollationExpr("t.typcollation", "t.typbasetype") + `,
 			t.typnotnull AS not_null,
 			-- typdefault is the text the creating session printed, and the names
 			-- in it have a schema or not as that session's search path said. The
 			-- parsed expression is printed for this session, as a CHECK is.
 			COALESCE(pg_get_expr(t.typdefaultbin, 0), t.typdefault, '') AS default_value,
-			` + r.domainCheckExpr() + `,
+			COALESCE((
+				SELECT string_agg(pg_get_expr(c.conbin, c.conrelid), ' AND ')
+				FROM pg_constraint c
+				WHERE c.contypid = t.oid AND c.contype = 'c'
+			), '') AS check_expr,
 			COALESCE((SELECT c.collname FROM pg_collation c
 				WHERE c.oid = t.typcollation AND c.collname <> 'default'), '') AS collation_name,
-			` + r.typeCommentExpr() + `
+			` + typeCommentExpr + `
 		FROM pg_type t
 		JOIN pg_namespace n ON n.oid = t.typnamespace
 		WHERE t.typtype = 'd' AND n.nspname = $1` +
@@ -1863,7 +1664,7 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 // route fails on any domain a column actually uses, which is every domain worth
 // having (stokaro/ptah#1717).
 func (r *Reader) attachDomainCheckConstraints(ctx context.Context, schemaName string, domains []domainRow) error {
-	if len(domains) == 0 || !r.caps.Has(capability.PostgresCatalogFunctions) {
+	if len(domains) == 0 {
 		return nil
 	}
 	const query = `
@@ -1939,10 +1740,10 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 			t.typname AS type_name,
 			COALESCE(a.attname, '') AS field_name,
 			COALESCE(format_type(a.atttypid, a.atttypmod), '') AS field_type,
-			` + r.bareTypeSchemaExpr("a.atttypid") + `,
+			` + bareTypeSchemaExpr("a.atttypid") + `,
 			` + typeCollationExpr("a.attcollation", "a.atttypid") + `,
 			COALESCE(a.attnum, 0) AS attnum,
-			` + r.typeCommentExpr() + `
+			` + typeCommentExpr + `
 		FROM pg_type t
 		JOIN pg_namespace n ON n.oid = t.typnamespace
 		JOIN pg_class c ON c.oid = t.typrelid AND c.relkind = 'c'
@@ -2022,7 +1823,7 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 			n.nspname AS schema_name,
 			t.typname AS range_name,
 			format_type(rng.rngsubtype, NULL) AS subtype,
-			` + r.bareTypeSchemaExpr("rng.rngsubtype") + `,
+			` + bareTypeSchemaExpr("rng.rngsubtype") + `,
 			COALESCE(CASE WHEN opcns.nspname = 'pg_catalog' THEN quote_ident(opc.opcname)
                 ELSE quote_ident(opcns.nspname) || '.' || quote_ident(opc.opcname) END, '') AS subtype_opclass,
 			COALESCE(CASE WHEN collns.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
@@ -2030,7 +1831,7 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 			COALESCE(NULLIF(rng.rngcanonical, 0)::regproc::text, '') AS canonical,
 			COALESCE(NULLIF(rng.rngsubdiff, 0)::regproc::text, '') AS subtype_diff,
 			` + r.multirangeNameExpr() + `,
-			` + r.typeCommentExpr() + `
+			` + typeCommentExpr + `
 		FROM pg_type t
 		JOIN pg_namespace n ON n.oid = t.typnamespace
 		JOIN pg_range rng ON rng.rngtypid = t.oid
@@ -2144,15 +1945,6 @@ func requiredExtensionsProjection(indclassExpr, accessMethodExpr string) string 
 }
 
 func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([]catalog.Index, error) {
-	// A server without pg_catalog's introspection helpers has no
-	// pg_get_indexdef either, and the query below is pg_index/pg_class/pg_am/
-	// pg_get_indexdef throughout, so there is nothing here to degrade: the read
-	// asks the SQL-standard catalog instead. The capability is the one the
-	// probe already measures on every run, so the branch cannot drift from what
-	// the server actually answers (stokaro/ptah#942).
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return r.readInformationSchemaIndexes(ctx, schemaName)
-	}
 	indexesQuery := `
 		SELECT
 			n.nspname as schemaname,
@@ -2285,8 +2077,8 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- neither: the comment was dropped between the catalog and the
 			-- model, psql accepted the replay at exit 0, and the index simply
 			-- had no comment. See #1242.
-			` + r.indexCommentExpr() + `,
-			` + r.indexPredicateExpr() + `,
+			COALESCE(obj_description(i.oid, 'pg_class'), '') as index_comment,
+			COALESCE(pg_get_expr(ix.indpred, ix.indrelid), '') as predicate,
 			ix.indisprimary,
 			ix.indisunique,
 			-- The index of a partitioned table is relkind 'I', and the server
@@ -2867,20 +2659,6 @@ func parsePostgresIndexParts(columns []string, attnumsJSON string) ([]catalog.In
 
 // readConstraints reads the constraints represented by the common model.
 func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, error) {
-	// The catalog read uses pg_constraint and FILTER. A server without those
-	// uses the information_schema read (stokaro/ptah#942).
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		var constraints []catalog.Constraint
-		for _, schemaName := range r.schemasToRead() {
-			schemaConstraints, err := r.readInformationSchemaConstraints(ctx, schemaName)
-			if err != nil {
-				return nil, err
-			}
-			constraints = append(constraints, schemaConstraints...)
-		}
-		return constraints, nil
-	}
-
 	constraints, err := r.readBasicConstraints(ctx)
 	if err != nil {
 		return nil, err
@@ -2941,8 +2719,10 @@ func (r *Reader) basicConstraintsQuery() string {
 				END), ''),
 				COALESCE(bool_or(pc.condeferrable), false),
 				COALESCE(bool_or(pc.condeferred), false),
-				` + r.constraintCheckExpr() + `,
-				` + r.constraintDefinitionExpr() + `,
+				COALESCE(max(CASE
+					WHEN pc.contype = 'c' THEN pg_get_expr(pc.conbin, pc.conrelid)
+				END), ''),
+				COALESCE(max(pg_get_constraintdef(pc.oid)), ''),
 				COALESCE(max(obj_description(pc.oid, 'pg_constraint')), ''),
 				` + r.referencedIndexExpr() + `
 		FROM ` + r.tableConstraintsSource() + ` AS tc
@@ -3551,129 +3331,6 @@ func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) 
 	return sequences, nil
 }
 
-// readSequencesForSchema reads one schema's sequences through whichever catalog
-// the target carries.
-func (r *Reader) readSequencesForSchema(ctx context.Context, schemaName string) ([]catalog.Sequence, error) {
-	if !r.caps.Has(capability.PostgresCatalogFunctions) {
-		return r.readSequencesFromInformationSchema(ctx, schemaName)
-	}
-	return r.readSequencesFromPgCatalog(ctx, schemaName)
-}
-
-// readSequencesFromInformationSchema reads sequences from the SQL-standard view
-// on a target without pg_sequence or the pg_catalog helpers the query below
-// needs.
-//
-// The identifiers are quoted on purpose, and the quoting is the whole reason
-// this path works. Measured 2026-08-21 against the Cloud Spanner emulator behind
-// PGAdapter 0.55.2: on a database holding three sequences,
-// `information_schema.sequences` answers zero rows while
-// `"information_schema"."sequences"` answers three. PGAdapter matches the
-// unquoted spelling and serves a stub built from `select ... where false`, so
-// the sequences looked unreadable and the capability was declared false for
-// that reason (stokaro/ptah#1856). Unquoting any of these identifiers restores
-// the empty answer, so a schema Ptah just applied would read back as having no
-// sequences and be planned again on every run.
-//
-// The options the view reports as NULL stay nil rather than becoming zero. A
-// target that carries no increment has not set it to 0, and the comparator
-// skips an option the declaration does not state -- writing 0 here would turn
-// every unstated option into a difference.
-func (r *Reader) readSequencesFromInformationSchema(ctx context.Context, schemaName string) ([]catalog.Sequence, error) {
-	const query = `
-		SELECT
-			"sequence_schema",
-			"sequence_name",
-			"data_type",
-			"start_value",
-			"increment",
-			"minimum_value",
-			"maximum_value",
-			"cycle_option",
-			"counter_start_value"
-		FROM "information_schema"."sequences"
-		WHERE "sequence_schema" = $1
-		ORDER BY "sequence_name"`
-
-	rows, err := r.catalogQuery(ctx, query, schemaName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query sequences for schema %s: %w", schemaName, err)
-	}
-	defer rows.Close()
-
-	var sequences []catalog.Sequence
-	for rows.Next() {
-		var (
-			seq         catalog.Sequence
-			rawSchema   string
-			start       sql.NullString
-			increment   sql.NullString
-			minValue    sql.NullString
-			maxValue    sql.NullString
-			cycleOption sql.NullString
-			counter     sql.NullString
-		)
-		if err := rows.Scan(
-			&rawSchema, &seq.Name, &seq.DataType,
-			&start, &increment, &minValue, &maxValue, &cycleOption, &counter,
-		); err != nil {
-			return nil, fmt.Errorf("failed to scan sequence for schema %s: %w", schemaName, err)
-		}
-		seq.Schema = r.outputSchema(rawSchema)
-		seq.DataType = standardSequenceType(seq.DataType)
-		// The counter start is where this target records the value START
-		// COUNTER WITH set, and start_value is NULL there. Preferring it keeps
-		// a declared start comparable; falling back keeps the standard column
-		// meaningful on a target that fills it instead.
-		seq.Start = firstReportedInt64(counter, start)
-		seq.Increment = reportedInt64(increment)
-		seq.MinValue = reportedInt64(minValue)
-		seq.MaxValue = reportedInt64(maxValue)
-		seq.Cycle = strings.EqualFold(cycleOption.String, "YES")
-		sequences = append(sequences, seq)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read sequences for schema %s: %w", schemaName, err)
-	}
-	return sequences, nil
-}
-
-// standardSequenceType spells a sequence's type the way the rest of Ptah does.
-//
-// Spanner reports INT64, which is the same 64-bit integer PostgreSQL's own
-// information_schema calls bigint. Leaving the engine's spelling in place would
-// make a declared `AS bigint` differ from the catalog on every comparison and
-// plan a type change that has nothing to change (stokaro/ptah#1856).
-func standardSequenceType(reported string) string {
-	if strings.EqualFold(reported, "INT64") {
-		return "bigint"
-	}
-	return reported
-}
-
-// reportedInt64 turns a catalog value the view may leave NULL into a pointer,
-// so "not reported" stays distinguishable from zero.
-func reportedInt64(value sql.NullString) *int64 {
-	if !value.Valid {
-		return nil
-	}
-	parsed, err := strconv.ParseInt(strings.TrimSpace(value.String), 10, 64)
-	if err != nil {
-		return nil
-	}
-	return &parsed
-}
-
-// firstReportedInt64 returns the first of its arguments the catalog reported.
-func firstReportedInt64(values ...sql.NullString) *int64 {
-	for _, value := range values {
-		if parsed := reportedInt64(value); parsed != nil {
-			return parsed
-		}
-	}
-	return nil
-}
-
 // cockroachIdentitySequence decides whether a sequence that pg_depend ties to
 // a column with deptype 'i' is the column's identity sequence. PostgreSQL
 // gives 'i' to the identity sequence alone. CockroachDB gives it to every
@@ -3687,7 +3344,9 @@ const cockroachIdentitySequence = `COALESCE(
 					false
 				)`
 
-func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName string) ([]catalog.Sequence, error) {
+// readSequencesForSchema reads the standalone sequences of one schema, or of
+// every schema of a batch for an empty name.
+func (r *Reader) readSequencesForSchema(ctx context.Context, schemaName string) ([]catalog.Sequence, error) {
 	identitySequence := "true"
 	if r.dialect == platform.CockroachDB {
 		identitySequence = cockroachIdentitySequence
@@ -4320,6 +3979,7 @@ const describedRoutinePredicate = `
 func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) ([]catalog.Function, error) {
 	functionsQuery := `
 		SELECT
+			p.oid::bigint AS oid,
 			p.proname AS function_name,
 			pg_get_function_arguments(p.oid) AS parameters,
 			pg_get_function_identity_arguments(p.oid) AS identity_arguments,
@@ -4364,13 +4024,16 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 	defer rows.Close()
 
 	var functions []catalog.Function
+	var oids []int64
 	for rows.Next() {
 		var fn catalog.Function
+		var oid int64
 		var properties pgroutine.Properties
 		var identityArguments string
 		var settings string
 		var returnsSet bool
 		err := rows.Scan(
+			&oid,
 			&fn.Name,
 			&fn.Parameters,
 			&identityArguments,
@@ -4407,11 +4070,12 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 		fn.Schema = r.outputSchema(rows.schema)
 		fn.IdentityArguments = &identityArguments
 		functions = append(functions, fn)
+		oids = append(oids, oid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read functions for schema %s: %w", schemaName, err)
 	}
-	if err := r.readSQLStandardBodies(ctx, schemaName, functions); err != nil {
+	if err := r.readSQLStandardBodies(ctx, schemaName, functions, oids); err != nil {
 		return nil, err
 	}
 	// A body read as stored names this database and the OIDs of its
@@ -4428,47 +4092,60 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 	return functions, nil
 }
 
+// sqlStandardBodiesQuery reads the SQL-standard body of every routine of a
+// schema, $1, that has one.
+const sqlStandardBodiesQuery = `
+		SELECT p.oid::bigint AS oid, pg_get_function_sqlbody(p.oid) AS body
+		FROM pg_proc p
+		JOIN pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = $1 AND p.prosqlbody IS NOT NULL`
+
 // readSQLStandardBodies reads the body of every SQL routine in functions whose
 // pg_proc.prosrc is empty: one with a SQL-standard body, `BEGIN ATOMIC ...
 // END` or `RETURN expression`, which PostgreSQL 14 and later keep parsed in
-// prosqlbody instead, and pg_get_function_sqlbody prints.
+// prosqlbody instead, and pg_get_function_sqlbody prints. oids holds the
+// pg_proc oid of each routine of functions, by position. One statement reads
+// the bodies of the whole scope, so the number of statements does not depend
+// on the number of routines.
 //
-// An empty prosrc is not proof of such a body: `CREATE FUNCTION f() RETURNS
-// void LANGUAGE sql AS ”` leaves it empty on every version. The server is
-// asked once, before the first body is read, whether it has
+// An empty prosrc is not proof of such a body: a routine declared over an empty
+// string has one on every version. The server is asked first whether it has
 // pg_get_function_sqlbody, because a query naming a function the server lacks
 // fails as a whole (42883 on PostgreSQL 13). Without it the body stays empty.
 //
 // A body read as the empty string reads nothing: a plan could not tell what
 // the routine depends on, and a rollback would create it with an empty one.
-func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, functions []catalog.Function) error {
-	asked, available := false, false
+func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, functions []catalog.Function, oids []int64) error {
+	unread := make(map[int64]int)
 	for i, fn := range functions {
-		if fn.Body != "" || !strings.EqualFold(fn.Language, "sql") || fn.IdentityArguments == nil {
-			continue
+		if fn.Body == "" && strings.EqualFold(fn.Language, "sql") {
+			unread[oids[i]] = i
 		}
-		if !asked {
-			asked = true
-			if err := r.db.QueryRowContext(ctx,
-				`SELECT to_regproc('pg_catalog.pg_get_function_sqlbody') IS NOT NULL`).Scan(&available); err != nil {
-				return fmt.Errorf("failed to ask whether the server prints SQL-standard bodies: %w", err)
-			}
-		}
-		if !available {
-			return nil
-		}
+	}
+	if len(unread) == 0 {
+		return nil
+	}
+	var available bool
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT to_regproc('pg_catalog.pg_get_function_sqlbody') IS NOT NULL`).Scan(&available); err != nil {
+		return fmt.Errorf("failed to ask whether the server prints SQL-standard bodies: %w", err)
+	}
+	if !available {
+		return nil
+	}
+	err := r.eachRow(ctx, sqlStandardBodiesQuery, schemaName, func(rows *catalogRows) error {
+		var oid int64
 		var body sql.NullString
-		err := r.db.QueryRowContext(ctx, `
-			SELECT pg_get_function_sqlbody(p.oid)
-			FROM pg_proc p
-			JOIN pg_namespace n ON n.oid = p.pronamespace
-			WHERE n.nspname = $1 AND p.proname = $2
-			AND pg_get_function_identity_arguments(p.oid) = $3`,
-			cmp.Or(fn.Schema, schemaName, r.schema), fn.Name, *fn.IdentityArguments).Scan(&body)
-		if err != nil {
-			return fmt.Errorf("failed to read the body of %s: %w", fn.Name, err)
+		if err := rows.Scan(&oid, &body); err != nil {
+			return err
 		}
-		functions[i].Body = strings.TrimSpace(body.String)
+		if i, found := unread[oid]; found {
+			functions[i].Body = strings.TrimSpace(body.String)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to read the SQL-standard bodies of schema %q: %w", schemaName, err)
 	}
 	return nil
 }
@@ -5756,24 +5433,6 @@ func compareRevoked(a, b bool) int {
 	}
 }
 
-// readAllViews reads views from whichever catalog the server has. A view is not
-// an object kind a preset rules out -- every dialect this reader serves has
-// views -- so the choice is which catalog can answer, not whether to ask.
-func (r *Reader) readAllViews(ctx context.Context) ([]catalog.View, error) {
-	if r.caps.Has(capability.PostgresCatalogFunctions) {
-		return r.readViews(ctx)
-	}
-	var views []catalog.View
-	for _, schemaName := range r.schemasToRead() {
-		schemaViews, err := r.readInformationSchemaViews(ctx, schemaName)
-		if err != nil {
-			return nil, err
-		}
-		views = append(views, schemaViews...)
-	}
-	return views, nil
-}
-
 // defaultACLAccess says whether a read may ask pg_default_acl.
 type defaultACLAccess int
 
@@ -6099,21 +5758,8 @@ func (r *Reader) readUndescribedDefaultPrivileges(ctx context.Context) ([]defaul
 // ReadSchema past the cognitive-complexity limit, and the reads they guard are
 // one idea -- ask only for what this server can have.
 func (r *Reader) readCapabilityGatedObjects(ctx context.Context, schema *catalog.Database) error {
-	// Extensions are pg_extension, and pg_catalog is where that lives. A server
-	// without it has no extension mechanism to describe -- but this read cannot
-	// prove that, only that it could not look, so the kind is recorded as not
-	// described. The comparator then withholds rather than concluding an
-	// extension is missing from a read that never asked (stokaro/ptah#942).
-	if r.caps.Has(capability.PostgresCatalogFunctions) {
-		if err := r.readExtensionObjects(ctx, schema); err != nil {
-			return fmt.Errorf("failed to read extensions: %w", err)
-		}
-	} else {
-		schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
-			Kind:       coverage.Extension,
-			Reason:     coverage.Unsupported,
-			Provenance: coverage.DerivedFromTarget,
-		})
+	if err := r.readExtensionObjects(ctx, schema); err != nil {
+		return fmt.Errorf("failed to read extensions: %w", err)
 	}
 
 	// Three object kinds a preset can rule out entirely, read only where it
@@ -6136,7 +5782,7 @@ func (r *Reader) readCapabilityGatedObjects(ctx context.Context, schema *catalog
 		}
 	}
 
-	views, err := r.readAllViews(ctx)
+	views, err := r.readViews(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read views: %w", err)
 	}

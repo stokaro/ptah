@@ -283,19 +283,22 @@ func (p *caseProfiler) measure(
 
 	trace := &stepTrace{}
 	trace.setPhase(stepLabel)
-	samples := []lockSample{p.sample(ctx, trace)}
-	stop := make(chan struct{})
-	collected := make(chan []lockSample, 1)
-	go func() { collected <- p.sampleUntil(ctx, trace, stop) }()
+	samples := newStepSamples(before)
+	samples.add(p.sample(ctx, trace))
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		p.sampleUntil(ctx, trace, stop, samples)
+	}()
 
 	started := time.Now()
 	passed, detail = run(stmttrace.With(ctx, trace))
 	stepProfile.ElapsedNS = int64(time.Since(started))
 
 	close(stop)
-	samples = append(samples, <-collected...)
+	<-stopped
 	trace.setPhase("after " + stepLabel)
-	samples = append(samples, p.sample(ctx, trace))
+	samples.add(p.sample(ctx, trace))
 
 	// The step may have ended because the run was canceled. The rest of the
 	// measurement reads the catalog, which is how the observer leaves the
@@ -321,7 +324,7 @@ func (p *caseProfiler) measure(
 	trace.mu.Unlock()
 
 	sizesErr := errors.Join(beforeErr, afterErr)
-	stepProfile.Locks = lockProfile(samples, before, ctx.Err())
+	stepProfile.Locks = samples.locks.finish(ctx.Err())
 	stepProfile.Sizes = sizeProfile(before, after, sizesErr)
 	stepProfile.Storage = storageProfile(before, after, sizesErr)
 	if evidence, ok := p.collector.(profiling.RelationEvidence); ok {
@@ -333,8 +336,8 @@ func (p *caseProfiler) measure(
 		}
 	}
 	stepProfile.Rewrites = p.rewriteProfile(finishCtx, mark, markErr, before, after)
-	stepProfile.PeakSpace = sampledPeak(samples, func(sample lockSample) byteSample { return sample.space }, ctx.Err())
-	stepProfile.TemporarySpace = sampledPeak(samples, func(sample lockSample) byteSample { return sample.temporary }, ctx.Err())
+	stepProfile.PeakSpace = samples.space.profile(ctx.Err())
+	stepProfile.TemporarySpace = samples.temporary.profile(ctx.Err())
 	stepProfile.WAL = p.walProfile(finishCtx, walStart, walErr, stepProfile.Outcome)
 	p.profile.Steps = append(p.profile.Steps, stepProfile)
 	return passed, detail
@@ -380,149 +383,37 @@ func (p *caseProfiler) sampleSpace(ctx context.Context) (peak, temporary byteSam
 	return peak, temporary
 }
 
-// sampleUntil samples at the configured interval until stop closes. A sample
-// in flight when stop closes completes; none starts after it.
-func (p *caseProfiler) sampleUntil(ctx context.Context, trace *stepTrace, stop <-chan struct{}) []lockSample {
+// sampleUntil adds a sample to samples at the configured interval until stop
+// closes. A sample in flight when stop closes completes; none starts after it.
+func (p *caseProfiler) sampleUntil(ctx context.Context, trace *stepTrace, stop <-chan struct{}, samples *stepSamples) {
 	ticker := time.NewTicker(p.options.interval())
 	defer ticker.Stop()
-	var samples []lockSample
 	for {
 		select {
 		case <-stop:
-			return samples
+			return
 		case <-ticker.C:
-			samples = append(samples, p.sample(ctx, trace))
+			samples.add(p.sample(ctx, trace))
 		}
 	}
 }
 
-// lockKey identifies one lock across samples.
-type lockKey struct {
-	pid      int
-	lockType string
-	relation uint32
-	object   string
-	mode     string
-	granted  bool
+// stepSamples takes the samples of one step as they arrive and keeps what the
+// step's profile reports of them, not the samples: a long step takes thousands,
+// each with every lock the server holds.
+type stepSamples struct {
+	locks            *lockTrace
+	space, temporary byteTally
 }
 
-func keyOf(lock profiling.Lock) lockKey {
-	return lockKey{lock.PID, lock.LockType, lock.Relation, lock.Object, lock.Mode, lock.Granted}
+func newStepSamples(before []profiling.Relation) *stepSamples {
+	return &stepSamples{locks: newLockTrace(before)}
 }
 
-// lockProfile turns samples into lock spans with the bounds the samples
-// support and nothing more.
-func lockProfile(samples []lockSample, before []profiling.Relation, interrupted error) LockProfile {
-	profile := LockProfile{Locks: make([]ObservedLock, 0)}
-	var firstErr error
-	var order []lockKey
-	var taken, failed int
-	seen := make(map[lockKey]bool)
-	for _, sample := range samples {
-		taken++
-		if sample.err != nil {
-			failed++
-			if firstErr == nil {
-				firstErr = sample.err
-			}
-			continue
-		}
-		for _, lock := range sample.locks {
-			if key := keyOf(lock); !seen[key] {
-				seen[key] = true
-				order = append(order, key)
-			}
-		}
-	}
-	relationIDs := make(map[uint32]bool)
-	relationNames := make(map[string]bool)
-	for _, relation := range before {
-		relationIDs[relation.ID] = true
-		relationNames[relation.Name] = true
-	}
-	for _, key := range order {
-		profile.Locks = append(profile.Locks, lockSpans(samples, key, relationIDs, relationNames)...)
-	}
-
-	profile.State = MetricMeasured
-	switch {
-	case failed == taken:
-		return LockProfile{
-			State:  MetricFailed,
-			Reason: fmt.Sprintf("every one of %d samples failed: %v", taken, firstErr),
-		}
-	case interrupted != nil:
-		profile.State = MetricPartial
-		profile.Reason = "the run was canceled during the step, and sampling stopped with it"
-	case failed > 0:
-		profile.State = MetricPartial
-		profile.Reason = fmt.Sprintf("%d of %d samples failed: %v", failed, taken, firstErr)
-	}
-	profile.Samples, profile.FailedSamples = new(taken), new(failed)
-	return profile
-}
-
-// afterStatement reports whether a sample was sent and answered while the
-// runner had finished a statement and not started the next one. A lock seen
-// then outlived the statement that ran last; the server's own view of that is
-// a session idle in its transaction, which a sample can only catch when the
-// migrator happens to be idle too.
-func afterStatement(during string) bool {
-	return strings.HasPrefix(during, "after ") && !strings.Contains(during, phaseBoundary)
-}
-
-// lockSpans finds the continuous runs of samples that saw key.
-func lockSpans(samples []lockSample, key lockKey, existed map[uint32]bool, names map[string]bool) []ObservedLock {
-	var spans []ObservedLock
-	var open *ObservedLock
-	first, last, previousAbsent := -1, -1, -1
-	closeSpan := func(nextAbsent int) {
-		open.AtLeastNS = max(0, int64(samples[last].sent.Sub(samples[first].received)))
-		if previousAbsent >= 0 && nextAbsent >= 0 {
-			open.AtMostNS = new(int64(samples[nextAbsent].received.Sub(samples[previousAbsent].sent)))
-		}
-		spans = append(spans, *open)
-		open = nil
-	}
-	for i, sample := range samples {
-		if sample.err != nil {
-			continue
-		}
-		index := slices.IndexFunc(sample.locks, func(lock profiling.Lock) bool { return keyOf(lock) == key })
-		if index < 0 {
-			if open != nil {
-				closeSpan(i)
-			}
-			previousAbsent = i
-			continue
-		}
-		lock := sample.locks[index]
-		if open == nil {
-			open = &ObservedLock{
-				PID: lock.PID, LockType: lock.LockType, Relation: lock.RelationName, Mode: lock.Mode,
-				Granted: lock.Granted, BlocksWrites: lock.BlocksWrites,
-				Preexisting: lock.Relation != 0 && existed[lock.Relation] || lock.Relation == 0 && names[lock.RelationName],
-			}
-			first = i
-		}
-		last = i
-		open.Samples++
-		if lock.SessionState == profiling.SessionIdleInTransaction || afterStatement(sample.during) {
-			open.HeldAfterStatement = true
-		}
-		for _, pid := range lock.BlockedBy {
-			if !slices.Contains(open.BlockedBy, pid) {
-				open.BlockedBy = append(open.BlockedBy, pid)
-			}
-		}
-		if !slices.Contains(open.SeenDuring, sample.during) {
-			open.SeenDuring = append(open.SeenDuring, sample.during)
-		}
-	}
-	if open != nil {
-		closeSpan(-1)
-	}
-	return spans
+func (s *stepSamples) add(sample lockSample) {
+	s.locks.add(sample)
+	s.space.add(sample.space)
+	s.temporary.add(sample.temporary)
 }
 
 // rewriteProfile reports the rewrites recorded during the step.

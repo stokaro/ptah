@@ -63,6 +63,18 @@
 // target lacks is refused with a *ptaherr.CapabilityError naming the key, and
 // every YDB line lacks the last four.
 //
+// # Errors
+//
+// A dialect neither the process registry nor RegisterDialect describes is
+// refused with an error that wraps ptaherr.ErrUnsupportedDialect, whatever the
+// statement. A well-formed construct the dialect cannot express, such as a
+// FULL OUTER JOIN on MySQL, an UPDATE on ClickHouse or an upsert on SQL Server,
+// is refused with a *ptaherr.CapabilityError that wraps
+// ptaherr.ErrUnsupportedFeature and says why. A malformed statement, such as a
+// join without a condition, wraps neither.
+//
+// # Subqueries
+//
 // Subqueries reach WHERE through InQuery, Exists and NotExists, and a
 // non-recursive common table expression through SelectBuilder.With. Both bind
 // their values in the order they are emitted, so a driver reading positionally

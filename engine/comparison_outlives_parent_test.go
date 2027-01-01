@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/engine"
 )
 
 // ordersTable is the table every compared reference is below.
@@ -135,6 +136,38 @@ func TestObjectComparison_OutlivingObjectsAreComparedWithoutTheirTable_FailurePa
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(result.Changes, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestRuntimeOutlivesParent answers for a target under each of its names, as
+// CompareObjects accepts them, and false for a name or a kind it does not
+// know.
+func TestRuntimeOutlivesParent(t *testing.T) {
+	c := qt.New(t)
+	provider := comparisonProvider(comparisonFunc(unchangedComparison))
+	provider.Comparisons[0].OutlivesParent = true
+	runtime := mustRuntime(c, provider)
+	for _, test := range []struct {
+		name    string
+		runtime *engine.Runtime
+		target  string
+		kind    schemaext.Kind
+		want    bool
+	}{
+		{name: "the canonical name", runtime: runtime, target: "custom", kind: conversionFirst, want: true},
+		{name: "an alias", runtime: runtime, target: "alternate", kind: conversionSecond, want: true},
+		{name: "another letter case", runtime: runtime, target: "CUSTOM", kind: conversionFirst, want: true},
+		{name: "a kind no comparison registers", runtime: runtime, target: "alternate", kind: comparedKind},
+		{name: "a comparison that does not outlive its parent", target: "alternate", kind: conversionFirst,
+			runtime: mustRuntime(c, comparisonProvider(comparisonFunc(unchangedComparison)))},
+		{name: "an unknown target", runtime: runtime, target: "other", kind: conversionFirst},
+		{name: "a nil runtime", target: "custom", kind: conversionFirst},
+		{name: "the zero runtime", runtime: &engine.Runtime{}, target: "custom", kind: conversionFirst},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.runtime.OutlivesParent(test.target, test.kind), qt.Equals, test.want)
 		})
 	}
 }

@@ -259,22 +259,22 @@ func TestSelectBuilder_DegenerateExpressionsErrorCleanly(t *testing.T) {
 		{
 			name:        "empty in list",
 			expr:        query.In("status", make([]string, 0)),
-			wantErrLike: "renderer: IN requires at least one value or a subquery",
+			wantErrLike: "query: IN requires at least one value or a subquery",
 		},
 		{
 			name:        "and without operands",
 			expr:        query.And(),
-			wantErrLike: "renderer: logical expression requires at least one operand",
+			wantErrLike: "query: logical expression requires at least one operand",
 		},
 		{
 			name:        "or without operands",
 			expr:        query.Or(),
-			wantErrLike: "renderer: logical expression requires at least one operand",
+			wantErrLike: "query: logical expression requires at least one operand",
 		},
 		{
 			name:        "not without operand",
 			expr:        query.Not(nil),
-			wantErrLike: "renderer: NOT requires an operand",
+			wantErrLike: "query: NOT requires an operand",
 		},
 	}
 

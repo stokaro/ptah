@@ -33,7 +33,7 @@ func TestRenderInsert_FailurePath_UpsertOutsideYDB(t *testing.T) {
 			got, args, err := query.RenderInsert(
 				query.UpsertInto("users").Columns("id", "name").Values(int64(1), "a").Build(), tt.dialect)
 			c.Assert(err, qt.ErrorMatches,
-				"renderer: "+tt.dialect+" has no UPSERT statement: UPSERT INTO is YDB's"+tt.advice)
+				"query: "+tt.dialect+" has no UPSERT statement: UPSERT INTO is YDB's"+tt.advice)
 			c.Assert(got, qt.Equals, "")
 			c.Assert(args, qt.IsNil)
 		})
@@ -48,7 +48,7 @@ func TestRenderInsertWithCapabilities_FailurePath_ReturningOnOldSQLite(t *testin
 		query.InsertInto("t").Columns("a").Values(int64(1)).Returning("id").Build(),
 		platform.SQLite, capability.SQLite324())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, "renderer: RETURNING, which requires target capability returning_clause, "+
+	c.Assert(err, qt.ErrorMatches, "query: RETURNING, which requires target capability returning_clause, "+
 		"unavailable on this sqlite target")
 	c.Assert(got, qt.Equals, "")
 	c.Assert(args, qt.IsNil)

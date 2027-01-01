@@ -135,7 +135,10 @@ func (r *Runtime) SplitStatements(ctx context.Context, request lintext.SplitRequ
 	if err := lintext.ValidateSplit(request, result); err != nil {
 		return lintext.SplitResult{}, fmt.Errorf("statement splitter of %q: %w", selected.owner, err)
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return lintext.SplitResult{}, err
+	}
+	return result, nil
 }
 
 // CheckMigrations sends each of the request's rule names to the owners that
@@ -201,7 +204,10 @@ func (r *Runtime) CheckMigrations(ctx context.Context, request lintext.CheckRequ
 	slices.SortStableFunc(result.BaselineSubjects, func(a, b lintext.BaselineSubject) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Name, b.Name))
 	})
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return lintext.CheckResult{}, err
+	}
+	return result, nil
 }
 
 // lintOwner returns the provider that registered a lint service.
@@ -267,7 +273,10 @@ func (r *Runtime) AnnotateStatements(ctx context.Context, request lintext.Annota
 			}
 		}
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return lintext.AnnotateResult{}, err
+	}
+	return result, nil
 }
 
 // annotators are the targets that register an annotator, each once, in name

@@ -1,6 +1,7 @@
 package query
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -56,7 +57,7 @@ func RenderInsertWithCapabilities(
 	caps capability.Capabilities,
 ) (string, []any, error) {
 	if stmt == nil {
-		return "", nil, errors.New("renderer: nil insert statement")
+		return "", nil, errors.New("query: nil insert statement")
 	}
 	r, err := newWriteRenderer(dialect, "INSERT", caps)
 	if err != nil {
@@ -98,7 +99,7 @@ func RenderUpdateWithCapabilities(
 	caps capability.Capabilities,
 ) (string, []any, error) {
 	if stmt == nil {
-		return "", nil, errors.New("renderer: nil update statement")
+		return "", nil, errors.New("query: nil update statement")
 	}
 	r, err := newWriteRenderer(dialect, "UPDATE", caps)
 	if err != nil {
@@ -135,7 +136,7 @@ func RenderDeleteWithCapabilities(
 	caps capability.Capabilities,
 ) (string, []any, error) {
 	if stmt == nil {
-		return "", nil, errors.New("renderer: nil delete statement")
+		return "", nil, errors.New("query: nil delete statement")
 	}
 	r, err := newWriteRenderer(dialect, "DELETE", caps)
 	if err != nil {
@@ -155,9 +156,9 @@ func RenderDeleteWithCapabilities(
 func newWriteRenderer(dialect, kind string, caps capability.Capabilities) (*selectRenderer, error) {
 	described, declared, ok := lookupDialect(dialect)
 	if !ok {
-		return nil, fmt.Errorf("renderer: %s rendering is not supported for dialect %q", kind, dialect)
+		return nil, unsupportedDialect(dialect, kind)
 	}
-	if err := refuseUnportableWrite(described.Query, kind); err != nil {
+	if err := refuseUnportableWrite(described, kind); err != nil {
 		return nil, err
 	}
 	return newDescribedRenderer(described, declared, caps), nil
@@ -178,27 +179,27 @@ func newWriteRenderer(dialect, kind string, caps capability.Capabilities) (*sele
 // the reason (stokaro/ptah#941). DELETE runs there as written: lightweight
 // delete has been on by default since 23.3. SELECT and INSERT are ordinary
 // statements and are unaffected.
-func refuseUnportableWrite(described descriptor.Query, kind string) error {
-	if kind != "UPDATE" || described.UpdateRefusal == "" {
+func refuseUnportableWrite(described descriptor.Dialect, kind string) error {
+	if kind != "UPDATE" || described.Query.UpdateRefusal == "" {
 		return nil
 	}
-	return errors.New("renderer: " + described.UpdateRefusal)
+	return unsupportedConstruct(described.Name, kind, described.Query.UpdateRefusal)
 }
 
 func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 	if strings.TrimSpace(stmt.Table) == "" {
-		return errors.New("renderer: insert statement requires a table")
+		return errors.New("query: insert statement requires a table")
 	}
 	if len(stmt.Columns) == 0 {
-		return errors.New("renderer: insert statement requires at least one column")
+		return errors.New("query: insert statement requires at least one column")
 	}
 	if len(stmt.Rows) > 0 && stmt.Select != nil {
 		return errors.New(
-			"renderer: insert statement has both VALUES rows and a SELECT source; " +
+			"query: insert statement has both VALUES rows and a SELECT source; " +
 				"they are alternatives, and choosing one would insert rows the caller did not ask for")
 	}
 	if len(stmt.Rows) == 0 && stmt.Select == nil {
-		return errors.New("renderer: insert statement requires at least one row or a SELECT source")
+		return errors.New("query: insert statement requires at least one row or a SELECT source")
 	}
 	if err := r.checkUpsert(stmt); err != nil {
 		return err
@@ -253,12 +254,12 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatement, conflict *OnConflict) error {
 	if len(query.Columns) == 0 {
 		return errors.New(
-			"renderer: the SELECT supplying an INSERT must project its columns explicitly; " +
+			"query: the SELECT supplying an INSERT must project its columns explicitly; " +
 				"a star projection supplies whatever the source table has today")
 	}
 	if len(query.Columns) != len(columns) {
 		return fmt.Errorf(
-			"renderer: the SELECT supplying an INSERT projects %d column(s) for %d target column(s)",
+			"query: the SELECT supplying an INSERT projects %d column(s) for %d target column(s)",
 			len(query.Columns), len(columns))
 	}
 	r.buf.WriteString(" ")
@@ -282,7 +283,7 @@ func (r *selectRenderer) checkUpsert(stmt *InsertStatement) error {
 	}
 	if stmt.OnConflict != nil {
 		return errors.New(
-			"renderer: an UPSERT carries no ON CONFLICT clause: it already writes each row over the row " +
+			"query: an UPSERT carries no ON CONFLICT clause: it already writes each row over the row " +
 				"with the same primary key")
 	}
 	return nil
@@ -290,16 +291,15 @@ func (r *selectRenderer) checkUpsert(stmt *InsertStatement) error {
 
 // refuseUpsert names the clause to use instead where the dialect has one.
 func (r *selectRenderer) refuseUpsert() error {
-	const refusal = "renderer: %s has no UPSERT statement: UPSERT INTO is YDB's"
+	instead := "this builder emits no upsert for " + r.dialect
 	switch r.query.Upsert {
 	case descriptor.UpsertOnConflict:
-		return fmt.Errorf(refusal+", and here an upsert names the key it watches; use OnConflictDoUpdate", r.dialect)
+		instead = "here an upsert names the key it watches; use OnConflictDoUpdate"
 	case descriptor.UpsertOnDuplicateKey:
-		return fmt.Errorf(refusal+", and here an upsert fires for every unique key; "+
-			"use OnConflictDoUpdate without naming a key", r.dialect)
-	default:
-		return fmt.Errorf(refusal+", and this builder emits no upsert for %s", r.dialect, r.dialect)
+		instead = "here an upsert fires for every unique key; use OnConflictDoUpdate without naming a key"
 	}
+	return unsupportedConstruct(r.dialect, "UPSERT INTO",
+		r.dialect+" has no UPSERT statement: UPSERT INTO is YDB's, and "+instead)
 }
 
 // renderOnConflict writes the upsert clause in the dialect's own spelling, or
@@ -323,16 +323,16 @@ func (r *selectRenderer) renderOnConflict(stmt *InsertStatement) error {
 		return nil
 	}
 	if clause.DoNothing && len(clause.Update) > 0 {
-		return errors.New("renderer: ON CONFLICT cannot both do nothing and update")
+		return errors.New("query: ON CONFLICT cannot both do nothing and update")
 	}
 	if !clause.DoNothing && len(clause.Update) == 0 {
 		return errors.New(
-			"renderer: ON CONFLICT updates no column; use DoNothing to discard a colliding row")
+			"query: ON CONFLICT updates no column; use DoNothing to discard a colliding row")
 	}
 	for _, group := range [][]string{clause.Columns, clause.Update} {
 		for _, name := range group {
 			if strings.TrimSpace(name) == "" {
-				return errors.New("renderer: ON CONFLICT column has an empty name")
+				return errors.New("query: ON CONFLICT column has an empty name")
 			}
 		}
 	}
@@ -342,10 +342,8 @@ func (r *selectRenderer) renderOnConflict(stmt *InsertStatement) error {
 	case descriptor.UpsertOnDuplicateKey:
 		return r.renderOnDuplicateKey(stmt)
 	default:
-		if r.query.UpsertRefusal != "" {
-			return errors.New("renderer: " + r.query.UpsertRefusal)
-		}
-		return fmt.Errorf("renderer: %s has no upsert statement this builder emits", r.dialect)
+		return unsupportedConstruct(r.dialect, "ON CONFLICT",
+			cmp.Or(r.query.UpsertRefusal, r.dialect+" has no upsert statement this builder emits"))
 	}
 }
 
@@ -357,10 +355,9 @@ func (r *selectRenderer) renderOnConflictTarget(clause *OnConflict) error {
 	// to know which index's collision the SET applies to -- so it is refused
 	// here rather than emitted and rejected at execution.
 	if !clause.DoNothing && len(clause.Columns) == 0 {
-		return fmt.Errorf(
-			"renderer: %s requires a conflict target for DO UPDATE: name the columns whose "+
-				"unique index the insert watches, or use DoNothing, which accepts no target",
-			r.dialect)
+		return unsupportedConstruct(r.dialect, "ON CONFLICT DO UPDATE without a conflict target",
+			r.dialect+" requires a conflict target for DO UPDATE: name the columns whose "+
+				"unique index the insert watches, or use DoNothing, which accepts no target")
 	}
 	r.buf.WriteString(" ON CONFLICT")
 	if len(clause.Columns) > 0 {
@@ -398,17 +395,17 @@ func (r *selectRenderer) renderOnConflictTarget(clause *OnConflict) error {
 func (r *selectRenderer) renderOnDuplicateKey(stmt *InsertStatement) error {
 	clause, inserted := stmt.OnConflict, stmt.Columns
 	if len(clause.Columns) > 0 {
-		return fmt.Errorf(
-			"renderer: %s cannot scope an upsert to named columns: ON DUPLICATE KEY UPDATE "+
+		return unsupportedConstruct(r.dialect, "ON CONFLICT with a conflict target",
+			r.dialect+" cannot scope an upsert to named columns: ON DUPLICATE KEY UPDATE "+
 				"fires for every unique key on the table, so a conflict target would be ignored "+
-				"and the statement would overwrite on keys the caller did not name", r.dialect)
+				"and the statement would overwrite on keys the caller did not name")
 	}
 	if clause.DoNothing {
 		// MySQL has no DO NOTHING. Assigning a column to itself is the
 		// documented idiom, and it is written out rather than hidden: it keeps
 		// the row untouched while still consuming the duplicate.
 		if len(inserted) == 0 {
-			return errors.New("renderer: ON CONFLICT DO NOTHING needs a column to hold steady")
+			return errors.New("query: ON CONFLICT DO NOTHING needs a column to hold steady")
 		}
 		name := inserted[0]
 		r.buf.WriteString(" ON DUPLICATE KEY UPDATE ")
@@ -441,7 +438,7 @@ func (r *selectRenderer) renderOnDuplicateKey(stmt *InsertStatement) error {
 func (r *selectRenderer) writeInsertColumns(columns []string) error {
 	for i, col := range columns {
 		if strings.TrimSpace(col) == "" {
-			return errors.New("renderer: insert column has an empty name")
+			return errors.New("query: insert column has an empty name")
 		}
 		if i > 0 {
 			r.buf.WriteString(", ")
@@ -463,7 +460,7 @@ func (r *selectRenderer) writeInsertRows(columns []string, rows [][]Expression) 
 	r.buf.WriteString(prefix)
 	for i, row := range rows {
 		if len(row) != len(columns) {
-			return fmt.Errorf("renderer: insert row %d has %d values but there are %d columns", i+1, len(row), len(columns))
+			return fmt.Errorf("query: insert row %d has %d values but there are %d columns", i+1, len(row), len(columns))
 		}
 		if i > 0 {
 			r.buf.WriteString(separator)
@@ -483,13 +480,13 @@ func (r *selectRenderer) writeInsertRows(columns []string, rows [][]Expression) 
 
 func (r *selectRenderer) renderUpdate(stmt *UpdateStatement) error {
 	if strings.TrimSpace(stmt.Table) == "" {
-		return errors.New("renderer: update statement requires a table")
+		return errors.New("query: update statement requires a table")
 	}
 	if len(stmt.Set) == 0 {
-		return errors.New("renderer: update statement requires at least one assignment")
+		return errors.New("query: update statement requires at least one assignment")
 	}
 	if stmt.Where == nil && !stmt.Unconditional {
-		return errors.New("renderer: update without a WHERE clause must be marked unconditional")
+		return errors.New("query: update without a WHERE clause must be marked unconditional")
 	}
 
 	r.buf.WriteString("UPDATE ")
@@ -512,10 +509,10 @@ func (r *selectRenderer) renderUpdate(stmt *UpdateStatement) error {
 func (r *selectRenderer) writeAssignments(assignments []Assignment) error {
 	for i := range assignments {
 		if strings.TrimSpace(assignments[i].Column) == "" {
-			return errors.New("renderer: assignment has an empty column")
+			return errors.New("query: assignment has an empty column")
 		}
 		if assignments[i].Value == nil {
-			return errors.New("renderer: assignment has a nil value")
+			return errors.New("query: assignment has a nil value")
 		}
 		if i > 0 {
 			r.buf.WriteString(", ")
@@ -531,10 +528,10 @@ func (r *selectRenderer) writeAssignments(assignments []Assignment) error {
 
 func (r *selectRenderer) renderDelete(stmt *DeleteStatement) error {
 	if strings.TrimSpace(stmt.Table) == "" {
-		return errors.New("renderer: delete statement requires a table")
+		return errors.New("query: delete statement requires a table")
 	}
 	if stmt.Where == nil && !stmt.Unconditional {
-		return errors.New("renderer: delete without a WHERE clause must be marked unconditional")
+		return errors.New("query: delete without a WHERE clause must be marked unconditional")
 	}
 
 	r.buf.WriteString("DELETE FROM ")
@@ -571,10 +568,10 @@ func (r *selectRenderer) renderReturning(cols []ColumnRef) error {
 	r.buf.WriteString(" RETURNING ")
 	for i := range cols {
 		if strings.TrimSpace(cols[i].Name) == "" {
-			return errors.New("renderer: RETURNING column has an empty name")
+			return errors.New("query: RETURNING column has an empty name")
 		}
 		if strings.TrimSpace(cols[i].Name) == "*" {
-			return errors.New("renderer: RETURNING does not support a star column")
+			return errors.New("query: RETURNING does not support a star column")
 		}
 		if i > 0 {
 			r.buf.WriteString(", ")
