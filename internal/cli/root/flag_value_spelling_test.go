@@ -107,7 +107,9 @@ func inFixtureProject(c *qt.C) {
 		c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
 	}
 	c.Assert(os.Mkdir(filepath.Join(dir, "tests"), 0o700), qt.IsNil)
-	c.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	for _, home := range []string{"HOME", "USERPROFILE"} {
+		c.Setenv(home, dir)
+	}
 	c.Chdir(dir)
 }
 

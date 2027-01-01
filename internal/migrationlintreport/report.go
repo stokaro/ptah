@@ -35,6 +35,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/lintdialect"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/migrationreplay"
@@ -1807,13 +1808,20 @@ func shouldFail(findings []lint.Finding, failOn string) bool {
 	}
 }
 
+// jsonHeader names the JSON report and the version of its contract. The report
+// `migrations lint --attach` publishes is the same document.
+var jsonHeader = jsonreport.Header{ContractVersion: 1, Command: "migrations lint"}
+
 // Write renders a migration lint report using a native Ptah output format.
 func Write(w io.Writer, format string, report Report) error {
 	switch format {
 	case FormatJSON:
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(report)
+		return encoder.Encode(struct {
+			jsonreport.Header
+			Report
+		}{jsonHeader, report})
 	case FormatGitHubActions:
 		writeGitHubActions(w, report)
 		return nil

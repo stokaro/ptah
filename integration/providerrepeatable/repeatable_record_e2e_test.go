@@ -164,14 +164,16 @@ func (r *recordTarget) tables(c *qt.C) []string {
 // as the version, the repeatable identity and the outcome of each.
 func attempts(c *qt.C, stdout string) []string {
 	c.Helper()
-	var records []struct {
-		Version    int64  `json:"version"`
-		Repeatable string `json:"repeatable"`
-		Outcome    string `json:"outcome"`
+	var document struct {
+		Attempts []struct {
+			Version    int64  `json:"version"`
+			Repeatable string `json:"repeatable"`
+			Outcome    string `json:"outcome"`
+		} `json:"attempts"`
 	}
-	c.Assert(json.Unmarshal([]byte(stdout), &records), qt.IsNil, qt.Commentf("%s", stdout))
-	described := make([]string, 0, len(records))
-	for _, record := range records {
+	c.Assert(json.Unmarshal([]byte(stdout), &document), qt.IsNil, qt.Commentf("%s", stdout))
+	described := make([]string, 0, len(document.Attempts))
+	for _, record := range document.Attempts {
 		described = append(described, strconv.FormatInt(record.Version, 10)+" "+record.Repeatable+" "+record.Outcome)
 	}
 	return described

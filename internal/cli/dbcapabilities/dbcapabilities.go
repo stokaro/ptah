@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/providerselect"
 	"ptah.run/internal/serverprofile"
@@ -211,6 +212,9 @@ func SessionReading(capabilities capability.Capabilities) serverprofile.Reading 
 	return serverprofile.Reading{Capabilities: capabilities, Reason: sessionRefinementReason}
 }
 
+// profileHeader names the JSON profile and the version of its contract.
+var profileHeader = jsonreport.Header{ContractVersion: 1, Command: "db capabilities"}
+
 // readFormat reads a --format value both entry points have to read the same
 // way. Two lists of formats is how the pre-connect check and the renderer come
 // to disagree about which values exist.
@@ -241,7 +245,10 @@ func WriteProfile(w io.Writer, format string, profile serverprofile.Profile) err
 	if format == formatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(profile)
+		return encoder.Encode(struct {
+			jsonreport.Header
+			serverprofile.Profile
+		}{profileHeader, profile})
 	}
 	return writeProfileText(w, profile)
 }

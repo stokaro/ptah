@@ -147,10 +147,8 @@ func checkNamedHistoryKept(c *qt.C, target, dev string, history ...string) {
 	c.Assert(down, qt.Contains, `"posts"`)
 	c.Assert(down, qt.Not(qt.Contains), "ops")
 	c.Assert(down, qt.Not(qt.Contains), "The migration log lost")
-	var log []migrationLogJSONAttempt
-	c.Assert(json.Unmarshal([]byte(run("log", "--json")), &log), qt.IsNil)
 	var recorded []migrationLogJSONAttempt
-	for _, attempt := range log {
+	for _, attempt := range decodeMigrationLogJSON(c, run("log", "--json")) {
 		recorded = append(recorded, migrationLogJSONAttempt{Operation: attempt.Operation, Version: attempt.Version})
 	}
 	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "up", Version: 1})
@@ -158,7 +156,8 @@ func checkNamedHistoryKept(c *qt.C, target, dev string, history ...string) {
 	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "down", Version: 2})
 }
 
-// migrationLogJSONAttempt is the shape `ptah migrations log --json` publishes,
+// migrationLogJSONAttempt is the shape of one attempt `ptah migrations log --json`
+// publishes,
 // read here rather than imported so the test measures the output an operator
 // parses.
 type migrationLogJSONAttempt struct {
@@ -169,10 +168,12 @@ type migrationLogJSONAttempt struct {
 
 func decodeMigrationLogJSON(c *qt.C, output string) []migrationLogJSONAttempt {
 	c.Helper()
-	var attempts []migrationLogJSONAttempt
-	c.Assert(json.Unmarshal([]byte(output), &attempts), qt.IsNil, qt.Commentf("%s", output))
-	c.Assert(len(attempts) >= 2, qt.IsTrue, qt.Commentf("%s", output))
-	return attempts
+	var document struct {
+		Attempts []migrationLogJSONAttempt `json:"attempts"`
+	}
+	c.Assert(json.Unmarshal([]byte(output), &document), qt.IsNil, qt.Commentf("%s", output))
+	c.Assert(len(document.Attempts) >= 2, qt.IsTrue, qt.Commentf("%s", output))
+	return document.Attempts
 }
 
 // writeDownPlanMigrations writes two migrations whose down bodies exist, so a

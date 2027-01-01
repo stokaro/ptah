@@ -1,4 +1,6 @@
 {
+  "contract_version": 1,
+  "command": "schema lineage",
   "edges": [
     {
       "from_table": "orders",

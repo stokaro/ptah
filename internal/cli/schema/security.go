@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/unreadviews"
@@ -367,11 +368,17 @@ func securityReportFails(report schemasecurity.Report, failOn string) bool {
 	}
 }
 
+// securityHeader names the JSON report and the version of its contract.
+var securityHeader = jsonreport.Header{ContractVersion: 1, Command: "schema security"}
+
 func writeSecurityReport(w io.Writer, format string, report schemasecurity.Report) error {
 	if format == "json" {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(report)
+		return encoder.Encode(struct {
+			jsonreport.Header
+			schemasecurity.Report
+		}{securityHeader, report})
 	}
 	return writeSecurityTable(w, report)
 }

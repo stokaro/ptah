@@ -46,6 +46,32 @@ STARTED               VERSION  OPERATION  OUTCOME       ACTOR         SOURCE
 2026-09-21T05:57:40Z  43       up         failed        release-bot   provided
 ```
 
+`--json` prints one document. `attempts` holds the same attempts, newest first,
+and is an empty list when the log has none:
+
+```json title="stdout"
+{
+  "contract_version": 1,
+  "command": "migrations log",
+  "attempts": [
+    {
+      "started_at": "2026-09-21T06:11:04Z",
+      "finished_at": "2026-09-21T06:11:05Z",
+      "run_id": "29845-dnzj8e8x7q1s-1",
+      "operation": "down",
+      "version": 43,
+      "outcome": "rolled_back",
+      "undetermined": false,
+      "start_lost": false,
+      "actor": "release-bot",
+      "actor_source": "provided"
+    }
+  ]
+}
+```
+
+A reader should refuse a `contract_version` it does not know.
+
 ## What a row means
 
 Each attempt writes two entries: one when it starts and one when it ends. The

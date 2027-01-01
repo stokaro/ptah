@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/schemaload"
@@ -180,6 +181,7 @@ func writeLineage(w io.Writer, format string, document lineageDocument) error {
 // "undecided" keys stay where they have always been: routine lineage is a key
 // this document gained, not a rename of the keys a reader already parses.
 type lineageDocument struct {
+	jsonreport.Header
 	schemalineage.Result
 	Routines schemalineage.RoutineResult `json:"routines"`
 }
@@ -264,6 +266,7 @@ func withUnreadViews(result schemalineage.Result, unread []catalog.UnreadView) s
 }
 
 func writeLineageJSON(w io.Writer, document lineageDocument) error {
+	document.Header = jsonreport.Header{ContractVersion: 1, Command: "schema lineage"}
 	// Neither edge list is ever null in the document: a consumer iterating one
 	// should not have to special-case "no lineage" differently from "no views".
 	if document.Edges == nil {

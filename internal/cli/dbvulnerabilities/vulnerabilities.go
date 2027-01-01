@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/vulnerability"
 )
 
@@ -101,7 +102,10 @@ type targetReport struct {
 	ScanError string `json:"scan_error,omitempty"`
 }
 
+// document is what --format json prints. ptah-compat security scan prints the
+// same document, under the name of the command that defines it.
 type document struct {
+	jsonreport.Header
 	Targets []targetReport `json:"targets"`
 }
 
@@ -324,7 +328,10 @@ func write(w io.Writer, format string, targets []targetReport) error {
 	if format == "json" {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(document{Targets: targets})
+		return encoder.Encode(document{
+			Header:  jsonreport.Header{ContractVersion: 1, Command: "db vulnerabilities"},
+			Targets: targets,
+		})
 	}
 	for index, target := range targets {
 		if index > 0 {

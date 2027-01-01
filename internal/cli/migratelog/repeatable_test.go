@@ -1,7 +1,6 @@
 package migratelog_test
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -51,8 +50,7 @@ func TestLogJSON_NamesARepeatableMigration(t *testing.T) {
 
 	stdout := runLog(c, "--db-url", url, "--json")
 
-	var records []map[string]any
-	c.Assert(json.Unmarshal([]byte(stdout), &records), qt.IsNil, qt.Commentf("%s", stdout))
+	records := decodeAttempts(c, stdout)
 	c.Assert(records, qt.HasLen, 2)
 	repeatable, versioned := records[0], records[1]
 	c.Assert(repeatable["repeatable"], qt.Equals, "a_ids")

@@ -627,6 +627,18 @@ both lint verbs. Invalid command lines rejected before the run print only a
 diagnostic. See [Exit codes](../exit-codes/) for how to identify a target
 database failure.
 
+Check `contract_version` before you read a report. It is the version of that
+command's document, and a reader that does not know it should refuse the
+document. It rises when a field changes meaning or leaves, and a new field does
+not raise it. `command` names the command that defines the document. Both fields
+start the documents of these commands:
+
+- `migrations up`, `down`, `status`, `log`, `lint` and `drift`
+- `migrations rollout plan`, `run` and `resume`
+- `schema plan`, `apply`, `drift`, `lineage` and `security`
+- `db capabilities` and `db vulnerabilities`
+- `sql lint`
+
 Exit 1 keeps the result. `ptah schema drift --format json`
 writes its report to stdout and exits 1 when there is drift,
 `ptah migrations status --json --exit-code` writes its report to stdout and

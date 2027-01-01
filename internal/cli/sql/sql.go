@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/lintdialect"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/migrationlintreport"
@@ -113,7 +114,11 @@ type sqlLintOptions struct {
 	files    []string
 }
 
+// lintHeader names the JSON report and the version of its contract.
+var lintHeader = jsonreport.Header{ContractVersion: 1, Command: "sql lint"}
+
 type sqlLintReport struct {
+	jsonreport.Header
 	Failed bool `json:"failed"`
 	// Dialect and Version describe the target the findings below were
 	// produced against. Version is present only when it resolved: a value the
@@ -314,6 +319,7 @@ func writeSQLLintReport(w io.Writer, format string, report sqlLintReport) error 
 	if format == formatJSON {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
+		report.Header = lintHeader
 		return encoder.Encode(report)
 	}
 	return writeSQLLintText(w, report)
