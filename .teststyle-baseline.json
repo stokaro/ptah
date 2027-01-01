@@ -205,12 +205,6 @@
       "count": 1
     },
     {
-      "path": "internal/atlashcl/parse_fuzz_test.go",
-      "function": "FuzzParse",
-      "kind": "if",
-      "count": 1
-    },
-    {
       "path": "internal/cli/internal/migrateflags/migrateflags_test.go",
       "function": "TestParseMigrationLockTimeout",
       "kind": "if",
@@ -485,12 +479,6 @@
       "function": "TestPlanner_GenerateMigrationSQL_TablesRemoved",
       "kind": "if",
       "count": 2
-    },
-    {
-      "path": "internal/sqlschema/read_fuzz_test.go",
-      "function": "FuzzReadWith",
-      "kind": "if",
-      "count": 1
     },
     {
       "path": "migration/generator/reverse_diff_test.go",

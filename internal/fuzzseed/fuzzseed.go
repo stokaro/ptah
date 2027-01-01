@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"testing"
 )
 
 // Literals returns the string literals of the _test.go files in dir that
@@ -46,6 +47,17 @@ func Literals(dir string, containing ...string) ([]string, error) {
 	}
 	slices.Sort(literals)
 	return slices.Compact(literals), nil
+}
+
+// MustLiterals is [Literals] for a fuzz target. It ends the test when it finds
+// no seed.
+func MustLiterals(tb testing.TB, dir string, containing ...string) []string {
+	tb.Helper()
+	literals, err := Literals(dir, containing...)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return literals
 }
 
 func containsAll(text string, parts []string) bool {

@@ -14,11 +14,7 @@ import (
 // dialect. The seeds are the schema files the tests of this package hold.
 func FuzzParse(f *testing.F) {
 	dialects := builtindialects.Descriptors()
-	seeds, err := fuzzseed.Literals(".", "table ", "{")
-	if err != nil {
-		f.Fatal(err)
-	}
-	for index, seed := range seeds {
+	for index, seed := range fuzzseed.MustLiterals(f, ".", "table ", "{") {
 		f.Add(seed, uint8(index%len(dialects))) // #nosec G115 -- the index of a built-in dialect
 	}
 	owners := builtintest.Runtime().HCL()

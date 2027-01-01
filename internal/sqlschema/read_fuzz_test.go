@@ -15,11 +15,7 @@ import (
 // that assumes more than the grammar promises.
 func FuzzReadWith(f *testing.F) {
 	dialects := builtindialects.Descriptors()
-	seeds, err := fuzzseed.Literals(".", "create ")
-	if err != nil {
-		f.Fatal(err)
-	}
-	for index, seed := range seeds {
+	for index, seed := range fuzzseed.MustLiterals(f, ".", "create ") {
 		f.Add(seed, uint8(index%len(dialects))) // #nosec G115 -- the index of a built-in dialect
 	}
 	owners := builtintest.Runtime().SQL()
