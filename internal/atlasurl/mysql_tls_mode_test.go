@@ -1,9 +1,11 @@
 package atlasurl_test
 
 import (
+	"crypto/tls"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/internal/atlasurl"
 )
@@ -206,6 +208,21 @@ func TestParseMySQLURL_TLSMode_FailurePath(t *testing.T) {
 	}
 }
 
+// TestParseMySQLURL_TLSMode_FailurePath_RegisteredConfiguration refuses REQUIRED
+// beside a TLS configuration the program registered with the driver, which the
+// mode would replace with one that verifies nothing.
+func TestParseMySQLURL_TLSMode_FailurePath_RegisteredConfiguration(t *testing.T) {
+	c := qt.New(t)
+	const name = "ptah-atlasurl-test"
+	c.Assert(mysqldriver.RegisterTLSConfig(name, &tls.Config{MinVersion: tls.VersionTLS12}), qt.IsNil)
+	c.Cleanup(func() { mysqldriver.DeregisterTLSConfig(name) })
+
+	got, err := atlasurl.ParseMySQLURL("mysql://app@db:3306/shop?ssl-mode=REQUIRED&tls=" + name)
+
+	c.Assert(err, qt.ErrorMatches, `invalid mysql URL: ssl-mode=REQUIRED asks for TLS with any server certificate, and the tls parameter names a TLS configuration of its own; .*`)
+	c.Assert(got, qt.Equals, atlasurl.MySQLURL{})
+}
+
 // TestParseMySQLURL_TLSMode_FailurePath_Address refuses an address the mode
 // does not apply to.
 func TestParseMySQLURL_TLSMode_FailurePath_Address(t *testing.T) {
@@ -249,7 +266,8 @@ func TestNamesMySQLTLSMode(t *testing.T) {
 	}{
 		{name: "URL form", rawURL: "mysql://app@db:3306/shop?ssl-mode=VERIFY_IDENTITY", want: true},
 		{name: "driver form and another spelling", rawURL: "maria://app@tcp(db:3306)/shop?SSL_MODE=verify-ca", want: true},
-		{name: "a value the parser refuses", rawURL: "mysql://app@db:3306/shop?ssl-mode=REQUIRED", want: true},
+		{name: "encryption alone", rawURL: "mysql://app@db:3306/shop?ssl-mode=REQUIRED", want: true},
+		{name: "a value the parser refuses", rawURL: "mysql://app@db:3306/shop?ssl-mode=DISABLED", want: true},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{name: "a password with a bad percent escape", rawURL: "mysql://app:p%zzw@db:3306/shop?ssl-mode=VERIFY_CA", want: true},
 		{name: "a bundle alone", rawURL: "mysql://app@db:3306/shop?ssl-ca=/ca.pem", want: false},

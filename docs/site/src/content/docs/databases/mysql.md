@@ -1465,8 +1465,8 @@ Ptah refuses a URL that contradicts `ssl-ca`, before it connects:
   unverified or unencrypted;
 - a socket address, `mysql+unix://` or `unix(...)`, which names no host to
   verify. Every `ssl-mode` applies to TCP connections only, too;
-- a port with no host, as in `mysql://app@:3306/shop`, unless the URL sets
-  `ssl-mode=VERIFY_CA`. A URL that names no address at all dials
+- a port with no host, as in `mysql://app@:3306/shop`, unless `ssl-mode` leaves
+  out the host name. A URL that names no address at all dials
   `127.0.0.1:3306`, and the certificate must name `127.0.0.1`;
 - an empty `ssl-ca`, or `ssl-ca` given twice, in any spelling.
 

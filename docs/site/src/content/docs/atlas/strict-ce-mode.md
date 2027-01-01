@@ -95,7 +95,8 @@ describes.
 
 Strict mode also refuses `ssl-cert` and `ssl-key` on MySQL and MariaDB URLs.
 The default mode uses the pair for client authentication and verifies the
-server against the system authorities or the bundle in `ssl-ca`.
+server against the system authorities or the bundle in `ssl-ca`, unless
+`ssl-mode` asks for less.
 
 Strict mode refuses `ssl-mode` on these URLs too. The pinned binary sends it to
 the server as a session variable, and the server answers `Error 1064`. In the
