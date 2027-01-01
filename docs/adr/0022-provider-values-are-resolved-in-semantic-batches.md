@@ -1178,3 +1178,7 @@ establishes inspection coverage, a migration plan, or an execution outcome.
   plan again. The executable digest that "Host model resolution" lists among
   the codec bindings does not bind a saved plan. Execution still verifies the
   captured base facts against the selected connection.
+- "Provider-owned storage remains occupied" says that catalog JSON snapshots
+  retain the observations. No such format exists. `catalog.Database` is not a
+  storage format: `encoding/json` refuses a value that holds feature data, and
+  no function encodes the whole value. The comment on the type states it.

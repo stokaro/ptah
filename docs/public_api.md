@@ -1808,7 +1808,9 @@ bytes cannot supply their own trusted semantic projection.
 
 `Fingerprint` uses owner-defined canonical ordering, retaining ordered lists;
 it does not decide semantic equality. Default JSON serialization of feature
-collections is refused so callers cannot lose concrete payload types.
+collections is refused so callers cannot lose concrete payload types. A
+`catalog.Database` that holds such a collection is refused with it: the type is
+not a storage format, and no function encodes the whole value.
 
 `dialect/clickhouse/chschema` owns the ClickHouse table-settings model and its
 versioned codecs. A desired setting distinguishes an unmanaged omission, a
@@ -6567,7 +6569,7 @@ runs, with `migration/migrator.RepeatableBodyTooLongError`.
 storage outside desired schema management. Each `catalog.ReservedName` binds
 an engine, provider ID, purpose, and structured identity. A provider declares one
 record for each conflicting object kind. The source and normalized components
-survive catalog JSON snapshots and observation filtering.
+survive observation filtering.
 
 Schema comparison refuses desired collisions, foreign keys and discovered
 feature references into reserved storage, and removal of a containing schema.
