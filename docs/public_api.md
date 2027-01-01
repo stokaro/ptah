@@ -5075,8 +5075,7 @@ to import the provider SDK. The common migrator reads and writes these
 records through its existing execution, status, progress, and identity checks.
 Ordinary apply and rollback use exact record comparisons. A pending revision
 records uncertainty before execution; an unconfirmed commit never overwrites
-a durable applied revision. Logging, tags,
-and default versioned CLI integration remain required work in #4204.
+a durable applied revision.
 
 `dbschema.HistoryTransactor` opens a `HistoryTransaction` for revision data
 without requiring transactional DDL. Its handle exposes history operations,
@@ -5121,7 +5120,6 @@ prefixes and refuses changed prefixes, and unknown statement outcomes without
 force. Checksum
 reconciliation retains atomic batches and uncertainty across lost commit replies.
 A process-death check verifies recovery after committed DDL without its receipt.
-Official-engine storage qualification remains required under #4204.
 
 `catalog.CancellationRollback` exposes transaction-lifetime evidence after
 `Rollback` is attempted. SQL-backed writers report cancellation of the context
@@ -6508,9 +6506,9 @@ no-wait, cancellation, and explicit skip policy. It watches ownership and cancel
 guarded work after loss. A fresh check before release prevents stale ownership
 from becoming a success report. Lock loss does not establish database rollback;
 combined migration and release failures retain `ptaherr.ErrOutcomeUnknown`.
-Provider preview locking refuses because the experimental protocol does not
-establish acquisition without writes. Logging, tags, and default CLI integration
-remain required under #4204.
+A preview takes no provider lock, because the protocol does not establish
+acquisition without writes. It can therefore read a schema that another run is
+changing.
 
 ### Provider migration logs and tags
 
@@ -6539,8 +6537,7 @@ session and transaction. A dispatched tag failure prevents commit while leaving
 rollback available. Reader cleanup remains available after execution failure,
 transaction finish, or session close. Cleanup errors are retained and partial
 read results are discarded. Preparation inside a transaction validates existing
-storage and refuses to create it. Published-module adoption and official-engine
-qualification remain required under #4204.
+storage and refuses to create it.
 
 ### Provider record of repeatable migrations
 
@@ -6577,8 +6574,7 @@ feature references into reserved storage, and removal of a containing schema.
 Incomplete feature reference discovery refuses comparison when reservations
 exist. Operational storage is not added to the desired schema. These checks do
 not intercept direct SQL execution. Experimental SDK revision 21 transports
-these observations; published-module adoption and official YDB classification
-remain required under #4204.
+these observations.
 
 ### Provider execution units
 
