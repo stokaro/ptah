@@ -38,7 +38,7 @@ func Check(ctx context.Context, config Config) (*Report, error) {
 		return nil, err
 	}
 	r := &run{done: ctx.Done(), config: config, timeout: config.CallTimeout, sensitive: sensitiveTexts(config), users: sensitiveUsers(config),
-		methods: make(map[string]bool), features: make(map[string]bool)}
+		usage: newUsage()}
 	if r.timeout == 0 {
 		r.timeout = defaultCallTimeout
 	}
@@ -198,8 +198,8 @@ type run struct {
 	noted map[string][]string
 	// reading serializes the reads of those hosts.
 	reading sync.Mutex
-	// methods and features are what the run put to use; see [run.used].
-	methods, features map[string]bool
+	// usage is what the calls of the run put to use; see [run.used].
+	usage usage
 }
 
 // profile is what a host announces in Describe.
@@ -330,10 +330,10 @@ func (r *run) describe(ctx context.Context, opened *link, request *protocol.Desc
 func invoke[Q, R proto.Message](ctx context.Context, r *run, c *conn, method string, call func(context.Context, Q, ...grpc.CallOption) (R, error), request Q) (R, error) {
 	reply, err := send(ctx, r, c, method, call, request)
 	if err != nil {
-		r.used(method, request)
+		r.used(c, method, request)
 		return reply, err
 	}
-	r.used(method, request, reply)
+	r.used(c, method, request, reply)
 	return reply, nil
 }
 
@@ -413,8 +413,16 @@ func (r *run) observeError(c *conn, method string, err error) {
 		r.observeText("the reason of the refusal of "+where, diagnostic.GetReason())
 	}
 	if len(found) != 0 && c.reasons() {
-		r.usedFeature(provider.ErrorReasonsFeature)
+		r.reasonUsed()
 	}
+}
+
+// reasonUsed records a reason that reached a host that negotiated it, in the
+// details of a status, which are no field of a message the run reads.
+func (r *run) reasonUsed() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.usage.features[provider.ErrorReasonsFeature] = true
 }
 
 // observeResultReason records a result's diagnostic the connection did not
@@ -429,7 +437,6 @@ func (r *run) observeResultReason(c *conn, method string, diagnostic *protocol.P
 	} else if provider.ValidateDiagnostic(diagnostic) != nil {
 		r.violate(&r.reasons, fmt.Sprintf("the result of %s carries a reason of an invalid shape", where))
 	}
-	r.usedFeature(provider.ErrorReasonsFeature)
 	r.observeText("the reason of the result of "+where, diagnostic.GetReason())
 }
 

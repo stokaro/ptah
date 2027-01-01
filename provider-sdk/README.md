@@ -1146,10 +1146,18 @@ that the change does not state. An expectation is optional.
 An empty request reaches every RPC, and the run passes any answer to it but
 `Unimplemented`. So `services.exercised` names what the run did not put to use:
 each offered service with the RPCs that received nothing else, and each offered
-feature without an RPC that no message of the run names in its
-`target_features`. Its status is then `not-applicable`, and `passed` when
-nothing was left out. It never fails a provider, because the configuration
-decides what a run exercises. The suite sends no write of the seeds, the
+feature without an RPC that no message of the run used. A message uses a feature
+when its `target_features` names it, or when it sets a field or a value that the
+feature adds, such as the `FILE` form of a render. Its status is then
+`not-applicable`, and `passed` when nothing was left out. It never fails a
+provider, because the configuration decides what a run exercises.
+
+A feature that adds to the description alone, such as `engine.rounding`, is
+checked with the description and is not listed. A feature that promises how the
+engine behaves, such as `schema.common-table-identity.v1`, shows in no message,
+so the detail names it even when the check passes.
+
+The suite sends no write of the seeds, the
 revision history, the migration log or the repeatable record, and no call of
 the dev database or the embedding store, so a provider that offers one of them
 tests it itself.
