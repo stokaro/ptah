@@ -18,28 +18,34 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
+// sentStatement is one statement with the values bound to it.
+type sentStatement struct {
+	text string
+	args []any
+}
+
 // statementLog is a [sql.DB] that records each statement the reader sends.
 type statementLog struct {
 	*sql.DB
 	mu         sync.Mutex
-	statements []string
+	statements []sentStatement
 }
 
-func (l *statementLog) record(statement string) {
+func (l *statementLog) record(text string, args []any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.statements = append(l.statements, statement)
+	l.statements = append(l.statements, sentStatement{text: text, args: args})
 }
 
 // QueryContext records query and sends it.
 func (l *statementLog) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	l.record(query)
+	l.record(query, args)
 	return l.DB.QueryContext(ctx, query, args...)
 }
 
 // QueryRowContext records query and sends it.
 func (l *statementLog) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	l.record(query)
+	l.record(query, args)
 	return l.DB.QueryRowContext(ctx, query, args...)
 }
 
