@@ -306,14 +306,16 @@ func (r *Runtime) snapshotComparison(ctx context.Context, request schemaext.Obje
 // OutlivesParent reports whether the comparison of kind on target declares
 // [ObjectComparison.OutlivesParent]: an object of kind may stand below a
 // table the current side does not hold, and its change is planned apart from
-// any table. It is false for a kind no comparison on target registers, and
-// for a nil runtime.
+// any table. An alias of a target answers as the target does. It is false for
+// an unknown target, for a kind no comparison on target registers, for a nil
+// runtime, and for the zero Runtime, which registers no comparison.
 func (r *Runtime) OutlivesParent(target string, kind schemaext.Kind) bool {
-	if r == nil {
+	selected, found := r.lookup(target)
+	if !found {
 		return false
 	}
-	service, found := r.comparisons[conversionKey{target: target, kind: kind}]
-	return found && r.comparisonServices[service].OutlivesParent
+	service, compared := r.comparisons[conversionKey{target: selected.name, kind: kind}]
+	return compared && r.comparisonServices[service].OutlivesParent
 }
 
 // declaredObjects returns the identity of every object of desired whose kind
