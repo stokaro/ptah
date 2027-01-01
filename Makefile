@@ -98,7 +98,6 @@ integration-test-sqlserver: docker-build db-start-sqlserver
 	@echo "Running integration tests against SQL Server only..."
 	docker compose --profile test --profile sqlserver run --rm ptah-tester \
 		--databases=sqlserver \
-		--scenarios=apply_incremental_migrations,rollback_migrations,upgrade_to_specific_version,check_current_version,read_actual_db_schema,dry_run_support,operation_planning,failure_diagnostics,idempotency_reapply,idempotency_up_to_date,parallel_migrate_smoke,cleanup_support,dynamic_sqlserver_identity_schema_bracket_reserved_words \
 		--report=html --verbose
 
 # Run integration tests using Docker Compose with custom arguments
