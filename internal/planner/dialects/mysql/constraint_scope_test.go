@@ -833,10 +833,10 @@ func withDeclaredObjects(
 		completed.DeclaredTables = desired.Tables
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired).Dependencies
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired).Dependencies
 	}
 	if len(completed.DeclaredForeignKeys) == 0 {
 		completed.DeclaredForeignKeys = difftypes.ForeignKeyDeclarationsOf(desired)

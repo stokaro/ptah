@@ -518,7 +518,7 @@ func priorTableDependencies(prior *schemamodel.Database) map[string][]string {
 	if prior == nil {
 		return nil
 	}
-	return deporder.GeneratedTableDependencies(prior)
+	return deporder.TableGraph(prior).Dependencies
 }
 
 // priorIndexChanges pairs each reference with the declaration the pre-change

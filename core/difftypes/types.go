@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/toposort"
 )
 
 // ViewChanges is a set of views one change applies to, carrying each one's
@@ -4081,7 +4082,8 @@ func TableCreationFor(desired *schemamodel.Database, table schemamodel.Table, na
 		return TableCreationFrom(name, declaration, nil, nil)
 	}
 	key := table.QualifiedName()
-	return TableCreationFrom(name, declaration, deporder.GeneratedTableDependencies(desired)[key], deporder.GeneratedSelfReferencingForeignKeys(desired)[key])
+	graph := deporder.TableGraph(desired)
+	return TableCreationFrom(name, declaration, graph.Dependencies[key], graph.SelfReferences[key])
 }
 
 // TableCreationFrom takes ownership of an independent declaration and copies
@@ -4133,13 +4135,12 @@ func TableCreationsFor(desired *schemamodel.Database, semantics identifier.Seman
 		}
 	}
 	members := tablemembers.New(desired, semantics)
-	deps := deporder.GeneratedTableDependencies(desired)
-	self := deporder.GeneratedSelfReferencingForeignKeys(desired)
+	graph := deporder.TableGraph(desired)
 	creations := make(TableChanges, 0, len(names))
 	for _, name := range names {
 		if table := byName[name]; table != nil {
 			key := table.QualifiedName()
-			creations = append(creations, TableCreationFrom(name, members.Declare(*table), deps[key], self[key]))
+			creations = append(creations, TableCreationFrom(name, members.Declare(*table), graph.Dependencies[key], graph.SelfReferences[key]))
 		}
 	}
 	return creations
@@ -4196,7 +4197,7 @@ func (t TableChanges) InDependencyOrder() TableChanges {
 	}
 
 	ordered := make(TableChanges, 0, len(byKey))
-	for _, key := range deporder.StableTopologicalSort(keys, edges) {
+	for _, key := range toposort.Stable(keys, edges) {
 		ordered = append(ordered, byKey[key])
 	}
 	return ordered

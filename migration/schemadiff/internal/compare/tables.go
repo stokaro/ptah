@@ -225,9 +225,9 @@ func TablesAndColumnsWithTableContext(
 	diff.DeclaredForeignKeys = difftypes.ForeignKeyDeclarationsOf(desired)
 	// The declaration's dependency graph orders removals alongside tables that
 	// remain. Captured observations retain their own prior constraints.
-	diff.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+	graph := deporder.TableGraph(desired)
+	diff.DeclaredTableDependencies = graph.Dependencies
 	members := tablemembers.New(desired, semantics)
-	var self map[string][]schemamodel.SelfReferencingFK
 	// The ordering inputs for creating functions: a body may call another
 	// function, and the additions are sorted by name rather than by either.
 	diff.DeclaredFunctions = difftypes.FunctionOrderingOf(desired)
@@ -243,12 +243,9 @@ func TablesAndColumnsWithTableContext(
 	for identity, table := range genTables {
 		if _, exists := dbTables[identity]; !exists {
 			table, _ = schemaprep.NameCreatedPrimaryKey(desired, table, dialect, held)
-			if self == nil {
-				self = deporder.GeneratedSelfReferencingForeignKeys(desired)
-			}
 			key := table.QualifiedName()
 			creation := difftypes.TableCreationFrom(tableDiffName(table.Schema, table.Name, dialect), members.Declare(table),
-				diff.DeclaredTableDependencies[key], self[key])
+				graph.Dependencies[key], graph.SelfReferences[key])
 			diff.TablesAdded = append(diff.TablesAdded, creation)
 		}
 	}
