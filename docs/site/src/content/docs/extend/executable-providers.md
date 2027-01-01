@@ -371,10 +371,12 @@ Neither the captured context nor the digest contains the connection address.
 typed diagnostics. It requires neither SQL rendering nor a database session.
 The host rejects declaration families it cannot transport completely; a valid
 declaration does not establish that its migration can be planned or applied.
-An engine without `schema.validate` still plans: `ptah schema plan`, `schema
-apply`, `schema compare`, `schema diff` and `migrations generate` compare
-without that check and say so in one `warning:` line on stderr. The engine then refuses an object it
-cannot hold only when the plan runs.
+An engine with `schema.common-table-identity.v1` needs no `schema.validate`:
+the host renders its declarations to check them. An engine with neither still
+plans: `ptah schema plan`, `schema apply`, `schema compare`, `schema diff` and
+`migrations generate` compare without that check and say so in one `warning:`
+line on stderr. The engine then refuses an object it cannot hold only when the
+plan runs.
 
 A diagnostic names the declaration it refuses in its kind and object, and its
 message states the reason. A plan or an apply that a diagnostic stops prints
@@ -543,8 +545,8 @@ when it is done, and the provider removes the leases it still holds when its
 process ends. An engine that also declares `database.dev-realms` gets a realm of
 the run's own inside the database a `--dev-url` names, created and removed by
 the provider, for a database the operator cannot create. A `parallel` case of
-`ptah migrations test` or `ptah schema test` gets a realm of its own the same
-way, removed when the case ends.
+`ptah migrations test` gets a realm of its own the same way, removed when the
+case ends.
 
 If the provider cannot release a database or realm, Ptah warns with the
 engine, lease and provider error. Check that the provider removed the
@@ -844,8 +846,8 @@ that matches a server's version. Its label names the preset, its support level
 names the provider's claim, and its facts are the baseline compared with the
 server's own answers. The release line prints as the line alone.
 
-[Issue #4204](https://github.com/stokaro/ptah/issues/4204)
-owns official provider extraction, installation, and the eventual stable contract.
+[Issue #5686](https://github.com/stokaro/ptah/issues/5686) owns the stable
+provider contract.
 
 ## Install an official provider
 
@@ -1715,14 +1717,6 @@ the `--to` side's values move to the `--from` side's context. When either side
 was read in a dev realm, both sides leave out the permissions on the database
 root, since a realm's root does not stand in for its database's.
 
-`schema diff`, native and compatible, compares two reads the same way. When
-the `--to` side is read from one context of a source database and the `--from`
-side from another, such as a database and a dev realm of it, or a `--from`
-file created in a dev realm of the `--to` database, the `--to` side's values
-move to the `--from` side's context. Both sides then leave out the permissions
-on the database root, since a realm's root does not stand in for its
-database's.
-
 `ptah migrations generate` writes the reverse migration of a provider's change
 from the provider's own reversal of it. A provider that lists `models.reverse`
 undoes each change its comparison returned, predicts what the forward change
@@ -2212,19 +2206,15 @@ Ptah also refuses a reply it could use only by dropping part of it:
 A command that selects a provider for the engine fails with `provider_missing`
 before it reads the file when none is installed.
 
-The execution adapter does not support managed data or isolated execution of
-untrusted SQL. It does not add
-provider selection to `ptah-compat` or native commands outside the list above. Project-file
-URLs and saved plans do not select a provider: pass `--provider-engine` with
-`--provider-config` for those workflows. The selected connection scope refuses
-every unregistered URL scheme, including schemes with embedded drivers.
+The execution adapter does not run untrusted SQL in isolation. The selected
+connection scope refuses every unregistered URL scheme, including schemes with
+embedded drivers.
 
 The official catalog recognizes [YDB](../providers/ydb/),
 [DuckDB](../providers/duckdb/), [Spanner](../providers/spanner/), and
 [MongoDB](../providers/mongodb/). These entries
 state provider ownership and the GitHub repository whose releases
-`providers install` reads. Official extraction remains part of
-[issue #4204](https://github.com/stokaro/ptah/issues/4204).
+`providers install` reads.
 
 Continue with [plan approval and target checks](../../direct/plan-and-approve/) or the
 [public embedding API](../public-api/).

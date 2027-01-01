@@ -80,9 +80,10 @@ See [PostgreSQL Role Management](./POSTGRESQL_ROLES.md) for the full grant model
 
 ## Other dialects
 
-Standalone sequences are enabled for PostgreSQL-family presets with a complete
-emit/read/plan path, currently PostgreSQL, CockroachDB, and YugabyteDB. MySQL,
-MariaDB, and ClickHouse name standalone sequence declarations as
-skipped or unsupported in rendered plans. SQLite rejects the change in the
-planner. SQL Server has engine-level sequence support, but Ptah does not yet
-model standalone SQL Server sequence objects in the portable schema path.
+The same annotation declares a standalone sequence on CockroachDB, YugabyteDB,
+MariaDB, SQL Server and Oracle. The `sequences` row of the
+[capability table](capabilities.md) names the release lines that have them.
+
+On MySQL, ClickHouse and SQLite, `ptah schema render` writes a comment in place
+of the statement and warns that the sequence was skipped. A plan for SQLite
+refuses it: `sqlite: sequences are not supported`.

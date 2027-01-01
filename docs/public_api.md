@@ -1808,7 +1808,9 @@ bytes cannot supply their own trusted semantic projection.
 
 `Fingerprint` uses owner-defined canonical ordering, retaining ordered lists;
 it does not decide semantic equality. Default JSON serialization of feature
-collections is refused so callers cannot lose concrete payload types.
+collections is refused so callers cannot lose concrete payload types. A
+`catalog.Database` that holds such a collection is refused with it: the type is
+not a storage format, and no function encodes the whole value.
 
 `dialect/clickhouse/chschema` owns the ClickHouse table-settings model and its
 versioned codecs. A desired setting distinguishes an unmanaged omission, a
@@ -5075,8 +5077,7 @@ to import the provider SDK. The common migrator reads and writes these
 records through its existing execution, status, progress, and identity checks.
 Ordinary apply and rollback use exact record comparisons. A pending revision
 records uncertainty before execution; an unconfirmed commit never overwrites
-a durable applied revision. Logging, tags,
-and default versioned CLI integration remain required work in #4204.
+a durable applied revision.
 
 `dbschema.HistoryTransactor` opens a `HistoryTransaction` for revision data
 without requiring transactional DDL. Its handle exposes history operations,
@@ -5121,7 +5122,6 @@ prefixes and refuses changed prefixes, and unknown statement outcomes without
 force. Checksum
 reconciliation retains atomic batches and uncertainty across lost commit replies.
 A process-death check verifies recovery after committed DDL without its receipt.
-Official-engine storage qualification remains required under #4204.
 
 `catalog.CancellationRollback` exposes transaction-lifetime evidence after
 `Rollback` is attempted. SQL-backed writers report cancellation of the context
@@ -6400,7 +6400,8 @@ CI runs four public API checks:
   ledgers to catch removed or reclassified packages. CI requires a final
   release tag and at least one package comparison.
 - `scripts/check-exported-docs.sh` fails when a package listed here carries an
-  exported function or type with no doc comment. Methods are exempt because an
+  exported function, type, constant or variable with no comment. A comment on
+  the group counts. Methods are exempt because an
   implementation of a documented interface repeats what the interface already
   says.
 - `scripts/check-public-api-docs-sync.sh` fails when the package table in the
@@ -6508,9 +6509,9 @@ no-wait, cancellation, and explicit skip policy. It watches ownership and cancel
 guarded work after loss. A fresh check before release prevents stale ownership
 from becoming a success report. Lock loss does not establish database rollback;
 combined migration and release failures retain `ptaherr.ErrOutcomeUnknown`.
-Provider preview locking refuses because the experimental protocol does not
-establish acquisition without writes. Logging, tags, and default CLI integration
-remain required under #4204.
+A preview takes no provider lock, because the protocol does not establish
+acquisition without writes. It can therefore read a schema that another run is
+changing.
 
 ### Provider migration logs and tags
 
@@ -6539,8 +6540,7 @@ session and transaction. A dispatched tag failure prevents commit while leaving
 rollback available. Reader cleanup remains available after execution failure,
 transaction finish, or session close. Cleanup errors are retained and partial
 read results are discarded. Preparation inside a transaction validates existing
-storage and refuses to create it. Published-module adoption and official-engine
-qualification remain required under #4204.
+storage and refuses to create it.
 
 ### Provider record of repeatable migrations
 
@@ -6570,15 +6570,14 @@ runs, with `migration/migrator.RepeatableBodyTooLongError`.
 storage outside desired schema management. Each `catalog.ReservedName` binds
 an engine, provider ID, purpose, and structured identity. A provider declares one
 record for each conflicting object kind. The source and normalized components
-survive catalog JSON snapshots and observation filtering.
+survive observation filtering.
 
 Schema comparison refuses desired collisions, foreign keys and discovered
 feature references into reserved storage, and removal of a containing schema.
 Incomplete feature reference discovery refuses comparison when reservations
 exist. Operational storage is not added to the desired schema. These checks do
 not intercept direct SQL execution. Experimental SDK revision 21 transports
-these observations; published-module adoption and official YDB classification
-remain required under #4204.
+these observations.
 
 ### Provider execution units
 

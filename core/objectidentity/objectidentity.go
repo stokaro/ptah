@@ -66,13 +66,15 @@ import (
 // something else".
 type Kind string
 
+// The object families of the common model. An object that a feature owner
+// defines has a kind of its owner instead.
 const (
 	KindSchema     Kind = "schema"
 	KindTable      Kind = "table"
 	KindView       Kind = "view"
 	KindColumn     Kind = "column"
 	KindIndex      Kind = "index"
-	KindConstraint Kind = "constraint"
+	KindConstraint Kind = "constraint" // A named constraint other than the primary key.
 	KindDomain     Kind = "domain"
 	KindEnum       Kind = "enum"
 	KindSequence   Kind = "sequence"
@@ -83,9 +85,9 @@ const (
 	// changed function (stokaro/ptah#1722).
 	KindProcedure Kind = "procedure"
 	KindTrigger   Kind = "trigger"
-	KindPolicy    Kind = "policy"
+	KindPolicy    Kind = "policy" // A row-level security policy.
 	KindRole      Kind = "role"
-	KindGrant     Kind = "grant"
+	KindGrant     Kind = "grant" // A privilege granted on an object.
 	KindExtension Kind = "extension"
 	KindComposite Kind = "composite type"
 	KindRange     Kind = "range type"

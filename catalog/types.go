@@ -53,6 +53,12 @@ import (
 //
 // NotDescribed records what the read deliberately did not look at, which is a
 // different fact from an object being absent; see that field.
+//
+// Database is not a storage format. Package encoding/json refuses a value
+// that holds feature objects, coverage or facets, as most reads of a server
+// do, with [schemaext.ErrExplicitCodec], and no function encodes the whole
+// value. The fields tagged json:"-" record facts about the read, such as the
+// tables it could not see, that a JSON copy would lose.
 type Database struct {
 	// FullTextCatalogs are SQL Server full-text containers.
 	FullTextCatalogs []schemaext.FullTextCatalog `json:"fulltext_catalogs,omitempty"`

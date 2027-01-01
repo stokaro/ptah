@@ -169,22 +169,42 @@ func undocumentedFunction(fileSet *token.FileSet, node *ast.FuncDecl) []finding 
 //
 // A grouped declaration documents its members through its own comment as often
 // as through theirs -- `const ( // the dialects Ptah targets` -- so a member is
-// documented when either carries a comment.
+// documented when either carries a comment. A constant or a variable is also
+// documented by the comment at the end of its line, which `go doc` prints.
 func undocumentedSpecs(fileSet *token.FileSet, node *ast.GenDecl) []finding {
+	if node.Doc != nil {
+		return nil
+	}
 	var findings []finding
 	for _, spec := range node.Specs {
-		typed, ok := spec.(*ast.TypeSpec)
-		if !ok || !typed.Name.IsExported() {
-			continue
+		switch typed := spec.(type) {
+		case *ast.TypeSpec:
+			if typed.Doc == nil {
+				findings = appendExported(findings, fileSet, "type", typed.Name)
+			}
+		case *ast.ValueSpec:
+			if typed.Doc == nil && typed.Comment == nil {
+				findings = appendExported(findings, fileSet, valueKind(node.Tok), typed.Names...)
+			}
 		}
-		if typed.Doc != nil || node.Doc != nil {
-			continue
+	}
+	return findings
+}
+
+// valueKind names what a declaration of values introduces.
+func valueKind(declaration token.Token) string {
+	if declaration == token.CONST {
+		return "constant"
+	}
+	return "variable"
+}
+
+// appendExported adds a finding for each exported name.
+func appendExported(findings []finding, fileSet *token.FileSet, kind string, names ...*ast.Ident) []finding {
+	for _, name := range names {
+		if name.IsExported() {
+			findings = append(findings, finding{position: relative(fileSet, name.Pos()), kind: kind, name: name.Name})
 		}
-		findings = append(findings, finding{
-			position: relative(fileSet, typed.Pos()),
-			kind:     "type",
-			name:     typed.Name.Name,
-		})
 	}
 	return findings
 }

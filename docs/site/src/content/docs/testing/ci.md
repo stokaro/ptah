@@ -614,3 +614,5 @@ should interpret the code according to the selected CLI surface.
   [Lint and gate unsafe SQL](../../versioned/lint/).
 - Add a drift gate for long-lived environments:
   [Compare and drift](../../direct/compare-and-drift/).
+- Get a message when somebody changes a database by hand:
+  [Run the check on a schedule](../../versioned/drift/#run-the-check-on-a-schedule).

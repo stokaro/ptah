@@ -107,18 +107,18 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 239 capabilities below:
+Across the 240 capabilities below:
 
 | Reading | Count |
 | --- | --- |
 | Ptah supports it fully | 220 |
-| Ptah supports it with a stated limitation | 8 |
+| Ptah supports it with a stated limitation | 9 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
 | Ptah implements it openly where Atlas gates it behind Pro or Cloud | 75 |
 | Ptah has it and neither Atlas edition does | 27 |
-| Atlas CE has it and Ptah does not, or only in part | 2 |
+| Atlas CE has it and Ptah does not, or only in part | 3 |
 | An Atlas column is ❔ — not established by this page's evidence | 24 |
 
 Every 🟡 and every ❌ in the Ptah column names its specific limitation and the
@@ -372,6 +372,7 @@ seven of them as open capabilities regardless.
 | Extensions | ✅ | ❌ | ✅ | PostgreSQL and YugabyteDB create, compare and relocate extensions, version included. Every other target names the declaration it cannot host rather than dropping it. |
 | Functions | ✅ | ❌ | ✅ | PostgreSQL, MySQL and SQL Server families support functions and procedures. ClickHouse reconciles declared SQL lambdas by name. SQLite has no stored functions or procedures. |
 | Level of server verification for MySQL and MariaDB (`ssl-mode`) | ✅ | ❌ | ❔ | `VERIFY_CA` checks the certificate against `ssl-ca` without the host name. `REQUIRED` encrypts and verifies nothing. The community binary sends it to the server; strict mode refuses it. |
+| LibSQL | ✅ | ✅ | ✅ | `libsql://`, `libsql+ws://` and `libsql+wss://` reach a remote SQLite server, and `libsql+file://` opens a local file. |
 | MySQL and MariaDB | ✅ | ✅ | ✅ | Roles, grants, stored functions and MariaDB sequences render, read back and plan. An inline enum change plans a real MODIFY COLUMN and converges; matviews fail closed. |
 | Oracle, Snowflake, Redshift, Databricks | 🟡 | ❌ | ✅ | Oracle renders, plans, reads and converges; Snowflake, Redshift and Databricks have no endpoint anyone can measure and are out of scope with the reason (stokaro/ptah#1875). |
 | Per-connection CA bundle for MySQL and MariaDB (`ssl-ca`) | ✅ | ❌ | ❔ | `ssl-ca` names a PEM bundle that verifies the server's certificate and host name for that URL alone. The community binary sends it to the server as a variable; strict mode refuses it. |
@@ -395,7 +396,7 @@ seven of them as open capabilities regardless.
 | SQL Server temporal, memory-optimized and graph tables | ✅ | ❌ | ✅ | The main table owns its history and retention. Table storage and graph modes are compared. An in-place change of mode is refused. |
 | SQLite (sqlite, sqlite3) | ✅ | ✅ | ✅ | SQLite adds simple nullable columns in place. Changes to types, nullability or constraints can require a table rebuild. |
 | Standalone sequences | ✅ | ❌ | ✅ | Every built-in target with standalone sequences emits, reads and plans them. MySQL, ClickHouse and SQLite have none and name the omission (stokaro/ptah#1856). |
-| TiDB and LibSQL | ✅ | ✅ | ✅ | Both binaries reach TiDB through `mysql://`. `libsql://`, `libsql+ws://` and `libsql+wss://` reach a remote SQLite server, and `libsql+file://` opens a local file. |
+| TiDB | 🟡 | ✅ | ✅ | Through `mysql://`, versioned migrations and seeds run. Reading a schema fails, so inspect, plan, apply, drift and replay on a dev database are refused. No issue tracks this gap. |
 | Triggers | ✅ | ❌ | ✅ | Every engine spelling renders the same trigger DDL; each engine with triggers reads them back. ClickHouse has none and names the omission; MySQL statement triggers and SQL Server BEFORE do not exist. |
 | Views and materialized views | ✅ | ❌ | ✅ | Plain views work everywhere. Materialized views render on PostgreSQL, CockroachDB, YugabyteDB and ClickHouse, whose scheduled form carries its REFRESH EVERY\|AFTER clause. |
 | YDB (ydb, ydbs) | 🟡 | ❌ | ❌ | Served by the official YDB provider: schema planning, migrations, desired YQL files and inference generations; ptah-compat reaches it too. The provider documents object families and line limits. |
@@ -487,7 +488,7 @@ is genuinely absent and the difference column names the issue that owns it.
 | Hosted Schema Docs (schema documentation) | 🔷 | ❌ | ✅ | `ptah schema export --to markdown` writes reference documentation locally: a section per table with columns, types, defaults, keys, comments, indexes and enums. Not a hosted service. |
 | Repository storage in atlas.hcl (`repo { url, backup }`) | ✅ | ❌ | ✅ | `url` takes `oci://`, `s3://`, `gs://` or `azureblob://`; backups serve reads only when the primary is unavailable. A failed backup write fails the push, where Atlas documents a warning. |
 | Reviewer approval and policy workflows | ✅ | ❌ | ✅ | `ptah schema approve` signs a plan with an SSH key; `--require-approval` refuses to apply one that does not verify against a committed allowed_signers file. No identity service. |
-| Schema monitoring, hosted UI, login | 🔷 | ❌ | ✅ | `ptah schema serve` shows drift live and `schema export --to html` writes the same view as one file. No login, and none intended (stokaro/ptah#1857). |
+| Schema monitoring, hosted UI, login | 🔷 | ❌ | ✅ | `ptah schema serve` shows drift live and sends no alerts; use a [scheduled check](../../versioned/drift/#run-the-check-on-a-schedule). No login, and none intended (stokaro/ptah#1857). |
 
 </div>
 

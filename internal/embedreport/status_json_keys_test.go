@@ -6,7 +6,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedreport"
+	"ptah.run/internal/embedrun"
 )
 
 // TestStatus_EveryJSONKeyIsSnakeCaseHappyPath covers stokaro/ptah#2741.
@@ -38,6 +40,23 @@ func TestStatus_EveryJSONKeyIsSnakeCaseHappyPath(t *testing.T) {
 	// absence above: a `json:"-"` would satisfy the sweep and delete the field.
 	_, found := document["progress"]
 	c.Assert(found, qt.IsTrue, qt.Commentf("keys: %v", keysOf(document)))
+}
+
+// A run that retries no batch has no retries to report, and a counter that is
+// always zero reads as a measurement.
+func TestStatus_ReportsNoRetryCounter(t *testing.T) {
+	c := qt.New(t)
+	run := embedrun.Run{Progress: embedrun.Progress{BatchesCommitted: 3, RetryCount: 2}}
+
+	encoded, err := json.Marshal(embedreport.StatusOf(run, embedcatchup.ModeOutbox).Progress)
+	c.Assert(err, qt.IsNil)
+
+	var progress map[string]int
+	c.Assert(json.Unmarshal(encoded, &progress), qt.IsNil)
+	c.Assert(progress, qt.DeepEquals, map[string]int{
+		"rows_scanned": 0, "rows_embedded": 0, "rows_skipped": 0, "rows_deleted": 0, "batches_committed": 3,
+		"provider_prompt_tokens": 0, "provider_total_tokens": 0, "provider_usage_batches": 0,
+	})
 }
 
 // pascalCaseKeys returns every key in the document, at any depth, whose first

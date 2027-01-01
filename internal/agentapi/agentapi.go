@@ -108,7 +108,9 @@ import (
 // In 2026-12-31 preview_patch refuses a migration name the directory cannot hold
 // and a file in a new directory as invalid_patch, and a new name Windows does not
 // allow as unsafe_path. Such a patch had a preview and a write_failed apply.
-const Version = "2026-12-31"
+// In 2027-01-01 the progress of inference_status holds no retry_count, because
+// Ptah retries no batch.
+const Version = "2027-01-01"
 
 // SchemaSource names where a declared schema is read from.
 //

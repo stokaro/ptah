@@ -35,6 +35,12 @@ Ptah accepts these local configuration blocks:
 - `data "external"` for direct program output
 - `data "runtimevar"` for Go CDK runtime-variable URLs
 - `data "template_dir"` for rendered migration directories
+- `data "composite_schema"` for a desired schema
+  [assembled from parts](#composite-schema-data-source)
+- `data "remote_schema"` and `data "remote_dir"` for artifacts in a
+  [registry or object storage](#remote-schema-data-source)
+- the [cloud token sources](#cloud-database-tokens), such as
+  `data "aws_rds_token"`
 - top-level `dev` for a prepared PostgreSQL dev database
 - top-level `docker` for a dev database started from a container image; see
   [Docker dev database block](#docker-dev-database-block)
@@ -45,8 +51,8 @@ Ptah accepts these local configuration blocks:
 - env-local `check "migrate_apply"` holding a `drift` block; see
   [Pre-apply drift check](#pre-apply-drift-check)
 
-Referenced Atlas Cloud and remote-directory sources, registry constructs, and
-unsupported data-source types fail explicitly.
+An unknown data source type fails. A source that needs Atlas Cloud, such as
+`data "cloud_databases"`, fails when something refers to it.
 
 ## Example
 
@@ -1583,6 +1589,8 @@ Supported URL openers are `constant`, `file`, `http`, `https`, AWS Parameter Sto
 Secrets Manager, and Google Cloud Runtime Config and Secret Manager. The
 optional `timeout` query parameter overrides the 10-second default and is
 removed before the provider receives the URL.
+[Keep a database password out of the project file](../../operate/database-credentials/)
+has an example for each manager.
 
 ## Template directory data source
 
@@ -1870,7 +1878,7 @@ picks which one `--export` renders through:
 
 ```hcl
 exporter "markdown" {
-  template = "## Rollout\n{{ range .Changes }}- {{ .Cmd }}\n{{ end }}"
+  template = "## Rollout\n\n{{ sql . }}"
 }
 
 env "local" {
@@ -1881,9 +1889,13 @@ env "local" {
 ```
 
 ```bash
-ptah-compat schema diff --env local --from ... --to ... --export
+ptah-compat schema diff --env local --from file://schema.sql --to file://next.sql --export
 ptah-compat schema inspect --env local --export
 ```
+
+`{{ sql . }}` renders on both commands. Each command gives the template a report
+of its own, so a field of one report, such as `.Changes` of `schema diff`, fails
+on the other.
 
 An exporter is `--format` with the template kept in the project instead of in
 every invocation, over the same report that flag renders. That is the whole

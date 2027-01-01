@@ -253,3 +253,18 @@ migration plan chunks, the splitter between managed and unmanaged columns beyond
 full ownership of a declared table, partial ownership of a table, and any
 representation for arbitrary historical DML. Each belongs to the subtask that
 implements it.
+
+## Amendments
+
+- Section 3.2: the layer media types are the declaration of what an executor
+  needs, and an artifact holds no other one
+  ([#3365](https://github.com/stokaro/ptah/pull/3365)).
+- Section 3.3: the rows of a checkpoint do not come from the declarations. The
+  operator names each table with `--data-table`, and
+  `ptah migrations checkpoint` reads its rows from the shadow database after the
+  replay, which holds the rows that the history itself produces
+  ([#3242](https://github.com/stokaro/ptah/pull/3242)). A checkpoint without the
+  flag is schema-only.
+- Section 3.3: a checkpoint does not say that it requires bootstrap rows, and no
+  executor refuses one that lacks them. The command prints no notice. No issue
+  tracks such a refusal.

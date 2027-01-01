@@ -25,7 +25,7 @@ provider loaders.
 
 This is Ptah's open, local, MIT equivalent of Atlas's `data "external_schema"`
 source and its ORM provider loaders. Provider compatibility depends on the
-emitted schema syntax; the recipes below are verified end to end with Ptah.
+emitted schema syntax. The page says which loaders were run with Ptah.
 
 ## The contract
 
@@ -209,25 +209,52 @@ keys, the unique email constraint, and the foreign key with
 
 ## Other ORMs
 
-The Atlas ecosystem publishes schema loaders for many ORMs (GORM, Django,
-SQLAlchemy, Sequelize, TypeORM, Hibernate, and more). Each one prints SQL DDL
-to stdout, so compatible output can plug into `--schema-cmd` /
-`external_schema` like the verified recipes above. Any tool that can emit a
-complete SQL, HCL, or YAML schema can work too, including a hand-written
-script that runs a framework's schema dumper.
-
-The Ptah side is always identical — you supply the loader command:
+Any program that prints a complete SQL, HCL or YAML schema works the same way.
+You supply the loader command, as one string for `--schema-cmd` or as a list in
+`ptah.yaml`:
 
 ```yaml
 external_schema:
-  program: ["<the loader command and its arguments>"]
+  program: ["npx", "drizzle-kit", "export"]
 ```
 
-Consult the provider's documentation for the exact loader command (the Atlas
-provider packages are named `atlas-provider-<orm>`), then run it once by hand
-to confirm it prints a complete supported schema before wiring it into Ptah.
-GORM and SQLAlchemy are verified against Ptah here; treat other providers as
-starting points and check their emitted schemas parse cleanly.
+The table gives the command that Atlas documents for each ORM. "Checked"
+means that Ptah ran the command on two related tables, applied the schema to
+PostgreSQL 16 and then found no drift.
+
+| ORM | Loader command | Checked |
+| --- | --- | --- |
+| Django | `python manage.py atlas-provider-django --dialect postgresql` | `atlas-provider-django` 0.2.4 |
+| Sequelize | `npx @ariga/atlas-provider-sequelize load --path ./models --dialect postgres` | provider 0.3.5 |
+| TypeORM | `npx @ariga/atlas-provider-typeorm load --path ./entities --dialect postgres` | provider 0.3.2, TypeORM 0.3.31 |
+| Drizzle | `npx drizzle-kit export` | `drizzle-kit` 0.31.11 |
+| Prisma 7 | `npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script` | 7.10.1 |
+| Bun | `go run -mod=mod ariga.io/atlas-provider-bun load --path ./models --dialect postgres` | provider 0.0.3, Bun 1.2.15 |
+| Beego | `go run -mod=mod ariga.io/atlas-provider-beego load --path ./models --dialect postgres` | Beego 2.3.10 |
+| Hibernate | `./gradlew -q schema --properties schema-export.properties` | Not run |
+| EF Core | `dotnet atlas-ef` | Not run |
+| Doctrine | `php bin/doctrine atlas:schema --path ./path/to/entities --dialect mysql` | Not run |
+| Prisma 8 | `node atlas/prisma-schema.mjs`, a script from the Atlas guide | Not run |
+
+Ptah also reads the MySQL output of the Sequelize, TypeORM, Bun and Beego
+loaders. That output was not applied to a MySQL server. sqlc needs no loader:
+pass its schema files with `--schema-file`.
+
+Run a loader once by hand before you configure it. Some print no schema and
+still exit `0`, and Ptah then refuses the empty output:
+
+- Prisma 7 prints nothing unless `prisma.config.ts` sets `datasource.url`. The
+  command does not connect to that URL.
+- The TypeORM loader prints nothing when two entity files import each other and
+  the load order breaks. Declare such a property as `Relation<User>`.
+
+Some output holds more or less than the models:
+
+- Django prints the tables of every installed app, such as `auth_user`. Ptah
+  then manages those tables too.
+- The Beego loader writes no foreign key for a `rel(fk)` field.
+- The Bun loader compiles only with a Bun release that matches the dialect
+  packages it requires. Version 0.0.3 needs Bun 1.2.15.
 
 ## Compose with other sources
 

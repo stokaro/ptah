@@ -1164,7 +1164,7 @@ establishes inspection coverage, a migration plan, or an execution outcome.
   service.
 - "v1" in this record means the Ptah 1.0 release. "Stable v1" in Consequences
   and each "pre-v1" refer to that release, not to a contract numbered 1. The
-  provider contract is versioned MAJOR.MINOR, 25.1 today
+  provider contract is versioned MAJOR.MINOR
   ([ADR 0031](0031-official-providers-are-installed-separately-and-ptah-pins-no-provider-release.md)),
   and its major version is stable from Ptah 1.0 on. Before that release an
   incompatible change may still raise it. Feature names that end in `.v1`, such
@@ -1178,3 +1178,15 @@ establishes inspection coverage, a migration plan, or an execution outcome.
   plan again. The executable digest that "Host model resolution" lists among
   the codec bindings does not bind a saved plan. Execution still verifies the
   captured base facts against the selected connection.
+- "Provider-owned storage remains occupied" says that catalog JSON snapshots
+  retain the observations. No such format exists. `catalog.Database` is not a
+  storage format: `encoding/json` refuses a value that holds feature data, and
+  no function encodes the whole value. The comment on the type states it.
+- A preview takes no provider lock, which replaces the refusal in "Bind lock
+  ownership to the provider session" and in "Captured operation rendering"
+  ([#4883](https://github.com/stokaro/ptah/pull/4883)). The protocol establishes
+  no acquisition without writes, so a dry run goes on without one, and it can
+  read a schema that another run is changing.
+- The same change lets a saved plan file hold native provider operations, which
+  "Captured operation rendering" says it cannot. The apply report there has
+  version 4.

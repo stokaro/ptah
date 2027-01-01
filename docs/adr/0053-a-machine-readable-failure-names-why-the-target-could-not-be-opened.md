@@ -130,3 +130,12 @@ not change.
   `permission_denied` rather than `database_not_found`.
 - The agent surface (ADR 0007) uses the same classification to decide
   whether another connection attempt can help.
+
+## Amendments
+
+- [ADR 0087](0087-a-mysql-family-read-refuses-what-the-account-cannot-see.md)
+  widens the rule that only the failure to open the target connection has a
+  kind. A read that is refused after the connection opened, because the account
+  cannot see what the command depends on, has the kind `permission_denied`, and
+  `error` adds `missing_privileges`. Every other failure after the connection
+  opened still has no kind.

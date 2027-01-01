@@ -598,13 +598,12 @@ available. Process-death checks retain the schema write committed before death.
 The host uses these locks through its shared migration lock guard. It retries
 only confirmed busy results, cancels guarded work after ownership loss, and
 retains uncertainty through release. The common migrator process checks keep
-locking enabled across its transaction modes. Provider lock previews are refused
-because this protocol does not establish acquisition without writes.
+locking enabled across its transaction modes. A preview takes no provider lock,
+because this protocol does not establish acquisition without writes, so it can
+read a schema that another run is changing.
 
 Native migration commands use this service for default locking and explicit
 migration lock timeouts. The fixture does not qualify YDB coordination leases.
-Published-module acceptance, read-only lock previews, and official-engine checks
-remain required under #4204.
 
 ## Error reasons
 

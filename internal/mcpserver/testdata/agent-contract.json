@@ -836,9 +836,6 @@
                 "provider_usage_batches": {
                   "type": "integer"
                 },
-                "retry_count": {
-                  "type": "integer"
-                },
                 "rows_deleted": {
                   "type": "integer"
                 },
@@ -858,7 +855,6 @@
                 "rows_skipped",
                 "rows_deleted",
                 "batches_committed",
-                "retry_count",
                 "provider_prompt_tokens",
                 "provider_total_tokens",
                 "provider_usage_batches"
