@@ -161,11 +161,12 @@ func cutMySQLOwnedParams(rawQuery string) (string, mysqlOwnedParams) {
 	return strings.Join(kept, "&"), owned
 }
 
-// isMySQLDriverTLS reports whether pair sets the driver's tls parameter. The
-// driver passes over a name with no "=".
+// isMySQLDriverTLS reports whether pair names the driver's tls parameter. The
+// driver passes over a name with no "=", but a URL written again from its query
+// spells it "tls=", so both are one case here, and REQUIRED refuses it.
 func isMySQLDriverTLS(pair string) bool {
-	name, _, found := strings.Cut(pair, "=")
-	return found && name == mysqlDriverTLSParam
+	name, _, _ := strings.Cut(pair, "=")
+	return name == mysqlDriverTLSParam
 }
 
 // rawMySQLOwnedParams reads Ptah's parameters out of a URL that no reader can
