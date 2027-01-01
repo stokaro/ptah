@@ -50,7 +50,7 @@ type Finding struct {
 // declaration out of the findings.
 //
 // It is a named predicate rather than a condition inside the loop because
-// [HatchedByInterface] has to ask the same question, and the two answers have
+// [Reading.HatchedByInterface] has to ask the same question, and the two answers have
 // to be the same one: a breadth ratchet computed from a second spelling of the
 // rule would ratchet a number the guard does not use.
 func hatchedByInterface(
@@ -67,21 +67,15 @@ func hatchedByInterface(
 // implementation. What it cannot do is tell one legitimate case from a name
 // that merely collides.
 //
-// Measured on this tree: 322 declarations, of which 40 are kept out by this
-// rule alone -- and 135 of the 322 carry a name SOME interface declares. So the
-// rule's potential reach is a large part of the tree and its actual reach is
-// smaller, which is a gap nothing would report. One interface with an
-// ordinary method name -- `Close`, `Run`, `Name` -- would silently take a large
-// part of the guard's coverage with it.
+// Many declarations carry a name that some interface declares, and the rule
+// keeps out only a part of them. One interface with an ordinary method name --
+// `Close`, `Run`, `Name` -- would silently take a large part of the guard's
+// coverage with it.
 //
-// So the set is asserted against a written list rather than counted. A
-// declaration entering it is a decision, the same shape the emission census
-// uses for the statement shapes it cannot classify.
-func HatchedByInterface(root string) ([]string, error) {
-	tree, err := Read(root)
-	if err != nil {
-		return nil, err
-	}
+// So a test compares the set with a written list. A declaration entering it is
+// a decision, the same shape the emission census uses for the statement shapes
+// it cannot classify.
+func (tree *Reading) HatchedByInterface() []string {
 	hatched := make([]string, 0)
 	for _, declaration := range tree.declared {
 		if tree.called[declaration.Name][declaration.Package] {
@@ -93,7 +87,7 @@ func HatchedByInterface(root string) ([]string, error) {
 		hatched = append(hatched, declaration.Package+"."+declaration.Name)
 	}
 	sort.Strings(hatched)
-	return slices.Compact(hatched), nil
+	return slices.Compact(hatched)
 }
 
 // Exempt names the declarations that may have no non-test caller, and why.
@@ -221,7 +215,7 @@ type Reading struct {
 	viaInterface map[string]bool
 }
 
-// Read walks the module at root once. [Scan] and [HatchedByInterface] ask
+// Read walks the module at root once. [Scan] and [Reading.HatchedByInterface] ask
 // three questions of the same files, and parsing them is nearly all of what an
 // answer costs, so the three are answered from one parse of each file. A
 // caller asking [Reading.Uncalled] more than once reads the module once.
@@ -303,8 +297,8 @@ func declarationsIn(module, rel string, file *ast.File, fset *token.FileSet) []F
 // A caller has to be able to REACH what it names, so a use counts against a
 // declaration only from a file that imports the declaring package or belongs to
 // it. That is not type resolution and does not pretend to be: a same-named
-// method on another type, called from a file that DOES import the package,
-// still masks the declaration. The direction is unchanged -- a false negative
+// method or struct field of another type, used in a file that DOES import the
+// package, still masks the declaration. The direction is unchanged -- a false negative
 // stays possible and a false positive stays impossible -- and the set of
 // coincidences that produce one is much smaller.
 func noteCalls(called map[string]map[string]bool, declared map[string]bool, module, rel string, file *ast.File) {

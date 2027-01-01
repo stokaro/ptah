@@ -16,7 +16,6 @@ package embedbackend
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"ptah.run/core/renderer"
@@ -280,13 +279,4 @@ type Measurement struct {
 	// Refusals are reasons this database cannot run the specification at
 	// all, each naming what is missing.
 	Refusals []string
-}
-
-// HasIndex reports whether a specification declares an index method.
-//
-// A specification naming none asks for exhaustive search, which every engine
-// answers the same way, so the question is asked of the specification rather
-// than of any engine's derivation.
-func HasIndex(spec embedgen.Spec) bool {
-	return strings.TrimSpace(spec.Target.IndexMethod) != ""
 }
