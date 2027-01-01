@@ -114,7 +114,9 @@ credential, so a failure is diagnosable.
 - "The v1 freeze" and "before v1" mean the Ptah 1.0 release: the lint and
   provisioning services and the release-line declaration are added to the
   protocol before that release. The provider contract is versioned
-  MAJOR.MINOR, 25.1 today
-  ([ADR 0031](0031-official-providers-are-installed-separately-and-ptah-pins-no-provider-release.md)),
-  and its major version is stable from Ptah 1.0 on. Before that release an
-  incompatible change may still raise it.
+  MAJOR.MINOR
+  ([ADR 0031](0031-official-providers-are-installed-separately-and-ptah-pins-no-provider-release.md);
+  [`provider-sdk/README.md`](../../provider-sdk/README.md#contract-versions) names
+  the current version), and its major version is stable from Ptah 1.0 on. Before
+  that release an incompatible change raises it
+  ([ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)).

@@ -1167,7 +1167,9 @@ establishes inspection coverage, a migration plan, or an execution outcome.
   provider contract is versioned MAJOR.MINOR
   ([ADR 0031](0031-official-providers-are-installed-separately-and-ptah-pins-no-provider-release.md)),
   and its major version is stable from Ptah 1.0 on. Before that release an
-  incompatible change may still raise it. Feature names that end in `.v1`, such
+  incompatible change raises it
+  ([ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)).
+  Feature names that end in `.v1`, such
   as `schema.common-table-identity.v1`, are identifiers and keep their meaning.
 - A saved plan that holds native provider operations binds to the provider
   identity, the provider release version and the major contract version. The

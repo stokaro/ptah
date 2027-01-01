@@ -111,7 +111,7 @@ a new record that names it, and its own status line is updated to point there.
 | [0099](0099-an-engine-states-how-it-builds-an-enum-column.md) | An engine states how it builds an enum column | Proposed |
 | [0100](0100-a-read-reports-the-unique-constraints-an-engine-keeps-apart-from-its-indexes.md) | A read reports the UNIQUE constraints an engine keeps apart from its indexes | Proposed |
 | [0101](0101-the-sdk-servers-refusal-of-a-request-is-not-the-providers.md) | The SDK server's refusal of a request is not the provider's | Proposed |
-| [0102](0102-the-provider-contract-freezes-with-ptah-1-0-and-keeps-major-25.md) | The provider contract freezes with Ptah 1.0 and keeps major 25 | Accepted |
+| [0102](0102-the-provider-contract-freezes-with-ptah-1-0-and-keeps-major-25.md) | The provider contract freezes with Ptah 1.0 and keeps major 25 (the major: 0127) | Accepted |
 | [0103](0103-a-column-comparison-states-collation-apart-from-the-type.md) | A column comparison states collation apart from the type | Proposed |
 | [0104](0104-a-declared-view-states-the-level-of-its-check-option.md) | A declared view states the level of its check option | Proposed |
 | [0105](0105-a-comparison-knows-every-relation-the-desired-schema-declares.md) | A comparison knows every relation the desired schema declares | Proposed |
@@ -136,6 +136,7 @@ a new record that names it, and its own status line is updated to point there.
 | [0124](0124-a-provider-receives-the-operators-trust-in-replayed-sql.md) | A provider receives the operator's trust in replayed SQL | Proposed |
 | [0125](0125-a-provider-keeps-the-record-of-repeatable-migrations.md) | A provider keeps the record of repeatable migrations | Proposed |
 | [0126](0126-an-engine-without-sql-owns-its-migration-files.md) | An engine without SQL owns its migration files | Proposed |
+| [0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md) | Ptah 1.0 freezes the contract major that is current at its release | Accepted |
 
 ## Writing one
 

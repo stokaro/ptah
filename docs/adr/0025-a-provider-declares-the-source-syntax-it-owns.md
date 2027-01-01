@@ -109,9 +109,11 @@ they disagree. Rejected.
   therefore a plugin test.
 - "The v1 freeze" means the Ptah 1.0 release: the Go source claim and its decode
   request are added to the protocol before that release. The provider contract
-  is versioned MAJOR.MINOR, 25.1 today (ADR 0031), and its major version is
-  stable from Ptah 1.0 on. Before that release an incompatible change may still
-  raise it.
+  is versioned MAJOR.MINOR
+  (ADR 0031; [`provider-sdk/README.md`](../../provider-sdk/README.md#contract-versions)
+  names the current version), and its major version is stable from Ptah 1.0 on.
+  Before that release an incompatible change raises it
+  ([ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)).
 - [ADR 0036](0036-a-provider-claims-yaml-entry-keys-and-hcl-blocks.md) is
   the later record for HCL. It applies the claim pattern to HCL blocks and to
   the frontend's own blocks at their sites, adds the `COLUMN` and `INDEX` scopes
