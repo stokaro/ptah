@@ -15,7 +15,6 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/exeext"
 	"ptah.run/internal/revisiontable"
 )
 
@@ -44,7 +43,7 @@ func TestSeedCreatesItsTrackerOnSQLServerE2E(t *testing.T) {
 	dbURL := dbtarget.URL(t, dbtarget.SQLServer)
 	c := qt.New(t)
 
-	assertSeedCreatesItsTracker(c, e2eRepoRoot(t), dbURL, sqlServerDropTableIfExists)
+	assertSeedCreatesItsTracker(c, dbURL, sqlServerDropTableIfExists)
 }
 
 // TestSeedCreatesItsTrackerOnOracleE2E runs the Oracle tracker statement, a
@@ -59,21 +58,34 @@ func TestSeedCreatesItsTrackerOnOracleE2E(t *testing.T) {
 	dbURL := dbtarget.URL(t, dbtarget.Oracle)
 	c := qt.New(t)
 
-	assertSeedCreatesItsTracker(c, e2eRepoRoot(t), dbURL, oracleDropTableIfExists)
+	assertSeedCreatesItsTracker(c, dbURL, oracleDropTableIfExists)
+}
+
+// TestSeedCreatesItsTrackerE2E runs the tracker statement of the engines that
+// take the portable one, each on its own server, and ClickHouse's, which names
+// an engine and types of its own. A server decides whether it takes the
+// statement, and whether the record it then stores reads back.
+func TestSeedCreatesItsTrackerE2E(t *testing.T) {
+	for _, engine := range []dbtarget.Engine{
+		dbtarget.ClickHouse, dbtarget.ClickHouse2410, dbtarget.MySQL, dbtarget.MariaDB, dbtarget.CockroachDB, dbtarget.YugabyteDB,
+	} {
+		t.Run(engine.String(), func(t *testing.T) {
+			c := qt.New(t)
+
+			assertSeedCreatesItsTracker(c, dbtarget.Scratch(c, engine), "DROP TABLE IF EXISTS %s")
+		})
+	}
 }
 
 // assertSeedCreatesItsTracker runs `ptah seed` twice against a database with no
 // tracker table. The first run creates the tracker and records the seed. The
 // second run finds both and skips the seed, so the tracker statement runs once
 // with the table absent and once with it present.
-func assertSeedCreatesItsTracker(c *qt.C, repoRoot, dbURL, dropTableIfExists string) {
+func assertSeedCreatesItsTracker(c *qt.C, dbURL, dropTableIfExists string) {
 	c.Helper()
 
 	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
 	defer cancel()
-
-	binary := filepath.Join(c.TempDir(), "ptah"+exeext.Suffix)
-	buildPtah(c, ctx, repoRoot, binary)
 
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	c.Assert(err, qt.IsNil)
@@ -101,13 +113,13 @@ func assertSeedCreatesItsTracker(c *qt.C, repoRoot, dbURL, dropTableIfExists str
 
 	args := []string{"seed", "--db-url", dbURL, "--seeds-dir", seedsDir, "--env", "test"}
 
-	output, err := runPtah(ctx, repoRoot, binary, args...)
-	c.Assert(err, qt.IsNil, qt.Commentf("first ptah seed run:\n%s", output))
-	c.Assert(output, qt.Contains, "Applied seeds: 1\n")
+	first := runPtahIn(c, args...)
+	assertRunExited(c, first, 0)
+	c.Assert(first.Stdout, qt.Contains, "Applied seeds: 1\n")
 
-	output, err = runPtah(ctx, repoRoot, binary, args...)
-	c.Assert(err, qt.IsNil, qt.Commentf("second ptah seed run:\n%s", output))
-	c.Assert(output, qt.Contains, "Skipped seeds: 1\n")
+	second := runPtahIn(c, args...)
+	assertRunExited(c, second, 0)
+	c.Assert(second.Stdout, qt.Contains, "Skipped seeds: 1\n")
 
 	var rows int
 	c.Assert(conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&rows), qt.IsNil)

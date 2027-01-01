@@ -68,10 +68,11 @@ const (
 	// measured line is past the top of the ladder, and a gap between two
 	// measured lines is neither credited nor past the top.
 	AttributeMeasuredLines VersionAttribution = "measured-lines"
-	// AttributeThroughNewest credits every version up to and including the
-	// newest measured major, and a newer major is past the top. The newest
-	// line is reported as "<major>.x". With no newest line, every version is
-	// credited and none is past the top.
+	// AttributeThroughNewest credits every version from the oldest measured
+	// major up to and including the newest one, and a newer major is past the
+	// top. The newest line is reported as "<major>.x". With no oldest line,
+	// every older version is credited; with no newest line, every newer one is
+	// and none is past the top.
 	AttributeThroughNewest VersionAttribution = "through-newest"
 )
 
@@ -337,6 +338,9 @@ type versionLadder struct {
 	// newestVersion its parsed form; both are zero when no line is newest.
 	newest        string
 	newestVersion serverVersion
+	// oldestVersion is the oldest measured major of the through-newest
+	// attribution, zero when every older version is credited.
+	oldestVersion serverVersion
 	unreadable    Capabilities
 	// unreadableRecognized and reportNewest shape the answer for a string
 	// the scheme cannot read; see descriptor.UnreadableVersion.
@@ -368,7 +372,7 @@ func (l *versionLadder) resolve(version string) VersionResolution {
 		resolution.Saturated = compareServerVersion(v, l.newestVersion) > 0
 	case AttributeThroughNewest:
 		resolution.Saturated = l.newest != "" && v.major > l.newestVersion.major
-		resolution.VersionSpecific = !resolution.Saturated
+		resolution.VersionSpecific = !resolution.Saturated && v.major >= l.oldestVersion.major
 	}
 	return resolution
 }
@@ -491,7 +495,7 @@ func readRules(described descriptor.Dialect) (*dialectRules, error) {
 func readLadder(stated descriptor.Versions, presets presetTable, defaultPreset Capabilities) (*versionLadder, error) {
 	if stated.Scheme == "" {
 		if stated.Floor != "" || len(stated.Steps) > 0 || stated.Attribution != "" || len(stated.Measured) > 0 ||
-			stated.Newest != "" || stated.Unreadable != (descriptor.UnreadableVersion{}) {
+			stated.Oldest != "" || stated.Newest != "" || stated.Unreadable != (descriptor.UnreadableVersion{}) {
 			return nil, errors.New("a ladder with no scheme must state nothing else")
 		}
 		return nil, nil
@@ -543,6 +547,9 @@ func readLadder(stated descriptor.Versions, presets presetTable, defaultPreset C
 func readAttribution(stated descriptor.Versions, ladder *versionLadder) error {
 	switch ladder.attribution {
 	case AttributeMeasuredLines:
+		if stated.Oldest != "" {
+			return fmt.Errorf("attribution %q reads the measured lines alone, and the oldest line %q is stated", ladder.attribution, stated.Oldest)
+		}
 		for _, line := range stated.Measured {
 			measured, ok := parseLine(line, 2)
 			if !ok {
@@ -559,12 +566,22 @@ func readAttribution(stated descriptor.Versions, ladder *versionLadder) error {
 		if len(stated.Measured) > 0 {
 			return fmt.Errorf("attribution %q reads no measured lines, and %q are stated", ladder.attribution, stated.Measured)
 		}
+		if stated.Oldest != "" {
+			oldest, ok := parseLine(stated.Oldest, 1)
+			if !ok {
+				return fmt.Errorf("oldest line %q is not a major version", stated.Oldest)
+			}
+			ladder.oldestVersion = oldest
+		}
 		if stated.Newest == "" {
 			return nil
 		}
 		newest, ok := parseLine(stated.Newest, 1)
 		if !ok {
 			return fmt.Errorf("newest line %q is not a major version", stated.Newest)
+		}
+		if newest.major < ladder.oldestVersion.major {
+			return fmt.Errorf("newest line %q is below the oldest line %q", stated.Newest, stated.Oldest)
 		}
 		ladder.newestVersion = newest
 	}

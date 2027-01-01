@@ -2342,7 +2342,8 @@ out of the plan.
 `ALTER TABLE ... ADD CONSTRAINT` checks only the rows written after it, not the rows
 the table holds, measured on 24.10 and 26.10. So the plan counts the rows the table
 holds that the `CHECK` refuses, once ahead of the `ADD` and again after it, and says
-so in a comment above the `ADD`:
+so in a comment above the `ADD`. The plan begins with a check of what the user reads,
+described below and left out here:
 
 ```sql
 SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 1), 0);
@@ -2381,6 +2382,15 @@ count then waits until the columns have changed and runs right ahead of the `ADD
 The old `CHECK` is dropped before those column changes, so a held row the new
 condition refuses then leaves the table with neither condition until the rows are
 corrected.
+
+The counts read the table as the user running the plan. A row policy, or a filter or
+a limit in the user's settings, can hide a row from that user, and the counts would
+miss it. So the first statement of such a plan compares the rows the user reads with
+`total_rows` of `system.tables`, which nothing filters. When the user reads fewer
+rows, the apply stops with code 395 before it changes the table. Run it as a user
+that reads every row. Rows written to the table during the comparison do not stop
+the plan. Only tables of the `MergeTree` family have this check, since other engines
+do not report an exact `total_rows`.
 
 The counts read the whole table twice for each `CHECK` the plan adds, so on a large
 table they cost what two of those `SELECT` statements cost. To find the rows before

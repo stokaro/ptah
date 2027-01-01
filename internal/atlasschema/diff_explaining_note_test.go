@@ -42,6 +42,14 @@ table "t" {
 // of the statement it lands on.
 func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing.T) {
 	const scan = "SELECT throwIf(count() > 0, 't_held is broken by rows shop.t holds') FROM `shop`.`t` WHERE NOT ifNull((v > 0), 0);\n"
+	const guard = "SELECT throwIf(ifNull((SELECT count() FROM `shop`.`t`) < " +
+		"((SELECT sum(total_rows) FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
+		"AND stored1 > ((SELECT count() + 0 FROM `shop`.`t`) AS read2) AND read2 < " +
+		"((SELECT sum(total_rows) + 0 FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored2) " +
+		"AND stored2 > (SELECT count() + 0 + 0 FROM `shop`.`t`), 0), " +
+		"'cannot add a CHECK to shop.t: the user running the plan does not read every row shop.t stores, so the scan for rows the CHECK refuses would miss some. " +
+		"A row policy, or a filter or a limit in the user''s settings, hides them. " +
+		"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0;\n"
 	const add = "ALTER TABLE `shop`.`t` ADD CONSTRAINT `t_held` CHECK (v > 0);\n"
 	const check = "  check \"t_held\" {\n    expr = \"v > 0\"\n  }\n"
 	tests := []struct {
@@ -54,7 +62,7 @@ func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing
 			name: "a CHECK the plan scans for",
 			from: explainedTable(""),
 			to:   explainedTable(check),
-			want: scan + "-- Modify \"t\" table\n" +
+			want: guard + scan + "-- Modify \"t\" table\n" +
 				"-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it; " +
 				"a SELECT ahead of it and one after it scan shop.t for held rows the CHECK refuses\n" +
 				add + scan,

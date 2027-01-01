@@ -296,7 +296,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		return nil, fmt.Errorf("error planning reverse migration: %w", err)
 	}
 	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
-	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)
+	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Policy.Statements, opts.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("reverse feature changes: %w", err)
 	}

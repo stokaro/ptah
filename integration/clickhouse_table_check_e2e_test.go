@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -73,6 +74,17 @@ func checkInsert(c *qt.C, conn *dbschema.DatabaseConnection, row string) error {
 	_, err := conn.ExecContext(c.Context(), "INSERT INTO t VALUES "+row)
 	return err
 }
+
+// hiddenRowGuard is the SELECT that stops the plan when the user running it
+// does not read every row table t stores.
+const hiddenRowGuard = "SELECT throwIf(ifNull((SELECT count() FROM `t`) < " +
+	"((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
+	"AND stored1 > ((SELECT count() + 0 FROM `t`) AS read2) AND read2 < " +
+	"((SELECT sum(total_rows) + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored2) " +
+	"AND stored2 > (SELECT count() + 0 + 0 FROM `t`), 0), " +
+	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
+	"A row policy, or a filter or a limit in the user''s settings, hides them. " +
+	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0;\n"
 
 // heldRowScan is the SELECT that stops the plan when table t holds a row the
 // CHECK name with condition refuses.
@@ -358,6 +370,44 @@ func TestApplyClickHouseTableChecks_AChangedCheckStopsAheadOfItsDrop(t *testing.
 	}
 }
 
+// TestApplyClickHouseTableChecks_StopsWhereTheUserDoesNotReadEveryRow adds a
+// CHECK while table t holds a row the CHECK refuses and something hides that
+// row from the user running the apply: a row policy, or a table filter of the
+// user's settings. The scans count no row then, so the apply stops ahead of
+// them and the table keeps no CHECK nobody scanned for. A policy that hides
+// nothing is the control: the scan runs and finds the row.
+func TestApplyClickHouseTableChecks_StopsWhereTheUserDoesNotReadEveryRow(t *testing.T) {
+	c := qt.New(t)
+	const unread = "(?s).*code: 395, message: cannot add a CHECK to t: the user running the plan does not read every row t stores, .*"
+	for _, server := range clickHouseServers(c) {
+		for _, test := range []struct{ name, policy, filter, refusal string }{
+			{name: "a row policy", policy: "v > 0", filter: "{}", refusal: unread},
+			{name: "a table filter", policy: "1", filter: "{'t':'v > 0'}", refusal: unread},
+			{name: "every row read", policy: "1", filter: "{}", refusal: "(?s).*code: 395, message: t_held is broken by rows t holds.*"},
+		} {
+			t.Run(server.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				url := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+				conn := connectDevDialect(c, url)
+				rebuildExec(c, conn, strings.TrimSuffix(createdT, ";\n"), "INSERT INTO t VALUES (1, -5), (2, 7)")
+				rebuildPolicy(c, conn, "some", "t", test.policy)
+				schema := writeSchemaSQL(c, checkedT+"CREATE ROW POLICY some ON t USING "+test.policy+" TO ALL;\n")
+				target, err := neturl.Parse(url)
+				c.Assert(err, qt.IsNil)
+				settings := target.Query()
+				settings.Set("additional_table_filters", test.filter)
+				target.RawQuery = settings.Encode()
+
+				applied := runPtahIn(c, "schema", "apply", "--db-url", target.String(), "--schema-file", schema, "--auto-approve")
+
+				c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("%s", applied.Stdout))
+				c.Assert(applied.Stderr, qt.Matches, test.refusal)
+				c.Assert(catalogReadBack(c, url, []string{checkConstraints}), qt.DeepEquals, [][]string{{""}})
+			})
+		}
+	}
+}
+
 // createdT is table t as a schema file, and checkedT is the same table with
 // the CHECK t_held.
 const (
@@ -466,10 +516,10 @@ func TestApplyClickHouseTableChecks_CompatReadsTheScanVariable(t *testing.T) {
 func TestGenerateClickHouseTableChecks_TheMigrationKeepsOrSkipsTheScans(t *testing.T) {
 	c := qt.New(t)
 	const up, down = "-- Migration generated from schema differences\n", "-- Migration rollback\n"
-	scanned := strings.TrimSuffix(heldRowScan("t_held", "v > 0")+addedCheck("t_held", "v > 0"), "\n")
+	scanned := strings.TrimSuffix(hiddenRowGuard+heldRowScan("t_held", "v > 0")+addedCheck("t_held", "v > 0"), "\n")
 	stored := map[string]string{"current": "(v > 0)", "24.10": "v > 0"}
 	readBack := func(server string) string {
-		return strings.TrimSuffix(heldRowScan("t_held", stored[server])+
+		return strings.TrimSuffix(hiddenRowGuard+heldRowScan("t_held", stored[server])+
 			strings.TrimSuffix(addedCheck("t_held", "v > 0"), heldRowScan("t_held", "v > 0"))+heldRowScan("t_held", stored[server]), "\n")
 	}
 	unscanned := "-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it, " +

@@ -330,6 +330,32 @@ func TestNewResolver_FailurePath(t *testing.T) {
 			wantErr: `.*versions: newest line "18.1" is not a major version`,
 		},
 		{
+			name: "an oldest major with a minor",
+			capabilities: ladder(descriptor.Versions{
+				Scheme: "dotted", Floor: "MySQL84", Attribution: "through-newest", Oldest: "9.6", Newest: "18",
+			}),
+			wantErr: `.*versions: oldest line "9.6" is not a major version`,
+		},
+		{
+			name: "an oldest line above the newest",
+			capabilities: ladder(descriptor.Versions{
+				Scheme: "dotted", Floor: "MySQL84", Attribution: "through-newest", Oldest: "19", Newest: "18",
+			}),
+			wantErr: `.*versions: newest line "18" is below the oldest line "19"`,
+		},
+		{
+			name: "an oldest line the attribution does not read",
+			capabilities: ladder(descriptor.Versions{
+				Scheme: "dotted", Floor: "MySQL84", Attribution: "measured-lines", Measured: []string{"2.0"}, Oldest: "2", Newest: "2.0",
+			}),
+			wantErr: `.*versions: attribution "measured-lines" reads the measured lines alone, and the oldest line "2" is stated`,
+		},
+		{
+			name:         "a ladder with no scheme that states an oldest line",
+			capabilities: ladder(descriptor.Versions{Oldest: "13"}),
+			wantErr:      `.*versions: a ladder with no scheme must state nothing else`,
+		},
+		{
 			name:         "a ladder with no scheme that states a floor",
 			capabilities: ladder(descriptor.Versions{Floor: "MySQL84"}),
 			wantErr:      `.*versions: a ladder with no scheme must state nothing else`,

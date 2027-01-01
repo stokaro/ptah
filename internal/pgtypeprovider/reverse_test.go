@@ -19,9 +19,18 @@ func reversing(changes ...schemaext.ChangeRecord) schemaext.ReversalRequest {
 		Changes: changes}
 }
 
+// lostWith is the limitation of a type of the given kind that a drop removed
+// with CASCADE.
+func lostWith(kind string) []string {
+	return []string{"The columns and other objects that the drop of " + kind + " public.t removed with CASCADE are not created again, " +
+		"and the values of those columns are not restored."}
+}
+
 // TestReverseTypes pins each inverse: a creation drops what it created, a drop
 // creates the type again as it was, and a surviving type goes back to its
-// observation, an attribute delta simulated again over the old list.
+// observation, an attribute delta simulated again over the old list. An inverse
+// that cannot give values back says so, and the ones without a limitation lose
+// none: a drop without CASCADE fails while a column has the type.
 func TestReverseTypes(t *testing.T) {
 	text := &pgtype.ObservedDomain{BaseType: "text", Default: "'x'::text", Comment: "mail"}
 	integer := &pgtype.DesiredDomain{BaseType: "integer", NotNull: true}
@@ -37,6 +46,7 @@ func TestReverseTypes(t *testing.T) {
 	cc := pgtype.Attribute{Name: "c", Type: "text"}
 	abc := &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{a, b, cc}}
 	ac := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a, cc}}
+	onlyA := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a}}
 	ab := &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{a, b}}
 	abcDeclared := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a, b, cc}}
 	numeric := &pgtype.ObservedRange{Subtype: "numeric", SubtypeOpClass: "numeric_ops"}
@@ -44,6 +54,7 @@ func TestReverseTypes(t *testing.T) {
 	tests := []struct {
 		name        string
 		change      schemaext.ChangeRecord
+		cascades    bool
 		want        schemaext.ChangeValue
 		forward     schemaext.Value
 		strategy    string
@@ -53,6 +64,12 @@ func TestReverseTypes(t *testing.T) {
 			want: &pgtype.DomainChange{Before: integer.Observed()}, forward: integer.Observed(), strategy: "drop the domain the forward plan created"},
 		{name: "a domain dropped", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{Before: text}),
 			want: &pgtype.DomainChange{After: text.Desired()}, strategy: "create the domain again as it was"},
+		{name: "a domain dropped with CASCADE", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{Before: text}), cascades: true,
+			want: &pgtype.DomainChange{After: text.Desired()}, strategy: "create the domain again as it was", limitations: lostWith("domain")},
+		{name: "a composite type dropped with CASCADE", change: typeChange(pgtype.CompositeKind, "t", &pgtype.CompositeChange{Before: ab}), cascades: true,
+			want: &pgtype.CompositeChange{After: ab.Desired()}, strategy: "create the composite type again as it was", limitations: lostWith("composite type")},
+		{name: "a range type dropped with CASCADE", change: typeChange(pgtype.RangeKind, "t", &pgtype.RangeChange{Before: numeric}), cascades: true,
+			want: &pgtype.RangeChange{After: numeric.Desired()}, strategy: "create the range type again as it was", limitations: lostWith("range type")},
 		{name: "a domain rebuilt", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{Before: text, After: integer,
 			Differs: []string{pgtype.DiffBaseType, pgtype.DiffComment, pgtype.DiffNotNull}}),
 			want: &pgtype.DomainChange{Before: integer.Observed(), After: text.Desired(), Differs: []string{pgtype.DiffBaseType, pgtype.DiffComment,
@@ -68,7 +85,15 @@ func TestReverseTypes(t *testing.T) {
 		{name: "a composite type's middle attribute dropped", change: typeChange(pgtype.CompositeKind, "t", &pgtype.CompositeChange{
 			Before: abc, After: ac, Differs: []string{pgtype.DiffAttributes}, Removed: []string{"b"}}),
 			want:    &pgtype.CompositeChange{Before: ac.Observed(), After: abc.Desired(), Differs: []string{pgtype.DiffAttributes}},
-			forward: ac.Observed(), strategy: "change the composite type back to what it was"},
+			forward: ac.Observed(), strategy: "change the composite type back to what it was", limitations: []string{
+				"The values that attribute b held in columns of composite type public.t are not restored; the attribute is NULL in them after the rollback."}},
+		{name: "two attributes of a composite type dropped", change: typeChange(pgtype.CompositeKind, "t", &pgtype.CompositeChange{
+			Before: abc, After: onlyA, Differs: []string{pgtype.DiffAttributes}, Removed: []string{"b", "c"}}),
+			want: &pgtype.CompositeChange{Before: onlyA.Observed(), After: abc.Desired(), Differs: []string{pgtype.DiffAttributes},
+				Added: []pgtype.Attribute{b, cc}},
+			forward: onlyA.Observed(), strategy: "change the composite type back to what it was", limitations: []string{
+				"The values that attribute b held in columns of composite type public.t are not restored; the attribute is NULL in them after the rollback.",
+				"The values that attribute c held in columns of composite type public.t are not restored; the attribute is NULL in them after the rollback."}},
 		{name: "a composite type's last attribute added", change: typeChange(pgtype.CompositeKind, "t", &pgtype.CompositeChange{
 			Before: ab, After: abcDeclared, Differs: []string{pgtype.DiffAttributes}, Added: []pgtype.Attribute{cc}}),
 			want: &pgtype.CompositeChange{Before: abcDeclared.Observed(), After: ab.Desired(), Differs: []string{pgtype.DiffAttributes},
@@ -84,7 +109,10 @@ func TestReverseTypes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			reversed, err := newRuntime(c).ReverseChanges(t.Context(), reversing(test.change))
+			request := reversing(test.change)
+			request.CascadingDrops = test.cascades
+
+			reversed, err := newRuntime(c).ReverseChanges(t.Context(), request)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(reversed, qt.HasLen, 1)

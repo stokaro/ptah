@@ -1953,7 +1953,8 @@ does not turn the statement after it into part of the comment.
 A comment that explains the statement after it goes under that statement's
 change comment and stays part of the statement. On ClickHouse the comment above
 an `ADD CONSTRAINT` of a `CHECK`, which says which rows the constraint checks,
-is one. `schema diff` and `schema apply` place it the same way:
+is one. `schema diff` and `schema apply` place it the same way. The first statement
+of such a plan, which checks that the user reads every row, is left out here:
 
 ```sql
 SELECT throwIf(count() > 0, 't_held is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 0), 0);

@@ -3,14 +3,17 @@ package embedpg_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
-	_ "modernc.org/sqlite" // executes selected test SQL without a PostgreSQL server
+	"modernc.org/sqlite" // executes selected test SQL without a PostgreSQL server
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
@@ -28,9 +31,26 @@ func (f storeRenderFunc) Render(ctx context.Context, request renderer.Request) (
 	return f(ctx, request)
 }
 
+// storeLocks counts the advisory locks the store asked for.
+var storeLocks atomic.Int64
+
+// registerStoreLocks gives SQLite the two PostgreSQL functions a store lock
+// calls. The registration is for the whole process, so it happens once.
+var registerStoreLocks = sync.OnceValue(func() error {
+	hash := func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) { return args[0], nil }
+	lock := func(_ *sqlite.FunctionContext, _ []driver.Value) (driver.Value, error) {
+		storeLocks.Add(1)
+		return nil, nil
+	}
+	return errors.Join(
+		sqlite.RegisterScalarFunction("hashtextextended", 2, hash),
+		sqlite.RegisterScalarFunction("pg_advisory_xact_lock", 1, lock))
+})
+
 func storeTestDatabase(t *testing.T) *sql.DB {
 	t.Helper()
 	c := qt.New(t)
+	c.Assert(registerStoreLocks(), qt.IsNil)
 	db := must.Must(sql.Open("sqlite", filepath.Join(t.TempDir(), "store.db")))
 	t.Cleanup(func() { c.Assert(db.Close(), qt.IsNil) })
 	return db
@@ -65,8 +85,11 @@ func TestEnsureSchemaExecutesTheCompleteSelectedBatch(t *testing.T) {
 		c.Assert(index.IfNotExists, qt.IsTrue)
 		return renderer.Result{Complete: true, Fragments: renderer.SQLFragments(storeFragments(request))}, nil
 	})
+	locksBefore := storeLocks.Load()
 	c.Assert(embedpg.NewStore(db).EnsureSchema(t.Context(), service, caps), qt.IsNil)
 	c.Assert(calls, qt.Equals, 1)
+	// Every statement waits for the sessions that create the same tables.
+	c.Assert(storeLocks.Load()-locksBefore, qt.Equals, int64(6))
 	var rows string
 	c.Assert(db.QueryRowContext(t.Context(), "SELECT group_concat(seq, '|') FROM (SELECT seq FROM selected_store ORDER BY rowid)").Scan(&rows), qt.IsNil)
 	c.Assert(rows, qt.Equals, "1|2|3|4|5")

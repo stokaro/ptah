@@ -191,8 +191,6 @@ func TestPlans_DeclareUndecidableOnlyWhereThisFileRecordsWhy(t *testing.T) {
 			capability.CatalogDefaultPrivileges,
 			capability.CatalogDependencies,
 			capability.CatalogKeepSequenceGrants,
-			capability.CatalogPartitions,
-			capability.CatalogRecursiveCTE,
 			capability.CatalogRowStatistics,
 			capability.CatalogSchemaPrivileges,
 			capability.CatalogTriggerDefinitions,
@@ -259,8 +257,6 @@ func TestPlans_DeclareUndecidableOnlyWhereThisFileRecordsWhy(t *testing.T) {
 			capability.CatalogDefaultPrivileges,
 			capability.CatalogDependencies,
 			capability.CatalogKeepSequenceGrants,
-			capability.CatalogPartitions,
-			capability.CatalogRecursiveCTE,
 			capability.CatalogRowStatistics,
 			capability.CatalogSchemaPrivileges,
 			capability.CatalogTriggerDefinitions,
@@ -508,23 +504,23 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 		caps: capability.Postgres17(),
 		want: registered - 34,
 	}, {
-		name: "mysql owes sixty-five fewer: the SQLite rename property, MAINTAIN, immediate enum label use and PostgreSQL DROP EXPRESSION have no MySQL spelling, role_management, row_level_ttl, row_deletion_policy and its epoch column, named_not_null_constraints, schema_comments, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides, coordination_nodes, the three workload keys, ClickHouse's workload entities, comment_attributes, the twelve object-comment keys, the two TimescaleDB keys, the nine catalog keys, the three user-type kinds, the four runtime properties, the sequence grammar restriction, the routine replacement key, no_backslash_escapes, unchecked_function_data_access, standard_string_size and offline_rebuilds_only, which the connector reads off the session's sql_mode, the server's binary-log settings and Oracle's MAX_STRING_SIZE and options, name surfaces no MySQL path reads or no statement decides, and materialized_view_options has no materialized view to ask about",
+		name: "mysql owes sixty-three fewer: the SQLite rename property, MAINTAIN, immediate enum label use and PostgreSQL DROP EXPRESSION have no MySQL spelling, role_management, row_level_ttl, row_deletion_policy and its epoch column, named_not_null_constraints, schema_comments, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides, coordination_nodes, the three workload keys, ClickHouse's workload entities, comment_attributes, the twelve object-comment keys, the two TimescaleDB keys, the seven catalog keys, the three user-type kinds, the four runtime properties, the sequence grammar restriction, the routine replacement key, no_backslash_escapes, unchecked_function_data_access, standard_string_size and offline_rebuilds_only, which the connector reads off the session's sql_mode, the server's binary-log settings and Oracle's MAX_STRING_SIZE and options, name surfaces no MySQL path reads or no statement decides, and materialized_view_options has no materialized view to ask about",
 		cell: Cell{
 			Dialect: platform.MySQL, Line: "9.7",
 			Preset: capability.MySQL84, PresetName: "MySQL84",
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.MySQL84(),
-		want: registered - 65,
+		want: registered - 63,
 	}, {
-		name: "mariadb owes sixty-five fewer: the SQLite rename property, MAINTAIN, immediate enum label use and PostgreSQL DROP EXPRESSION have no MariaDB spelling, COMMENT ON SCHEMA and the twelve object-comment forms are not statements it has, the three user-type kinds and ClickHouse's workload entities have no MariaDB spelling, the four runtime properties are not statements, neither pg_class nor pg_default_acl nor pg_get_triggerdef nor the Oracle vector catalog column nor the schema privilege view nor the KEEP SEQUENCE grant is something it has, the sequence grammar restriction has no control statement here, row_deletion_policy and its epoch column are Spanner and YDB clauses it has no spelling of, named_not_null_constraints is a PostgreSQL 18 catalog behavior, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides and coordination_nodes and the three workload keys and comment_attributes and the routine replacement key name what Ptah's planner plans, no_backslash_escapes is read off the session's sql_mode, unchecked_function_data_access off the server's binary-log settings, standard_string_size and offline_rebuilds_only off Oracle's MAX_STRING_SIZE and options, sequences is asked now that Ptah renders, reads and plans one, and materialized_view_options has no materialized view to ask about",
+		name: "mariadb owes sixty-three fewer: the SQLite rename property, MAINTAIN, immediate enum label use and PostgreSQL DROP EXPRESSION have no MariaDB spelling, COMMENT ON SCHEMA and the twelve object-comment forms are not statements it has, the three user-type kinds and ClickHouse's workload entities have no MariaDB spelling, the four runtime properties are not statements, neither pg_default_acl nor pg_get_triggerdef nor the Oracle vector catalog column nor the schema privilege view nor the KEEP SEQUENCE grant is something it has, the sequence grammar restriction has no control statement here, row_deletion_policy and its epoch column are Spanner and YDB clauses it has no spelling of, named_not_null_constraints is a PostgreSQL 18 catalog behavior, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides and coordination_nodes and the three workload keys and comment_attributes and the routine replacement key name what Ptah's planner plans, no_backslash_escapes is read off the session's sql_mode, unchecked_function_data_access off the server's binary-log settings, standard_string_size and offline_rebuilds_only off Oracle's MAX_STRING_SIZE and options, sequences is asked now that Ptah renders, reads and plans one, and materialized_view_options has no materialized view to ask about",
 		cell: Cell{
 			Dialect: platform.MariaDB, Line: "10.11",
 			Preset: capability.MariaDB1011, PresetName: "MariaDB1011",
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.MariaDB1011(),
-		want: registered - 65,
+		want: registered - 63,
 	}, {
 		name: "cockroachdb 26.2 owes every row its preset enables a prerequisite for, less the thirty-seven its plan declares undecidable and the domain comment row, whose domain prerequisite is absent",
 		cell: Cell{

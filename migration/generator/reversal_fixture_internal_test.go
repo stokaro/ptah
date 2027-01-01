@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
@@ -27,7 +28,7 @@ func reverseWithRuntimeForTest(t testing.TB, runtime Runtime, diff *difftypes.Sc
 	prior, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), current, dialect, runtime)
 	c.Assert(err, qt.IsNil)
 	reversed := reverseSchemaDiffWithPrior(diff, desired, current, prior, dialect, capability.ForDialect(dialect))
-	_, err = reverseFeatureChanges(t.Context(), diff, reversed, dialect, capability.ForDialect(dialect), runtime)
+	_, err = reverseFeatureChanges(t.Context(), diff, reversed, dialect, capability.ForDialect(dialect), planext.StatementStyleAnnotated, runtime)
 	c.Assert(err, qt.IsNil)
 	return reversed
 }

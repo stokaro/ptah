@@ -84,7 +84,8 @@ func (r *Reader) readPublicationObjects(ctx context.Context, database *catalog.D
 func (r *Reader) readPublications(ctx context.Context) (map[string]*pgpublication.ObservedPublication, []string, error) {
 	const query = `
 		SELECT p.pubname, pg_catalog.pg_get_userbyid(p.pubowner), p.puballtables,
-		       p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate, p.pubviaroot,
+		       p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate,
+		       COALESCE((pg_catalog.to_jsonb(p)->>'pubviaroot')::boolean, false),
 		       COALESCE(pg_catalog.to_jsonb(p)->>'pubgencols', '')
 		FROM pg_catalog.pg_publication p
 		ORDER BY p.pubname`

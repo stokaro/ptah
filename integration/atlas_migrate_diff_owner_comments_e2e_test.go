@@ -69,6 +69,7 @@ CREATE POLICY p ON t USING (a > 1);
 			`drop "hstore" extension`,
 		},
 		wantDown: []string{
+			`Recovery limit: "The data in the objects that extension hstore owned is not restored; the rollback creates those objects as the extension installs them."`,
 			`Recovery limit: "Restoring the previous row-security definition does not undo access the forward plan granted or withheld while it stood."`,
 			`reverse: drop "hstore" extension`,
 			`reverse: set comment to extension: "hstore"`,

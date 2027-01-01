@@ -1088,7 +1088,8 @@ const (
 	// `WITH RECURSIVE m AS (SELECT relname FROM pg_class) SELECT relname FROM m`
 	// fails with `syntax error at or near "m"`, while the same query without
 	// RECURSIVE, and `WITH RECURSIVE` over a non-catalog relation, both succeed
-	// (stokaro/ptah#1811).
+	// (stokaro/ptah#1811). MySQL and MariaDB take a recursive query and have no
+	// pg_class: on MySQL 26.10.0 and MariaDB 12.3.3 that query is error 1146.
 	CatalogRecursiveCTE Capability = "catalog_recursive_cte"
 
 	// CatalogPartitions marks a server whose catalog has pg_inherits, the
@@ -1101,7 +1102,9 @@ const (
 	// costs the whole statement rather than one empty result.
 	//
 	// Measured on the Cloud Spanner emulator through PGAdapter 0.55.2:
-	// `relation "pg_inherits" does not exist` (stokaro/ptah#1811).
+	// `relation "pg_inherits" does not exist` (stokaro/ptah#1811). MySQL and
+	// MariaDB have partitions and no such relation either: a read of it is error
+	// 1146 on MySQL 26.10.0 and MariaDB 12.3.3.
 	CatalogPartitions Capability = "catalog_partitions"
 
 	// ShowRoutinePrivilege marks a server on which reading routine metadata
@@ -3154,8 +3157,8 @@ func buildMySQL84() Capabilities {
 		MigrationLockTimeout:            true,
 		MigrationStatementTimeout:       true,
 		TransactionalDDL:                false,
-		CatalogPartitions:               true,
-		CatalogRecursiveCTE:             true,
+		CatalogPartitions:               false,
+		CatalogRecursiveCTE:             false,
 		ImmediateNewEnumValue:           false,
 		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
@@ -3434,8 +3437,8 @@ func buildMariaDB1011() Capabilities {
 		MigrationLockTimeout:            true,
 		MigrationStatementTimeout:       true,
 		TransactionalDDL:                false,
-		CatalogPartitions:               true,
-		CatalogRecursiveCTE:             true,
+		CatalogPartitions:               false,
+		CatalogRecursiveCTE:             false,
 		ImmediateNewEnumValue:           false,
 		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
@@ -3802,6 +3805,21 @@ var presetPostgres12 = sync.OnceValue(buildPostgres12)
 
 func buildPostgres12() Capabilities {
 	return Postgres13().With(DropStoredGeneratedExpression, false)
+}
+
+// Postgres11 is the preset for every PostgreSQL before 12: unlike Postgres12
+// it has no generated column, and its catalog has no column that records one.
+//
+// No release line below 13 is measured, so a version this preset serves is
+// never credited to one. On 11.16 the capability probe agrees with it. 10.21
+// and 9.6.24 lack more: an INCLUDE list on an index, CREATE PROCEDURE, and
+// EXECUTE FUNCTION in a trigger are syntax errors there.
+func Postgres11() Capabilities { return presetPostgres11() }
+
+var presetPostgres11 = sync.OnceValue(buildPostgres11)
+
+func buildPostgres11() Capabilities {
+	return Postgres12().With(GeneratedColumns, false)
 }
 
 // ClickHouse24 is the preset for the ClickHouse 24.x line. It is deliberately
@@ -5288,6 +5306,7 @@ func NamedPresets() []NamedPreset {
 		{"MariaDB1052", MariaDB1052()},
 		{"MariaDB1011", MariaDB1011()},
 		{"MariaDB121", MariaDB121()},
+		{"Postgres11", Postgres11()},
 		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},

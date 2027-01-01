@@ -18,7 +18,8 @@ import (
 // Its zero value is ready for concurrent use.
 //
 // The inverse of an installation drops the extension, and the inverse of a
-// drop installs it again at the version and in the schema it had. A change of
+// drop installs it again at the version and in the schema it had, without the
+// data its objects held, which the inverse says as a limitation. A change of
 // a surviving extension goes back where it can: a move back to the schema it
 // left and a comment back to the one it had. A version does not go back:
 // PostgreSQL updates an extension in one direction only, and ALTER EXTENSION
@@ -74,7 +75,9 @@ func reverse(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 	case change.After == nil:
 		return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: &pgextension.Change{After: change.Before.Desired()}},
 			ForwardState: []schemaext.ProjectedValue{projection},
-			Strategy:     "install the extension again at the version and in the schema it had"}, nil
+			Strategy:     "install the extension again at the version and in the schema it had",
+			Limitations: []string{fmt.Sprintf("The data in the objects that extension %s owned is not restored; the rollback creates those objects "+
+				"as the extension installs them.", pgextension.Name(record.Subject))}}, nil
 	default:
 		return reverseSurvivor(record, change, projection), nil
 	}

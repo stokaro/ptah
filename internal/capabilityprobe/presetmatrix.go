@@ -79,8 +79,11 @@ func WriteLadderMarkdown(w io.Writer) {
 	fmt.Fprintf(w, "|---|---|---|\n")
 	for _, dialect := range builtindialects.Descriptors() {
 		versions := dialect.Capabilities.Versions
-		fmt.Fprintf(w, "| `%s` | %s | %s |\n", dialect.Name,
-			orDash(strings.Join(versions.Measured, ", ")), orDash(versions.Newest))
+		measured := strings.Join(versions.Measured, ", ")
+		if versions.Oldest != "" {
+			measured = "each major from " + versions.Oldest
+		}
+		fmt.Fprintf(w, "| `%s` | %s | %s |\n", dialect.Name, orDash(measured), orDash(versions.Newest))
 	}
 }
 

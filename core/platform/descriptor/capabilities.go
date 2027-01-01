@@ -67,6 +67,11 @@ type Versions struct {
 	// Measured are the release lines a server was measured on, as
 	// "major.minor". Only the "measured-lines" attribution reads them.
 	Measured []string `json:"measured,omitempty"`
+	// Oldest is the oldest measured major version, for the "through-newest"
+	// attribution, which reads no list of lines. A version below it receives
+	// its preset from the ladder and is not credited to a measured line. Empty
+	// means every version up to Newest is credited.
+	Oldest string `json:"oldest,omitempty"`
 	// Newest is the newest measured release line. A version past it is
 	// reported as past the top of the ladder: the preset it receives is a
 	// stand-in, not a measurement. Empty means no line is the newest, and no
