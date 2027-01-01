@@ -387,14 +387,11 @@ type, and size; JSON output also contains annotations when present.
 bytes and does not interpret them.
 
 A registry that gained the referrers index after Ptah published through its
-durable tag holds attachments no other OCI client can find, and nothing about
-the artifact says so. `ptah oci reindex` repairs that by republishing the
-manifest: the content is byte-identical, so the digest does not move, and a
-registry serving the index builds the entry when it receives a manifest
-carrying a subject. The pass ends by asking the registry again, because one
-that accepted the manifest and built no entry looks exactly like one that did
-until somebody checks — anything still missing is reported as unrepaired rather
-than counted as fixed.
+durable tag holds attachments no other OCI client can find. `ptah oci reindex`
+republishes each manifest, and the registry then builds the index entry. The
+content is byte-identical, so the digest does not move. The command ends by
+asking the registry again. It reports an attachment that is still missing as
+unrepaired and exits nonzero.
 
 The subject follows the ordinary reference rules. An unqualified subject
 resolves to `:latest`, a tag resolves to its current manifest, and a digest
@@ -448,11 +445,14 @@ the registry rather than inferring it:
 ptah oci capabilities oci://ghcr.io/acme/db
 ```
 
-The question is put with the client pinned to the referrers API, so it cannot
-quietly fall back to the tag schema and report a success that came from
-somewhere else. A refusal naming the API as unsupported is the registry saying
-no; anything else is a failure to ask, and is reported as an error rather than
-as a no.
+The client is pinned to the referrers API, so it cannot fall back to the tag
+schema and report a false success. A refusal that names the API as unsupported
+is a no. Any other failure is reported as an error.
+
+These verbs, `tag` and `verify` also read an `oci-layout://` directory, except
+`capabilities`, which needs a registry. A layout reference selects by tag only:
+`resolve` prints the digest alone, and `verify` refuses the layout under
+`require_digest_pin`.
 
 ## Publish a desired schema
 

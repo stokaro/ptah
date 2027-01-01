@@ -39,7 +39,18 @@ var (
 	// returned before anything is written, so the refusal leaves no artifact
 	// behind to explain.
 	ErrReferrerIndexRequired = errors.New("the referrer policy requires the registry's referrers index")
+	// ErrRegistryRequired reports an operation on a registry feature asked of an
+	// image layout, which is a directory and has no such feature.
+	ErrRegistryRequired = errors.New("needs a registry, and the reference names an OCI image layout on disk")
 )
+
+// requireRegistry refuses an image layout for an operation only a registry has.
+func requireRegistry(raw, operation string) error {
+	if !IsLayoutRef(raw) {
+		return nil
+	}
+	return fmt.Errorf("%s %w: %s", operation, ErrRegistryRequired, strings.TrimSpace(raw))
+}
 
 // Reference is a parsed OCI reference, registry or local image layout.
 //
@@ -187,7 +198,13 @@ func (r Reference) Tag() string {
 
 // PinnedString renders the canonical oci:// form that selects digest exactly,
 // which is the reference an operator should adopt to stop depending on a tag.
+//
+// It is empty for an image layout. A layout reference selects by tag only, so
+// no reference names one of its manifests by digest.
 func (r Reference) PinnedString(digest string) string {
+	if r.layout != "" {
+		return ""
+	}
 	if r.object != "" {
 		return objectPinnedString(r.object, digest)
 	}

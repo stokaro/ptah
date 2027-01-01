@@ -28,7 +28,7 @@ func newTagsCommand() *cobra.Command {
 
 The aliases are what a promotion moves and what a pin replaces, so this is the
 view that says which of them currently exist and, with ` + "`oci resolve`" + `, which
-manifest each one names.`,
+manifest each one names. The reference can name an oci-layout:// directory.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTags(cmd, args[0], opts)
 		},

@@ -48,7 +48,10 @@ fixed.
 
 This is a separate verb rather than something a publish does. The repair
 changes someone else's registry state, and a publish that silently rewrote
-history would be doing work nobody asked for on artifacts they may not own.`,
+history would be doing work nobody asked for on artifacts they may not own.
+
+It needs a registry. An oci-layout:// directory lists every attachment in its
+own index, so there is nothing to repair in one.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runReindex(cmd, args[0], opts)
 		},

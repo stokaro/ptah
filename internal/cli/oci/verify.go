@@ -58,6 +58,10 @@ Attestation bundles and standalone cosign 2 .sig tags do not count.
 Every requirement is evaluated rather than stopping at the first failure, so a
 pipeline being fixed gets the whole list instead of one violation per run.
 
+The reference can name an oci-layout:// directory. A layout selects by tag only,
+so require_digest_pin refuses it; every other requirement is checked as for a
+registry.
+
 Read require_signature for what it measures. Ptah checks that a signature is
 ATTACHED. It does not verify one: no key is loaded, no identity is checked, no
 cryptography runs. Signing and cryptographic verification stay with cosign or

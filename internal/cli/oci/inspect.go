@@ -50,8 +50,9 @@ type discoveredRecord struct {
 
 // inspectRecord is the machine-readable answer of `oci inspect`.
 type inspectRecord struct {
-	Reference       string             `json:"reference"`
-	PinnedReference string             `json:"pinned_reference"`
+	Reference string `json:"reference"`
+	// PinnedReference is absent for an image layout, which selects by tag only.
+	PinnedReference string             `json:"pinned_reference,omitempty"`
 	Digest          string             `json:"digest"`
 	MediaType       string             `json:"media_type"`
 	Size            int64              `json:"size"`
@@ -74,7 +75,8 @@ func newInspectCommand() *cobra.Command {
 
 Reads the manifest and stops there: the descriptor, the artifact type, the
 subject when the artifact is itself a referrer, the annotations, and each file
-layer's name, media type, size and digest.
+layer's name, media type, size and digest. The reference can name an
+oci-layout:// directory, which reads the same way.
 
 The source column names how Ptah found a referrer. The registry index
 is api, the OCI fallback index is tag-schema and Ptah's own tag is

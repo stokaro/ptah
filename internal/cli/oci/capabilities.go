@@ -42,7 +42,9 @@ This asks the registry directly rather than inferring it. The question is put
 by making the request with the client pinned to the API, so it cannot quietly
 fall back to the tag schema and report a success that came from somewhere else.
 A refusal naming the API as unsupported is the registry saying no; anything
-else is a failure to ask, and is reported as an error rather than as a no.`,
+else is a failure to ask, and is reported as an error rather than as a no.
+
+It needs a registry: an oci-layout:// directory has no server to ask.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCapabilities(cmd, args[0], opts)
 		},

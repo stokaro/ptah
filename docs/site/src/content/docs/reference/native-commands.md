@@ -1091,7 +1091,9 @@ returns the payload.
 `ptah oci resolve <oci-reference>` prints the pinned reference a tag currently
 names, so a pipeline can record the digest once and pass it to every later step
 instead of resolving the tag again at each one. `--format json` adds the
-descriptor's media type and size.
+descriptor's media type and size. For an `oci-layout://` directory it prints the
+digest alone, because a layout reference selects by tag only, and the JSON
+document has no `pinned_reference`.
 
 `ptah oci inspect <oci-reference>` reads the manifest and stops there: artifact
 type, subject, annotations, and each file layer's name, media type, size, and
@@ -1099,7 +1101,8 @@ digest, without downloading the files. It also reports how each referrer was
 discovered. Ptah writes both the standard referrers index and its own
 content-derived durable tag, and a referrer reported as `durable-tag` was
 returned by the second mechanism alone — Ptah finds it and another OCI client
-may not. `--no-referrers` skips that lookup.
+may not. `--no-referrers` skips that lookup. It reads an `oci-layout://`
+directory the same way.
 
 `ptah oci fetch <oci-reference>` returns the bytes of an attached report, which
 is how Ptah reads back the lint, plan, and deployment reports Ptah published.
@@ -1111,7 +1114,8 @@ reference can name an `oci-layout://` directory, as it can for
 `ptah oci referrers`.
 
 `ptah oci tags <oci-reference>` lists the aliases a repository carries, which
-is the view that says which of them exist before a promotion moves one.
+is the view that says which of them exist before a promotion moves one. It also
+lists the tags of an `oci-layout://` directory.
 
 `ptah oci tag <oci-reference> <tag>...` moves an alias onto an artifact that
 already exists. Promotion through a push re-derives content that was already
@@ -1119,7 +1123,13 @@ reviewed, so what arrives in production is an artifact equal to the reviewed
 one rather than the same one; moving the alias keeps the manifest digest
 identical by construction, because nothing is built and nothing is uploaded.
 Aliases move one at a time, and the ones already applied are named when a later
-one fails.
+one fails. In an `oci-layout://` directory the alias is written to the layout's
+index.
+
+`ptah oci verify <oci-reference> --policy <file>` checks an artifact against a
+verification policy and exits nonzero when a requirement is not met. It reads an
+`oci-layout://` directory too. Such a reference cannot meet
+`require_digest_pin`, because a layout selects by tag only.
 
 `ptah oci copy <source> <destination>` copies an artifact between repositories
 with its digest preserved. `--recursive` carries the artifact's referrers with
@@ -1135,7 +1145,8 @@ discovery works whether or not the registry answers that API — and where the
 API is absent, a referrer Ptah published is one another OCI client may never
 find. The question is put with the client pinned to the API so a success cannot
 have come from the tag-schema fallback, and a failure to ask is reported as an
-error rather than folded into a no.
+error rather than folded into a no. An `oci-layout://` directory is refused, as
+it is by `ptah oci reindex`.
 
 The compatibility commands `migrate push` and `schema push` use the selected
 [atlas.hcl repository storage](../../atlas/project-config/#the-repo-block-names-the-storage)

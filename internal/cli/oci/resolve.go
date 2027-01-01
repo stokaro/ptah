@@ -1,6 +1,7 @@
 package oci
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,8 +22,9 @@ type resolveOptions struct {
 
 // resolveRecord is the machine-readable answer of `oci resolve`.
 type resolveRecord struct {
-	Reference       string `json:"reference"`
-	PinnedReference string `json:"pinned_reference"`
+	Reference string `json:"reference"`
+	// PinnedReference is absent for an image layout, which selects by tag only.
+	PinnedReference string `json:"pinned_reference,omitempty"`
 	Digest          string `json:"digest"`
 	MediaType       string `json:"media_type"`
 	Size            int64  `json:"size"`
@@ -42,7 +44,11 @@ pass it to the verbs that consume an artifact:
     ptah migrations up --db-url "$DATABASE_URL" --migrations-dir "$DIGEST"
 
 Pinning is what makes the two steps describe the same artifact. A tag moved
-between them would otherwise change what runs without changing the pipeline.`,
+between them would otherwise change what runs without changing the pipeline.
+
+The reference can name an oci-layout:// directory. A layout selects by tag only,
+so no reference pins one of its manifests: the text output is then the digest
+alone, and the JSON document has no pinned_reference.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runResolve(cmd, args[0], opts)
 		},
@@ -82,6 +88,6 @@ func writeResolve(w io.Writer, format string, record resolveRecord) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(record)
 	}
-	_, err := fmt.Fprintln(w, record.PinnedReference)
+	_, err := fmt.Fprintln(w, cmp.Or(record.PinnedReference, record.Digest))
 	return err
 }
