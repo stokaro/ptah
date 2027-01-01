@@ -100,9 +100,28 @@ func validateConfig(config Config) error {
 		if call.Request == nil || offlineRPCFor(call.Request) == nil {
 			return fmt.Errorf("%w: call %s does not send a request of an offline service", ErrConfig, call.Name)
 		}
+		if err := validateExpectedReply(call); err != nil {
+			return err
+		}
 	}
 	return validateLiveConfig(config)
 }
+
+// validateExpectedReply refuses an expectation no reply of the call can meet.
+func validateExpectedReply(call Call) error {
+	entry := offlineRPCFor(call.Request)
+	switch {
+	case call.Reply == nil:
+		return nil
+	case call.Refused:
+		return fmt.Errorf("%w: call %s expects both a refusal and a reply", ErrConfig, call.Name)
+	case call.Reply.ProtoReflect().Descriptor().FullName() != entry.reply:
+		return fmt.Errorf("%w: call %s expects a %s, and %s answers with a %s", ErrConfig, call.Name,
+			call.Reply.ProtoReflect().Descriptor().Name(), entry.method, entry.reply.Name())
+	}
+	return nil
+}
+
 func validateLiveConfig(config Config) error {
 	live := config.Live
 	if live == nil {
@@ -121,6 +140,9 @@ func validateLiveConfig(config Config) error {
 		}
 		if err := validName(names, "change", change.Name); err != nil {
 			return err
+		}
+		if slices.ContainsFunc(change.Tables, func(table *protocol.Table) bool { return table.GetIdentity().GetName() == "" }) {
+			return fmt.Errorf("%w: change %s expects a table without a name", ErrConfig, change.Name)
 		}
 	}
 	names = make(map[string]bool)

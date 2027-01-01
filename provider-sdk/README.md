@@ -1108,6 +1108,16 @@ process, the check then requires a second process to fail to open the
 database while the first holds a session of it
 ([ADR 0107](../docs/adr/0107-the-lock-check-of-an-engine-one-process-holds-contends-from-that-process.md)).
 
+The validators say that a reply is well formed, and not that it is right. A
+provider that reads every column as `TEXT` passes them each time. The author
+knows the right answer, so the configuration can state it: `Call.Reply` is the
+reply of an offline call, and `Change.Tables` are tables that the read after
+the change must hold. The suite compares them field by field under the host
+that lists every two-way feature, and the failure names the first field that
+differs. It does not compare the database or the display name of a table's
+identity, which can differ in each run, and it ignores the tables of the read
+that the change does not state. An expectation is optional.
+
 An empty request reaches every RPC, and the run passes any answer to it but
 `Unimplemented`. So `services.exercised` names what the run did not put to use:
 each offered service with the RPCs that received nothing else, and each offered
@@ -1171,9 +1181,10 @@ go run ptah.run/provider-sdk/cmd/ptah-provider-conformance \
 ```
 
 `-fixtures` names a JSON file with `calls` (a `name`, a protocol `method`, its
-`request` in the Protobuf JSON mapping and `refused`), `models`, and `live`
-with `schemas`, `lock_name`, `in_process_locks`, `changes` (each `apply` and
-`revert` a `render` request or a list of `units`) and `refused` units.
+`request` in the Protobuf JSON mapping, `refused`, and the expected `reply`),
+`models`, and `live` with `schemas`, `lock_name`, `in_process_locks`, `changes`
+(each `apply` and `revert` a `render` request or a list of `units`, and the
+expected `tables`) and `refused` units.
 
 `PTAH_CONFORMANCE_ADDRESS` names the live database and
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS` the credential address; neither is a

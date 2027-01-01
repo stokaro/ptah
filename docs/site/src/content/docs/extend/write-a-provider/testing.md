@@ -285,13 +285,13 @@ lists each check.
 The suite knows no engine, so it works with what you give it:
 
 - requests to your offline services, each marked as one the provider answers
-  or refuses;
+  or refuses, and the reply you expect where you know it;
 - the model identities your last release described, which every later
   release must still read;
 - an address whose credential is the suite's canary, which nothing the
   provider sends back may quote;
-- the address of a database it may change, with changes to apply and revert
-  and statements the database refuses.
+- the address of a database it may change, with changes to apply and revert,
+  the tables you expect after each change, and statements the database refuses.
 
 With none of them, it still checks the handshake, the description, the
 negotiation and every service the description offers, without a database.
@@ -333,6 +333,12 @@ func TestConformance(t *testing.T) {
 	})
 }
 ```
+
+Without an expectation, the suite checks that a reply is valid and the same each
+time, not that it is right. A provider that reads every column as `TEXT` passes
+such a run. State the right answer in `Call.Reply` and `Change.Tables`, or as
+`reply` and `tables` in the fixture file. A failure names the first field that
+differs.
 
 The report marks checks outside the provider's feature set as inapplicable.
 Read the detail of `services.exercised` too. It names each offered service that

@@ -58,7 +58,9 @@ type memoryDefects struct {
 	prepareIncomplete bool
 	// uniqueRegardless reports each table's UNIQUE constraint whatever the
 	// host listed.
-	uniqueRegardless  bool
+	uniqueRegardless bool
+	// readsText reports every column as TEXT.
+	readsText         bool
 	beginID           string
 	beginCode         codes.Code
 	wrongHandle       bool
@@ -227,7 +229,7 @@ func (m *memoryProvider) Inspect(ctx context.Context, request *protocol.InspectR
 	observed := slices.Contains(listed, provider.ObservedColumnsFeature)
 	constraints := observed && slices.Contains(listed, provider.ObservedConstraintsFeature)
 	unique := m.defects.uniqueRegardless || constraints && slices.Contains(listed, provider.ObservedUniqueConstraintsFeature)
-	read := memoryRead{observed: observed, unique: unique}
+	read := memoryRead{observed: observed, unique: unique, text: m.defects.readsText}
 	for _, name := range names {
 		identity := &protocol.Reference{Engine: memoryEngine, Database: session.database, Kind: "table", Name: name, DisplayName: name}
 		snapshot.Tables = append(snapshot.Tables, read.table(identity, tables[name]))
@@ -272,8 +274,9 @@ func (m *memoryProvider) Inspect(ctx context.Context, request *protocol.InspectR
 
 // memoryRead is what a read reports of a table: each column whole where
 // observed, and the table's UNIQUE constraint where unique.
+// Every type is TEXT where text is set.
 type memoryRead struct {
-	observed, unique bool
+	observed, unique, text bool
 }
 
 // table is one table as the read reports it. The memory engine keeps the
@@ -282,6 +285,13 @@ type memoryRead struct {
 // observed columns reads each column whole, and one that lists UNIQUE
 // constraints as well reads the constraint and the column's uniqueness.
 func (read memoryRead) table(identity *protocol.Reference, columns []*protocol.Column) *protocol.Table {
+	if read.text {
+		columns = slices.Clone(columns)
+		for i, column := range columns {
+			columns[i] = proto.CloneOf(column)
+			columns[i].Type = "TEXT"
+		}
+	}
 	table := &protocol.Table{Identity: identity, NormalizedIdentity: identity, Columns: columns}
 	unique := read.unique
 	if !read.observed && !unique {

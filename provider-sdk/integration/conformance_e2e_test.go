@@ -212,6 +212,56 @@ func TestConformanceCommandLaunchesWithArgumentsAndAWorkingDirectory(t *testing.
 	}
 }
 
+// runWithFixtures runs the command over the fixture provider with a live
+// database and the fixture file content, and returns its exit code and
+// report.
+func runWithFixtures(c *qt.C, command, program, content string) (int, *conformance.Report) {
+	c.Helper()
+	path := filepath.Join(c.TempDir(), "fixtures.json")
+	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	run := exec.CommandContext(c.Context(), command, "-json", "-executable", buildFixture(c, program), "-provider-id", "example.org/fixture",
+		"-require", provider.InspectFeature, "-fixtures", path)
+	run.Env = append(os.Environ(), "PTAH_CONFORMANCE_ADDRESS="+fixtureDatabase(c))
+	stdout, err := run.Output()
+	var report conformance.Report
+	c.Assert(json.Unmarshal(stdout, &report), qt.IsNil, qt.Commentf("%v: %s", err, stdout))
+	return run.ProcessState.ExitCode(), &report
+}
+
+// The fixture file states the reply of a call and a table after a change,
+// and the command compares both.
+func TestConformanceCommandExpectations(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+	const create = `{"changes":[{"id":"create","object":{"kind":"table","name":"items"},"createTable":{"columns":[{"name":"id","type":"INTEGER","primaryKey":true}]}}]}`
+	fixtures := func(engine, column string) string {
+		return `{"calls":[{"name":"create","method":"Render","request":{"engine":"fixture",` + strings.TrimPrefix(create, "{") +
+			`,"reply":{"complete":true,"units":[{"changeId":"create","sql":"CREATE TABLE \"items\" (\"id\" ` + engine + ` NOT NULL PRIMARY KEY);"}]}}],` +
+			`"live":{"changes":[{"name":"items","apply":{"render":` + create + `},` +
+			`"revert":{"render":{"changes":[{"id":"drop","object":{"kind":"table","name":"items"},"dropTable":{}}]}},` +
+			`"tables":[{"identity":{"engine":"fixture","kind":"table","name":"items"},"normalizedIdentity":{"engine":"fixture","kind":"table","name":"items"},` +
+			`"columns":[{"name":"id","type":"` + column + `","primaryKey":true}]}]}]}}`
+	}
+	for _, test := range []struct {
+		name, content string
+		exit          int
+		want          []conformance.Result
+	}{
+		{name: "both met", content: fixtures("INTEGER", "INTEGER")},
+		{name: "neither met", content: fixtures("TEXT", "TEXT"), exit: 1, want: []conformance.Result{
+			{ID: "calls.create", Status: conformance.Failed, Detail: `the reply is not the expected one: units[0].sql is ` +
+				`"CREATE TABLE \"items\" (\"id\" INTEGER NOT NULL PRIMARY KEY);", not "CREATE TABLE \"items\" (\"id\" TEXT NOT NULL PRIMARY KEY);"`},
+			{ID: "live.changes.items", Status: conformance.Failed, Detail: `after the change, table "items" is not the expected one: columns[0].type is "INTEGER", not "TEXT"`}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			exit, report := runWithFixtures(c, command, "provider", test.content)
+			c.Assert(report.Failures(), qt.DeepEquals, test.want)
+			c.Assert(exit, qt.Equals, test.exit)
+		})
+	}
+}
+
 func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	command := buildConformanceCommand(c)
@@ -223,6 +273,8 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 		{"subcommand", "{}", "models", []string{"models"}},
 		{"trailing", "{} {}", "trailing", nil},
 		{"both", `{"live":{"changes":[{"name":"bad","apply":{"render":{},"units":[{}]}}]}}`, "render and units", nil},
+		{"reply of another message", `{"calls":[{"name":"bad","method":"Render","request":{},"reply":{"tables":[]}}]}`, "decode the Render reply", nil},
+		{"refused with a reply", `{"calls":[{"name":"bad","method":"Render","request":{},"refused":true,"reply":{}}]}`, "expects both a refusal and a reply", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)

@@ -26,6 +26,7 @@ type fixtureFile struct {
 		Method  string          `json:"method"`
 		Request json.RawMessage `json:"request"`
 		Refused bool            `json:"refused"`
+		Reply   json.RawMessage `json:"reply"`
 	} `json:"calls"`
 	Models []conformance.ModelIdentity `json:"models"`
 	Live   struct {
@@ -33,9 +34,10 @@ type fixtureFile struct {
 		LockName       string   `json:"lock_name"`
 		InProcessLocks bool     `json:"in_process_locks"`
 		Changes        []struct {
-			Name   string      `json:"name"`
-			Apply  fixtureStep `json:"apply"`
-			Revert fixtureStep `json:"revert"`
+			Name   string            `json:"name"`
+			Apply  fixtureStep       `json:"apply"`
+			Revert fixtureStep       `json:"revert"`
+			Tables []json.RawMessage `json:"tables"`
 		} `json:"changes"`
 		Refused []json.RawMessage `json:"refused"`
 	} `json:"live"`
@@ -78,7 +80,11 @@ func readFixtures(path string) (*fixtures, error) {
 		if err != nil {
 			return nil, fmt.Errorf("call %s: %w", call.Name, err)
 		}
-		loaded.calls = append(loaded.calls, conformance.Call{Name: call.Name, Request: request, Refused: call.Refused})
+		reply, err := methodReply(call.Method, call.Reply)
+		if err != nil {
+			return nil, fmt.Errorf("call %s: %w", call.Name, err)
+		}
+		loaded.calls = append(loaded.calls, conformance.Call{Name: call.Name, Request: request, Refused: call.Refused, Reply: reply})
 	}
 	for _, change := range file.Live.Changes {
 		apply, err := decodeStep(change.Apply)
@@ -89,9 +95,13 @@ func readFixtures(path string) (*fixtures, error) {
 		if err != nil {
 			return nil, fmt.Errorf("change %s: %w", change.Name, err)
 		}
-		loaded.changes = append(loaded.changes, conformance.Change{Name: change.Name, Apply: apply, Revert: revert})
+		tables, err := decodeMessages[protocol.Table](change.Tables, "a table")
+		if err != nil {
+			return nil, fmt.Errorf("change %s: %w", change.Name, err)
+		}
+		loaded.changes = append(loaded.changes, conformance.Change{Name: change.Name, Apply: apply, Revert: revert, Tables: tables})
 	}
-	if loaded.refused, err = decodeUnits(file.Live.Refused); err != nil {
+	if loaded.refused, err = decodeMessages[protocol.Unit](file.Live.Refused, "a unit"); err != nil {
 		return nil, fmt.Errorf("refused units: %w", err)
 	}
 	return loaded, nil
@@ -99,20 +109,45 @@ func readFixtures(path string) (*fixtures, error) {
 
 // methodRequest decodes the request of a method of the provider service.
 func methodRequest(method string, raw json.RawMessage) (proto.Message, error) {
-	service := protocol.File_protocol_experimental_provider_proto.Services().ByName("Provider")
-	descriptor := service.Methods().ByName(protoreflect.Name(method))
-	if descriptor == nil {
-		return nil, fmt.Errorf("the provider service has no method %q", method)
-	}
-	found, err := protoregistry.GlobalTypes.FindMessageByName(descriptor.Input().FullName())
+	descriptor, err := serviceMethod(method)
 	if err != nil {
 		return nil, err
 	}
-	request := found.New().Interface()
-	if err := protojson.Unmarshal(raw, request); err != nil {
-		return nil, fmt.Errorf("decode the %s request: %w", method, err)
+	return decodeMessage(descriptor.Input(), raw, "the "+method+" request")
+}
+
+// methodReply decodes the reply a call expects of a method, or nil for a call
+// that states none.
+func methodReply(method string, raw json.RawMessage) (proto.Message, error) {
+	if len(raw) == 0 {
+		return nil, nil
 	}
-	return request, nil
+	descriptor, err := serviceMethod(method)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMessage(descriptor.Output(), raw, "the "+method+" reply")
+}
+
+func serviceMethod(name string) (protoreflect.MethodDescriptor, error) {
+	service := protocol.File_protocol_experimental_provider_proto.Services().ByName("Provider")
+	descriptor := service.Methods().ByName(protoreflect.Name(name))
+	if descriptor == nil {
+		return nil, fmt.Errorf("the provider service has no method %q", name)
+	}
+	return descriptor, nil
+}
+
+func decodeMessage(descriptor protoreflect.MessageDescriptor, raw json.RawMessage, what string) (proto.Message, error) {
+	found, err := protoregistry.GlobalTypes.FindMessageByName(descriptor.FullName())
+	if err != nil {
+		return nil, err
+	}
+	message := found.New().Interface()
+	if err := protojson.Unmarshal(raw, message); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", what, err)
+	}
+	return message, nil
 }
 
 func decodeStep(step fixtureStep) (conformance.Step, error) {
@@ -126,19 +161,24 @@ func decodeStep(step fixtureStep) (conformance.Step, error) {
 			return decoded, fmt.Errorf("decode the render request: %w", err)
 		}
 	}
-	units, err := decodeUnits(step.Units)
+	units, err := decodeMessages[protocol.Unit](step.Units, "a unit")
 	decoded.Units = units
 	return decoded, err
 }
 
-func decodeUnits(raw []json.RawMessage) ([]*protocol.Unit, error) {
-	units := make([]*protocol.Unit, 0, len(raw))
+// decodeMessages decodes a list of one kind of message, which what names in
+// an error.
+func decodeMessages[M any, P interface {
+	*M
+	proto.Message
+}](raw []json.RawMessage, what string) ([]P, error) {
+	messages := make([]P, 0, len(raw))
 	for _, entry := range raw {
-		unit := &protocol.Unit{}
-		if err := protojson.Unmarshal(entry, unit); err != nil {
-			return nil, fmt.Errorf("decode a unit: %w", err)
+		message := P(new(M))
+		if err := protojson.Unmarshal(entry, message); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", what, err)
 		}
-		units = append(units, unit)
+		messages = append(messages, message)
 	}
-	return units, nil
+	return messages, nil
 }
