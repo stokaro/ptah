@@ -333,25 +333,14 @@ func grantIdentity(grant difftypes.GrantRef, semantics identifier.Semantics) str
 	return strings.Join([]string{grant.Role, strings.ToLower(grant.Privilege), strings.ToUpper(grant.ObjectType), object, grant.Arguments, grant.Column}, "\x00")
 }
 
-// roleAttributes maps the comparison's name of a role attribute to its
-// operation.
-var roleAttributes = map[string]func(bool) ast.RoleOperation{
-	"login":       func(value bool) ast.RoleOperation { return ast.NewSetLoginOperation(value) },
-	"superuser":   func(value bool) ast.RoleOperation { return ast.NewSetSuperuserOperation(value) },
-	"createdb":    func(value bool) ast.RoleOperation { return ast.NewSetCreateDBOperation(value) },
-	"createrole":  func(value bool) ast.RoleOperation { return ast.NewSetCreateRoleOperation(value) },
-	"inherit":     func(value bool) ast.RoleOperation { return ast.NewSetInheritOperation(value) },
-	"replication": func(value bool) ast.RoleOperation { return ast.NewSetReplicationOperation(value) },
-}
-
 // alteredRole changes the attributes the comparison found changed. A
 // principal that changes between a role and a group is not an alteration.
 func alteredRole(change difftypes.RoleDiff) (*ast.AlterRoleNode, error) {
 	node := ast.NewAlterRole(change.RoleName)
 	for _, attribute := range slices.Sorted(maps.Keys(change.Changes)) {
-		switch set, known := roleAttributes[attribute]; {
+		switch operation, known := modelast.RoleAttributeChange(attribute, change.Changes[attribute]); {
 		case known:
-			node.AddOperation(set(strings.HasSuffix(change.Changes[attribute], "-> true")))
+			node.AddOperation(operation)
 		case attribute == "password":
 			node.AddOperation(ast.NewSetPasswordOperation(change.Desired.Password))
 		default:

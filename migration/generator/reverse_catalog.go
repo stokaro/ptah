@@ -4,11 +4,15 @@ package generator
 // policies, roles and object comments.
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/objectlookup"
 )
 
@@ -168,7 +172,7 @@ func priorRLSPolicy(
 }
 
 // reverseRoleDiffs reverses role modifications for down migrations
-func reverseRoleDiffs(roleDiffs []difftypes.RoleDiff, prior *schemamodel.Database) []difftypes.RoleDiff {
+func reverseRoleDiffs(roleDiffs []difftypes.RoleDiff, current *catalog.Database, semantics identifier.Semantics) []difftypes.RoleDiff {
 	reversed := make([]difftypes.RoleDiff, len(roleDiffs))
 	for i, roleDiff := range roleDiffs {
 		// For role changes, we need to reverse the direction of changes
@@ -194,26 +198,34 @@ func reverseRoleDiffs(roleDiffs []difftypes.RoleDiff, prior *schemamodel.Databas
 			// answer, and the reason this rewrite is not optional. Carrying the
 			// declaration's role through would have the down direction set the
 			// NEW password (stokaro/ptah#2315).
-			Desired: priorRole(prior, roleDiff.RoleName),
+			Desired: priorRole(current, roleDiff.RoleName, semantics),
 		}
 	}
 	return reversed
 }
 
-// priorRole is the role the pre-change database held.
+// priorRole is the role the pre-change database held, or the zero value when
+// the read holds no role of that name.
 //
-// A role name is compared exactly, which is the identity the comparison that
-// produced the change already used: a role lives outside any schema and is not
-// resolved against a search path, so there is no qualified spelling of one and
-// nothing for identifier semantics to fold.
-func priorRole(prior *schemamodel.Database, name string) schemamodel.Role {
-	if prior == nil {
+// A role outside the inspected schemas counts: the forward plan alters it like
+// any other, so the rollback owes it the same. Names match as the comparison
+// that produced the change matches them, by the name the target stores.
+//
+// A catalog holds no connection limit as -1 and no expiry as infinity, and the
+// read leaves both out. The rollback has to name them, because ALTER ROLE has
+// no form that takes an option back.
+func priorRole(current *catalog.Database, name string, semantics identifier.Semantics) schemamodel.Role {
+	if current == nil {
 		return schemamodel.Role{}
 	}
-	for _, role := range prior.Roles {
-		if role.Name == name {
-			return role
+	for _, held := range slices.Concat(current.Roles, current.RolesOutOfScope) {
+		if semantics.StoredName(held.Name) != semantics.StoredName(name) {
+			continue
 		}
+		role := dbschematogo.Role(held)
+		role.ConnectionLimit = cmp.Or(role.ConnectionLimit, new(int64(-1)))
+		role.ValidUntil = cmp.Or(role.ValidUntil, "infinity")
+		return role
 	}
 	return schemamodel.Role{}
 }
