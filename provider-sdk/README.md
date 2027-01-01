@@ -3974,10 +3974,16 @@ CHECK comparison's held table.
 For an engine without a server to assess, such as a library that runs inside the
 provider's process, list `security.vulnerability-scan-not-applicable`
 (`provider.VulnerabilityScanNotApplicableFeature`) on both the provider and the
-engine. Ptah then reports the scan as `not_applicable`. Where only one of the two
-lists it, or neither declares anything, Ptah reports `unassessed`, as it does for
-a server nobody assessed. Do not list it beside `security.vulnerability-scan`:
-an engine that lists both is read as one that has a server.
+engine. Ptah then reports the scan as `not_applicable`. Without either feature on
+both, it reports `unassessed`, as it does for a server nobody assessed. Do not
+list it beside `security.vulnerability-scan`: an engine that lists both is read
+as one that has a server.
+
+A provider built with this SDK does not start when its engine lists one of the
+two features, or `schema.sequence-start-is-next-value`, and the provider does
+not. An SDK of contract 26.9 accepts such a description, so a host still works
+with that provider: it drops the feature, and the advisory snapshot of a scan it
+drops.
 
 For a server that supports assessment, list `security.vulnerability-scan`
 on both the provider and the engine. You can also list

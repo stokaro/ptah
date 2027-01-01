@@ -5,6 +5,7 @@ package integration_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"net/url"
 	"os"
@@ -44,7 +45,8 @@ func buildContract25Fixture(c *qt.C, program string) string {
 // buildReleasedFixture builds a fixture program against an SDK release, from
 // a copy of the fixture module, with no workspace. release is a module query,
 // such as [contract25SDK]. Only a program whose packages use nothing of a later
-// minor builds this way: provider, lint and contract-host.
+// minor builds this way: provider, lint and contract-host, and of the SDK's own
+// proof programs under integration/testdata sdk-engine-promises.
 //
 // A release of contract 25 declares another module path than the in-tree SDK, so
 // the copy's imports are rewritten to the release's path before the build. A
@@ -60,6 +62,7 @@ func buildReleasedFixture(c *qt.C, release, program string) string {
 	c.Assert(ok, qt.IsTrue)
 	dir := c.TempDir()
 	c.Assert(os.CopyFS(dir, os.DirFS(filepath.Join(filepath.Dir(source), "..", "testdata", "fixture"))), qt.IsNil)
+	c.Assert(copyProofProgram(filepath.Join(filepath.Dir(source), "testdata", program), filepath.Join(dir, "cmd", program)), qt.IsNil)
 	imports, err := rewriteSDKImports(dir, module)
 	c.Assert(err, qt.IsNil)
 	c.Assert(imports > 0, qt.IsTrue)
@@ -69,6 +72,15 @@ func buildReleasedFixture(c *qt.C, release, program string) string {
 	runGo(c, dir, "build", "-o", binary, "./cmd/"+program)
 	assertLinkedSDK(c, dir, binary, release)
 	return binary
+}
+
+// copyProofProgram copies one of the SDK's own proof programs to target. A
+// program the fixture module holds has no directory there, and needs no copy.
+func copyProofProgram(source, target string) error {
+	if _, err := os.Stat(source); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return os.CopyFS(target, os.DirFS(source))
 }
 
 // rewriteSDKImports rewrites the in-tree SDK's import paths in the Go files

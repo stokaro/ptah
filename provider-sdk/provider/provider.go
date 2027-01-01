@@ -214,8 +214,12 @@ func validateEngineAdditions(description *protocol.Description, engine *protocol
 		}
 	}
 	for _, feature := range []string{TextUnitsFeature, PlanningPolicyFeature, PlanningStatementStyleFeature, EntryKeysFeature, StatementsFeature, SensitiveInputsFeature,
-		ComparisonCountsFeature, UnreadTablesFeature, SchemaSubtreeCoverageFeature, PasswordInputsFeature, LintTransactionOwnerFeature,
-		SequenceStartIsNextValueFeature, VulnerabilityScanFeature, VulnerabilityScanNotApplicableFeature} {
+		ComparisonCountsFeature, UnreadTablesFeature, SchemaSubtreeCoverageFeature, PasswordInputsFeature, LintTransactionOwnerFeature} {
+		if slices.Contains(engine.GetFeatures(), feature) && !slices.Contains(description.GetFeatures(), feature) {
+			return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, feature)
+		}
+	}
+	for _, feature := range enginePromises() {
 		if slices.Contains(engine.GetFeatures(), feature) && !slices.Contains(description.GetFeatures(), feature) {
 			return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, feature)
 		}

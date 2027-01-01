@@ -183,6 +183,13 @@ func ValidateHostFeatures(features []string) error {
 // HCLNumbersFeature. Both sides validate with this copy, so neither sends an
 // addition the other did not ask for. Services and everything the contract
 // had at minor 0 are kept.
+//
+// An engine also loses SequenceStartIsNextValueFeature, VulnerabilityScanFeature
+// with its advisory snapshot, and VulnerabilityScanNotApplicableFeature where
+// the provider does not list the feature too. An SDK of contract 26.9 accepts
+// such a description, and no host acts on a feature that only the engine lists,
+// so the client works with that provider as if neither listed it. The
+// provider's own ValidateDescription refuses it when the provider starts.
 func NegotiatedDescription(description *protocol.Description, hostFeatures []string) *protocol.Description {
 	negotiated := proto.CloneOf(description)
 	if negotiated == nil {
@@ -195,6 +202,7 @@ func NegotiatedDescription(description *protocol.Description, hostFeatures []str
 	negotiated.Features = slices.DeleteFunc(negotiated.Features, unlisted)
 	for _, engine := range negotiated.GetEngines() {
 		engine.Features = slices.DeleteFunc(engine.Features, unlisted)
+		withoutUnsharedPromises(negotiated, engine)
 		if !slices.Contains(hostFeatures, SecurityAdvisorySnapshotFeature) {
 			engine.AdvisorySnapshotJson = nil
 		}
@@ -232,6 +240,28 @@ func NegotiatedDescription(description *protocol.Description, hostFeatures []str
 	}
 	negotiateMigrationFormats(negotiated, hostFeatures)
 	return negotiated
+}
+
+// enginePromises are the one-way features that say something about an engine
+// and that an SDK of contract 26.9 accepts from the engine alone.
+func enginePromises() []string {
+	return []string{SequenceStartIsNextValueFeature, VulnerabilityScanFeature, VulnerabilityScanNotApplicableFeature}
+}
+
+// withoutUnsharedPromises removes the promises of engine that the provider does
+// not list, and the advisory snapshot of a scan it loses.
+func withoutUnsharedPromises(description *protocol.Description, engine *protocol.Engine) {
+	for _, feature := range enginePromises() {
+		if slices.Contains(description.GetFeatures(), feature) || !slices.Contains(engine.GetFeatures(), feature) {
+			continue
+		}
+		lost := []string{feature}
+		if feature == VulnerabilityScanFeature {
+			lost = append(lost, SecurityAdvisorySnapshotFeature)
+			engine.AdvisorySnapshotJson = nil
+		}
+		engine.Features = slices.DeleteFunc(engine.Features, func(listed string) bool { return slices.Contains(lost, listed) })
+	}
 }
 
 // negotiateLaterAdditions removes the engine fields of contracts 25.19 and
