@@ -290,7 +290,7 @@ compares the status of each command with the commands that `ptah-compat` has.
 | `tool docker` | Command | Planned | stokaro/ptah#8896 |
 | `whoami` | Command | Not planned | No account and no license check. |
 | `azure_db_token` | Data source | Supported | Uses the default Azure credential. |
-| `blob_dir` | Data source | Planned | stokaro/ptah#8894 |
+| `blob_dir` | Data source | Supported | Reads the plain files below an S3, Google Cloud Storage or Azure prefix. |
 | `cloud_databases` | Data source | Not planned | Reads Atlas Cloud. Query the tenants with `data.sql`. |
 | `composite_schema` | Data source | Supported | Joins several schema sources. |
 | `databricks_lakebase_token` | Data source | Supported | Uses the Databricks credentials of the environment. |

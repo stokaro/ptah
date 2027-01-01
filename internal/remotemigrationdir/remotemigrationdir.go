@@ -1,10 +1,12 @@
-// Package remotemigrationdir opens a migration directory that lives in an OCI
-// registry or in object storage, named by the vendor `atlas://` spelling.
+// Package remotemigrationdir opens a migration directory that is not on disk: an
+// artifact in an OCI registry or in object storage, which the vendor `atlas://`
+// spelling can name, and the plain files below a prefix of a bucket.
 //
-// It exists so that the two places which accept such a reference -- an
-// `atlas.hcl` migration.dir and the `--dir` flag -- share one pull path. Two
-// copies would be two answers to what a pulled directory is, what transport it
-// uses, and when the fetch happens (stokaro/ptah#1210).
+// It exists so that the places which accept such a directory -- an `atlas.hcl`
+// migration.dir, the data sources that stand for one, and the `--dir` flag --
+// share one pull path. Two copies would be two answers to what a pulled
+// directory is, what transport it uses, and when the fetch happens
+// (stokaro/ptah#1210).
 package remotemigrationdir
 
 import (
@@ -14,8 +16,11 @@ import (
 	"strings"
 	"sync"
 
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migrationartifact"
+	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/ociartifact"
 )
 
@@ -46,6 +51,31 @@ func Open(ctx context.Context, reference string, storage atlasregistry.Storage) 
 	return &lazyFS{
 		fetch: func() (fs.FS, error) { return pull(ctx, strings.TrimSpace(reference), storage) },
 	}
+}
+
+// bucketLimits bounds a directory of plain files as an artifact of the same
+// directory is bounded.
+var bucketLimits = artifactstore.DirectoryLimits{
+	Listed: 100_000, Files: 10_000, FileBytes: 64 << 20, TotalBytes: 512 << 20,
+}
+
+// OpenBucket returns a filesystem over the migration files below the prefix ref
+// names, which [artifactstore.ParseDirectory] read. The files are what a local
+// directory of them would hold, `atlas.sum` included, and every other object is
+// left in the bucket. Like [Open], it reads nothing until the filesystem is
+// read, and reads the bucket once.
+func OpenBucket(ctx context.Context, ref artifactstore.Reference) fs.FS {
+	return &lazyFS{fetch: func() (fs.FS, error) {
+		files, err := artifactstore.ReadDirectory(ctx, ref, migrationsnapshot.Covers, bucketLimits)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := fsnapshot.TakeFiles(files)
+		if err != nil {
+			return nil, fmt.Errorf("read directory %s: %w", ref, err)
+		}
+		return snapshot, nil
+	}}
 }
 
 // pull resolves the reference and fetches the artifact it names.

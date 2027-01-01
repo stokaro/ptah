@@ -104,6 +104,22 @@ func (b *s3Bucket) PutIfAbsent(ctx context.Context, key string, data []byte) err
 	return classifyS3(err)
 }
 
+func (b *s3Bucket) List(ctx context.Context, prefix string, visit func(Object) error) error {
+	pages := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{Bucket: aws.String(b.bucket), Prefix: aws.String(prefix)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return classifyS3(err)
+		}
+		for _, object := range page.Contents {
+			if err := visit(Object{Key: aws.ToString(object.Key), Size: aws.ToInt64(object.Size)}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // s3Credentials marks a failure of the credential chain as [errCredentials].
 // The SDK reports a chain that found nothing with the error of its last
 // provider, which is usually the instance metadata endpoint refusing a

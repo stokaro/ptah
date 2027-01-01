@@ -633,7 +633,7 @@ The four project data sources are evaluated only when a selected environment,
 a global `lint` or `diff` block, a top-level attribute, or a `locals` value
 references them. Dependencies between locals and data sources are evaluated
 first. A declared but unreferenced recognized source is not opened or executed.
-This lazy behavior also applies to `hcl_schema`, `external_schema`,
+This lazy behavior also applies to `hcl_schema`, `external_schema`, `blob_dir`,
 `remote_dir`, `remote_schema`, `aws_rds_token`, `gcp_cloudsql_token`,
 `databricks_lakebase_token` and `azure_db_token`. A token source mints a
 short-lived password. Lakebase requires the Databricks CLI, an `endpoint`
@@ -651,6 +651,11 @@ sources merge, with each labeled part checked against the schema its label
 names. Strict CE mode refuses the block, referenced or not, as the community
 binary does. The site page `atlas/project-config.md#composite-schema-data-source`
 describes it.
+
+A referenced `blob_dir` is a read-only migration directory of the plain files below
+a bucket prefix, `atlas.sum` included. Its `url` takes the object-storage schemes,
+parameters and credentials of an artifact reference, and no tag or digest. Strict
+CE mode refuses the block, referenced or not.
 
 A referenced `remote_schema` names the OCI artifact holding a desired schema.
 `name` is required; `tag` selects a moving tag and defaults to `latest`, and

@@ -1234,7 +1234,7 @@ func (p *parser) labeledDataBlockError(block *hclsyntax.Block) error {
 		return p.blockError(block,
 			"data %q is an atlas.hcl project-config data source, not a schema declaration; declare it in atlas.hcl, where Ptah supports it",
 			label)
-	case "composite_schema", "remote_dir", "hcl_schema":
+	case "blob_dir", "composite_schema", "remote_dir", "hcl_schema":
 		return p.blockError(block,
 			"data %q is an atlas.hcl project-config data source, not a schema declaration",
 			label)

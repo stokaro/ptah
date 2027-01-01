@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	"ptah.run/internal/artifactstore"
@@ -97,5 +98,22 @@ func (b *fakeBucket) PutIfAbsent(_ context.Context, key string, data []byte) err
 		return fmt.Errorf("%s: %w", key, artifactstore.ErrObjectExists)
 	}
 	b.objects[key] = slices.Clone(data)
+	return nil
+}
+
+func (b *fakeBucket) List(_ context.Context, prefix string, visit func(artifactstore.Object) error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failWith != nil {
+		return b.failWith
+	}
+	for _, key := range slices.Sorted(maps.Keys(b.objects)) {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if err := visit(artifactstore.Object{Key: key, Size: int64(len(b.objects[key]))}); err != nil {
+			return err
+		}
+	}
 	return nil
 }

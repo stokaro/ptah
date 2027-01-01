@@ -240,8 +240,8 @@
       "note": "Uses the default Azure credential."
     },
     "blob_dir": {
-      "status": "planned",
-      "note": "stokaro/ptah#8894"
+      "status": "supported",
+      "note": "Reads the plain files below an S3, Google Cloud Storage or Azure prefix."
     },
     "cloud_databases": {
       "status": "declined",

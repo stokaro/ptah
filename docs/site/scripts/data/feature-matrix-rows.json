@@ -217,6 +217,15 @@
   },
   {
     "area": "Project config",
+    "feature": "Bucket directory project data source (data \"blob_dir\")",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Reads the plain .sql files and atlas.sum below an S3, Google Cloud Storage or Azure prefix, with bounds on their number and size. PTAH_ATLAS_STRICT_COMPAT=1 refuses it, as the community binary does.",
+    "evidence": "internal/artifactstore ReadDirectory and config/projectconfig blobDirectoryDataSource (stokaro/ptah#8894). internal/cli/atlas/blob_dir_test.go applies a directory from each of the three protocols served by internal/blobtest, and checks the checksum mismatch, the missing sum, the empty prefix and the write refusal. Measured on the pinned community binary v1.4.0: a project that declares the block answers `missing data source handler for \"blob_dir\"` at exit 1, whether or not the env reads it. The Atlas FAQ page for S3 directories states that the data source needs Atlas Pro."
+  },
+  {
+    "area": "Project config",
     "feature": "Azure database token project data source (data \"azure_db_token\")",
     "ptah": "yes",
     "atlas_oss": "no",

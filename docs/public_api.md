@@ -270,6 +270,10 @@ block with the community binary's own message; its zero value evaluates the
 block. `Config.CompositeSchema` returns the parts behind a
 `CompositeSchemaMarkerScheme` value in `Config.SchemaSources`, as a copy, and
 `Config.HasCompositeSchemaSource` reports whether a source is one.
+`AtlasLoadOptions.RejectBlobDir` does the same for a `data "blob_dir"` block; its
+zero value registers the bucket prefix as a read-only migration directory, which
+`Config.MigrationDirectorySource` returns and which reads the bucket when it is
+opened. `Config.SecurityScan` holds the merged `security` blocks.
 `AtlasLoadOptions.Context` and `LoadOptions.Context` govern project data-source
 database calls, runtime-variable reads, and subprocesses; nil uses a background
 context.

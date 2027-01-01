@@ -185,6 +185,10 @@ ptah migrations up \
   --migrations-dir "s3://acme-migrations/team/app:prod?region=eu-west-1"
 ```
 
+A directory of plain `.sql` files in a bucket is not an artifact, and
+`--migrations-dir` does not read one. An `atlas.hcl` project reads it through a
+[`data "blob_dir"` block](../../atlas/project-config/#bucket-directory-data-source).
+
 Object storage keeps no referrers, which an attached report needs. So
 `migrations up` prints a note in place of the deployment report:
 

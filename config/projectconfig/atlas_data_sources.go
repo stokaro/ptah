@@ -22,6 +22,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasruntimevar"
 	"ptah.run/internal/cloudtoken"
@@ -67,6 +68,8 @@ func (p atlasParser) resolveAtlasDataSource(block *hclsyntax.Block) (cty.Value, 
 		return p.compositeSchemaDataSource(block)
 	case "gcp_cloudsql_token":
 		return p.gcpCloudSQLTokenDataSource(block)
+	case "blob_dir":
+		return p.blobDirectoryDataSource(block)
 	case "remote_dir":
 		return p.remoteDirectoryDataSource(block)
 	case "remote_schema":
@@ -682,6 +685,8 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 		// than "Unsupported argument". Refusing the attribute here would
 		// refuse a project that binary accepts.
 		return nil
+	case "blob_dir":
+		return validateRequiredAtlasDataSourceAttrs(block, []string{"url"}, "url")
 	case "remote_dir":
 		return validateRequiredAtlasDataSourceAttrs(block, []string{"name"}, "name", "tag", "version")
 	case "remote_schema":
@@ -845,6 +850,38 @@ func (p atlasParser) azureDBTokenDataSource(block *hclsyntax.Block) (cty.Value, 
 // or not a selected env references it.
 func azureDBTokenRefusal() error {
 	return fmt.Errorf("missing data source handler for %q", "azure_db_token")
+}
+
+// blobDirRefusal is the pinned community binary's refusal of the data source,
+// reproduced where the strict policy asks for it. Measured on v1.4.0: `migrate
+// status` answers it for a project that declares the block, whether or not the
+// selected env reads it.
+func blobDirRefusal() error {
+	return fmt.Errorf("missing data source handler for %q", "blob_dir")
+}
+
+// blobDirectoryDataSource registers the migration directory that the plain files
+// below a bucket prefix are. The url is checked here, and the bucket is read
+// when the directory is first opened, as for a `data "remote_dir"`: a project
+// file is read by every verb, and one that opens no directory needs no
+// credential for the bucket.
+func (p atlasParser) blobDirectoryDataSource(block *hclsyntax.Block) (cty.Value, error) {
+	attr := block.Body.Attributes["url"]
+	raw, err := p.stringAttr("url", attr)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	ref, err := artifactstore.ParseDirectory(strings.TrimSpace(raw))
+	if err != nil {
+		return cty.NilVal, p.dataSourceError(block, "reading the url", err)
+	}
+	memURL := memDirectoryURL("/blob_dir", block.Labels[1])
+	p.migrationDirectories[memURL] = MigrationDirectorySource{
+		FileSystem: remotemigrationdir.OpenBucket(p.runContext, ref),
+		Path:       ref.String(),
+		ReadOnly:   true,
+	}
+	return cty.ObjectVal(map[string]cty.Value{"url": cty.StringVal(memURL)}), nil
 }
 
 // remoteDirectoryDataSource registers the migration directory an `atlas://`

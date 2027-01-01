@@ -88,6 +88,10 @@ type AtlasLoadOptions struct {
 	// option for its strict policy. The zero value mints the token when a
 	// selected value reaches the block.
 	RejectAzureDBToken bool
+	// RejectBlobDir rejects every data "blob_dir" declaration, as Atlas
+	// Community Edition does for a data source it has no handler for. The zero
+	// value reads the bucket when a command opens the directory.
+	RejectBlobDir bool
 	// RejectBareTxMode refuses `tx_mode = none` without quotes in a migration
 	// block, as the community binary does. The zero value reads the bare words
 	// none, file and all like the quoted ones.
@@ -328,6 +332,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.rejectCompositeSchema = opts.RejectCompositeSchema
 	p.rejectExternalSchema = opts.RejectExternalSchema
 	p.rejectAzureDBToken = opts.RejectAzureDBToken
+	p.rejectBlobDir = opts.RejectBlobDir
 	p.rejectDatabricksLakebaseToken = opts.RejectDatabricksLakebaseToken
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
@@ -535,6 +540,8 @@ type atlasParser struct {
 	// rejectAzureDBToken is [AtlasLoadOptions.RejectAzureDBToken].
 	rejectAzureDBToken            bool
 	rejectDatabricksLakebaseToken bool
+	// rejectBlobDir is [AtlasLoadOptions.RejectBlobDir].
+	rejectBlobDir bool
 }
 
 // hclSchemaVarScope is one data "hcl_schema" block's contribution to the

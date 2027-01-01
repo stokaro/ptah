@@ -39,6 +39,7 @@ Ptah accepts these local configuration blocks:
   [assembled from parts](#composite-schema-data-source)
 - `data "remote_schema"` and `data "remote_dir"` for artifacts in a
   [registry or object storage](#remote-schema-data-source)
+- `data "blob_dir"` for a [plain directory in a bucket](#bucket-directory-data-source)
 - the [cloud token sources](#cloud-database-tokens), such as
   `data "aws_rds_token"`
 - top-level `dev` for a prepared PostgreSQL dev database
@@ -1164,8 +1165,9 @@ or a local value references it. Dependencies between locals and data sources
 run first. Declaring an unreferenced source does not open a database, start a
 program, read a runtime variable, or render a directory.
 
-The lazy set also recognizes `remote_schema`, `composite_schema` and the
-three cloud token sources. `remote_schema` resolves through Ptah's OCI backend
+The lazy set also recognizes `blob_dir`, `remote_schema`, `composite_schema` and
+the three cloud token sources. `blob_dir` asks the bucket for nothing until a
+command opens the directory. `remote_schema` resolves through Ptah's OCI backend
 (see [Remote schema data source](#remote-schema-data-source)),
 `composite_schema` merges its parts (see [Composite schema data
 source](#composite-schema-data-source)), and a token source mints a password
@@ -1574,6 +1576,56 @@ repository of a project.
 root; Atlas writes its own layout, which Ptah does not read. When you move a
 project from Atlas, publish each directory again with `ptah migrations push`
 before you point the repo block at the bucket.
+
+## Bucket directory data source
+
+`data "blob_dir"` reads a migration directory of plain `.sql` files from a bucket,
+such as one that a pipeline syncs there.
+
+```hcl
+data "blob_dir" "migrations" {
+  url = "s3://acme-migrations/team/app?region=eu-west-1"
+}
+
+env "prod" {
+  url = getenv("DATABASE_URL")
+
+  migration {
+    dir = data.blob_dir.migrations.url
+  }
+}
+```
+
+`url` names the bucket and the prefix of the files. It takes the `s3://`, `gs://`
+and `azureblob://` schemes with the
+[parameters and credentials](../../operate/object-storage/#choose-a-reference) of an
+artifact reference. It takes no tag and no digest, because the prefix holds files
+and not an artifact.
+
+The files below the prefix are read as a local directory of them is. `atlas.sum` is
+one of them, and the commands that check it for a local directory check it here:
+
+```text
+Error: checksum mismatch
+```
+
+Ptah reads the migration files and their sum, and leaves every other object in the
+bucket. A prefix that holds no object is an error, since a bucket has no empty
+directory. A directory may have 10,000 files, 64 MiB in one file and 512 MiB
+together. A larger one is refused before a file is read.
+
+The directory is read-only, so `migrate new`, `migrate diff` and `migrate hash`
+refuse it. Write to a local directory and copy it to the bucket. To deploy a
+directory with a digest and a tag, publish it with `ptah-compat migrate push` and
+[name the storage in the repo block](#the-repo-block-names-the-storage) instead.
+
+The pinned community binary has no handler for the data source and refuses a
+project that declares one, referenced or not. `PTAH_ATLAS_STRICT_COMPAT=1` gives
+the same answer:
+
+```text
+Error: missing data source handler for "blob_dir"
+```
 
 ## SQL data source
 

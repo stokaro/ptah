@@ -8,9 +8,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	qt "github.com/frankban/quicktest"
+	"github.com/opencontainers/go-digest"
 
 	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/cli/schemapull"
@@ -191,6 +194,43 @@ func exerciseObjectStore(c *qt.C, repository, query string) {
 	held, err := target.TagOnce(ctx, other.Descriptor, "v1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(held.Digest, qt.Equals, pushed.Descriptor.Digest)
+	exerciseBucketDirectory(c, repository+query)
+}
+
+// exerciseBucketDirectory reads the repository as the plain objects it is made
+// of, which is how a `data "blob_dir"` reads a prefix. Each blob is stored under
+// its own digest, so the listing and the reads check themselves, and the size
+// limit is one only the service's own listing can trip.
+func exerciseBucketDirectory(c *qt.C, location string) {
+	c.Helper()
+	ref, err := artifactstore.ParseDirectory(location)
+	c.Assert(err, qt.IsNil)
+	all := func(string) bool { return true }
+	limits := artifactstore.DirectoryLimits{Listed: 1000, Files: 1000, FileBytes: 1 << 20, TotalBytes: 1 << 24}
+
+	files, err := artifactstore.ReadDirectory(c.Context(), ref, all, limits)
+
+	c.Assert(err, qt.IsNil)
+	stored, computed := blobNames(files)
+	c.Assert(stored, qt.Not(qt.HasLen), 0)
+	c.Assert(stored, qt.DeepEquals, computed)
+	c.Assert(string(files["tags/prod"]), qt.Contains, `"digest"`)
+
+	limits.FileBytes = 1
+	_, err = artifactstore.ReadDirectory(c.Context(), ref, all, limits)
+	c.Assert(err, qt.ErrorIs, artifactstore.ErrDirectoryLimit)
+}
+
+// blobNames returns the names the blobs among files are stored under, and the
+// names their contents give them.
+func blobNames(files map[string][]byte) (stored, computed []string) {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if strings.HasPrefix(name, "blobs/") {
+			stored = append(stored, name)
+			computed = append(computed, "blobs/sha256/"+digest.FromBytes(files[name]).Encoded())
+		}
+	}
+	return stored, computed
 }
 
 // TestObjectStorageArtifactsLive runs the artifact push and pull against

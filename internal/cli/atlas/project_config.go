@@ -19,6 +19,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlasargs"
 	"ptah.run/internal/atlascodes"
 	"ptah.run/internal/atlascompatpolicy"
@@ -344,11 +345,11 @@ func (p atlasProject) writeLocalDir(dir atlasargs.LocalDir) atlasargs.LocalDir {
 }
 
 // refuseWriteToReadOnlyMigrationDir stops a writing verb whose migration
-// directory came from a registry.
+// directory came from a registry or a bucket.
 //
 // Without it the verb writes nowhere and exits 0: the directory has no local
 // path, so the writer is handed the unresolved one and produces nothing, while
-// the operator is told the command succeeded and the registry is untouched
+// the operator is told the command succeeded and the store is untouched
 // (stokaro/ptah#1210).
 func (p atlasProject) refuseWriteToReadOnlyMigrationDir(dir atlasargs.LocalDir, verb string) error {
 	if !p.isVirtualMigrationDir(dir) || !p.migrationReadOnly {
@@ -358,6 +359,12 @@ func (p atlasProject) refuseWriteToReadOnlyMigrationDir(dir atlasargs.LocalDir, 
 		// The directory is refused outright, so a writing verb answers as a
 		// reading verb does rather than about a registry.
 		return p.migrationRefusal
+	}
+	if artifactstore.IsReference(p.migrationOrigin) {
+		return fmt.Errorf(
+			"%s writes to the migration directory, and %s came from a bucket, which Ptah reads and does not write "+
+				"back to; write to a local directory and copy or publish it from there",
+			verb, p.migrationOrigin)
 	}
 	return fmt.Errorf(
 		"%s writes to the migration directory, and %s came from a registry, which Ptah reads and does not write "+
@@ -483,6 +490,7 @@ func atlasProjectLoadOptions(
 		// surface mints the token from the Azure default credential chain.
 		RejectAzureDBToken:            policy.IsStrictCE(),
 		RejectDatabricksLakebaseToken: policy.IsStrictCE(),
+		RejectBlobDir:                 policy.IsStrictCE(),
 		// The community binary reads no docker block; the default surface
 		// starts the one a selected env references (stokaro/ptah#4041).
 		IgnoreDockerBlocks: policy.IsStrictCE(),
