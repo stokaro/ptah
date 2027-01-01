@@ -1,6 +1,7 @@
 package cabundle_test
 
 import (
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
@@ -93,6 +94,20 @@ func TestVerifyAuthorityOnly_HappyPath(t *testing.T) {
 			c.Assert(state.Version, qt.Equals, test.version)
 		})
 	}
+}
+
+// TestVerifyAuthorityOnly_HappyPath_KeyOutsideFIPS accepts an authority whose
+// key FIPS 140-3 mode does not allow, because this process does not run in it.
+func TestVerifyAuthorityOnly_HappyPath_KeyOutsideFIPS(t *testing.T) {
+	c := qt.New(t)
+	authority, err := testpki.NewAuthorityOnCurve("cabundle P-224", elliptic.P224())
+	c.Assert(err, qt.IsNil)
+	leaf, err := authority.Issue(anotherHost)
+	c.Assert(err, qt.IsNil)
+
+	_, err = handshake(c, startServer(c, leaf.TLS), authorityOnly(authority.Pool(), tls.VersionTLS13, nil))
+
+	c.Assert(err, qt.IsNil)
 }
 
 // TestVerifyAuthorityOnly_FailurePath_ResumedSession verifies the server of a
