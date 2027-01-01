@@ -38,13 +38,14 @@ imports of a copy of the fixture to it before the build. A `replace` directive
 cannot stand in, because the release imports its own packages by the path it
 declares.
 
-The conformance tests across releases install the suite's command from
-`provider-sdk/v0.26.0`, the oldest release that ships it, and run it against
-the fixture provider built with the in-tree SDK. The in-tree suite checks the
-fixture provider built against that release in turn. Both runs end at
-`bootstrap.start`, because the two sides speak different contract revisions;
-a release of contract 26 takes the place of v0.26.0 once the next minor needs
-a measurement across minors.
+The conformance tests across releases measure that two minors of contract 26
+work together. They install the suite's command from `provider-sdk/v0.45.1`, a
+release of contract 26.0, and run it against the fixture provider built with the
+in-tree SDK. The in-tree suite checks the fixture provider built against that
+release in turn. Both runs pass the offline calls, the live open, the read and
+the change. The same two runs with `provider-sdk/v0.26.0`, the oldest release
+that ships the suite, end at `bootstrap.start`, because the two sides speak
+different contract revisions.
 
 SDK-only proof programs under `integration/testdata` build in
 an isolated temporary module using the same workspace. They can exercise an
@@ -346,10 +347,10 @@ so a host can choose a compatible release before it downloads or starts one.
 switch them on; a feature decides whether a given host and provider use them.
 A provider built from a newer SDK keeps working with an older host of the same
 major when the host meets its minimum. An older provider can also work
-with a newer host of that major. The process tests check that different
-majors refuse each other during the handshake. They pair a contract 25
-host with a contract 26 provider and a contract 26 host with a contract 25
-provider.
+with a newer host of that major. The process tests pair the in-tree SDK with a
+release of contract 26.0 in both directions. They also check that different
+majors refuse each other during the handshake, with a contract 25 host and a
+contract 26 provider, and the reverse.
 
 **A provider of another major.** The SDK server refuses the host's `Describe`
 with `FailedPrecondition` and its own version as a `ContractVersion` in the
