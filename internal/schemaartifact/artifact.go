@@ -357,6 +357,24 @@ func Materialize(artifact Artifact, output string) ([]string, error) {
 	return writeSchemaFiles(output, contents, managed)
 }
 
+// UnwrittenLayers names the layers of a pulled artifact's filesystem that
+// [Materialize] and [MaterializeUnparsed] leave out, in name order.
+//
+// The release checks are the one such layer. They are not written because the
+// directory that holds the schema is itself a schema source, and a .sql file in
+// it would make that source ambiguous. A caller that materializes an artifact
+// says so, because the files on disk give no sign that checks exist.
+func UnwrittenLayers(artifact fs.FS) ([]string, error) {
+	_, err := fs.Stat(artifact, ChecksFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("look for the release checks layer: %w", err)
+	}
+	return []string{ChecksFileName}, nil
+}
+
 // writeSchemaFiles writes the schema at output and, when managed is not nil,
 // the row layer beside it. Neither file survives a failure to write the other.
 func writeSchemaFiles(output string, schema, managed []byte) ([]string, error) {

@@ -935,6 +935,12 @@ beside it, which is where the rows are. Both paths are printed, and
 `--schema-file` reads the pair whether it is given the HCL or the directory
 holding it.
 
+Release checks published with `--checks` are not written. The directory is
+itself a schema source, and a `checks.sql` in it would make that source
+ambiguous. The receipt says that the artifact carries checks and prints the
+`ptah db verify --checks` argument that runs them, and `--json` names
+`checks.sql` under `unwritten`. Both hold with `--skip-parse`.
+
 `--skip-parse` leaves out the HCL syntax check and the comparison of the row layer
 with the `data` blocks, for a step that holds registry credentials and must not
 report what an artifact says. The artifact type, format annotation, layer media

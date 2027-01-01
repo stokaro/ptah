@@ -404,9 +404,8 @@ trusted local registry.
 
 Four questions come up before an artifact is applied, and each has a verb.
 
-**Which aliases exist?** `ptah oci tags` lists them. The aliases are what a
-promotion moves and what a pin replaces, so this is the view that says which of
-them a repository currently carries.
+**Which aliases exist?** `ptah oci tags` lists the aliases that a repository
+carries now.
 
 ```bash
 ptah oci tags oci://ghcr.io/acme/db
@@ -420,8 +419,8 @@ DIGEST=$(ptah oci resolve oci://ghcr.io/acme/db:latest)
 ptah migrations up --db-url "$DATABASE_URL" --migrations-dir "$DIGEST"
 ```
 
-Pinning is what makes the two commands describe the same artifact. A tag moved
-between them would otherwise change what runs without changing the pipeline.
+With the pin, both commands read the same artifact even when somebody moves the
+tag between them.
 
 **What does the artifact declare?** `ptah oci inspect` reads the manifest and
 stops there — the descriptor, the artifact type, the subject when the artifact
@@ -640,8 +639,12 @@ HCL names `managed-data.json` for inline declarations and retains the
 original file name for YAML declarations. Keep the pair together.
 `--schema-file` reads every table's rows from the layer beside the HCL,
 whether you name the HCL or the directory holding it. Neither file is written
-when the other cannot be, because a canonical HCL beside a missing row layer
-reads exactly like an artifact that declares no rows.
+when the other cannot be: an HCL without its row layer reads like an artifact
+that declares no rows.
+
+Release checks stay in the artifact. The receipt then prints a `Not written`
+line with the `ptah db verify --checks` reference that runs them, and `--json`
+lists `checks.sql` under `unwritten`.
 
 ### Pull without reading the schema
 
