@@ -7,11 +7,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -20,7 +18,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbreset"
-	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/dbschema/schematx"
 	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/mysqlsystemdb"
@@ -94,15 +92,9 @@ func versionIsAmbiguousForPrivileges(version string) bool {
 	return false
 }
 
-type transactionWriter struct {
-	beginContext     context.Context
-	canceledRollback bool
-	mu               sync.Mutex
-	tx               *sql.Tx
-	schema           string
-	// dialect is the engine the connection reached, as [Writer] keeps it.
-	dialect string
-	dryRun  bool
+// executer runs a statement on the writer's own connection or in a transaction.
+type executer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 // NewMySQLWriter creates a new MySQL-family schema writer.
@@ -170,97 +162,45 @@ func newMySQLWriter(
 // and must be escaped via quoteIdent before being substituted in.
 func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
+		schematx.LogStatement(ctx, sqlExpr, args)
 		return nil
 	}
 	if w.db == nil {
 		return fmt.Errorf("no database connection")
 	}
+	_, err := w.execute(ctx, w.db, sqlExpr, args)
+	return err
+}
 
-	_, err := w.db.ExecContext(ctx, sqlExpr, args...)
+// execute runs one statement on target and explains a failure: a refused
+// routine privilege says which account lacks it.
+func (w *Writer) execute(ctx context.Context, target executer, sqlExpr string, args []any) (sql.Result, error) {
+	result, err := target.ExecContext(ctx, sqlExpr, args...)
 	if err != nil {
 		if refusal := describeRoutinePrivilegeRefusal(w.dialect, err, sqlExpr); refusal != nil {
-			return refusal
+			return nil, refusal
 		}
-		return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+		return nil, fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)
 	}
-	return nil
+	return result, nil
 }
 
 // BeginTransaction starts a transaction and returns a transaction-scoped
 // writer. The parent writer keeps no active transaction state.
 func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would begin transaction")
-		return &transactionWriter{schema: w.schema, dialect: w.dialect, dryRun: true}, nil
+		return schematx.DryRun("transaction"), nil
 	}
-	if w.db == nil {
-		return nil, fmt.Errorf("no database connection")
-	}
-
-	tx, err := w.db.BeginTx(ctx, nil)
+	tx, err := schematx.Begin(ctx, schematx.On(w.db), schematx.Steps{
+		Execute: func(ctx context.Context, open *schematx.Open, sqlExpr string, args []any) (sql.Result, error) {
+			return w.execute(ctx, open.Tx, sqlExpr, args)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema, dialect: w.dialect}, nil
+	return tx, nil
 }
-
-// ExecuteSQL executes SQL against the transaction.
-func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	_, err := w.tx.ExecContext(ctx, sqlExpr, args...)
-	if err != nil {
-		if refusal := describeRoutinePrivilegeRefusal(w.dialect, err, sqlExpr); refusal != nil {
-			return refusal
-		}
-		return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)
-	}
-	return nil
-}
-
-// Commit commits the transaction.
-func (w *transactionWriter) Commit() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would commit transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	err := w.tx.Commit()
-	w.tx = nil
-	return err
-}
-
-// Rollback rolls back the transaction.
-func (w *transactionWriter) Rollback() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would rollback transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil
-	}
-	err := w.tx.Rollback()
-	w.canceledRollback = w.beginContext != nil && w.beginContext.Err() != nil
-	w.tx = nil
-	return err
-}
-
-// IsDryRun returns whether dry-run mode is enabled.
-func (w *transactionWriter) IsDryRun() bool { return w.dryRun }
 
 type cleanupObject struct {
 	Name string
@@ -1869,22 +1809,4 @@ func (w *Writer) SetDryRun(dryRun bool) {
 // IsDryRun returns whether dry run mode is enabled
 func (w *Writer) IsDryRun() bool {
 	return w.dryRun
-}
-
-// RolledBackByCancellation reports cancellation of the database/sql transaction
-// context observed after Rollback. A canceled statement context is insufficient.
-func (w *transactionWriter) RolledBackByCancellation() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.canceledRollback
-}
-
-// SchemaQueryRunner binds schema and data reads to this live transaction.
-func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.dryRun || w.tx == nil {
-		return nil
-	}
-	return sqlrunner.NewTx(w.tx)
 }
