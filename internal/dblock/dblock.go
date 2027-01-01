@@ -6,9 +6,9 @@
 // calls that take and give back its lock, and dblock owns the rest: the
 // session the lock lives on, the watch that reports a lost lock, the timeout
 // and loss errors, and what happens to a session after a failed acquisition.
-// The services of the engines Ptah ships are listed by
-// internal/dblockext/builtin, and [Register] adds those of an engine it does
-// not ship. A dialect without a lock service acquires an explicit no-op lock,
+// The services are listed by internal/dblockext/builtin. An engine that an
+// executable provider serves takes its lock through the provider's session
+// instead. A dialect without a lock service acquires an explicit no-op lock,
 // so callers make a capability decision through [Lock.Supported] instead of
 // failing or silently diverging per dialect.
 package dblock
@@ -19,12 +19,10 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/url"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"ptah.run/catalog"
@@ -72,86 +70,16 @@ func IsTimeout(err error) bool {
 	return errors.As(err, &target)
 }
 
-// ErrInvalidRegistration identifies lock services [Register] refuses.
-var ErrInvalidRegistration = errors.New("invalid lock service registration")
+// lookup answers the lock services of a canonical dialect name. A test replaces
+// it to take a lock that no server has to hold.
+var lookup = builtin.Lookup
 
-// registered holds the lock services [Register] added. The built-in ones are
-// never in it.
-var registered = struct {
-	mu       sync.RWMutex
-	services map[string]dblockext.Services
-}{services: make(map[string]dblockext.Services)}
-
-// Register adds the lock services of dialects Ptah does not ship, for the
-// composition root of a program that selects such a dialect. Each dialect is
-// the canonical name of a dialect the process registry describes
-// (platform.Register), and no other lock service serves it. Each Services
-// value takes a lock, through Session or Separate and not both, and an
-// Exclusion check and ReleasedByCommit go with a Session lock only. Every
-// refusal wraps
-// [ErrInvalidRegistration], and on a refusal nothing is added.
-//
-// Registration only adds, and lasts for the rest of the process. Register is
-// safe for concurrent use, with itself and with every reader.
-func Register(services ...dblockext.Services) error {
-	registered.mu.Lock()
-	defer registered.mu.Unlock()
-	added := make(map[string]dblockext.Services)
-	for _, served := range services {
-		if err := validServices(served); err != nil {
-			return err
-		}
-		for _, dialect := range served.Dialects {
-			if dialect == "" || platform.NormalizeDialect(dialect) != dialect {
-				return fmt.Errorf("%w: %q is not the canonical name of a described dialect",
-					ErrInvalidRegistration, dialect)
-			}
-			_, again := added[dialect]
-			_, taken := registered.services[dialect]
-			if again || taken || builtin.Lookup(dialect).Locks() {
-				return fmt.Errorf("%w: dialect %q already has a lock service", ErrInvalidRegistration, dialect)
-			}
-			added[dialect] = served
-		}
-	}
-	maps.Copy(registered.services, added)
-	return nil
-}
-
-// validServices refuses services no lock can be taken through.
-func validServices(served dblockext.Services) error {
-	switch {
-	case len(served.Dialects) == 0:
-		return fmt.Errorf("%w: the services name no dialect", ErrInvalidRegistration)
-	case !served.Locks():
-		return fmt.Errorf("%w: the services of %q take no lock", ErrInvalidRegistration, served.Dialects)
-	case served.Session != nil && served.Separate != nil:
-		return fmt.Errorf("%w: the services of %q take a session lock and a separate one",
-			ErrInvalidRegistration, served.Dialects)
-	case served.Exclusion != nil && served.Session == nil:
-		return fmt.Errorf("%w: the services of %q check the exclusion of a lock no session holds",
-			ErrInvalidRegistration, served.Dialects)
-	case served.ReleasedByCommit && served.Session == nil:
-		return fmt.Errorf("%w: the services of %q say a commit releases a lock no session holds",
-			ErrInvalidRegistration, served.Dialects)
-	default:
-		return nil
-	}
-}
-
-// servicesOf returns the lock services of the dialect a spelling selects: a
-// built-in one, one [Register] added, or the zero Services, which take no lock.
-// It is the one answer to whether a dialect locks: [Supported] and
-// [SupportedDialects] ask it before anything is connected, and the
-// acquisition takes the lock through what it returns.
+// servicesOf returns the lock services of the dialect a spelling selects, or the
+// zero Services, which take no lock. It is the one answer to whether a dialect
+// locks: [Supported] and [SupportedDialects] ask it before anything is
+// connected, and the acquisition takes the lock through what it returns.
 func servicesOf(dialect string) dblockext.Services {
-	canonical := platform.NormalizeDialect(dialect)
-	if served := builtin.Lookup(canonical); served.Locks() {
-		return served
-	}
-	registered.mu.RLock()
-	defer registered.mu.RUnlock()
-	return registered.services[canonical]
+	return lookup(platform.NormalizeDialect(dialect))
 }
 
 // Supported reports whether dialect has session-scoped advisory-lock
