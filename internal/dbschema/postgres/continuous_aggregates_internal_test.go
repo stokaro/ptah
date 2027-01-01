@@ -61,11 +61,7 @@ func TestHasTimescaleExtension_DecidesWhetherTheCatalogIsAskedAtAll(t *testing.T
 			want:       false,
 		},
 		{
-			// A read whose preset left the extension list out reports none,
-			// and that is the right answer for the targets it happens to:
-			// neither Spanner nor a catalog without pg_extension has
-			// TimescaleDB.
-			name:       "a read that did not look",
+			name:       "a server without extensions",
 			extensions: nil,
 			want:       false,
 		},

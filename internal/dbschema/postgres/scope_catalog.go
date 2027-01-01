@@ -11,8 +11,8 @@ import (
 // ScopeCatalog returns what the PostgreSQL family's catalog answers about the
 // schemas and base tables a connection reaches, read through pg_namespace and
 // pg_class. It is offered on every dialect the writer serves: PostgreSQL,
-// CockroachDB, YugabyteDB and Spanner each answer these reads, with the
-// differences the predicates below name. Which schemas belong to the realm is
+// CockroachDB and YugabyteDB each answer these reads, with the differences
+// the predicates below name. Which schemas belong to the realm is
 // the writer's dialect's, as its cleanup reads them.
 func (w *PostgreSQLWriter) ScopeCatalog() dbreset.ScopeCatalog {
 	return postgresScopeCatalog{dialect: w.dialect}
@@ -35,7 +35,7 @@ type postgresScopeCatalog struct {
 // exit 0. [postgresUserTable] says which tables of those the pinned binary
 // does not count.
 func (postgresScopeCatalog) Tables(
-	ctx context.Context, q dbreset.Querier, caps capability.Capabilities, schema string,
+	ctx context.Context, q dbreset.Querier, _ capability.Capabilities, schema string,
 ) ([]dbreset.ScopeTable, error) {
 	query := `
 			SELECT n.nspname, c.relname
@@ -43,7 +43,7 @@ func (postgresScopeCatalog) Tables(
 			JOIN pg_namespace n ON n.oid = c.relnamespace
 			WHERE n.nspname = COALESCE(NULLIF($1, ''), current_schema())
 			  AND c.relkind IN ('r', 'p')
-			  AND ` + postgresUserTable(caps) + `
+			  AND ` + postgresUserTable + `
 			ORDER BY c.relname`
 	return dbreset.QueryScopeTables(ctx, q, query, schema)
 }
@@ -65,7 +65,7 @@ func (postgresScopeCatalog) Tables(
 // that schema holds a table the user created. What this read adds is the
 // tables, which the check needs and inspection does not.
 func (s postgresScopeCatalog) Realm(
-	ctx context.Context, q dbreset.Querier, caps capability.Capabilities,
+	ctx context.Context, q dbreset.Querier, _ capability.Capabilities,
 ) ([]dbreset.ScopeTable, error) {
 	query := `
 		SELECT n.nspname, COALESCE(c.relname, '')
@@ -73,8 +73,8 @@ func (s postgresScopeCatalog) Realm(
 		LEFT JOIN pg_class c
 		  ON c.relnamespace = n.oid
 		 AND c.relkind IN ('r', 'p')
-		 AND ` + postgresUserTable(caps) + `
-		WHERE ` + pgsystemschema.PostgresDescribedSchemasPredicate(s.dialect, caps) + `
+		 AND ` + postgresUserTable + `
+		WHERE ` + pgsystemschema.PostgresDescribedSchemasPredicate(s.dialect) + `
 		ORDER BY n.nspname, c.relname`
 	return dbreset.QueryScopeTables(ctx, q, query)
 }
@@ -82,16 +82,16 @@ func (s postgresScopeCatalog) Realm(
 // RealmSchemas lists every schema of the database that a realm-scoped read
 // describes, through the predicate [postgresScopeCatalog.Realm] reads.
 func (s postgresScopeCatalog) RealmSchemas(
-	ctx context.Context, q dbreset.Querier, caps capability.Capabilities,
+	ctx context.Context, q dbreset.Querier, _ capability.Capabilities,
 ) ([]string, error) {
 	query := `
 		SELECT n.nspname
 		FROM pg_namespace n
-		WHERE ` + pgsystemschema.PostgresDescribedSchemasPredicate(s.dialect, caps)
+		WHERE ` + pgsystemschema.PostgresDescribedSchemasPredicate(s.dialect)
 	return dbreset.QueryNames(ctx, q, query)
 }
 
-// postgresUserTable returns the predicate over a `pg_class c` that keeps the
+// postgresUserTable is the predicate over a `pg_class c` that keeps the
 // tables the pinned binary counts, which is fewer than every table in the
 // catalog. Measured against v1.3.0 on PostgreSQL 18 with its inspector's own
 // table query as the reference:
@@ -112,20 +112,10 @@ func (s postgresScopeCatalog) RealmSchemas(
 // NULL for relispartition on every table, measured on 26.2, and `NOT NULL`
 // would leave out every table there, so a dev database holding one would read
 // as clean and be reset.
-//
-// The extension arm reads pg_depend and is gated on
-// [capability.CatalogDependencies] for the reason
-// [pgsystemschema.PostgresDescribedSchemasPredicate] gives.
-func postgresUserTable(caps capability.Capabilities) string {
-	predicate := `c.relispartition IS NOT TRUE`
-	if !caps.Has(capability.CatalogDependencies) {
-		return predicate
-	}
-	return predicate + `
+const postgresUserTable = `c.relispartition IS NOT TRUE
 			  AND NOT EXISTS (
 			        SELECT 1
 			        FROM pg_depend d
 			        WHERE d.classid = 'pg_class'::regclass
 			          AND d.objid = c.oid
 			          AND d.deptype = 'e')`
-}

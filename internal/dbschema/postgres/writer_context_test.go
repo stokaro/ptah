@@ -113,6 +113,22 @@ func TestWriterDropAllTables_RollsBackOnFailure(t *testing.T) {
 	c.Assert(db.RollbackCount(), qt.Equals, 1)
 }
 
+// An object the catalog lists without the statement that drops it stops the
+// cleanup before anything is dropped. Skipped, it would be left behind by a
+// cleanup that reports success.
+func TestWriterDropAllTables_RefusesAnObjectWithoutAStatement(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenWithExec(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		return postgresCleanupCatalogQuery(query, "PostgreSQL 18.0", [][]driver.Value{{"table", "public", "users", nil, nil}})
+	}, nil)
+	writer := postgres.NewPostgreSQLWriter(db.SQL, "public")
+
+	err := writer.DropAllTables(t.Context())
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*failed to scan schema object: .*drop_statement.*`)
+	c.Assert(db.ExecCount(), qt.Equals, 0)
+}
+
 func TestWriterDropAllTables_RejectsSchemaScopedExtensions(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenWithExec(t, postgresSchemaScopedExtensionQuery, nil)
@@ -1487,6 +1503,7 @@ func postgresPartitionEdgeQuery(test postgresPartitionEdgeTest) func(
 			"table",
 			"public",
 			test.managedName,
+			nil,
 			`DROP TABLE IF EXISTS "public".` + quotePostgresTestIdent(test.managedName) + ` RESTRICT`,
 		}})
 	}

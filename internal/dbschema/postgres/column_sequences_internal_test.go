@@ -168,25 +168,6 @@ func TestReadColumnSequences_LeavesADefaultOfTwoSequencesUnnamed(t *testing.T) {
 	c.Assert(columns["t_mix"][0].DefaultSequenceSchema, qt.Equals, "")
 }
 
-// A catalog without pg_depend is not asked, and keeps what the column read
-// reported: the owner stays, and the default draws from the reported sequence.
-func TestReadColumnSequences_KeepsTheOwnerWithoutCatalogLinks(t *testing.T) {
-	c := qt.New(t)
-	db := dbtest.Open(t, columnSequenceRows())
-	reader := &Reader{
-		db: db.SQL, dialect: platform.Postgres, schema: "public",
-		caps: capability.Postgres18().With(capability.CatalogDependencies, false),
-	}
-	columns := borrowedSequenceColumns()
-
-	c.Assert(reader.readColumnSequences(t.Context(), "public", columns, borrowedSequenceReported), qt.IsNil)
-
-	c.Assert(columns["t_borrow"][0].OwnedSequence, qt.Equals, "t_owner_id_seq")
-	c.Assert(columns["t_borrow"][0].IsAutoIncrement, qt.IsTrue)
-	c.Assert(columns["t_borrow"][0].DefaultSequence, qt.Equals, "t_owner_id_seq")
-	c.Assert(db.QueryCount(), qt.Equals, 0)
-}
-
 // A serial column whose sequence has another type than its own names that type,
 // and one whose sequence has the column's own type names none. The server keeps
 // the sequence of an identity column at the column's type, so nothing is named

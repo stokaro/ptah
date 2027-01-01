@@ -58,7 +58,7 @@ func (w *PostgreSQLWriter) returnToStartingPointOver(
 	kept dbreset.Kept,
 	capabilities postgresCleanupCapabilities,
 ) error {
-	if w.readsDatabaseArtifacts(capabilities) {
+	if capabilities.inspectDatabaseArtifacts {
 		if err := settleDatabaseScopedArtifacts(ctx, tx, kept); err != nil {
 			return err
 		}
@@ -98,7 +98,7 @@ func (w *PostgreSQLWriter) returnToStartingPointOver(
 			return fmt.Errorf("the dev database still differs from its starting point after the reset: %s", plan[0].SQL)
 		}
 	}
-	if w.readsDatabaseArtifacts(capabilities) {
+	if capabilities.inspectDatabaseArtifacts {
 		if err := verifyKeptDatabaseScopedArtifacts(ctx, tx, kept.Artifacts); err != nil {
 			return err
 		}

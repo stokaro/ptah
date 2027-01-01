@@ -2,8 +2,7 @@ package postgres
 
 // White-box testing required: the comment of a domain, a composite and a range
 // type is a projection of readDomainsForSchema, readCompositesForSchema and
-// readRangesForSchema, which are unexported, and the column is read only when
-// the target resolves pg_catalog's helpers. The fake below answers the
+// readRangesForSchema, which are unexported. The fake below answers the
 // projection the query spells rather than a fixed row, so a read that stops
 // asking for the comment reads none.
 
@@ -74,30 +73,13 @@ func typeComments(ctx context.Context, reader *Reader) ([]string, error) {
 	return []string{domains[0].Value.(*pgtype.ObservedDomain).Comment, composites[0].Value.(*pgtype.ObservedComposite).Comment, ranges[0].Value.(*pgtype.ObservedRange).Comment}, nil
 }
 
-// A domain's, a composite's and a range's comment are read where the target
-// resolves obj_description, and read as none where it does not
-// (stokaro/ptah#3627).
+// TestReadTypeComments reads the comment of a domain, a composite type and a
+// range type.
 func TestReadTypeComments(t *testing.T) {
-	tests := []struct {
-		name string
-		caps capability.Capabilities
-		want []string
-	}{
-		{name: "a target with the catalog helpers", caps: capability.Postgres18(), want: []string{"note", "note", "note"}},
-		{
-			name: "a target without them",
-			caps: capability.Postgres18().With(capability.PostgresCatalogFunctions, false),
-			want: []string{"", "", ""},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
+	c := qt.New(t)
 
-			comments, err := typeComments(t.Context(), commentedTypeServer(c, test.caps))
+	comments, err := typeComments(t.Context(), commentedTypeServer(c, capability.Postgres18()))
 
-			c.Assert(err, qt.IsNil)
-			c.Assert(comments, qt.DeepEquals, test.want)
-		})
-	}
+	c.Assert(err, qt.IsNil)
+	c.Assert(comments, qt.DeepEquals, []string{"note", "note", "note"})
 }

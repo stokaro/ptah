@@ -8,7 +8,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 )
 
 // dependenciesQuery lists the normal dependencies pg_depend records from an
@@ -98,8 +97,8 @@ const dependenciesQuery = `
 // readDependencies records in schema what pg_depend says each object of the
 // schemas read depends on; see [catalog.Database.Dependencies].
 //
-// It reads nothing where pg_depend is missing, and nothing on CockroachDB,
-// whose pg_depend records no edge from a table's objects to a routine.
+// It reads nothing on CockroachDB, whose pg_depend records no edge from a
+// table's objects to a routine.
 // Measured on CockroachDB v26.4.1: with an expression index, a partial-index
 // predicate, a policy and a default each calling a function of their own,
 // pg_depend holds no row with pg_proc on either side, and the server still
@@ -107,7 +106,7 @@ const dependenciesQuery = `
 // empty answer would tell a comparison that the table needs nothing, so the
 // map stays nil and the comparison reads the expressions instead.
 func (r *Reader) readDependencies(ctx context.Context, schema *catalog.Database) error {
-	if !r.caps.Has(capability.CatalogDependencies) || r.dialect == platform.CockroachDB {
+	if r.dialect == platform.CockroachDB {
 		return nil
 	}
 	schemas := r.schemasToRead()

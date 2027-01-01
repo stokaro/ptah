@@ -123,9 +123,8 @@ func NewPostgreSQLWriter(db *sql.DB, schema string) *PostgreSQLWriter {
 // NewPostgreSQLWriterForRunner creates a writer bound to a pool or pinned
 // database session.
 //
-// It assumes the server accepts DDL inside a transaction, answers a recursive
-// catalog query, and has pg_depend -- which every PostgreSQL-family engine
-// except Spanner does. Callers that know the dialect should use
+// It assumes the server accepts DDL inside a transaction and answers a
+// recursive catalog query. Callers that know the dialect should use
 // [NewPostgreSQLWriterForRunnerWithCapabilities].
 func NewPostgreSQLWriterForRunner(
 	runner sqlrunner.Runner,
@@ -133,19 +132,9 @@ func NewPostgreSQLWriterForRunner(
 ) *PostgreSQLWriter {
 	return NewPostgreSQLWriterForRunnerWithCapabilities(
 		runner, schema, "", capability.Of(map[capability.Capability]bool{
-			capability.DDLInsideTransaction: true,
-			capability.CatalogRecursiveCTE:  true,
-			// pg_depend, for the same reason as the two above: every
-			// PostgreSQL-family engine has it except Spanner, and a Spanner
-			// caller knows its dialect and passes its own set. Leaving it out
-			// made the cleanup query drop its extension-owned-routine filter
-			// on every caller that used this constructor, which is most of them
-			// (stokaro/ptah#1811).
-			capability.CatalogDependencies:      true,
+			capability.DDLInsideTransaction:     true,
+			capability.CatalogRecursiveCTE:      true,
 			capability.CatalogDefaultPrivileges: true,
-			// format(), likewise: it assembles every DROP the query returns,
-			// and only a catalog emulation lacks it.
-			capability.PostgresCatalogFunctions: true,
 			// The object kinds whose cleanup branches are gated. A caller that
 			// does not name its dialect gets the full query, which is what
 			// every PostgreSQL-family engine can answer.
@@ -158,17 +147,6 @@ func NewPostgreSQLWriterForRunner(
 			// pg_inherits, for the same reason: a caller that does not name its
 			// dialect gets the full set of checks.
 			capability.CatalogPartitions: true,
-			// False, and written down rather than left out. A set answers a key
-			// or it does not, and Has reports false for both -- so a key this
-			// package consults and the set omits reads as a decision nobody
-			// made (stokaro/ptah#2315).
-			//
-			// The decision here is the one stokaro/ptah#1811 measured: Spanner
-			// behind PGAdapter refuses `DROP CONSTRAINT IF EXISTS`, and
-			// dropping unguarded is safe on this path because the cleanup
-			// enumerates from the catalog a moment earlier. See
-			// [constraintDropGuard].
-			capability.DropConstraintIfExists: false,
 		}))
 }
 
@@ -360,8 +338,7 @@ type postgresCleanupObject struct {
 	// other kind. A constraint is dropped through its table, so its own name is
 	// not enough to build the statement.
 	Qualifier string
-	// Statement is the DROP the server assembled. It is empty on a server
-	// without format(), where [buildCleanupStatement] assembles it instead.
+	// Statement is the DROP the server assembled with format().
 	Statement string
 }
 
@@ -1009,7 +986,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	query = strings.ReplaceAll(query, "{{SYSTEM_EXTENSION_FILTER}}", extensionFilter)
 	query = w.cleanupCatalogQuery(query)
 	query = strings.ReplaceAll(
-		query, "{{EXTENSION_OWNED_ROUTINE_FILTER}}", extensionOwnedRoutineFilter(w.caps))
+		query, "{{EXTENSION_OWNED_ROUTINE_FILTER}}", extensionOwnedRoutineFilter)
 	if (scope.realm || len(scope.systemExtensions) > 0) && extensionOwnershipReadable(w.caps) {
 		query = withExtensionOwnedFilters(query)
 	} else {
@@ -1020,7 +997,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 		return nil, fmt.Errorf("failed to query schema objects: %w", err)
 	}
 	defer rows.Close()
-	objects, err := scanCleanupObjects(rows, w.caps)
+	objects, err := scanCleanupObjects(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -1032,25 +1009,18 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	return append(objects, privileges...), nil
 }
 
-// scanCleanupObjects reads the objects the cleanup query lists, building the
-// statement of each object the query gives none.
-func scanCleanupObjects(rows *sql.Rows, caps capability.Capabilities) ([]postgresCleanupObject, error) {
+// scanCleanupObjects reads the objects the cleanup query lists, each with the
+// statement that drops it. An object without one fails the read: a skipped
+// drop would report a clean database that still holds the object.
+func scanCleanupObjects(rows *sql.Rows) ([]postgresCleanupObject, error) {
 	var objects []postgresCleanupObject
 	for rows.Next() {
 		var object postgresCleanupObject
-		var qualifier, statement sql.NullString
-		if err := rows.Scan(&object.Kind, &object.Schema, &object.Name, &qualifier, &statement); err != nil {
+		var qualifier sql.NullString
+		if err := rows.Scan(&object.Kind, &object.Schema, &object.Name, &qualifier, &object.Statement); err != nil {
 			return nil, fmt.Errorf("failed to scan schema object: %w", err)
 		}
 		object.Qualifier = qualifier.String
-		object.Statement = statement.String
-		if object.Statement == "" {
-			built, err := buildCleanupStatement(object, caps)
-			if err != nil {
-				return nil, err
-			}
-			object.Statement = built
-		}
 		objects = append(objects, object)
 	}
 	if err := rows.Err(); err != nil {
@@ -1229,31 +1199,9 @@ const (
 	flatViewOrdering
 )
 
-// extensionOwnedRoutineFilter returns the clause that keeps an extension's own
-// routines out of the cleanup, or an empty string on a server whose catalog
-// cannot answer the question.
-//
-// The clause reads pg_depend. That relation is exactly what
-// capability.CatalogDependencies names, and a MISSING relation cannot be stood
-// in for by a constant the way a missing function can -- the statement fails to
-// parse before any row is read, so the whole cleanup query dies rather than one
-// column coming back null. Measured on the Cloud Spanner emulator through
-// PGAdapter 0.55.2: `relation "pg_depend" does not exist` (stokaro/ptah#1811).
-//
-// Dropping the clause there is safe rather than merely necessary. It exists to
-// skip routines an extension owns, and a server with no pg_depend has no
-// extension-owned routines to skip: on Spanner's PostgreSQL interface the
-// preset already reports no extensions and no user functions, so the filter
-// removes nothing it would have removed.
-//
-// The reader honors this key too (stokaro/ptah#942). Without the same
-// treatment on the cleanup path, a scenario that creates a table cannot clean
-// up after itself on Spanner even with the transaction half in place.
-func extensionOwnedRoutineFilter(caps capability.Capabilities) string {
-	if !caps.Has(capability.CatalogDependencies) {
-		return ""
-	}
-	return `
+// extensionOwnedRoutineFilter is the clause that keeps an extension's own
+// routines out of the cleanup.
+const extensionOwnedRoutineFilter = `
 			  AND NOT EXISTS (
 				SELECT 1
 				FROM pg_depend d
@@ -1261,7 +1209,6 @@ func extensionOwnedRoutineFilter(caps capability.Capabilities) string {
 				  AND d.objid = p.oid
 				  AND d.deptype = 'i'
 			  )`
-}
 
 // extensionOwnedCTE names every object an extension owns: its members, and
 // what depends on a member internally or automatically, such as a member
@@ -1292,11 +1239,11 @@ const extensionOwnedCTE = `
 		),`
 
 // extensionOwnershipReadable reports whether the catalog can answer what an
-// extension owns: the closure reads pg_depend and needs a recursive query.
-// These are the two keys the recursive view ordering already reads, so a server
-// that orders views flat reads no ownership either.
+// extension owns: the closure over pg_depend needs a recursive query. This is
+// the key the recursive view ordering reads too, so a server that orders views
+// flat reads no ownership either.
 func extensionOwnershipReadable(caps capability.Capabilities) bool {
-	return caps.Has(capability.CatalogRecursiveCTE) && caps.Has(capability.CatalogDependencies)
+	return caps.Has(capability.CatalogRecursiveCTE)
 }
 
 // recursiveKeyword returns the keyword a query needs when it carries the
@@ -1440,19 +1387,9 @@ func (w *PostgreSQLWriter) collectGlobalDefaultPrivilegeResets(
 
 // viewOrderingShapeFor picks the shape a server can answer.
 //
-// It asks TWO questions, because the recursive shape needs two different things
-// and they are separate facts about a server. The walk is spelled `WITH
-// RECURSIVE`, which CatalogRecursiveCTE reports, and it joins pg_depend, which
-// CatalogDependencies reports. Asking only the first conflates them: a server
-// with recursive CTEs and no pg_depend would be handed a query naming a
-// relation it does not have, and a missing relation is a parse failure that
-// costs the whole cleanup rather than the ordering (stokaro/ptah#1811).
-//
-// No declared preset is that server today -- Spanner reports neither -- so this
-// changes no behavior. It states the dependency the query actually has, instead
-// of one that happens to coincide with it.
+// The walk is spelled `WITH RECURSIVE`, which CatalogRecursiveCTE reports.
 func viewOrderingShapeFor(caps capability.Capabilities) viewOrderingShape {
-	if caps.Has(capability.CatalogRecursiveCTE) && caps.Has(capability.CatalogDependencies) {
+	if caps.Has(capability.CatalogRecursiveCTE) {
 		return recursiveViewOrdering
 	}
 	return flatViewOrdering
@@ -1493,13 +1430,6 @@ const cleanupRoutineArguments = `CASE WHEN p.prokind = 'a' AND p.pronargs = 0 TH
 
 // cleanupDropExpressions are the server-side statement builders, one per
 // branch of cleanup_objects, in the order the branches appear.
-//
-// They are templated out of the query rather than written inline so the same
-// query can be built without them. Every one is a format() call, and format is
-// exactly what a server emulating PostgreSQL's catalog need not have: measured
-// on the Cloud Spanner emulator through PGAdapter 0.55.2, the cleanup query
-// answers `Postgres function format(text, text) is not supported` and dies
-// before a row is read (stokaro/ptah#1811).
 var cleanupDropExpressions = []string{
 	`format('DROP EXTENSION IF EXISTS %I RESTRICT', e.extname)`,
 	`format(
@@ -1549,110 +1479,11 @@ var cleanupDropExpressions = []string{
 				)`,
 }
 
-// cleanupDropVerbs maps the object_kind the query already reports onto the DROP
-// keyword for it.
-//
-// The kinds are not invented here: the relation branch of cleanup_objects
-// already resolves relkind into exactly these words, so the mapping is one to
-// one with what the server answers rather than a second opinion about it.
-var cleanupDropVerbs = map[string]string{
-	"table":             "TABLE",
-	"index":             "INDEX",
-	"view":              "VIEW",
-	"materialized view": "MATERIALIZED VIEW",
-	"foreign table":     "FOREIGN TABLE",
-	"sequence":          "SEQUENCE",
-	"type":              "TYPE",
-	"collation":         "COLLATION",
-}
-
-// constraintDropGuard is the IF EXISTS a constraint drop carries, or nothing on
-// a target that refuses the guard inside ALTER.
-//
-// The other kinds here keep theirs unconditionally, and the asymmetry is the
-// engine's rather than this function's: measured on the Cloud Spanner emulator
-// behind PGAdapter 0.55.2, `DROP TABLE IF EXISTS` is accepted while
-// `ALTER TABLE ... DROP CONSTRAINT IF EXISTS ... RESTRICT` answers
-// `<IF [NOT] EXISTS> is not supported in <ALTER> statement operations`
-// (SQLSTATE P0001). The same statement without the guard is accepted.
-//
-// Dropping unguarded is safe here because the cleanup enumerates the
-// constraints it drops from the catalog a moment earlier, so the object exists.
-// The guard was protecting against a race this path does not have
-// (stokaro/ptah#1811).
-func constraintDropGuard(caps capability.Capabilities) string {
-	if caps.Has(capability.DropConstraintIfExists) {
-		return "IF EXISTS "
-	}
-	return ""
-}
-
-// buildCleanupStatement assembles the DROP a server without format() could not
-// assemble for itself.
-//
-// Identifiers go through sqlident.Quote rather than being concatenated: %I is
-// doing real work in the query this replaces, and a relation named `a"b` is
-// what it protects against.
-//
-// An unknown kind is an error rather than a skip. A skipped DROP is a cleanup
-// that reports success and leaves the object behind, which is the failure this
-// whole path exists to avoid. On the one server that reaches this code the
-// unknown branch is unreachable: its preset reports no extensions and no user
-// functions, and pg_proc, pg_extension and pg_sequence answer zero rows
-// (stokaro/ptah#1811).
-func buildCleanupStatement(object postgresCleanupObject, caps capability.Capabilities) (string, error) {
-	name := sqlident.Quote(platform.Postgres, object.Schema) + "." + sqlident.Quote(platform.Postgres, object.Name)
-	if object.Kind == "extension" {
-		// An extension is database-scoped: DROP EXTENSION takes a bare name,
-		// and qualifying it with the schema it happens to live in is a syntax
-		// error rather than a stricter statement.
-		return "DROP EXTENSION IF EXISTS " + sqlident.Quote(platform.Postgres, object.Name) + " RESTRICT", nil
-	}
-	if object.Kind == "policy" {
-		// Nothing depends on a policy, so its drop takes no RESTRICT.
-		if object.Qualifier == "" {
-			return "", fmt.Errorf("cleanup: policy %q names no table to drop it from", object.Name)
-		}
-		return "DROP POLICY IF EXISTS " + sqlident.Quote(platform.Postgres, object.Name) + " ON " +
-			sqlident.Quote(platform.Postgres, object.Schema) + "." + sqlident.Quote(platform.Postgres, object.Qualifier), nil
-	}
-	if object.Kind == "default" {
-		if object.Qualifier == "" {
-			return "", fmt.Errorf("cleanup: column %q names no table to drop its default from", object.Name)
-		}
-		return "ALTER TABLE " + sqlident.QualifiedIdent(platform.Postgres, object.Schema, object.Qualifier) + " ALTER COLUMN " + sqlident.Quote(platform.Postgres, object.Name) + " DROP DEFAULT", nil
-	}
-	if object.Kind == "constraint" {
-		if object.Qualifier == "" {
-			return "", fmt.Errorf("cleanup: constraint %q names no table to drop it from", object.Name)
-		}
-		table := sqlident.Quote(platform.Postgres, object.Schema) + "." +
-			sqlident.Quote(platform.Postgres, object.Qualifier)
-		return "ALTER TABLE " + table + " DROP CONSTRAINT " + constraintDropGuard(caps) +
-			sqlident.Quote(platform.Postgres, object.Name) + " RESTRICT", nil
-	}
-	verb, known := cleanupDropVerbs[object.Kind]
-	if !known {
-		return "", fmt.Errorf(
-			"cleanup: no DROP statement is known for %s %q, and skipping it would report a clean database that is not",
-			object.Kind, object.Name)
-	}
-	return "DROP " + verb + " IF EXISTS " + name + " RESTRICT", nil
-}
-
-// applyCleanupDropExpressions fills the branch placeholders.
-//
-// With format available the server assembles each statement, which is what
-// every PostgreSQL-family engine has always done. Without it the column comes
-// back NULL and [buildCleanupStatement] assembles the same statement in Go from
-// the parts the query still selects.
-func applyCleanupDropExpressions(query string, assembly dropAssembly) string {
+// applyCleanupDropExpressions fills the branch placeholders, each with the
+// format() call that assembles the branch's statement on the server.
+func applyCleanupDropExpressions(query string) string {
 	for i, expr := range cleanupDropExpressions {
-		replacement := expr
-		if assembly == assembleDropsInGo {
-			replacement = "NULL::text"
-		}
-		query = strings.ReplaceAll(query, fmt.Sprintf("{{DROP_EXPR_%d}}", i+1), replacement)
+		query = strings.ReplaceAll(query, fmt.Sprintf("{{DROP_EXPR_%d}}", i+1), expr)
 	}
 	return query
 }
@@ -1725,27 +1556,6 @@ func removeCleanupBranch(query, begin, end string) string {
 		return before + trimmed
 	}
 	return before + after
-}
-
-// dropAssembly names which side builds the DROP statements.
-type dropAssembly int
-
-const (
-	// assembleDropsOnServer lets format() do it, as every PostgreSQL-family
-	// engine has always done.
-	assembleDropsOnServer dropAssembly = iota
-	// assembleDropsInGo is for a server whose catalog emulation has no
-	// format(); the query returns the parts and buildCleanupStatement joins
-	// them.
-	assembleDropsInGo
-)
-
-// dropAssemblyFor picks the side that can do the work.
-func dropAssemblyFor(caps capability.Capabilities) dropAssembly {
-	if caps.Has(capability.PostgresCatalogFunctions) {
-		return assembleDropsOnServer
-	}
-	return assembleDropsInGo
 }
 
 // applyViewOrderingShape fills the three placeholders that decide whether the
@@ -2166,7 +1976,7 @@ func (w *PostgreSQLWriter) dropSchemasAddedSince(
 	kept dbreset.Kept,
 	capabilities postgresCleanupCapabilities,
 ) error {
-	schemas, err := collectCleanupSchemas(ctx, tx, w.systemSchemaDialect(), w.caps)
+	schemas, err := collectCleanupSchemas(ctx, tx, w.systemSchemaDialect())
 	if err != nil {
 		return err
 	}
@@ -2256,18 +2066,9 @@ func (w *PostgreSQLWriter) DropDatabaseRealmKeeping(ctx context.Context, kept db
 // realm cleanup keeps: the configured root schema and "public", whichever of
 // them exist. A dev database's claim records them, and every cleanup of the
 // run returns the schemas to them; see [dbreset.Kept].
-//
-// It reads nothing, and answers no states, on a connection without
-// [capability.PostgresCatalogFunctions], whose catalog has PostgreSQL's shape
-// but not its functions. The Spanner emulator behind PGAdapter 0.56.1 answers
-// pg_get_userbyid with SQLSTATE 42883, so without this check the claim fails
-// there on a dev database it takes on every other engine.
 func (w *PostgreSQLWriter) SchemaStates(ctx context.Context) ([]dbreset.SchemaState, error) {
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")
-	}
-	if !w.caps.Has(capability.PostgresCatalogFunctions) {
-		return nil, nil
 	}
 	var states []dbreset.SchemaState
 	for _, schema := range slices.Compact([]string{w.schema, "public"}) {
@@ -2421,19 +2222,15 @@ func (w *PostgreSQLWriter) UserSchemas(ctx context.Context) ([]string, error) {
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")
 	}
-	return collectCleanupSchemas(ctx, w.db, w.systemSchemaDialect(), w.caps)
+	return collectCleanupSchemas(ctx, w.db, w.systemSchemaDialect())
 }
 
 // InstalledExtensions returns the extensions installed in the database, sorted
 // by name. It is what a caller records before a run in order to keep it with
-// [PostgreSQLWriter.DropDatabaseRealmKeeping]. A server whose catalog has no
-// pg_depend has no extension machinery to report, and returns none.
+// [PostgreSQLWriter.DropDatabaseRealmKeeping].
 func (w *PostgreSQLWriter) InstalledExtensions(ctx context.Context) ([]string, error) {
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")
-	}
-	if !w.caps.Has(capability.CatalogDependencies) {
-		return nil, nil
 	}
 	rows, err := w.db.QueryContext(ctx, "SELECT extname FROM pg_extension ORDER BY extname")
 	if err != nil {
@@ -2599,7 +2396,7 @@ func (w *PostgreSQLWriter) DatabaseScopedArtifacts(ctx context.Context) ([]dbres
 	if err != nil {
 		return nil, err
 	}
-	if !w.readsDatabaseArtifacts(capabilities) {
+	if !capabilities.inspectDatabaseArtifacts {
 		return nil, nil
 	}
 	return readDatabaseScopedArtifacts(ctx, w.db)
@@ -2608,7 +2405,7 @@ func (w *PostgreSQLWriter) DatabaseScopedArtifacts(ctx context.Context) ([]dbres
 // ReadsDatabaseScopedArtifacts reports whether the server answers the query
 // [PostgreSQLWriter.DatabaseScopedArtifacts] runs. Where it does not, the list
 // is empty however many publications the database holds, and no cleanup reads
-// them; see [PostgreSQLWriter.readsDatabaseArtifacts].
+// them.
 func (w *PostgreSQLWriter) ReadsDatabaseScopedArtifacts(ctx context.Context) (bool, error) {
 	if w.db == nil {
 		return false, fmt.Errorf("no database connection")
@@ -2617,17 +2414,7 @@ func (w *PostgreSQLWriter) ReadsDatabaseScopedArtifacts(ctx context.Context) (bo
 	if err != nil {
 		return false, err
 	}
-	return w.readsDatabaseArtifacts(capabilities), nil
-}
-
-// readsDatabaseArtifacts reports whether the server answers
-// [databaseScopedArtifactsQuery]. The version string alone cannot say: Cloud
-// Spanner's PostgreSQL interface reports `PostgreSQL 14.1` and has neither
-// pg_publication nor pg_depend, which the query joins, so a claim on it failed
-// with `relation "pg_publication" does not exist`. Its capability set is the
-// one that knows, as it does for the cleanup query's other catalog joins.
-func (w *PostgreSQLWriter) readsDatabaseArtifacts(capabilities postgresCleanupCapabilities) bool {
-	return capabilities.inspectDatabaseArtifacts && w.caps.Has(capability.CatalogDependencies)
+	return capabilities.inspectDatabaseArtifacts, nil
 }
 
 // readDatabaseScopedArtifacts runs [databaseScopedArtifactsQuery].
@@ -2702,7 +2489,7 @@ func (w *PostgreSQLWriter) DropPublicationsAddedSince(ctx context.Context, kept 
 	if err != nil {
 		return err
 	}
-	if !w.readsDatabaseArtifacts(capabilities) {
+	if !capabilities.inspectDatabaseArtifacts {
 		return nil
 	}
 	artifacts, err := readDatabaseScopedArtifacts(ctx, w.db)
@@ -3049,7 +2836,7 @@ func (w *PostgreSQLWriter) cleanDatabaseRealm(
 	if err := w.verifyKeptDefaultPrivileges(ctx, conn, plan.keptDefaultPrivileges); err != nil {
 		return err
 	}
-	if w.readsDatabaseArtifacts(plan.capabilities) {
+	if plan.capabilities.inspectDatabaseArtifacts {
 		if err := verifyKeptDatabaseScopedArtifacts(ctx, conn, kept.Artifacts); err != nil {
 			return err
 		}
@@ -3075,7 +2862,7 @@ func (w *PostgreSQLWriter) planDatabaseRealmCleanup(
 	if err := rejectProtectedPostgresDatabase(ctx, tx, capabilities.protectedDatabases, kept.Server); err != nil {
 		return postgresDatabaseCleanupPlan{}, err
 	}
-	if w.readsDatabaseArtifacts(capabilities) {
+	if capabilities.inspectDatabaseArtifacts {
 		if err := settleDatabaseScopedArtifacts(ctx, tx, kept); err != nil {
 			return postgresDatabaseCleanupPlan{}, err
 		}
@@ -3091,7 +2878,7 @@ func (w *PostgreSQLWriter) planDatabaseRealmCleanup(
 			return postgresDatabaseCleanupPlan{}, err
 		}
 	}
-	schemas, err := collectCleanupSchemas(ctx, tx, w.systemSchemaDialect(), w.caps)
+	schemas, err := collectCleanupSchemas(ctx, tx, w.systemSchemaDialect())
 	if err != nil {
 		return postgresDatabaseCleanupPlan{}, err
 	}
@@ -3297,16 +3084,11 @@ func verifyCompletedPostgresDatabaseCleanup(
 // a default grant in the schema is one. The check that a cleanup finished
 // reads the same list, and answers for extension schemas through the
 // extensions that own them.
-//
-// The predicate reads pg_depend only where [capability.CatalogDependencies]
-// says the catalog has it, like the other extension filters of this cleanup.
-func collectCleanupSchemas(
-	ctx context.Context, tx cleanupConn, dialect string, caps capability.Capabilities,
-) ([]string, error) {
+func collectCleanupSchemas(ctx context.Context, tx cleanupConn, dialect string) ([]string, error) {
 	return queryUserSchemas(ctx, tx, `
 		SELECT n.nspname
 		FROM pg_namespace n
-		WHERE `+pgsystemschema.PostgresDescribedSchemasPredicate(dialect, caps)+`
+		WHERE `+pgsystemschema.PostgresDescribedSchemasPredicate(dialect)+`
 		ORDER BY n.nspname`)
 }
 
@@ -3320,7 +3102,7 @@ func (w *PostgreSQLWriter) notOwnedRealmSchemas(
 	capabilities postgresCleanupCapabilities,
 	schemas []string,
 ) ([]undroppableSchema, error) {
-	if !capabilities.readsSchemaOwnership || !w.caps.Has(capability.PostgresCatalogFunctions) {
+	if !capabilities.readsSchemaOwnership {
 		return nil, nil
 	}
 	recreated := slices.DeleteFunc(slices.Compact([]string{w.schema, "public"}), func(schema string) bool {
@@ -3761,7 +3543,7 @@ func verifyPostgresDatabaseRealm(
 	// A schema an extension owns is checked through the extension: the
 	// extension check below refuses any extension the cleanup was not asked to
 	// keep, and a dropped extension takes its schemas with it.
-	schemas, err := collectCleanupSchemas(ctx, tx, dialect, caps)
+	schemas, err := collectCleanupSchemas(ctx, tx, dialect)
 	if err != nil {
 		return err
 	}
@@ -4030,7 +3812,7 @@ func (w *postgresTransactionWriter) RolledBackByCancellation() bool {
 // reference from outside the cleanup scope still blocks a RESTRICT drop.
 func applyRoutineDependencies(query string, caps capability.Capabilities) string {
 	var checks, defaults string
-	if caps.Has(capability.CatalogDependencies) && anyCapability(caps, cleanupBranchKeys["ROUTINE"]) {
+	if anyCapability(caps, cleanupBranchKeys["ROUTINE"]) {
 		const callsRoutine = `EXISTS (
 SELECT 1 FROM pg_depend d
 JOIN pg_proc p ON p.oid = d.refobjid
@@ -4041,7 +3823,8 @@ AND d.refclassid = 'pg_proc'::regclass
 		checks = ` OR (con.contype = 'c' AND con.conislocal AND ` + fmt.Sprintf(callsRoutine, "pg_constraint", "con") + `)`
 		defaults = `
 UNION ALL
-SELECT 1, 0, 'default'::text, n.nspname, a.attname, c.relname, NULL::text
+SELECT 1, 0, 'default'::text, n.nspname, a.attname, c.relname,
+	format('ALTER TABLE %I.%I ALTER COLUMN %I DROP DEFAULT', n.nspname, c.relname, a.attname)
 FROM pg_catalog.pg_attrdef ad
 JOIN pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
 JOIN pg_class c ON c.oid = ad.adrelid
@@ -4057,7 +3840,7 @@ func (w *PostgreSQLWriter) CleanupScope(ctx context.Context) (string, []string, 
 	if w.CleanupCatalog() == nil {
 		return "", nil, nil
 	}
-	names, err := collectCleanupSchemas(ctx, w.db, w.dialect, w.caps)
+	names, err := collectCleanupSchemas(ctx, w.db, w.dialect)
 	if err != nil {
 		return "", nil, err
 	}
@@ -4067,7 +3850,7 @@ func (w *PostgreSQLWriter) CleanupScope(ctx context.Context) (string, []string, 
 func (w *PostgreSQLWriter) cleanupCatalogQuery(query string) string {
 	query = applyRoutineDependencies(query, w.caps)
 	query = applyViewOrderingShape(query, viewOrderingShapeFor(w.caps))
-	query = applyCleanupDropExpressions(query, dropAssemblyFor(w.caps))
+	query = applyCleanupDropExpressions(query)
 	query = applyCleanupBranches(query, w.caps)
 	var extras string
 	if w.CleanupCatalog() != nil {

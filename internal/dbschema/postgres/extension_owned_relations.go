@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform/capability"
 )
 
 // extensionOwnedRelationsQuery lists the tables, views, materialized views and
@@ -32,13 +31,7 @@ const extensionOwnedRelationsQuery = `
 // would leave a policy or an index that names a table the read does not report.
 // A grant on such a relation stays, because a source may declare one: the read
 // has to report it for the comparison to see the grant is held.
-//
-// The list reads pg_depend, which is what [capability.CatalogDependencies] names.
-// A server without that relation has no extensions either.
 func (r *Reader) leaveOutExtensionOwnedRelations(ctx context.Context, schema *catalog.Database) error {
-	if !r.caps.Has(capability.CatalogDependencies) {
-		return nil
-	}
 	owned, err := r.readExtensionOwnedRelations(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read the relations extensions own: %w", err)

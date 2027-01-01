@@ -353,20 +353,6 @@ func TestReadTypesLeavesExtensionOwnedTypesToTheExtension(t *testing.T) {
 	}
 }
 
-// TestReadEnumsWhereNoCatalogRecordsOwnership reads the enums of a target
-// without pg_depend, where the exclusion would name a relation that does not
-// exist.
-func TestReadEnumsWhereNoCatalogRecordsOwnership(t *testing.T) {
-	c := qt.New(t)
-	reader := newTypesServer(c, mixedCatalog())
-	reader.caps = capability.Postgres16().With(capability.CatalogDependencies, false)
-
-	names, err := readEnumNames(t.Context(), reader)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(names, qt.DeepEquals, []string{"ext_mood", "ext_mood_own"})
-}
-
 func TestReadTypesStillDescribesWhatTheUserDeclared(t *testing.T) {
 	// The control in the other direction, and the reason the exclusion is a fix
 	// rather than a deletion. A server whose types are all the user's own must

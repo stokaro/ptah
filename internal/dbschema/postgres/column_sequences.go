@@ -79,8 +79,7 @@ type columnSequenceLinks struct {
 }
 
 // readColumnSequences settles which sequence each column of columnsByTable,
-// the columns of schemaName keyed by table, owns and draws from, where the
-// catalog records the links ([capability.CatalogDependencies]).
+// the columns of schemaName keyed by table, owns and draws from.
 //
 // A column keeps [catalog.Column.OwnedSequence] only where the catalog links
 // the sequence to it as its owner. pg_get_serial_sequence, which the column
@@ -111,13 +110,9 @@ func (r *Reader) readColumnSequences(
 	if !r.caps.Has(capability.Sequences) || len(reported) == 0 && !drawsFromSequence(columnsByTable) {
 		return nil
 	}
-	links := columnSequenceLinks{draws: make(map[columnKey][]sequenceRef), owns: make(map[columnKey][]sequenceRef)}
-	linked := r.caps.Has(capability.CatalogDependencies)
-	if linked {
-		var err error
-		if links, err = r.queryColumnSequences(ctx, schemaName); err != nil {
-			return err
-		}
+	links, err := r.queryColumnSequences(ctx, schemaName)
+	if err != nil {
+		return err
 	}
 	for table, columns := range columnsByTable {
 		sourceSchema := schemaName
@@ -128,7 +123,7 @@ func (r *Reader) readColumnSequences(
 		for i := range columns {
 			column := &columns[i]
 			key := columnKey{table: table, column: column.Name}
-			if linked && column.OwnedSequence != "" &&
+			if column.OwnedSequence != "" &&
 				!slices.Contains(links.owns[key], sequenceRef{schema: sourceSchema, name: column.OwnedSequence}) {
 				column.OwnedSequence = ""
 				column.IsAutoIncrement = false

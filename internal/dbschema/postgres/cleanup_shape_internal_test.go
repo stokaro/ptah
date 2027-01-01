@@ -104,7 +104,7 @@ func TestCollectAllObjectsDropsPoliciesWhereTheServerHasThem(t *testing.T) {
 			query := collectedQueryFor(t, row.caps)
 
 			c.Assert(strings.Contains(query, "FROM pg_policy pol"), qt.Equals, row.want)
-			c.Assert(strings.Contains(query, "DROP POLICY IF EXISTS %I ON %I.%I"), qt.Equals, row.want && row.caps.Has(capability.PostgresCatalogFunctions))
+			c.Assert(strings.Contains(query, "DROP POLICY IF EXISTS %I ON %I.%I"), qt.Equals, row.want)
 			c.Assert(query, qt.Not(qt.Contains), "{{")
 		})
 	}
@@ -254,10 +254,11 @@ func TestCleanupRoutineDependencies(t *testing.T) {
 	c := qt.New(t)
 	postgres := collectedQueryFor(t, capability.Postgres16())
 	c.Assert(postgres, qt.Contains, "FROM pg_catalog.pg_attrdef ad")
+	c.Assert(postgres, qt.Contains, "format('ALTER TABLE %I.%I ALTER COLUMN %I DROP DEFAULT', n.nspname, c.relname, a.attname)")
 	c.Assert(postgres, qt.Contains, "con.contype = 'c' AND con.conislocal")
 	c.Assert(postgres, qt.Contains, "JOIN managed_namespaces mn ON mn.oid = p.pronamespace")
 	c.Assert(postgres, qt.Not(qt.Contains), "{{")
-	flat := collectedQueryFor(t, capability.Postgres16().With(capability.CatalogDependencies, false))
+	flat := collectedQueryFor(t, capability.Postgres16().With(capability.Functions, false).With(capability.Procedures, false))
 	c.Assert(flat, qt.Not(qt.Contains), "pg_attrdef")
 	c.Assert(flat, qt.Not(qt.Contains), "con.conislocal")
 }
