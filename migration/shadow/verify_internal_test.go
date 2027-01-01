@@ -272,6 +272,9 @@ func TestVerifyMigration_ReplayHonorsCallerCancellation(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(target)
+	// The deadline is for the replay. Building the runtime under the race
+	// detector on a busy machine can take longer than all of it.
+	runtime := must.Must(builtin.New())
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 
@@ -289,7 +292,7 @@ func TestVerifyMigration_ReplayHonorsCallerCancellation(t *testing.T) {
 			) SELECT sum(value) FROM counter;`,
 			DownSQL: "SELECT 1;",
 		}},
-		Runtime: must.Must(builtin.New())})
+		Runtime: runtime})
 
 	var shadowErr *VerificationError
 	c.Assert(err, qt.ErrorAs, &shadowErr)
