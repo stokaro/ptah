@@ -168,7 +168,7 @@ jobs:
       # The report runs only on a night something failed, so the rule that keeps
       # one open issue is driven here with a stub in place of gh.
       - name: Check the nightly failure report
-        run: scripts/report-nightly-failure-selftest.sh
+        run: scripts/report-scheduled-failure-selftest.sh
 
       - name: Check the advisory refresh script
         run: scripts/refresh-security-snapshots.sh --selftest

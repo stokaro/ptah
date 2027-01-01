@@ -262,3 +262,20 @@ jobs:
           cat "${RUNNER_TEMP}/tier3.md"
           cat "${RUNNER_TEMP}/tier3.md" >>"${GITHUB_STEP_SUMMARY}"
           exit "${code}"
+
+  report-failure:
+    name: Report a failed scheduled run
+    # A canceled run is someone's decision and reports nothing. A job that ran
+    # out of time also reads as cancelled, and without canceling the run.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [cells, suite, report]
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It holds the only run of the integration suite on the older certified release lines, so a regression on one of them shows up here first.
+      needs: ${{ toJSON(needs) }}

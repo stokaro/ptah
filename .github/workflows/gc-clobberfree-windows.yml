@@ -139,3 +139,20 @@ jobs:
             probe-verdict.txt
           if-no-files-found: warn
           retention-days: 14
+
+  report-failure:
+    name: Report a failed scheduled run
+    # A canceled run is someone's decision and reports nothing. A job that ran
+    # out of time also reads as cancelled, and without canceling the run.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [clobberfree]
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It tries to reproduce a memory fault of the Go runtime on Windows, so its log can hold the reproduction.
+      needs: ${{ toJSON(needs) }}

@@ -178,40 +178,32 @@ jobs:
     uses: ./.github/workflows/go-integration-tests.yml
     # The one run of the whole contour under the race detector. A push or a pull
     # request leaves the detector out to keep the contour short.
+    # The nightly run also generates new random directories for the atlas.sum
+    # comparison. A rerun of the same run keeps its seed.
     with:
       race: true
+      atlas-fuzz-seed: ${{ github.event_name == 'schedule' && format('{0}', github.run_number) || '' }}
     # The Oracle 19c leg logs in to the Oracle Container Registry.
     secrets:
       ORACLE_REGISTRY_USER: ${{ secrets.ORACLE_REGISTRY_USER }}
       ORACLE_REGISTRY_TOKEN: ${{ secrets.ORACLE_REGISTRY_TOKEN }}
 
-  report-nightly-failure:
-    name: Report a failed nightly run
+  report-failure:
+    name: Report a failed scheduled run
     # A canceled run is someone's decision and reports nothing. A job that ran
     # out of time also reads as cancelled, and without canceling the run.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     needs: [scope, differential-and-corpus, reference-from-source, complete-integration]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
       contents: read
       issues: write
-    # Two late runs listing at once would each find no issue and open one.
-    concurrency:
-      group: report-nightly-failure
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Comment on the open issue, or open one
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMIT: ${{ github.sha }}
-          NEEDS: ${{ toJSON(needs) }}
-        run: scripts/report-nightly-failure.sh
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It holds the only run of the whole integration contour under the race detector, so a race that only an end-to-end scenario reaches shows up here first.
+      needs: ${{ toJSON(needs) }}
 
   atlas-reference-gate:
     name: Atlas reference gate
