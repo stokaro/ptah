@@ -498,7 +498,13 @@ var ErrStartupTimeout = errors.New("provider startup timed out")
 // A failure releases the subprocess and returns no host. A provider that does
 // not finish its handshake within [StartupTimeout] is refused with
 // [ErrStartupTimeout], naming the provider, its executable and how long it ran.
+// An identity the engine runtime would refuse to register starts nothing.
 func Start(ctx context.Context, spec Spec) (*Host, error) {
+	// The engine runtime registers the provider under this identity, and the
+	// executable has to describe the same one.
+	if !schemaext.Kind(spec.ProviderID).Valid() {
+		return nil, fmt.Errorf("%w: provider identity %q is not a namespaced path such as example.com/provider", provider.ErrProtocol, spec.ProviderID)
+	}
 	executable, remove, err := launchExecutable(spec)
 	if err != nil {
 		return nil, err

@@ -67,7 +67,8 @@ func validateSQLSchemaDeclaration(description *protocol.Description, engine *pro
 	}
 	seen := make(map[string]bool)
 	for _, kind := range declaration.GetHeaderKinds() {
-		if !comparisonReason(kind) || seen[kind] {
+		// A header directive writes the kind as one word.
+		if !comparisonReason(kind) || seen[kind] || strings.ContainsFunc(kind, func(r rune) bool { return r <= ' ' || r == '"' }) {
 			return sqlSchemaError("invalid or duplicate header kind")
 		}
 		seen[kind] = true

@@ -874,9 +874,11 @@ modes, and unknown index namespaces are refused. The experimental contract
 supports exact and ASCII-insensitive comparison; it makes no claim about other
 collation semantics. Hosts must not infer these rules from a built-in target.
 
-The application runtime requires namespaced provider IDs and model kinds, such
-as `github.com/stokaro/ptah-ydb-plugin` and
-`github.com/stokaro/ptah-ydb-plugin/column-properties`. Official manifests use
+A provider ID and a model kind are namespaced paths, such as
+`github.com/stokaro/ptah-ydb-plugin` and
+`github.com/stokaro/ptah-ydb-plugin/column-properties`: two or more components,
+the first with a dot in it. `ValidateDescription` refuses any other name, and so
+does the host before it starts the provider. Official manifests use
 the provider ID from the catalog; repository shorthand is not an alias.
 
 A failed process launch or transport bootstrap wraps `runtime.ErrStartup`.
@@ -1088,6 +1090,29 @@ The offline part needs no database. It checks:
   model the provider describes or a predecessor one names;
 - with `Config.CredentialAddress`, which carries `conformance.Canary` where a
   credential goes, that the resolved database context does not quote it.
+
+`ValidateDescription` holds a description to every rule that it can read from
+the description alone. Some of these rules concern several engines: two engines
+that declare one model give it one display name, two that select one kind select
+it alike, and an HCL block, a Go directive and a grant object type have one
+owner. A host applies further rules with words of its own, so the suite passes a
+description that breaks them, and Ptah refuses to start the provider. Run `ptah
+providers check` to test them:
+
+- an engine name or alias that the catalog of official providers gives to
+  another provider;
+- a Go claim that adds an attribute its `ptah:schema:*` directive already has,
+  that inherits one it does not have, or that extends another directive of the
+  host;
+- an HCL claim that inherits an attribute the host does not hand over at that
+  site;
+- a YAML key with a dot that is not `platform.` and the name of an engine of
+  the provider;
+- a SQL header kind that the host reads as a common kind;
+- a SQL statement claim that opens with words of the shared SQL grammar;
+- a capability key, a query spelling, a quoting style, a lexical rule, a
+  capability source or a rounding condition that the host does not know or
+  cannot use.
 
 With `Config.Live`, an address of a database the suite may change, the live
 part opens and closes sessions, reads the database under every host profile,

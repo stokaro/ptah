@@ -39,13 +39,13 @@ func main() {
 }
 
 // crashingRenderer ends the process where the fixture refuses a rendering,
-// when PTAH_FIXTURE_CRASH_ON_REFUSAL is 1, as a nil pointer on an unusual
+// when FIXTURE_CRASH_ON_REFUSAL is "render", as a nil pointer on an unusual
 // change does.
 type crashingRenderer struct{ *backend.Provider }
 
 func (c crashingRenderer) Render(ctx context.Context, request *protocol.RenderRequest) (*protocol.RenderResult, error) {
 	result, err := c.Provider.Render(ctx, request)
-	if err != nil && os.Getenv("PTAH_FIXTURE_CRASH_ON_REFUSAL") == "1" {
+	if err != nil && os.Getenv("FIXTURE_CRASH_ON_REFUSAL") == "render" {
 		panic(err)
 	}
 	return result, err

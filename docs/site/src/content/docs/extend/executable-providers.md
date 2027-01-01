@@ -1027,6 +1027,10 @@ A file replaced after review starts without a checksum error. Keep a digest
 on shared machines and in CI. A present value must be a 64-digit hexadecimal
 SHA-256 digest. `ptah providers install` always records and verifies a digest.
 
+`provider_id` is the identity the executable describes, a path with a domain
+first, such as `example.org/fixture`. Ptah refuses an identity without one
+before it starts the executable.
+
 Only environment entries explicitly listed as `NAME=value` reach the provider.
 Database credentials belong in the database address, which travels in the session
 request rather than process arguments.

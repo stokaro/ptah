@@ -322,7 +322,7 @@ func TestConformanceTellsACrashFromARefusal_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	binary := buildFixture(c, "provider")
 	config := fixtureConformance(c, binary)
-	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"PTAH_FIXTURE_CRASH_ON_REFUSAL=1"}})
+	config.Target = conformance.ExecutableWith(binary, digestOf(c, binary), conformance.Launch{Environment: []string{"FIXTURE_CRASH_ON_REFUSAL=render"}})
 
 	report, err := conformance.Check(c.Context(), config)
 

@@ -341,6 +341,11 @@ such a run. State the right answer in `Call.Reply` and `Change.Tables`, or as
 `reply` and `tables` in the fixture file. A failure names the first field that
 differs.
 
+The suite refuses every description that breaks a rule of the contract, and it
+does not know Ptah's own words, such as capability keys or the directives of a
+Go source. Ptah refuses an unknown one when it starts the provider, so run
+`ptah providers check` beside the suite. The README lists these rules.
+
 The report marks checks outside the provider's feature set as inapplicable.
 Read the detail of `services.exercised` too. It names each offered service that
 received only an empty request and each offered feature that no message used. A
