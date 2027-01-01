@@ -155,8 +155,10 @@ A copy of the table can look like storage under another name:
   ALL)`, takes only the column comment along. It does not stop the retirement, and
   the plan names the column.
 
-A table that the role cannot read completely does not stop the retirement. The
-plan names it, so you can look there before you approve.
+A table that the role cannot read completely does not stop the retirement. The same
+holds for a table that the server cannot finish reading, such as one with a
+partition on a foreign server that is down. The plan names these tables, so you can
+look there before you approve.
 
 In outbox mode, the retirement of the last generation that reads a source removes
 the triggers on it. When somebody renamed or moved the source table, the triggers

@@ -138,7 +138,7 @@ type vectorTable struct {
 //
 // A table this role cannot read is somebody else's as a rule, and the operator
 // may have no way to change that. So it does not stop the retirement, and the
-// note names it.
+// note names it. The same holds for a table the server cannot finish reading.
 func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.Generation, onlyCommented bool) (notes []string, err error) {
 	tables, err := vectorTables(ctx, tx, generation, onlyCommented)
 	if err != nil {
@@ -146,7 +146,7 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 	}
 	var unread []string
 	for _, table := range tables {
-		column, err := namingColumn(ctx, tx, table, generation)
+		column, failure, err := namingColumn(ctx, tx, table, generation)
 		if err != nil {
 			return nil, err
 		}
@@ -154,6 +154,9 @@ func refuseRowsElsewhere(ctx context.Context, tx *sql.Tx, generation embedstore.
 			return nil, table.holds(generation, column)
 		}
 		switch {
+		case failure != "":
+			notes = append(notes, fmt.Sprintf("Ptah could not finish reading %s, so it does not know whether vectors of the generation are there: %s",
+				table.name, failure))
 		case !table.whole:
 			unread = append(unread, table.name)
 		case table.commented != "":
@@ -234,14 +237,49 @@ func (t vectorTable) holds(generation embedstore.Generation, column string) erro
 
 // namingColumn is the text column of table whose rows name the generation, and
 // "" when no row this role reads does.
-func namingColumn(ctx context.Context, tx *sql.Tx, table vectorTable, generation embedstore.Generation) (string, error) {
+//
+// failure is what the server answered when it could not finish reading the
+// table, as with a partition on a foreign server that is down. The read runs
+// under a savepoint, because an error ends the work of the transaction
+// otherwise. A table that is locked, or that a deadlock took from this read, can
+// be read a moment later, so that error is the caller's.
+func namingColumn(
+	ctx context.Context, tx *sql.Tx, table vectorTable, generation embedstore.Generation,
+) (column, failure string, err error) {
 	if table.search == "" {
-		return "", nil
+		return "", "", nil
 	}
-	var column string
-	err := tx.QueryRowContext(ctx, table.search, generation.Identity).Scan(&column)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("look for generation %s in %s: %w", generation.Identity, table.name, err)
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+searchSavepoint); err != nil {
+		return "", "", fmt.Errorf("look for generation %s in %s: %w", generation.Identity, table.name, err)
 	}
-	return column, nil
+	err = tx.QueryRowContext(ctx, table.search, generation.Identity).Scan(&column)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	var answered interface {
+		error
+		SQLState() string
+	}
+	end := "RELEASE SAVEPOINT " + searchSavepoint
+	if errors.As(err, &answered) && ctx.Err() == nil && !readableLater(answered.SQLState()) {
+		failure, err = answered.Error(), nil
+		end = "ROLLBACK TO SAVEPOINT " + searchSavepoint + "; " + end
+	}
+	if err == nil {
+		_, err = tx.ExecContext(ctx, end)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("look for generation %s in %s: %w", generation.Identity, table.name, err)
+	}
+	return column, failure, nil
+}
+
+// searchSavepoint is the savepoint one table is searched under.
+const searchSavepoint = "ptah_generation_search"
+
+// readableLater reports whether the server gave up a read for a reason that
+// passes: class 40 is a transaction rolled back, such as a deadlock, and 55P03 a
+// lock that was not available in time.
+func readableLater(state string) bool {
+	return strings.HasPrefix(state, "40") || state == "55P03"
 }

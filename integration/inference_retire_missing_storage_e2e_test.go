@@ -328,5 +328,76 @@ func TestInferenceRetiresBesideTheVectorsOfOthersE2E(t *testing.T) {
 	}
 }
 
+// deadPartition is a partitioned table with a vector column and a partition on a
+// server nobody can connect to, so no read of the table ends.
+const deadPartition = `CREATE EXTENSION postgres_fdw;
+	CREATE SERVER dead FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '127.0.0.1', port '1', dbname 'dead');
+	CREATE USER MAPPING FOR CURRENT_USER SERVER dead OPTIONS (user 'nobody', password 'nobody');
+	CREATE TABLE archive (id integer, note text, hidden vector(3)) PARTITION BY LIST (id);
+	CREATE TABLE archive_near PARTITION OF archive FOR VALUES IN (1);
+	CREATE FOREIGN TABLE archive_far PARTITION OF archive FOR VALUES IN (2) SERVER dead;
+	`
+
+// TestInferenceRetiresBesideATableTheServerCannotReadE2E drops the vector columns
+// of a generation beside a table whose read fails. The failure neither stops the
+// retirement nor ends its transaction: the plan and the retirement name the table
+// with the answer of the server.
+func TestInferenceRetiresBesideATableTheServerCannotReadE2E(t *testing.T) {
+	c := qt.New(t)
+	db, dbURL, spec, generation := preparedGeneration(c, "outbox", "public", "source_columns", "articles")
+	_, err := db.ExecContext(c.Context(), deadPartition+dropBoth)
+	c.Assert(err, qt.IsNil)
+	const note = "Ptah could not finish reading archive, so it does not know whether vectors of the generation are there: " +
+		"ERROR: could not connect to server \"dead\" (SQLSTATE 08001)"
+
+	planned, retired := retireWithApproval(c, "--spec", spec, "--db-url", dbURL, "--generation", generation)
+
+	c.Assert(planned, qt.Contains, "(0 rows)")
+	c.Assert(planned, qt.Contains, note)
+	c.Assert(retired, qt.Contains, note)
+	c.Assert(retired, qt.Contains, "the outbox is gone")
+}
+
+// TestInferenceFindsAGenerationBehindATableTheServerCannotReadE2E renames the
+// table of a generation beside a table whose read fails first. The search goes
+// on to the renamed table and the retirement refuses.
+func TestInferenceFindsAGenerationBehindATableTheServerCannotReadE2E(t *testing.T) {
+	c := qt.New(t)
+	db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
+	_, err := db.ExecContext(c.Context(), deadPartition+"ALTER TABLE articles RENAME TO docs")
+	c.Assert(err, qt.IsNil)
+
+	_, refusal := runInferenceExpectingFailure(c, c.Context(), "retire", "--spec", spec, "--db-url", dbURL, "--generation", generation)
+
+	c.Assert(refusal, qt.ErrorMatches, `(?s).*rows of docs name it in column embedding_generation.*`)
+}
+
+// TestInferenceWaitsForATableThatIsLockedE2E drops the vector columns of a
+// generation while another session holds a lock on a table with vectors. The
+// table can be read a moment later, so a lock timeout is an error and no note.
+func TestInferenceWaitsForATableThatIsLockedE2E(t *testing.T) {
+	c := qt.New(t)
+	db, dbURL, spec, generation := preparedGeneration(c, "immutable", "public", "source_columns", "articles")
+	_, err := db.ExecContext(c.Context(), "CREATE TABLE archive (note text, hidden vector(3)); "+dropBoth)
+	c.Assert(err, qt.IsNil)
+	holder, err := db.BeginTx(c.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	defer func() { _ = holder.Rollback() }()
+	_, err = holder.ExecContext(c.Context(), "LOCK TABLE archive IN ACCESS EXCLUSIVE MODE")
+	c.Assert(err, qt.IsNil)
+	impatient := must.Must(url.Parse(dbURL))
+	query := impatient.Query()
+	query.Set("lock_timeout", "300")
+	impatient.RawQuery = query.Encode()
+	retire := []string{"--spec", spec, "--db-url", impatient.String(), "--generation", generation}
+
+	_, refusal := runInferenceExpectingFailure(c, c.Context(), append([]string{"retire"}, retire...)...)
+	c.Assert(holder.Rollback(), qt.IsNil)
+	planned, _ := retireWithApproval(c, retire...)
+
+	c.Assert(refusal, qt.ErrorMatches, `(?s).*look for generation `+generation+` in archive: .*55P03.*`)
+	c.Assert(planned, qt.Contains, "(0 rows)")
+}
+
 // unreadNote is the note that names the tables Ptah did not search.
 var unreadNote = regexp.MustCompile(`this role cannot read every row of (?:[\w.]+, )*[\w.]+,`)
