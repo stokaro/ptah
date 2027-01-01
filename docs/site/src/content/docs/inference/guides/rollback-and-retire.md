@@ -127,6 +127,12 @@ maintain, or a restore that rebuilt the table without its comment, is refused
 there with the generation left unretired — rather than in a state where the
 registry says the corpus is gone and the relation says it is not.
 
+On PostgreSQL you can also retire a generation whose table or vector columns
+somebody already dropped. The plan then counts 0 rows. The retirement records
+the end of the generation and releases its claim on the source's outbox. A table
+of the generation that was renamed or moved to another schema is not gone: the
+retirement refuses and names the table it found.
+
 ```bash
 ptah inference retire --spec spec.yaml --db-url "$DB" \
   --generation <identity> --drop-column

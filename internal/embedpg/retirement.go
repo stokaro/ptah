@@ -24,6 +24,10 @@ import (
 // operation and sees a retired destination. The active generation is never a
 // valid retirement target.
 //
+// Storage that was dropped outside Ptah is no reason to refuse. The generation
+// then holds no row, and what is left to end is its registry row, its runs and
+// its claim on the source's change capture.
+//
 // Every run is fenced and completed because its generation no longer exists.
 // A phase that directly leads to PhaseRetired records that phase; an earlier
 // run keeps its truthful high-water phase while becoming terminal.
@@ -69,6 +73,10 @@ func (s *Store) RetireGenerationObjects(
 	if err := validateRetirementArtifacts(ctx, tx, generation, facts); err != nil {
 		return OutboxRelease{}, err
 	}
+	gone, err := generationStorageGone(ctx, tx, generation)
+	if err != nil {
+		return OutboxRelease{}, err
+	}
 	release, err := releaseOutboxForRetirement(ctx, tx, s.db, generation)
 	if err != nil {
 		return OutboxRelease{}, err
@@ -93,6 +101,7 @@ func (s *Store) RetireGenerationObjects(
 		return OutboxRelease{}, fmt.Errorf("retire generation %s: %w", identity, err)
 	}
 	release.RetiredAt = retiredAt
+	release.StorageGone = gone
 	return release, nil
 }
 
@@ -195,6 +204,10 @@ func markGenerationRetired(
 // other's source as their target. Resolving first is essential: an authored
 // empty schema and an explicit `public` schema can name the same relation, and
 // sorting the authored strings would give different orders for the same pair.
+//
+// A relation that does not resolve has nothing to lock. What its absence means
+// for the retirement is decided by the count that follows, which an approval
+// over rows that were there refuses.
 func lockGenerationRelations(
 	ctx context.Context, tx *sql.Tx, generation embedstore.Generation,
 ) error {
@@ -225,8 +238,7 @@ func lockGenerationRelations(
 		if err := tx.QueryRowContext(ctx, resolve, authoredName).Scan(
 			&resolved.oid, &resolved.schema, &resolved.table); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("lock relation %s of generation %s for retirement: %w",
-					authoredName, generation.Identity, embedstore.ErrNotFound)
+				continue
 			}
 			return fmt.Errorf("resolve relation %s of generation %s for retirement: %w",
 				authoredName, generation.Identity, err)
@@ -379,10 +391,18 @@ func releaseOutboxForRetirement(
 	if err != nil {
 		return OutboxRelease{}, err
 	}
-	physical, err := WithResolvedRelations(ctx, db, recorded.Spec)
+	physical := recorded.Spec
+	resolved, found, err := ResolveRelation(ctx, db, physical.Source.Schema, physical.Source.Table)
 	if err != nil {
 		return OutboxRelease{}, err
 	}
+	if !found {
+		// The source itself is gone and took its triggers along. The capture
+		// function and the event table are named after the relation the
+		// registry recorded, and nothing else would ever drop them.
+		resolved = embedbackend.Relation{Schema: generation.SourceSchema, Table: generation.SourceTable}
+	}
+	physical.Source.Schema, physical.Source.Table = resolved.Schema, resolved.Table
 	outbox, err := NewOutbox(db, physical)
 	if err != nil {
 		return OutboxRelease{}, err

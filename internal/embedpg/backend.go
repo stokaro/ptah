@@ -192,6 +192,9 @@ func (b *Backend) RetireGeneration(
 		return embedbackend.Retirement{}, err
 	}
 	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt}
+	if release.StorageGone {
+		retirement.Notes = append(retirement.Notes, "the generation's vector columns were already gone, so this run destroyed no vector")
+	}
 	if sentence := release.Sentence(); sentence != "" {
 		retirement.Notes = append(retirement.Notes, sentence)
 	}

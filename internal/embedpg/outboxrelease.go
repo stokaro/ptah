@@ -16,6 +16,9 @@ type OutboxRelease struct {
 	// its terminalized runs. It is sampled after lifecycle locks are held, so
 	// evidence reports the durable instant rather than a caller's stale clock.
 	RetiredAt time.Time
+	// StorageGone is whether the generation's vector columns were gone before
+	// the retirement, which then destroyed no vector.
+	StorageGone bool
 	// Watched is whether this generation was built with an outbox at all.
 	//
 	// Read off the generation's own recorded specification, never off the file
