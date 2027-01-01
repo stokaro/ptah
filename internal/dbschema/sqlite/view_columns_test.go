@@ -4,9 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
@@ -26,8 +25,7 @@ func TestReadKeepsAnExplicitViewColumnList(t *testing.T) {
 	c.Assert(read.Views[0].Body, qt.Equals, `SELECT id AS "the id", a AS amount FROM t`)
 	desired, _, err := sqlschema.Read([]byte(table+";"+view+";"), "sqlite")
 	c.Assert(err, qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, read, "sqlite", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 0)
@@ -55,7 +53,7 @@ func TestReadReportsAStarWithAnExplicitViewColumnList(t *testing.T) {
 
 	desired, _, err := sqlschema.Read([]byte(table+`;CREATE VIEW "seen AS" AS SELECT * FROM t;`), "sqlite")
 	c.Assert(err, qt.IsNil)
-	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, read, "sqlite", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, read, "sqlite", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 }

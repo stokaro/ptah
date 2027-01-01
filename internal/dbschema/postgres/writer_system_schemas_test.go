@@ -49,7 +49,7 @@ func TestUserSchemas_LeavesTheDialectsSystemSchemas(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(c, answerNamespaces)
 			writer := postgres.NewPostgreSQLWriterForRunnerWithCapabilities(db.SQL, "public", test.dialect,
-				capability.Of(map[capability.Capability]bool{capability.CatalogDependencies: true}))
+				capability.Postgres16())
 
 			schemas, err := writer.UserSchemas(c.Context())
 

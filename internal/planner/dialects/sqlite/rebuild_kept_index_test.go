@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -14,7 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -69,7 +68,7 @@ func TestPlannerRebuildPutsBackAnIndexThePlanKeeps_HappyPath(t *testing.T) {
 	diff.SetIndexRemovals([]difftypes.IndexRef{{Name: "users_removed", TableName: "users"}})
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, rebuiltUsers()), platform.SQLite,
 	)
 
@@ -108,7 +107,7 @@ func TestPlannerConstraintRebuildPutsBackAnIndexThePlanKeeps_HappyPath(t *testin
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, desired), platform.SQLite,
 	)
 
@@ -129,7 +128,7 @@ func TestPlannerRebuildPutsBackAnIndexThePlanKeeps_FailurePath(t *testing.T) {
 	})
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTable(diff, rebuiltUsers()), platform.SQLite,
 	)
 

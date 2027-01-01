@@ -9,13 +9,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // TestGenerateDownMigrationSQL_RestoresTheDatabasesOfAWholeServer rolls back a
@@ -44,7 +43,7 @@ func TestGenerateDownMigrationSQL_RestoresTheDatabasesOfAWholeServer(t *testing.
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				up, desired, server, dialect)
 
 			c.Assert(err, qt.IsNil)

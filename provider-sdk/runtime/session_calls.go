@@ -102,9 +102,17 @@ func (s sessionCall[Q, R]) serve(ctx context.Context, server *serverAdapter, req
 		return zero, err
 	}
 	if err := s.validateOutput(request, result); err != nil {
-		return zero, status.Error(codes.Internal, "provider returned an invalid "+s.operation+" reply")
+		return zero, invalidReply(err)
 	}
 	return proto.CloneOf(result), nil
+}
+
+// invalidReply refuses a reply of the provider that its validator refused
+// with err. The status message names the rule the reply broke, for the
+// provider's author, who reads it in a conformance report. The SDK's client
+// shows no status message, so a host's output does not change with it.
+func invalidReply(err error) error {
+	return status.Error(codes.Internal, err.Error())
 }
 
 // unavailable is the answer of a server that does not implement a service.

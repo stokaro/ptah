@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -40,11 +39,11 @@ func retypePlan(t *testing.T, desiredViews []schemamodel.View, liveViews []catal
 		Views: liveViews,
 	}
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database,
-		catalog.ServerInfo{Dialect: "postgres", Schema: "public"}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: "postgres", Schema: "public"}, nil, builtintest.Runtime())
 	if err != nil {
 		t.Fatal(err)
 	}
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, "postgres")
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, "postgres")
 	if err != nil {
 		t.Fatal(err)
 	}

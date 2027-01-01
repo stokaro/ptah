@@ -531,6 +531,9 @@ func (p Policy) ValidateLocalSchemaSource(source string) error {
 // it to the server as a session variable, and the server answers Error 1064.
 // With tls=true the handshake fails with "x509: certificate signed by unknown
 // authority" whichever file the parameter names, the signing CA included.
+//
+// The binary v1.4.0 gives ssl-mode no meaning either. It sends the parameter to
+// the server, which answers Error 1064.
 func (p Policy) ValidateURL(rawURL string) error {
 	if !p.strictCE {
 		return nil
@@ -540,6 +543,9 @@ func (p Policy) ValidateURL(rawURL string) error {
 	}
 	if atlasurl.NamesMySQLClientCertificate(strings.TrimSpace(rawURL)) {
 		return errors.New("Atlas Community Edition strict compatibility does not support ssl-cert and ssl-key")
+	}
+	if atlasurl.NamesMySQLTLSMode(strings.TrimSpace(rawURL)) {
+		return errors.New("Atlas Community Edition strict compatibility does not support the ssl-mode URL parameter")
 	}
 	parsed, err := atlasurl.Parse(strings.TrimSpace(rawURL))
 	if err != nil {

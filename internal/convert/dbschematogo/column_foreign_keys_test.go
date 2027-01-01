@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/migration/schemadiff"
 )
@@ -53,7 +53,7 @@ func TestConvert_KeepsEveryForeignKeyOverOneColumn(t *testing.T) {
 		t.Run(order[0]+" first", func(t *testing.T) {
 			c := qt.New(t)
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), twoKeysOverOneColumn(order...), platform.Postgres, must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), twoKeysOverOneColumn(order...), platform.Postgres, builtintest.Runtime()))
 
 			column := fieldNamed(c, database, "c")
 			c.Assert(column.ForeignKeyName, qt.Equals, "ord_c_fkey")
@@ -75,7 +75,7 @@ func TestConvert_KeepsEveryForeignKeyOverOneColumn(t *testing.T) {
 func TestConvert_LeavesALoneForeignKeyToItsColumn(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), twoKeysOverOneColumn("ord_c_fkey1"), platform.Postgres, must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), twoKeysOverOneColumn("ord_c_fkey1"), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(fieldNamed(c, database, "c").ForeignKeyName, qt.Equals, "ord_c_fkey1")
 	c.Assert(database.Constraints, qt.HasLen, 0)
@@ -89,7 +89,7 @@ func TestCompare_ADatabaseWithTwoForeignKeysOverOneColumnIsSynced(t *testing.T) 
 	live := twoKeysOverOneColumn("ord_c_fkey", "ord_c_fkey1")
 
 	diff := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, platform.Postgres, must.Must(builtin.New()))), live, platform.Postgres, must.Must(builtin.New()),
+		t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, platform.Postgres, builtintest.Runtime())), live, platform.Postgres, builtintest.Runtime(),
 	))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -103,9 +103,9 @@ func TestCompare_ADatabaseMissingTheSecondForeignKeyIsPlannedIt(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithDialect(
-		t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), twoKeysOverOneColumn("ord_c_fkey", "ord_c_fkey1"), platform.Postgres, must.Must(builtin.New()))),
+		t.Context(), must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), twoKeysOverOneColumn("ord_c_fkey", "ord_c_fkey1"), platform.Postgres, builtintest.Runtime())),
 		twoKeysOverOneColumn("ord_c_fkey"),
-		platform.Postgres, must.Must(builtin.New()),
+		platform.Postgres, builtintest.Runtime(),
 	))
 
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
@@ -120,7 +120,7 @@ func TestConvert_ForeignKeyWithCommaInTarget(t *testing.T) {
 	observed.Constraints[0].ColumnNames = []string{"a,b"}
 	observed.Constraints[1].ForeignColumn = new("a,b")
 	observed.Constraints[1].ForeignColumns = []string{"a,b"}
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observed, platform.Postgres, must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observed, platform.Postgres, builtintest.Runtime()))
 	c.Assert(fieldNamed(c, database, "c").Foreign, qt.Equals, "")
 	c.Assert(database.Constraints, qt.HasLen, 1)
 	c.Assert(database.Constraints[0].ForeignColumns, qt.DeepEquals, []string{"a,b"})

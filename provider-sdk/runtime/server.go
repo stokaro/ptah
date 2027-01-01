@@ -254,8 +254,7 @@ func (s *serverAdapter) Describe(ctx context.Context, request *protocol.Describe
 		return nil, status.FromContextError(err).Err()
 	}
 	if request.GetRevision() != provider.Revision {
-		return nil, status.Error(codes.FailedPrecondition, fmt.Sprintf("%s: this provider speaks contract %s and the host asked for revision %d",
-			incompatibleRevision, provider.ContractString(provider.Contract()), request.GetRevision()))
+		return nil, otherRevision(request.GetRevision())
 	}
 	host := provider.HostContract(request)
 	if host.GetMajor() != request.GetRevision() {
@@ -307,7 +306,7 @@ func (s *serverAdapter) Open(ctx context.Context, request *protocol.OpenRequest)
 			defer cancel()
 			_ = s.server.Sessions.Close(cleanup, &protocol.CloseRequest{SessionId: result.GetId()})
 		}
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, invalidReply(err)
 	}
 	return proto.CloneOf(result), nil
 }
@@ -381,7 +380,7 @@ func (s *serverAdapter) Execute(ctx context.Context, request *protocol.ExecuteRe
 		return nil, status.Error(codes.Internal, "provider reported a statement timeout the request did not set")
 	}
 	if err := provider.ValidateExecutionAbort(s.negotiated(), request, result); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, invalidReply(err)
 	}
 	return negotiatedExecution(s.negotiated(), result), nil
 }
@@ -412,7 +411,7 @@ func (s *serverAdapter) AnalyzeSQL(ctx context.Context, request *protocol.Analyz
 		return nil, err
 	}
 	if err := provider.ValidateSQLAnalysis(request, result); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, invalidReply(err)
 	}
 	return result, nil
 }

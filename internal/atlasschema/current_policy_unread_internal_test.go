@@ -13,11 +13,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func TestValidateCurrentApplySchema_LeavesUnreadViewsToTheComparison(t *testing.T) {
@@ -31,7 +30,7 @@ func TestValidateCurrentApplySchema_LeavesUnreadViewsToTheComparison(t *testing.
 	err := validateCurrentApplySchema(t.Context(), read, "sqlserver", func(database *schemamodel.Database) error {
 		judged = database
 		return nil
-	}, must.Must(builtin.New()))
+	}, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(judged.Views, qt.HasLen, 1)

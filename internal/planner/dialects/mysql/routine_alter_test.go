@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -62,7 +61,7 @@ func TestPlan_AltersARoutineWhoseCharacteristicsChange(t *testing.T) {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 
-				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 					alteredProcedure(test.changes, test.desired), dialect)
 
 				c.Assert(err, qt.IsNil)
@@ -94,7 +93,7 @@ func TestPlan_ReplacesARoutineWhoseOtherPartsChange(t *testing.T) {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 
-				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+				statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 					alteredProcedure(test.changes, schemamodel.Function{
 						Volatility: "VOLATILE", DataAccess: "MODIFIES SQL DATA",
 						SQLMode: new("NO_ENGINE_SUBSTITUTION"), Body: "BEGIN SELECT 2; END",

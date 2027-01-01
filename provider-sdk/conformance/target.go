@@ -40,6 +40,9 @@ type link struct {
 	// exited reports whether the process ended. It is nil for a target
 	// that has no process.
 	exited func() bool
+	// endedIn is the call during which the process was seen to end. One
+	// goroutine at a time calls a link.
+	endedIn string
 }
 
 // Executable is the provider executable at path, which must be absolute,

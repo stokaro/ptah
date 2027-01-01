@@ -3,7 +3,6 @@ package embedrelease
 import (
 	"time"
 
-	"ptah.run/internal/embedeval"
 	"ptah.run/internal/embedverify"
 )
 
@@ -23,11 +22,10 @@ import (
 //
 // generation is the identity the report is about, passed rather than derived
 // from a specification so that this package stays free of the schema types.
-// retrieval may be nil, which is a verification that measured no retrieval.
 // at is the instant the artifact digest covers, and the zero time is meaningful
 // here: a caller that only needs the measurement digest has no instant to give.
 func VerificationOf(
-	generation string, report embedverify.Report, retrieval *embedeval.Report, at time.Time,
+	generation string, report embedverify.Report, at time.Time,
 ) Verification {
 	record := Verification{
 		Generation: generation,
@@ -41,18 +39,6 @@ func VerificationOf(
 			Layer: string(finding.Layer), Severity: string(finding.Severity),
 			Summary: finding.Summary, Count: finding.Count,
 		})
-	}
-	if retrieval != nil {
-		record.Retrieval = &Retrieval{
-			QueryParameters: retrieval.Scores.QueryParameters,
-			RecallAtK:       retrieval.Scores.RecallAtK,
-			MRR:             retrieval.Scores.MRR,
-			NDCG:            retrieval.Scores.NDCG,
-			ExactAgreement:  retrieval.Scores.ExactAgreement,
-			Cases:           retrieval.Scores.Cases,
-			ExactCases:      retrieval.Scores.ExactCases,
-			Blockers:        retrieval.Blockers,
-		}
 	}
 	return record
 }

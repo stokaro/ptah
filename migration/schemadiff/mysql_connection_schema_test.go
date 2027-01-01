@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -124,7 +124,7 @@ func TestCompareWithDatabaseInfo_MySQLConnectionSchemaMatchesTheDesiredSchema(t 
 				t.Context(), implicitSchemaDesired(test.genSchema),
 				implicitSchemaDatabase(test.dbSchema, test.dbTableName),
 				mysqlConnectionInfo(test.dialect, test.connSchema),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -161,7 +161,7 @@ func TestCompareWithDatabaseInfo_MySQLConnectionSchemaPlansNothingAtAll(t *testi
 				t.Context(), implicitSchemaDesired("shop"),
 				implicitSchemaDatabase("", "users"),
 				mysqlConnectionInfo(test.dialect, "shop"),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -206,7 +206,7 @@ func TestCompareWithDatabaseInfo_MySQLForeignKeyOnTheConnectionSchema(t *testing
 				t.Context(), mysqlForeignKeyDesired(test.genSchema),
 				mysqlForeignKeyDatabase(test.dbSchema),
 				mysqlConnectionInfo("mysql", "shop"),
-				nil, must.Must(builtin.New()),
+				nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -249,7 +249,7 @@ func TestCompareWithDialect_PrimaryKeyKeepsTheNameTheDatabaseGaveIt(t *testing.T
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), implicitSchemaDesired(test.genSchema),
 				database,
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0, qt.Commentf("diff: %#v", diff))

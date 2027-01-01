@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -72,7 +71,7 @@ func TestCompareWithDialect_AddsColumnsInDeclaredOrder_HappyPath(t *testing.T) {
 				EmbeddedFields: test.embedded,
 			}
 
-			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, heldTasks(), test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, heldTasks(), test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)
@@ -134,7 +133,7 @@ func TestCompareWithDialect_RefusesAColumnDeclaredTwice_FailurePath(t *testing.T
 				EmbeddedFields: test.embedded,
 			}
 
-			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, heldTasks(), test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, heldTasks(), test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
@@ -185,7 +184,7 @@ func TestCompareWithDialect_RemovesColumnsInTheTablesOrder_HappyPath(t *testing.
 			}
 			held := &catalog.Database{Tables: []catalog.Table{{Name: "tasks", Type: "BASE TABLE", Columns: test.columns}}}
 
-			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, held, platform.Postgres, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, held, platform.Postgres, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)

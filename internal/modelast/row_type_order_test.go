@@ -15,6 +15,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/builtinlowering"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/modelast"
 )
 
@@ -39,7 +40,7 @@ func rowTypeDatabase(more ...schemamodel.Field) schemamodel.Database {
 }
 
 func renderPostgres(database schemamodel.Database) (string, error) {
-	lowering := builtinlowering.ForTarget(context.Background(), must.Must(builtin.New()), "postgres", capability.ForDialect("postgres"))
+	lowering := builtinlowering.ForTarget(context.Background(), builtintest.Runtime(), "postgres", capability.ForDialect("postgres"))
 	statements, err := modelast.CollectDatabase(database, "postgres", lowering)
 	if err != nil {
 		return "", err

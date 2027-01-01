@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // A table whose only difference is its comment produces a statement --
@@ -26,7 +25,7 @@ func TestPlanner_MySQLFamilyPlansATableCommentChange(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				tableCommentDiff("customers of record"),
 			)
 
@@ -46,7 +45,7 @@ func TestPlanner_MySQLFamilyPlansATableCommentRemoval(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				tableCommentDiff(""),
 			)
 
@@ -65,7 +64,7 @@ func TestPlanner_MySQLFamilyPlansNoCommentWithoutAChange(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{TableName: "users"}}},
 			)
 
@@ -126,7 +125,7 @@ func TestPlanner_MySQLFamilyCarriesAColumnCommentInTheModify(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				columnCommentOnlyDiff(),
 			)
 

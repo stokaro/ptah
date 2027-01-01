@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -31,7 +30,7 @@ func TestCompareWithDatabaseReportingUndecidedAdditionsUsesDatabaseDefaults(t *t
 	}
 
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
-		c.Context(), conn, desired, current, nil, must.Must(builtin.New()),
+		c.Context(), conn, desired, current, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

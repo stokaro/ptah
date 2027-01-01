@@ -253,14 +253,24 @@ can prove that an existing nullable column needs no scan. Lint checks the
 starting schema and earlier statements of the same migration. Strict Atlas
 compatibility retains the `MF104` warning.
 
-For `correctness/index-on-undeclared-column`, SQL lint resolves the table
-name with the dialect's quoting and default schema rules. A partition or
-`CREATE TABLE AS SELECT` without a complete declared column list cannot
-establish that a column is missing. The file contributes the columns
-declared up to each index, including additions, drops and renames.
-An unreadable `ALTER TABLE` makes that table's columns unknown.
-`design/no-primary-key` counts keys added later in the file, as in a
-PostgreSQL dump.
+`correctness/index-on-undeclared-column` knows the tables the linted file
+creates. An index on any other table passes, whatever columns it names. To check
+those indexes, supply the declarations with `ptah sql lint --schema-file` or
+`--root-dir`. The supplied schema is the starting point, and the `ALTER TABLE`
+statements of the file change it. A table the file drops or renames and creates
+again has the columns of its `CREATE TABLE`:
+
+```bash
+ptah sql lint --dialect postgres --schema-file schema.sql index.sql
+```
+
+SQL lint resolves the table name with the dialect's quoting and default
+schema rules. A partition or `CREATE TABLE AS SELECT` without a complete
+declared column list cannot establish that a column is missing. The file
+contributes the columns declared up to each index, including additions,
+drops and renames. An unreadable `ALTER TABLE` makes that table's columns
+unknown. `design/no-primary-key` counts keys added later in the file, as in
+a PostgreSQL dump.
 
 The immutable routine check distinguishes calls such as `now()` from
 a field named `now` or a cast to `uuid`. SQL keywords such as `CURRENT_DATE`
@@ -987,7 +997,7 @@ A YDB run reads migrations as YQL. The rules under [ydb](#ydb) apply to YDB alon
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
 | `capability/missing` | the statement needs a capability the target server version does not have | native only | — |
-| `correctness/index-on-undeclared-column` | an index names a column the schema does not declare | native only | — |
+| `correctness/index-on-undeclared-column` | an index names a column its table does not have. Without a supplied schema, only tables the same file creates are known | native only | — |
 | `correctness/syntax-error` | the statement is malformed or opens with words no engine Ptah reads has, so no rule could inspect it | native only | — |
 | `coverage/dynamic-sql` | a routine body builds SQL at run time, so static analysis of that routine stops there | native only | — |
 | `coverage/unanalyzed-statements` | the file carried statement kinds no rule examined, so a clean result would not mean it was checked | native only | — |

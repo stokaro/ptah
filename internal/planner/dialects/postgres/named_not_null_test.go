@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -13,6 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -42,7 +42,7 @@ func planNotNullName(c *qt.C, current, desired string, named bool) string {
 	caps := capability.Postgres17().With(capability.NamedNotNullConstraints, named)
 	nodes, err := postgres.NewForDialect(platform.Postgres, caps).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			notNullNameDiff(current, desired),
 		)
 	c.Assert(err, qt.IsNil)
@@ -144,7 +144,7 @@ func TestPlanner_AColumnMadeNotNullTakesTheDeclaredName_HappyPath(t *testing.T) 
 			caps := capability.Postgres17().With(capability.NamedNotNullConstraints, test.named)
 
 			nodes, err := postgres.NewForDialect(platform.Postgres, caps).GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()), madeNotNullDiff(test.current, "c_new"))
+				context.Background(), builtintest.Runtime(), madeNotNullDiff(test.current, "c_new"))
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, nodes...)
 
@@ -168,7 +168,7 @@ func TestPlanner_AnOrdinarySetNotNullStaysAsItIs(t *testing.T) {
 	caps := capability.Postgres17().With(capability.NamedNotNullConstraints, true)
 
 	nodes, err := postgres.NewForDialect(platform.Postgres, caps).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()), diff)
+		context.Background(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, nodes...)
 
@@ -190,7 +190,7 @@ func TestPlanner_AColumnThatStaysNotNullStatesNoName(t *testing.T) {
 	caps := capability.Postgres17().With(capability.NamedNotNullConstraints, true)
 
 	nodes, err := postgres.NewForDialect(platform.Postgres, caps).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()), diff)
+		context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(modifiedNotNullNames(nodes), qt.DeepEquals, []string{""})
@@ -245,7 +245,7 @@ func TestPlanner_AnAddedKeyColumnKeepsAWrittenName(t *testing.T) {
 			caps := capability.Postgres18()
 
 			nodes, err := postgres.NewForDialect(platform.Postgres, caps).GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()), addedKeyColumnDiff(test.name))
+				context.Background(), builtintest.Runtime(), addedKeyColumnDiff(test.name))
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, nodes...)
 

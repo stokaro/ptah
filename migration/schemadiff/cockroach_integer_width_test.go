@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -67,7 +66,7 @@ func TestCompareWithDatabaseInfo_CockroachIntegerWidth_HappyPath(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), integerColumn(test.declared), builtIntegerColumn(test.built),
-				catalog.ServerInfo{Dialect: test.dialect, Schema: "public", DefaultIntSize: test.defaultIntSize}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, Schema: "public", DefaultIntSize: test.defaultIntSize}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -112,7 +111,7 @@ func TestCompareWithDatabaseInfo_CockroachIntegerWidth_FailurePath(t *testing.T)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), integerColumn(test.declared), builtIntegerColumn(test.built),
-				catalog.ServerInfo{Dialect: test.dialect, Schema: "public", DefaultIntSize: test.defaultIntSize}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, Schema: "public", DefaultIntSize: test.defaultIntSize}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

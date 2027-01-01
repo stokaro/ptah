@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -36,7 +35,7 @@ func TestCompareWithDatabaseInfo_SQLServerCaseInsensitiveIdentity(t *testing.T) 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
@@ -72,7 +71,7 @@ func TestCompareWithDatabaseInfo_SQLServerCaseOnlyRenamePreservesSpelling(t *tes
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
@@ -108,7 +107,7 @@ func TestCompareWithDatabaseInfo_SQLServerDefinitionReplacement(t *testing.T) {
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
@@ -148,7 +147,7 @@ func TestCompareWithDatabaseInfo_SQLServerUniqueReplacement(t *testing.T) {
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
@@ -196,7 +195,7 @@ func TestCompareWithDatabaseInfo_SQLServerIndexPartDirectionIdentity(t *testing.
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
@@ -240,7 +239,7 @@ func TestCompareWithDatabaseInfo_SQLServerIndexPartDirectionReplacement(t *testi
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	want := []difftypes.IndexRef{
@@ -270,7 +269,7 @@ func TestCompareWithDatabaseInfo_SQLServerCaseSensitiveVariantsRemainDistinct(t 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
@@ -303,7 +302,7 @@ func TestCompareWithDatabaseInfo_SQLServerCatalogTableIdentity(t *testing.T) {
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 			Dialect:             "sqlserver",
 			IdentifierSemantics: semantics,
-		}, nil, must.Must(builtin.New()))
+		}, nil, builtintest.Runtime())
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.HasChanges(), qt.IsFalse)
 	})
@@ -319,7 +318,7 @@ func TestCompareWithDatabaseInfo_SQLServerCatalogTableIdentity(t *testing.T) {
 		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 			Dialect:             "sqlserver",
 			IdentifierSemantics: semantics,
-		}, nil, must.Must(builtin.New()))
+		}, nil, builtintest.Runtime())
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, []string{"dbo.users"})
 		c.Assert(diff.TablesRemoved.Names(), qt.DeepEquals, []string{"dbo.Users"})
@@ -357,7 +356,7 @@ func TestCompareWithDatabaseInfo_SQLServerCatalogColumnIdentity(t *testing.T) {
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -389,7 +388,7 @@ func TestCompareWithDatabaseInfo_SQLServerCaseInsensitiveTargetCollision_Failure
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(
 		err,
@@ -415,7 +414,7 @@ func TestCompareWithDatabaseInfo_SQLServerIncompleteSnapshot_FailurePath(t *test
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*snapshot does not resolve "Users".*`)
@@ -435,7 +434,7 @@ func TestCompareWithDatabaseInfo_SQLServerInvalidSnapshot_FailurePath(t *testing
 			Dialect:             "sqlserver",
 			IdentifierSemantics: semantics,
 		},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -459,7 +458,7 @@ func TestCompareWithOptions_SQLServerIncompleteSnapshotIsRefused(t *testing.T) {
 	opts.Dialect = "sqlserver"
 	opts.IdentifierSemantics = &semantics
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, database, opts, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, database, opts, builtintest.Runtime())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `.*identifier semantics snapshot does not resolve "Users".*`)
 	c.Assert(diff, qt.IsNil)
@@ -484,7 +483,7 @@ func TestCompareWithDatabaseInfo_SQLServerTableCollision_FailurePath(t *testing.
 			Dialect:             "sqlserver",
 			IdentifierSemantics: semantics,
 		},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -517,7 +516,7 @@ func TestCompareWithDatabaseInfo_SQLServerColumnCollision_FailurePath(t *testing
 			Dialect:             "sqlserver",
 			IdentifierSemantics: semantics,
 		},
-		nil, must.Must(builtin.New()),
+		nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -558,7 +557,7 @@ func TestCompareWithDatabaseInfo_SQLServerExplicitUniqueIndexNamedAfterColumn(t 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
@@ -603,7 +602,7 @@ func TestCompareWithDatabaseInfo_SQLServerExplicitIndexNamedAfterForeignKey(t *t
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database, catalog.ServerInfo{
 		Dialect:             "sqlserver",
 		IdentifierSemantics: semantics,
-	}, nil, must.Must(builtin.New()))
+	}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 0)

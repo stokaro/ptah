@@ -44,36 +44,6 @@ func containsUnsplittableNoTransactionNode(nodes []ast.Node) bool {
 	return false
 }
 
-// concurrentIndexRefsForPolicy resolves which newly added indexes are built
-// concurrently. When the diff policy requests it, every newly added index is
-// concurrent (still gated on the dialect's grammar and the
-// CreateIndexConcurrently capability); otherwise the populated-table heuristic
-// applies.
-//
-// A partitioned parent is refused rather than published: PostgreSQL rejects
-// CREATE INDEX CONCURRENTLY on relkind 'p' with SQLSTATE 0A000, so the request
-// cannot be honored and silently downgrading it would give a project that asked
-// for a non-blocking build a blocking one without saying so. The heuristic path
-// downgrades instead -- see [concurrentIndexRefsForPopulatedTables].
-func concurrentIndexRefsForPolicy(
-	diff *difftypes.SchemaDiff,
-	dbSchema *catalog.Database,
-	info catalog.ServerInfo,
-	policy DiffPolicy,
-) ([]difftypes.IndexRef, error) {
-	if !policy.ConcurrentIndex {
-		return concurrentIndexRefsForPopulatedTables(diff, dbSchema, info), nil
-	}
-	if !concurrentIndexes(info.Dialect) || !info.Capabilities.Has(capability.CreateIndexConcurrently) {
-		return nil, nil
-	}
-	refs := diff.IndexAdditions()
-	if err := concurrentindex.CheckCreates(diff, nil, dbSchema, info.Dialect); err != nil {
-		return nil, err
-	}
-	return refs, nil
-}
-
 // concurrentIndexDropRefsForPolicy resolves which index removals are dropped
 // concurrently in the UP direction. Unlike builds there is no populated-table
 // heuristic: a concurrent drop happens only when the project asks for one, so

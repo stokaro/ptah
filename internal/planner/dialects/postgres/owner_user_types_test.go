@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -33,7 +33,7 @@ func typeRecord(kind schemaext.Kind, schema, name string, value schemaext.Change
 // owner, and renders it for PostgreSQL.
 func renderedTypePlan(c *qt.C, diff *difftypes.SchemaDiff) string {
 	c.Helper()
-	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := postgres.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("postgres", nodes...)
 	c.Assert(err, qt.IsNil)

@@ -118,7 +118,7 @@ func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Sess
 	result, err := r.execute(ctx, c, session, applyID, units)
 	var failures []string
 	if refused != nil {
-		failures = checkPrefix(result, len(units))
+		failures = checkPrefix(result, err, len(units))
 	} else if err != nil {
 		failures = append(failures, "apply: "+err.Error())
 	}
@@ -145,14 +145,18 @@ func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Sess
 		// A changed read is evidence that the prefix ran even if the
 		// provider denies it. Revert it and report both failures, if any.
 		failures = append(failures, "NOT_APPLIED left the database changed")
+	case refused == nil:
+		failures = append(failures, unexpectedTables(after, change.Tables)...)
 	}
 	return append(failures, r.revertChange(cleanup, c, session, before, change, revertID)...)
 }
 
-func checkPrefix(result *protocol.Execution, total int) []string {
+// checkPrefix checks what execute returned for a batch of total units whose
+// last one is refused. Without a result, err says what came of the call.
+func checkPrefix(result *protocol.Execution, err error, total int) []string {
 	switch {
 	case result == nil:
-		return []string{"the prefix and a refused unit have no confirmed outcome"}
+		return []string{fmt.Sprintf("the prefix and a refused unit have no confirmed outcome: %v", err)}
 	case result.GetOutcome() == protocol.Execution_NOT_APPLIED && result.GetAppliedCount() == 0:
 		return nil
 	case result.GetOutcome() != protocol.Execution_PARTIAL || int(result.GetAppliedCount()) != total-1:
@@ -194,10 +198,10 @@ func (r *run) liveRefused(ctx context.Context) {
 		if ctx.Err() != nil {
 			break
 		}
-		result, _ := r.execute(ctx, c, session, fmt.Sprintf("ptah-conformance-refused-%d", i), []*protocol.Unit{unit})
+		result, err := r.execute(ctx, c, session, fmt.Sprintf("ptah-conformance-refused-%d", i), []*protocol.Unit{unit})
 		switch {
 		case result == nil:
-			failures = append(failures, fmt.Sprintf("refused unit %d has no confirmed outcome", i))
+			failures = append(failures, fmt.Sprintf("refused unit %d has no confirmed outcome: %v", i, err))
 		case result.GetOutcome() != protocol.Execution_NOT_APPLIED || result.GetAppliedCount() != 0:
 			failures = append(failures, fmt.Sprintf("refused unit %d answered %s with %d units applied", i, result.GetOutcome(), result.GetAppliedCount()))
 		}

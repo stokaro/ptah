@@ -383,7 +383,7 @@ func (p *Parser) guardString() (string, bool) {
 		p.advance()
 	}
 	token := p.current
-	if token.Type != lexer.TokenString || len(token.Value) < 2 || !strings.HasPrefix(token.Value, "'") {
+	if token.Type != lexer.TokenString || !isQuotedWith(token.Value, "'") {
 		return "", false
 	}
 	p.advance()

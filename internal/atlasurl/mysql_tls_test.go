@@ -212,8 +212,8 @@ func TestParseMySQLURL_CABundle_FailurePath(t *testing.T) {
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{
 			name:    "a MySQL client option with no counterpart",
-			rawURL:  "mysql://app:Pa5wordX9@db:3306/shop?ssl-mode=VERIFY_IDENTITY",
-			wantErr: `invalid mysql URL: the ssl-mode parameter is not supported\. Ptah reads ssl-ca, ssl-cert and ssl-key`,
+			rawURL:  "mysql://app:Pa5wordX9@db:3306/shop?ssl-cipher=AES128-SHA",
+			wantErr: `invalid mysql URL: the ssl-cipher parameter is not supported\. Ptah reads ssl-ca, ssl-cert, ssl-key and ssl-mode`,
 		},
 		// #nosec G101 -- fixture URL with a made-up password, not a credential
 		{

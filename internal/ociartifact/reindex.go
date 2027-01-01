@@ -40,7 +40,13 @@ type ReindexResult struct {
 // repair is a decision about someone else's registry state. A publish that
 // silently rewrote history would be doing work the operator did not ask for on
 // artifacts they may not own.
+//
+// An image layout is refused with [ErrRegistryRequired]. It lists every
+// attachment in its own index.json, so it has nothing to repair.
 func (c *Client) ReindexReferrers(ctx context.Context, subjectRef string) (ReindexResult, error) {
+	if err := requireRegistry(subjectRef, "repairing the referrers index"); err != nil {
+		return ReindexResult{}, err
+	}
 	subject, discovered, err := c.DiscoverReferrers(ctx, subjectRef, "")
 	if err != nil {
 		return ReindexResult{}, err

@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -71,7 +71,7 @@ func compareChildren(c *qt.C, dialect string, current *catalog.Database, desired
 	c.Helper()
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = dialect
-	return removedIndexNames(must.Must(schemadiff.CompareWithOptions(c.Context(), desired, current, opts, must.Must(builtin.New()))))
+	return removedIndexNames(must.Must(schemadiff.CompareWithOptions(c.Context(), desired, current, opts, builtintest.Runtime())))
 }
 
 // TestCompare_AnIndexSharingAForeignKeysNameIsStillItsOwnObject covers

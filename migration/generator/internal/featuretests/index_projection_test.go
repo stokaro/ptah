@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
@@ -26,8 +27,7 @@ import (
 // plan modifies and the reverse plan captures.
 func indexProjectionOptions(c *qt.C) generator.BidirectionalSchemaPlanOptions {
 	c.Helper()
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	table := func(comment string) *schemamodel.Database {
 		return &schemamodel.Database{
 			Tables: []schemamodel.Table{{Name: "items", StructName: "Item", Comment: comment}},
@@ -58,7 +58,7 @@ func indexProjectionOptions(c *qt.C) generator.BidirectionalSchemaPlanOptions {
 // catalog.
 func TestGeneratorProjectsAcceptedIndexLifecycleWithFeatureChanges(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	policy := pgpolicy.PolicyRef("", "items", "p_items")
 	table := func(using string, indexes ...schemamodel.Index) *schemamodel.Database {
 		return &schemamodel.Database{
@@ -193,8 +193,7 @@ func TestGeneratorRefusesAmbiguousIndexCapture(t *testing.T) {
 
 func TestGeneratorProjectsIndexVisibilityUnderCapturedIdentityRules(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	before := &schemamodel.Database{
 		Tables:  []schemamodel.Table{{Name: "items", StructName: "Item"}},
 		Fields:  []schemamodel.Field{{StructName: "Item", Name: "id", Type: "INT"}},

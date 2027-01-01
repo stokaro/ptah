@@ -4,7 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintkit/mytype"
 	"ptah.run/internal/lintkit/pgtype"
@@ -58,9 +59,16 @@ func typeChangeStatements(file *File) []int {
 	return indexes
 }
 
+// typeRestatements holds which reader decides, for each dialect, whether a type
+// clause restates the column's type. The rule asks for every file and for
+// every type change, so the name is kept rather than read from a copy of the
+// descriptor each time.
+var typeRestatements = descriptortable.New(func(described descriptor.Dialect) string {
+	return described.Lint.TypeRestatements
+})
+
 func mysqlChangesByStatement(file *File) map[int][]mytype.ChangeSite {
-	described, _ := platform.Lookup(file.dialect)
-	if file.baseline.Unread() || !file.IsUp || described.Lint.TypeRestatements != "mytype" {
+	if file.baseline.Unread() || !file.IsUp || typeRestatements.Get(file.dialect) != "mytype" {
 		return nil
 	}
 	changes := make(map[int][]mytype.ChangeSite)
@@ -79,8 +87,7 @@ func typeUnchangedByState(file *File, index int, changes []mytype.ChangeSite) bo
 	}
 	stmt := &file.Statements[index]
 	clauses := typeChangeClauses(stmt.Words)
-	described, _ := platform.Lookup(file.dialect)
-	switch described.Lint.TypeRestatements {
+	switch typeRestatements.Get(file.dialect) {
 	case "pgtype":
 		return pgTypesUnchanged(file, index, clauses)
 	case "mytype":

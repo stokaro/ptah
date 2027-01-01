@@ -1598,10 +1598,6 @@ func validateSchemaWithCapabilities(
 	if err := validateDeclaredPrimaryKeys(ctx, runtime, dialect, caps, prepared); err != nil {
 		return err
 	}
-	if schemaprep.DeclaresIndexesInCreateTable(capability.ForDialect(dialect)) {
-		// That walk lowers the owners' declarations as it goes.
-		return validateTablesWithInlineIndexes(ctx, runtime, dialect, caps, prepared)
-	}
 	return validateDeclaredObjects(ctx, runtime, dialect, caps, prepared)
 }
 
@@ -1615,35 +1611,6 @@ func validateDeclaredObjects(ctx context.Context, runtime featureplan.Declaratio
 	}
 	return modelast.WalkDatabase(database, dialect, func(ast.Node) error { return ctx.Err() },
 		builtinlowering.ForTarget(ctx, runtime, dialect, caps))
-}
-
-// validateTablesWithInlineIndexes renders every table on a target that writes a
-// new table's indexes inside its CREATE TABLE, so validation refuses what the
-// render of the table refuses. There an index is held to rules about its table
-// -- YDB refuses an index whose columns are the key, a covered key column, and
-// an index column of a type it cannot order -- and the render checks them with
-// the table, because the index is part of the table's statement. A plan that
-// adds such an index to a table that exists sees the index alone, so without
-// this a schema that validates would plan an ADD INDEX the server refuses
-// partway through a migration.
-//
-// Which target that is, is asked of the dialect's default preset rather than
-// of caps, because that is the set the walk below asks when it puts the indexes
-// into the table: the tables validated here are the ones the walk builds.
-func validateTablesWithInlineIndexes(ctx context.Context, runtime featureplan.DeclarationRuntime, dialect string, caps capability.Capabilities, database schemamodel.Database) error {
-	return modelast.WalkDatabase(database, dialect, func(node ast.Node) error {
-		table, ok := node.(*ast.CreateTableNode)
-		if !ok {
-			return nil
-		}
-		// Validation already runs inside the selected built-in provider. Its
-		// renderer checks the table without constructing another runtime and
-		// canonicalizing every registered codec for each table.
-		_, err := renderer.Render(ctx, renderingService{}, renderer.Request{
-			Target: renderTarget(dialect), Capabilities: caps, Nodes: []ast.Node{table},
-		})
-		return err
-	}, builtinlowering.ForTarget(ctx, runtime, dialect, caps))
 }
 
 // validateDeclaredPrimaryKeys refuses a table without a key on a target that

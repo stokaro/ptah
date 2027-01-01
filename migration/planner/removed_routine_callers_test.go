@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -230,7 +230,7 @@ func TestRemovedRoutineCallers_HappyPath(t *testing.T) {
 // that records what a quoted body reads and calls.
 func TestRemovedRoutineCallers_OnCockroachDBAQuotedBodyHoldsItsReads(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	held := styleHeldWith(func(h *catalog.Database) {
 		h.Tables = append(h.Tables, archiveTable)
 		h.Functions = []catalog.Function{
@@ -267,7 +267,7 @@ func TestRemovedRoutineCallers_TheAnnotatedStyleKeepsTheRoutineStep(t *testing.T
 // removedRoutineRefusal is the refusal each row of the failure path reaches.
 func removedRoutineRefusal(c *qt.C, held *catalog.Database, declared *schemamodel.Database) error {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), declared, held,
 		catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public"}, nil, runtime)
 	c.Assert(err, qt.IsNil)

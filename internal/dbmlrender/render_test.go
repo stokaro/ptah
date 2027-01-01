@@ -7,7 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbmlparse"
 	"ptah.run/internal/dbmlrender"
 )
@@ -231,8 +231,7 @@ func bookshop() *schemamodel.Database {
 
 func renderDBML(c *qt.C, db *schemamodel.Database, opts dbmlrender.Options) (dbmlrender.Result, error) {
 	c.Helper()
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	return dbmlrender.Render(c.Context(), db, opts, runtime)
 }
 

@@ -102,7 +102,7 @@ bge-small-en at localhost:11434, declared local
   - ok   dimension: 384 dimensions, as declared
   - ok   batch: 2 inputs answered with 2 vectors
   - ok   cancellation: a canceled request stopped rather than answering
-  - ok   error shape: a refused request arrived as a classified error the engine can act on
+  - ok   error shape: a refused request arrived as a classified error
 ```
 
 Two fixed strings go out and nothing from your database does, so this is
@@ -145,9 +145,11 @@ the backfill — which had already sent rows by then.
 answers a canceled request turns your Ctrl-C into a wait, and the bill keeps
 running.
 
-**`error shape`** is what the engine acts on. Retry, stop, fail the batch: every
-one of those decisions reads a classified error, and a refusal that arrives as
-whatever the endpoint wrote is one the engine cannot act on correctly.
+**`error shape`** is what makes a refusal readable. A classified error says
+whether the endpoint could not be reached, refused the credential or reported an
+error, here and in the failure detail of a stopped run. The class does not change
+what the run does: every provider error stops it, and Ptah retries no batch. Run
+`backfill` again to continue from the last checkpoint.
 
 A check that could not run is named rather than reported as passing. An
 unreachable endpoint reports the reachability check and says everything after it

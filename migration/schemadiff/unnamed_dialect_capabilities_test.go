@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -26,7 +25,7 @@ func recommentedIndex() (*schemamodel.Database, *catalog.Database) {
 // place is therefore compared only on a target with
 // capability.IndexComments, such as PostgreSQL.
 func TestCompare_UnnamedDialectAssumesNoTargetCapabilities(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	t.Run("no dialect", func(t *testing.T) {
 		c := qt.New(t)

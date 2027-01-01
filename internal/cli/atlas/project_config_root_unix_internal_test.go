@@ -183,14 +183,13 @@ func TestAtlasMigrateDownFormatPreservesProjectRoot(t *testing.T) {
 		[]string{"--format", "{{ .Dir }}"},
 	)
 	c.Assert(err, qt.IsNil)
-	project, err := applyAtlasMigrateDownFormatProjectConfig(context.Background(), io.Discard, opts, atlasProjectArgValues{
-		flags: atlasProjectFlagValues{
-			configPath:  "file://" + filepath.ToSlash(filepath.Join(projectDir, "atlas.hcl")),
-			configNamed: true,
-			envName:     "local",
-		},
-		changed: true,
-	}, atlascompatpolicy.Full())
+	selected, err := openMergedProjectConfigWithPolicy(context.Background(), atlasProjectFlagValues{
+		configPath:  "file://" + filepath.ToSlash(filepath.Join(projectDir, "atlas.hcl")),
+		configNamed: true,
+		envName:     "local",
+	}, atlascompatpolicy.Full(), "migrate down")
+	c.Assert(err, qt.IsNil)
+	project, err := applyAtlasMigrateDownFormatProjectConfig(context.Background(), io.Discard, opts, selected)
 	c.Assert(err, qt.IsNil)
 
 	preservedDir := filepath.Join(parentDir, "preserved")

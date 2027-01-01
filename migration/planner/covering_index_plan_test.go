@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -42,10 +42,10 @@ func TestPlanIndexPayloadChange_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareSchemas(t.Context(), parsePinSchema(c, "covering"), parsePinSchema(c, "current"), test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareSchemas(t.Context(), parsePinSchema(c, "covering"), parsePinSchema(c, "current"), test.dialect, builtintest.Runtime()))
 
 			planned, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, test.dialect,
 			)
 
@@ -66,10 +66,10 @@ func TestPlanIndexPayloadChange_FailurePath(t *testing.T) {
 	} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareSchemas(t.Context(), parsePinSchema(c, "covering"), parsePinSchema(c, "current"), dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareSchemas(t.Context(), parsePinSchema(c, "covering"), parsePinSchema(c, "current"), dialect, builtintest.Runtime()))
 
 			planned, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, dialect,
 			)
 
@@ -93,11 +93,11 @@ func TestPlanIndexPayloadOnlyTheServerHolds_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			database := must.Must(goschematodb.ToDBSchema(t.Context(), withPayload(parsePinSchema(c, "current"), "email"), test.dialect, must.Must(builtin.New())))
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), parsePinSchema(c, "current"), database, test.dialect, must.Must(builtin.New())))
+			database := must.Must(goschematodb.ToDBSchema(t.Context(), withPayload(parsePinSchema(c, "current"), "email"), test.dialect, builtintest.Runtime()))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), parsePinSchema(c, "current"), database, test.dialect, builtintest.Runtime()))
 
 			planned, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, test.dialect,
 			)
 
@@ -134,9 +134,9 @@ func TestCompareIndexPayloadLeavesOutCockroachDBImplicitPrimaryKey(t *testing.T)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			database := must.Must(goschematodb.ToDBSchema(t.Context(), withPayload(parsePinSchema(c, "current"), test.live...), platform.CockroachDB, must.Must(builtin.New())))
+			database := must.Must(goschematodb.ToDBSchema(t.Context(), withPayload(parsePinSchema(c, "current"), test.live...), platform.CockroachDB, builtintest.Runtime()))
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), withPayload(parsePinSchema(c, "current"), test.declared...), database, platform.CockroachDB, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), withPayload(parsePinSchema(c, "current"), test.declared...), database, platform.CockroachDB, builtintest.Runtime()))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%+v", diff.IndexesAdded))
 		})
@@ -148,9 +148,9 @@ func TestCompareIndexPayloadLeavesOutCockroachDBImplicitPrimaryKey(t *testing.T)
 // declaration against a live index without it is a change there.
 func TestCompareIndexPayloadKeepsAPrimaryKeyPayloadOnPostgreSQL(t *testing.T) {
 	c := qt.New(t)
-	database := must.Must(goschematodb.ToDBSchema(t.Context(), parsePinSchema(c, "current"), platform.Postgres, must.Must(builtin.New())))
+	database := must.Must(goschematodb.ToDBSchema(t.Context(), parsePinSchema(c, "current"), platform.Postgres, builtintest.Runtime()))
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), withPayload(parsePinSchema(c, "current"), "id"), database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), withPayload(parsePinSchema(c, "current"), "id"), database, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsTrue)
 }

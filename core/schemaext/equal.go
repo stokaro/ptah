@@ -25,11 +25,11 @@ func (f Facets) Equal(other Facets) bool {
 // Like [Facets.Equal], it ignores target bindings: a binding selects where a
 // declaration applies, and projection removes it before values are compared.
 func (o Objects) Equal(other Objects) bool {
-	if len(o.values) != len(other.values) {
+	if o.count != other.count {
 		return false
 	}
-	for key, object := range o.values {
-		compared, found := other.values[key]
+	for key, object := range o.entries() {
+		compared, found := other.stored(key)
 		if !found || object.Ref != compared.Ref || !object.Value.Equal(compared.Value) {
 			return false
 		}

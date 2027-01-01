@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -64,7 +65,7 @@ func TestPlanBidirectionalSchemaDiff_DeclaredSchemaRollsBack(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			current := &catalog.Database{Schemas: []catalog.Schema{{Name: "public"}}}
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff := must.Must(schemadiff.CompareWithDialect(c.Context(), test.desired, current, platform.Postgres, runtime))
 
 			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{

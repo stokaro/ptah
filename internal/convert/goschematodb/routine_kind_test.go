@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 )
@@ -49,7 +48,7 @@ func TestToDBSchema_KeepsTheKindOfARoutineFromAFile(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			schemamodel.Finalize(&document)
 
-			state, err := goschematodb.ToDBSchema(c.Context(), &document, test.dialect, must.Must(builtin.New()))
+			state, err := goschematodb.ToDBSchema(c.Context(), &document, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(routineKinds(state.Functions), qt.DeepEquals, test.want)

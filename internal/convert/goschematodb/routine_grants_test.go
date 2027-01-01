@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -81,7 +81,7 @@ func TestToDBSchema_ImplicitPublicExecute(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := must.Must(goschematodb.ToDBSchema(t.Context(), test.db, test.dialect, must.Must(builtin.New())))
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), test.db, test.dialect, builtintest.Runtime()))
 
 			c.Assert(got.Grants, qt.DeepEquals, test.want)
 		})
@@ -98,8 +98,8 @@ func TestCompareSchemas_PlansTheRevokeOfTheImplicitPrivilege(t *testing.T) {
 		{Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "purge", RoutineArguments: "uuid"},
 	})
 
-	diff := must.Must(schemadiff.CompareSchemas(t.Context(), revoking, routineDocument(nil, nil), platform.Postgres, must.Must(builtin.New())))
-	same := must.Must(schemadiff.CompareSchemas(t.Context(), revoking, revoking, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareSchemas(t.Context(), revoking, routineDocument(nil, nil), platform.Postgres, builtintest.Runtime()))
+	same := must.Must(schemadiff.CompareSchemas(t.Context(), revoking, revoking, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.GrantsRemoved, qt.HasLen, 1)
 	c.Assert(diff.GrantsRemoved[0].Role, qt.Equals, "PUBLIC")

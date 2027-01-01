@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -23,7 +23,7 @@ import (
 // desired declares, rendered as one script.
 func changedRoutineRollback(c *qt.C, dialect, schema string, desired *schemamodel.Database, current *catalog.Database) string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	// A live read names the schema it describes as the default one, so a
 	// name the declaration leaves unqualified resolves to it.
 	semantics := identifier.ForDialect(dialect)
@@ -213,7 +213,7 @@ func TestPlanBidirectionalSchemaDiff_RefusesAChangedRoutineTheReadDoesNotHold_Fa
 			}}}
 
 			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-				Runtime: must.Must(builtin.New()), Diff: diff,
+				Runtime: builtintest.Runtime(), Diff: diff,
 				DesiredSchema: &schemamodel.Database{Functions: []schemamodel.Function{procedure}},
 				CurrentSchema: &catalog.Database{Functions: test.current},
 				Dialect:       platform.MySQL, Capabilities: capability.ForDialect(platform.MySQL),

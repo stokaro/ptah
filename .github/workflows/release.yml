@@ -199,6 +199,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Every other job of a release needs this one, so a tag that is not on
+      # master stops the run before anything is built or signed.
+      - name: Verify that the tagged commit is on master
+        run: scripts/check-release-commit.sh "$GITHUB_SHA"
+
       - name: Verify the release tag
         run: scripts/check-release-image-signatures.sh preflight "$GITHUB_REF_NAME"
 

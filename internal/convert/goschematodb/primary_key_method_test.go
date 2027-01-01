@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
@@ -24,7 +24,7 @@ func TestToDBSchema_PrimaryKeyMethodStaysIdempotent(t *testing.T) {
 		Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "INT", Primary: true}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.MariaDB, must.Must(builtin.New()))), platform.MariaDB, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.MariaDB, builtintest.Runtime())), platform.MariaDB, builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%#v", diff))
 }

@@ -16,7 +16,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlschema"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
@@ -36,7 +35,7 @@ type Daily struct{}
 `))
 	current := must.Must(yamlschema.Parse(t.Context(), builtintest.Runtime().YAML(), []byte("matviews:\n  daily:\n    body: SELECT 1 AS c\n")))
 
-	diff, err := schemadiff.CompareSchemas(t.Context(), &desired, current, "clickhouse", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareSchemas(t.Context(), &desired, current, "clickhouse", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -57,7 +56,7 @@ func TestCompareWithOptions_TheLastDeclarationOfAViewStands(t *testing.T) {
 	current := &catalog.Database{MatViews: []catalog.MaterializedView{{Schema: "analytics", Name: "daily", Body: "SELECT 2 AS c"}}}
 
 	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current,
-		&config.CompareOptions{Dialect: "clickhouse", IdentifierSemantics: &semantics}, must.Must(builtin.New()))
+		&config.CompareOptions{Dialect: "clickhouse", IdentifierSemantics: &semantics}, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.MaterializedViewsModified, qt.HasLen, 0)
@@ -81,7 +80,7 @@ func TestCompareWithOptions_AScopedAwayViewTakesItsKnowledgeWithIt(t *testing.T)
 			[]schemaext.SubjectCoverage{{Kind: chschema.RefreshKind, Subject: view, Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "unreadable"}}})),
 	}
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, &config.CompareOptions{Dialect: "clickhouse"}, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, &config.CompareOptions{Dialect: "clickhouse"}, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -115,7 +114,7 @@ func TestCompareWithOptions_AReplacementWouldLoseAnUnreadSchedule_FailurePath(t 
 	c := qt.New(t)
 	desired := &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "daily", Body: "SELECT 2 AS c"}}}
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, unreadableView(), liveOptions(), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, unreadableView(), liveOptions(), builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*materialized view daily is replaced, and its "ptah.run/clickhouse/refresh" could not be read \(unreadable\).*`)
@@ -131,7 +130,7 @@ func TestCompareWithOptions_AReplacementOfAViewWithAKnownSchedule(t *testing.T) 
 	current := unreadableView()
 	current.FeatureCoverage = must.Must(chschema.RefreshCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
 
-	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.MaterializedViewsModified, qt.HasLen, 1)

@@ -37,7 +37,6 @@ type yamlSettings struct {
 	Migration        yamlMigration      `yaml:"migration"`
 	SchemaApply      yamlSchemaApply    `yaml:"schema_apply"`
 	Lint             yamlLint           `yaml:"lint"`
-	Migrate          yamlMigrateConfig  `yaml:"migrate"`
 	OnlineDDL        yamlOnlineDDL      `yaml:"online_ddl"`
 	Diff             yamlDiff           `yaml:"diff"`
 	ExternalSchema   yamlExternalSchema `yaml:"external_schema"`
@@ -120,14 +119,6 @@ type yamlOnlineDDL struct {
 	ThresholdRows *int64    `yaml:"threshold_rows"`
 	Args          *[]string `yaml:"args"`
 	Fallback      *string   `yaml:"fallback"`
-}
-
-type yamlMigrateConfig struct {
-	Generate yamlMigrateGenerateConfig `yaml:"generate"`
-}
-
-type yamlMigrateGenerateConfig struct {
-	ShadowDatabaseURL *string `yaml:"shadow_db"`
 }
 
 // LoadPtahFile loads Ptah's project config file and the env envName names; an
@@ -320,17 +311,7 @@ func declaredPtahEnvs(envs map[string]yamlSettings, filename string) []DeclaredE
 func (c yamlSettings) projectConfig() (Config, error) {
 	cfg := Config{Transaction: c.Migration.Transaction}
 	applyYAMLString(c.URL, &cfg.DatabaseURL, fieldDatabaseURL, &cfg.presence)
-	switch {
-	case c.Dev != nil:
-		applyYAMLString(c.Dev, &cfg.DevURL, fieldDevURL, &cfg.presence)
-	case c.Migrate.Generate.ShadowDatabaseURL != nil:
-		applyYAMLString(
-			c.Migrate.Generate.ShadowDatabaseURL,
-			&cfg.DevURL,
-			fieldDevURL,
-			&cfg.presence,
-		)
-	}
+	applyYAMLString(c.Dev, &cfg.DevURL, fieldDevURL, &cfg.presence)
 	applyYAMLString(c.Migration.Dir, &cfg.Migration.Dir, fieldMigrationDir, &cfg.presence)
 	applyYAMLString(c.Migration.Format, &cfg.Migration.Format, fieldMigrationFormat, &cfg.presence)
 	applyYAMLString(

@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -26,8 +26,7 @@ func (s selectedRenderer) Render(ctx context.Context, request renderer.Request) 
 
 func TestPlanningUsesSelectedRendererWithCallerContext(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	calls := 0
 	selected := selectedRenderer{Runtime: runtime, render: func(ctx context.Context, request renderer.Request) (renderer.Result, error) {
 		calls++
@@ -45,8 +44,7 @@ func TestPlanningUsesSelectedRendererWithCallerContext(t *testing.T) {
 
 func TestPlanningDiscardsFailedRendering(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	failure := errors.New("selected renderer stopped")
 	selected := selectedRenderer{Runtime: runtime, render: func(context.Context, renderer.Request) (renderer.Result, error) {
 		return renderer.Result{Complete: true, Fragments: renderer.SQLFragments([]string{"unusable prefix"})}, failure
@@ -58,8 +56,7 @@ func TestPlanningDiscardsFailedRendering(t *testing.T) {
 
 func TestPlanningDiscardsCanceledRendering(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	selected := selectedRenderer{Runtime: runtime, render: func(context.Context, renderer.Request) (renderer.Result, error) {

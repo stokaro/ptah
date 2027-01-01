@@ -3,7 +3,6 @@ package postgres_test
 import (
 	"database/sql/driver"
 	"errors"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -56,29 +55,10 @@ func (r *scopeReads) answer(query string, args []driver.NamedValue) (dbtest.Quer
 // URL pinned, or of the session's current schema for the empty one, and
 // counts the tables the pinned binary counts: never a partition, read so
 // that CockroachDB's NULL relispartition keeps its tables, and never a table
-// an extension owns where the server answers pg_depend.
+// an extension owns.
 func TestScopeCatalog_Tables_HappyPath(t *testing.T) {
-	tests := []struct {
-		name               string
-		caps               capability.Capabilities
-		schema             string
-		wantDependencyRead bool
-	}{
-		{
-			name:               "a server that answers pg_depend",
-			caps:               capability.Of(map[capability.Capability]bool{capability.CatalogDependencies: true}),
-			schema:             "app",
-			wantDependencyRead: true,
-		},
-		{
-			name:               "a server that does not",
-			caps:               capability.Capabilities{},
-			schema:             "",
-			wantDependencyRead: false,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, schema := range []string{"app", ""} {
+		t.Run(schema, func(t *testing.T) {
 			c := qt.New(t)
 			reads := &scopeReads{
 				columns: []string{"nspname", "relname"},
@@ -86,16 +66,16 @@ func TestScopeCatalog_Tables_HappyPath(t *testing.T) {
 			}
 			db := dbtest.Open(c, reads.answer)
 
-			tables, err := postgresWriter(platform.Postgres).ScopeCatalog().Tables(c.Context(), db.SQL, test.caps, test.schema)
+			tables, err := postgresWriter(platform.Postgres).ScopeCatalog().Tables(c.Context(), db.SQL, capability.Postgres16(), schema)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(tables, qt.DeepEquals, []dbreset.ScopeTable{{Schema: "app", Name: "orders"}, {Schema: "app", Name: "customers"}})
-			c.Assert(reads.args, qt.DeepEquals, [][]any{{test.schema}})
+			c.Assert(reads.args, qt.DeepEquals, [][]any{{schema}})
 			c.Assert(reads.queries, qt.HasLen, 1)
 			c.Assert(reads.queries[0], qt.Contains, "WHERE n.nspname = COALESCE(NULLIF($1, ''), current_schema())")
 			c.Assert(reads.queries[0], qt.Contains, "c.relkind IN ('r', 'p')")
 			c.Assert(reads.queries[0], qt.Contains, "c.relispartition IS NOT TRUE")
-			c.Assert(strings.Contains(reads.queries[0], "FROM pg_depend d"), qt.Equals, test.wantDependencyRead)
+			c.Assert(reads.queries[0], qt.Contains, "FROM pg_depend d")
 		})
 	}
 }
@@ -125,7 +105,7 @@ func TestScopeCatalog_Realm_HappyPath(t *testing.T) {
 			c.Assert(reads.queries, qt.HasLen, 1)
 			c.Assert(reads.queries[0], qt.Contains, "LEFT JOIN pg_class c")
 			c.Assert(reads.queries[0], qt.Contains, "c.relispartition IS NOT TRUE")
-			c.Assert(reads.queries[0], qt.Contains, "WHERE "+pgsystemschema.PostgresDescribedSchemasPredicate(dialect, caps))
+			c.Assert(reads.queries[0], qt.Contains, "WHERE "+pgsystemschema.PostgresDescribedSchemasPredicate(dialect))
 		})
 	}
 }
@@ -146,7 +126,7 @@ func TestScopeCatalog_RealmSchemas_HappyPath(t *testing.T) {
 			c.Assert(names, qt.DeepEquals, []string{"public", "extra"})
 			c.Assert(reads.queries, qt.HasLen, 1)
 			c.Assert(reads.queries[0], qt.Contains, "FROM pg_namespace n")
-			c.Assert(reads.queries[0], qt.Contains, "WHERE "+pgsystemschema.PostgresDescribedSchemasPredicate(dialect, caps))
+			c.Assert(reads.queries[0], qt.Contains, "WHERE "+pgsystemschema.PostgresDescribedSchemasPredicate(dialect))
 		})
 	}
 }

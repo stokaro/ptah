@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/featureplan"
 	"ptah.run/core/ptaherr"
@@ -14,7 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemacensus"
 	"ptah.run/migration/schemadiff"
 )
@@ -78,7 +77,7 @@ func TestPlanCensusDiscardsFailedAndCanceledMeasurements(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				calls := 0
-				fault := censusFault{SchemaRuntime: must.Must(builtin.New()), fail: func() error {
+				fault := censusFault{SchemaRuntime: builtintest.Runtime(), fail: func() error {
 					calls++
 					return censusFailure(cancel, failure)
 				}}
@@ -108,7 +107,7 @@ func (r *censusLateValidationFault) ValidateSchema(ctx context.Context, request 
 func TestPlanCensusDiscardsEarlierCellsAfterLateFailure(t *testing.T) {
 	c := qt.New(t)
 	failure := errors.New("provider failed after earlier cells completed")
-	runtime := &censusLateValidationFault{SchemaRuntime: must.Must(builtin.New()), failure: failure}
+	runtime := &censusLateValidationFault{SchemaRuntime: builtintest.Runtime(), failure: failure}
 	observations, err := schemacensus.MeasurePlan(t.Context(), runtime)
 	c.Assert(err, qt.ErrorIs, failure)
 	c.Assert(observations, qt.IsNil)

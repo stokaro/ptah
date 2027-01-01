@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -29,7 +28,7 @@ func TestPlanBidirectionalSchemaDiff_ObjectCommentRollsBack(t *testing.T) {
 	}}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff,
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: &schemamodel.Database{},
 			CurrentSchema: &catalog.Database{},
 			Dialect:       platform.Postgres,

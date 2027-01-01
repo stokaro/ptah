@@ -88,36 +88,18 @@ func negotiateSQLTableClauses(engine *protocol.Engine, hostFeatures []string) {
 
 // SQLTableClauseClaim returns the claim of engine that a clause's text opens
 // with, or nil when it opens with the words of none. The words are matched
-// without regard to case, and each must be followed in the text by white space,
-// punctuation or the end of the text.
+// without regard to case, white space and comments may stand in front of each,
+// and each must be followed in the text by white space, punctuation or the end
+// of the text. A block comment nests where the engine's lexical rules say so.
+// For an engine that states no lexical rules, either reading of a nested
+// comment may make the match.
 func SQLTableClauseClaim(engine *protocol.Engine, text string) *protocol.SQLTableClause {
 	for _, claim := range engine.GetSqlSchema().GetTableClauses() {
-		if opensWith(text, claim.GetWords()) {
+		if opensWithClaim(engine, text, claim.GetWords()) {
 			return claim
 		}
 	}
 	return nil
-}
-
-// opensWith reports whether text opens with words, separated by white space.
-func opensWith(text string, words []string) bool {
-	rest := text
-	for _, word := range words {
-		rest = strings.TrimLeft(rest, " \t\r\n\f\v")
-		if len(rest) < len(word) || !strings.EqualFold(rest[:len(word)], word) {
-			return false
-		}
-		rest = rest[len(word):]
-		if rest != "" && wordByte(rest[0]) {
-			return false
-		}
-	}
-	return true
-}
-
-// wordByte reports whether b continues a clause word.
-func wordByte(b byte) bool {
-	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
 }
 
 // validateSQLTableClauseFragments binds the table-clause fragments of a
@@ -147,7 +129,7 @@ func validateSQLTableClauseFragments(description *protocol.Description, engine s
 		if table == nil || !proto.Equal(fragment.GetSubject(), table) {
 			return sourceError("table-clause fragment needs its table's binding and that table as its subject")
 		}
-		if !opensWith(fragment.GetSql(), claim.GetWords()) {
+		if !opensWithClaim(declaring, fragment.GetSql(), claim.GetWords()) {
 			return sourceError("table-clause fragment does not open with its claim's words")
 		}
 	}

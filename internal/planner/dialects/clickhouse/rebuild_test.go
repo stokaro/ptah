@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -73,7 +74,7 @@ func newRebuildFixture() *rebuildFixture {
 
 func (f *rebuildFixture) plan(c *qt.C, opts planext.Options) ([]string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := &schemamodel.Database{
 		Tables:      []schemamodel.Table{{Name: f.name(), StructName: "Event", Facets: must.Must(schemaext.NewFacets(f.after))}},
 		Fields:      f.fields,
@@ -693,7 +694,7 @@ func TestRebuild_RefusesWhatTheNewTableWouldLose(t *testing.T) {
 // refused without it.
 func TestRebuild_BothDirections(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	f := newRebuildFixture()
 	f.after.Engine.Value = "ReplacingMergeTree(ver)"
 	source := &schemamodel.Database{

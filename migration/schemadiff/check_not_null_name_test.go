@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -44,7 +43,7 @@ func TestCompareWithDatabaseInfo_ACheckNamedLikeANotNull(t *testing.T) {
 	}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, database,
-		catalog.ServerInfo{Dialect: "postgres", Schema: "public"}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: "postgres", Schema: "public"}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)

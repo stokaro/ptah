@@ -40,3 +40,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: scripts/go-runtime-patch/watch.sh --open-issue
+
+  report-failure:
+    name: Report a failed scheduled run
+    # A canceled run is someone's decision and reports nothing. A job that ran
+    # out of time also reads as cancelled, and without canceling the run.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [watch]
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It compares the vendored Go runtime patch with upstream, so an upstream change stays unnoticed until a run succeeds.
+      needs: ${{ toJSON(needs) }}

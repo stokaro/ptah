@@ -63,9 +63,11 @@ A MySQL or MariaDB server whose certificate a private certificate authority
 signed is verified with `ssl-ca`, the path of a PEM file of CA certificates:
 `mysql://user:pass@db.internal:3306/app?ssl-ca=/etc/ptah/mysql-ca.pem`. The
 connection then requires TLS and verifies the certificate and the host name
-against that file alone, for that URL only. For mutual TLS, set `ssl-cert`
+against that file alone, for that URL only. `ssl-mode=VERIFY_CA` beside it leaves
+out the host name. For mutual TLS, set `ssl-cert`
 and `ssl-key` together. With this pair and no `ssl-ca`, Ptah verifies the
-server against the system authorities. A relative path is read from the
+server against the system authorities, unless `ssl-mode=REQUIRED` asks for
+encryption alone. A relative path is read from the
 directory the command runs in. The rules, the refused combinations and a
 local example are in
 [MySQL and MariaDB](../../databases/mysql/#tls-with-a-private-certificate-authority).
@@ -371,7 +373,9 @@ provider runs the cases in a dev realm in that database.
   SQLite, ClickHouse, and
   CockroachDB use an operating-system file lock keyed by the normalized
   database identity. That file lock coordinates only Ptah processes that
-  use the same private lock directory in the same user's cache. PGlite also
+  use the same private lock directory in the same user's cache. An in-memory
+  SQLite database takes no file, because no other process can reach it, so runs
+  with such dev databases do not wait for each other. PGlite also
   uses private per-user locks. Different users, cache directories, hosts,
   and non-Ptah clients are not coordinated. Cross-host ClickHouse and
   CockroachDB replay is unsupported because neither engine provides the

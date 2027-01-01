@@ -1,36 +1,6 @@
 {
   "test_conditionals": [
     {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestEmbeddedEntityIDBugReproduction",
-      "kind": "if",
-      "count": 6
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestEmbeddedFieldProcessingDebug",
-      "kind": "if",
-      "count": 1
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestGitHubIssue49ExactScenario",
-      "kind": "if",
-      "count": 6
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestNestedEmbeddedFieldsComprehensive",
-      "kind": "if",
-      "count": 6
-    },
-    {
-      "path": "core/goschema/embedded_bug_reproduction_test.go",
-      "function": "TestNestedEmbeddedFieldsWithPrefixes",
-      "kind": "if",
-      "count": 2
-    },
-    {
       "path": "core/goschema/field_order_pipeline_test.go",
       "function": "TestFieldOrderConsistencyInMigrationGeneration",
       "kind": "if",
@@ -127,34 +97,10 @@
       "count": 3
     },
     {
-      "path": "core/schemamodel/dependency_fix_test.go",
-      "function": "TestDependencyOrderingWithEmbeddedFields",
-      "kind": "if",
-      "count": 4
-    },
-    {
-      "path": "core/schemamodel/dependency_fix_test.go",
-      "function": "TestEmbeddedFieldProcessingModes",
-      "kind": "if",
-      "count": 8
-    },
-    {
-      "path": "core/schemamodel/issue_51_reproduction_test.go",
-      "function": "TestIssue51ExactReproduction",
-      "kind": "if",
-      "count": 6
-    },
-    {
       "path": "core/schemamodel/mysql_type_compatibility_test.go",
       "function": "TestMySQLMigrationGeneratesCompatibleTypes",
       "kind": "if",
       "count": 3
-    },
-    {
-      "path": "core/schemamodel/mysql_type_compatibility_test.go",
-      "function": "TestMySQLTypeCompatibilityForEmbeddedRelations",
-      "kind": "if",
-      "count": 1
     },
     {
       "path": "core/schemamodel/utils_test.go",

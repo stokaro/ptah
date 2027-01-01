@@ -15,7 +15,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -141,18 +141,18 @@ func TestGenerateMigration_ConstraintBackedIndexReplacement_DownRestoresTheConst
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				desired, database, test.name, must.Must(builtin.New()),
+				desired, database, test.name, builtintest.Runtime(),
 			))
 			c.Assert(diff.ConstraintBackedIndexRemovals, qt.HasLen, 1)
 
 			up, err := upMigrationSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, desired, test.name,
 			)
 			c.Assert(err, qt.IsNil)
 			assertOrderedPair(c, up, test.upDrop, test.create)
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				diff, desired, database, test.name)
 			c.Assert(err, qt.IsNil)
 			assertOrderedPair(c, down, test.downDro, test.restore)
@@ -177,11 +177,11 @@ func TestGenerateMigration_PlainIndexReplacement_DownRebuildsTheIndex(t *testing
 			c := qt.New(t)
 
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				desired, database, test.name, must.Must(builtin.New()),
+				desired, database, test.name, builtintest.Runtime(),
 			))
 			c.Assert(diff.ConstraintBackedIndexRemovals, qt.HasLen, 0)
 
-			down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				diff, desired, database, test.name)
 			c.Assert(err, qt.IsNil)
 			c.Assert(down, qt.Not(qt.Contains), "ADD CONSTRAINT")

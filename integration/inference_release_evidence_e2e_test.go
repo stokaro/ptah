@@ -113,11 +113,6 @@ func assertVerificationIsFoundFromTheRelease(
 			Count:   1,
 		}},
 		Unmeasured: []string{"the stored vectors were not read back"},
-		Retrieval: &embedrelease.Retrieval{
-			CorpusDigest: "corpus-1", QueryParameters: "ivfflat.probes=1",
-			RecallAtK: 0.8, MRR: 0.9, NDCG: 0.85, ExactAgreement: 0.4,
-			Cases: 10, ExactCases: 10,
-		},
 		MeasuredAt: time.Now().UTC().Truncate(time.Second),
 	}
 	record, err := embedrelease.NewVerificationRecord(verification)
@@ -150,11 +145,6 @@ func assertVerificationIsFoundFromTheRelease(
 	c.Assert(readBack.Findings[0].Summary, qt.Equals,
 		"1 target rows were computed from a source state that has since changed")
 	c.Assert(readBack.Unmeasured, qt.DeepEquals, []string{"the stored vectors were not read back"})
-	// And the retrieval numbers keep the settings they were taken under,
-	// without which they are not comparable to any others.
-	c.Assert(readBack.Retrieval, qt.IsNotNil)
-	c.Assert(readBack.Retrieval.QueryParameters, qt.Equals, "ivfflat.probes=1")
-	c.Assert(readBack.Retrieval.ExactAgreement, qt.Equals, 0.4)
 	c.Assert(readBack.Digest(), qt.Equals, record.Digest)
 }
 

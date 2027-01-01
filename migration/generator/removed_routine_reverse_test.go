@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -57,7 +58,7 @@ func TestPlanBidirectionalSchemaDiff_RemovedRoutineComesBackWithItsProperties(t 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{}
 			current := &catalog.Database{Functions: []catalog.Function{test.routine}}
 			diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
@@ -91,7 +92,7 @@ func executeGrant(role, grantor string, withOption, implicit bool) catalog.Grant
 // renders the rollback.
 func reverseOfRemoving(c *qt.C, current *catalog.Database) (string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{}
 	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 		catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public"}, nil, runtime))
@@ -194,7 +195,7 @@ func TestPlanBidirectionalSchemaDiff_RemovedRoutineOutsidePostgres(t *testing.T)
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := &catalog.Database{Functions: []catalog.Function{{
 				Name: "f", Schema: test.schema, Returns: "int", Language: "SQL", Body: "RETURN 1",
 			}}}
@@ -226,7 +227,7 @@ func TestPlanBidirectionalSchemaDiff_RefusesARoutineTheReadDoesNotHold_FailurePa
 	}}
 
 	_, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-		Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: &schemamodel.Database{}, CurrentSchema: &catalog.Database{},
+		Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: &schemamodel.Database{}, CurrentSchema: &catalog.Database{},
 		Dialect: platform.Postgres, Capabilities: capability.Postgres18(),
 	})
 

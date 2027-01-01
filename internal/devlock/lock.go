@@ -39,6 +39,8 @@ type Lock struct {
 	accountScope    func(context.Context) context.Context
 	releaseAccount  func(context.Context) error
 	file            *os.File
+	// memory is the connection whose in-memory database the lock holds.
+	memory *dbschema.DatabaseConnection
 	// dialect and realm name the dev database the lock serializes, for the
 	// error of a run that lost it.
 	dialect, realm string
@@ -230,6 +232,13 @@ func acquireRealm(ctx context.Context, conn *dbschema.DatabaseConnection, timeou
 		}
 		return lock, nil
 	}
+	if identity == memoryIdentity && conn.SingleSession() {
+		err := retryLocked(ctx, timeout, "another connection of this process", func() error { return memoryRealms.tryHold(conn) })
+		if err != nil {
+			return nil, fmt.Errorf("acquire %s dev database realm lock: %w", dialect, err)
+		}
+		return finishAcquire(ctx, &Lock{memory: conn})
+	}
 	switch realm.FileLock {
 	case fileLockLocal, fileLockLoopback:
 		path, err := privatelock.Path("ptah-dev-replay-locks", lockName)
@@ -261,8 +270,8 @@ func acquireRealm(ctx context.Context, conn *dbschema.DatabaseConnection, timeou
 //
 // A server lock lives on a session of its own while the work runs on other
 // connections, so the end of that session reaches the work through this
-// context alone; another replay may take the realm then. A file lock is never
-// lost, and its context ends only with ctx.
+// context alone; another replay may take the realm then. A file lock and the lock
+// of an in-memory database are never lost, and their context ends only with ctx.
 //
 // A cleanup of the dev database that runs under the context asks [MayClean]
 // first. After a loss it does not run, and the error settle returns says that
@@ -347,6 +356,9 @@ func (l *Lock) releaseRealm() error {
 		ctx, cancel := context.WithTimeout(context.Background(), defaultReleaseTimeout)
 		advisoryErr = l.advisory.Release(ctx)
 		cancel()
+	}
+	if l.memory != nil {
+		memoryRealms.release(l.memory)
 	}
 	var fileErr error
 	if l.file != nil {
@@ -508,8 +520,8 @@ func selectedDatabase(
 }
 
 // memoryIdentity is the realm identity of a SQLite database in memory, which
-// names no file. Every such database takes one lock under it, and
-// [SameRealm] tells two of them apart by their connections.
+// names no file. [SameRealm] and [memoryRealms] tell two such databases apart by
+// their connections.
 const memoryIdentity = ":memory:"
 
 // fileIdentity names the file that holds the dev database, whose path query
@@ -555,23 +567,32 @@ func validateLocalFileLockURL(dialect, rawURL string) error {
 }
 
 func acquireFile(ctx context.Context, path string, timeout time.Duration) (*os.File, error) {
+	var file *os.File
+	err := retryLocked(ctx, timeout, "another process", func() (err error) {
+		file, err = tryAcquireFile(path)
+		return err
+	})
+	return file, err
+}
+
+// retryLocked calls try until it returns something other than [errLocked], and
+// returns that. A zero timeout waits until ctx ends, and a negative one tries
+// once. holder names who can hold the lock.
+func retryLocked(ctx context.Context, timeout time.Duration, holder string, try func() error) error {
 	startedAt := time.Now()
 	for {
-		file, err := tryAcquireFile(path)
-		if err == nil {
-			return file, nil
-		}
+		err := try()
 		if !errors.Is(err, errLocked) {
-			return nil, err
+			return err
 		}
 		if timeout < 0 {
-			return nil, errors.New("lock is held by another process")
+			return fmt.Errorf("lock is held by %s", holder)
 		}
 		if timeout > 0 && time.Since(startedAt) >= timeout {
-			return nil, fmt.Errorf("lock timeout after %s", timeout)
+			return fmt.Errorf("lock timeout after %s", timeout)
 		}
 		if err := waitForRetry(ctx, startedAt, timeout); err != nil {
-			return nil, err
+			return err
 		}
 	}
 }

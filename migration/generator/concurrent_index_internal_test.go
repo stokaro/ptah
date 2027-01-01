@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -18,7 +17,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/planner"
 )
@@ -26,7 +25,7 @@ import (
 func TestPlanGeneratedMigrationSpecs_ConcurrentIndexForPopulatedPostgresTable(t *testing.T) {
 	c := qt.New(t)
 
-	specs, assessments, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, assessments, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		indexOnlyDiff(),
 		indexOnlyGeneratedSchema(),
 		&catalog.Database{Tables: []catalog.Table{{Name: "users", Type: "BASE TABLE", EstimatedRows: 10}}},
@@ -68,7 +67,7 @@ func TestPlanGeneratedMigrationSpecs_ReverseOnlyNoTransactionMarksPair(t *testin
 		Name: "status", Values: []string{"active", "retired"},
 	}}}
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		diff,
 		desired,
 		current,
@@ -90,7 +89,7 @@ func TestPlanGeneratedMigrationSpecs_ReverseOnlyNoTransactionMarksPair(t *testin
 func TestPlanGeneratedMigrationSpecs_YugabyteConcurrentCreateUsesBlockingRollback(t *testing.T) {
 	c := qt.New(t)
 
-	specs, assessments, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, assessments, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		indexOnlyDiff(),
 		indexOnlyGeneratedSchema(),
 		&catalog.Database{Tables: []catalog.Table{{Name: "users", Type: "BASE TABLE", EstimatedRows: 10}}},
@@ -143,7 +142,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexRequiresPopulatedCapablePost
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 				indexOnlyDiff(), indexOnlyGeneratedSchema(), tt.dbSchema, tt.info, 100, "add_index", DiffPolicy{}, migrationwrite.Qualifier{})
 
 			c.Assert(err, qt.IsNil)
@@ -173,7 +172,7 @@ func TestPlanGeneratedMigrationSpecs_SplitsTransactionalAndConcurrentIndex(t *te
 	// renders from (stokaro/ptah#2315).
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "posts")
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		diff,
 		desired,
 		&catalog.Database{Tables: []catalog.Table{{Name: "users", Type: "BASE TABLE", EstimatedRows: 10}}},
@@ -224,7 +223,7 @@ func TestPlanGeneratedMigrationSpecs_SplitsPopulatedAndEmptyTableIndexes(t *test
 		{Name: "posts", Type: "BASE TABLE", EstimatedRows: 0},
 	}}
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		diff, desired, dbSchema, postgresInfo(capability.Postgres16()), 100, "add_indexes", DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(err, qt.IsNil)
@@ -273,7 +272,7 @@ func TestPlanGeneratedMigrationSpecs_LeadsWithTheEnumValueAddition(t *testing.T)
 	}
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "users")
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		diff, desired, &catalog.Database{}, postgresInfo(capability.Postgres16()), 100, "mixed", DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(err, qt.IsNil)
@@ -356,7 +355,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropPolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 				indexRemovalOnlyDiff(),
 				indexOnlyGeneratedSchema(),
 				indexRemovalDBSchema(),
@@ -379,7 +378,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropPolicy(t *testing.T) {
 func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropRequiresCapability(t *testing.T) {
 	c := qt.New(t)
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		indexRemovalOnlyDiff(),
 		indexOnlyGeneratedSchema(),
 		indexRemovalDBSchema(),
@@ -416,7 +415,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropSplitsFromTransactional(
 	})
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "posts")
 
-	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+	specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 		diff,
 		desired,
 		indexRemovalDBSchema(),
@@ -505,7 +504,7 @@ func TestConcurrentIndexDisabledOverridesHeuristicAndDeclaration(t *testing.T) {
 			preview, err := policy.PreviewOptions(indexOnlyDiff(), desired, current, info)
 			c.Assert(err, qt.IsNil)
 			c.Assert(preview.ConcurrentIndexRefs, qt.HasLen, 0)
-			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()), indexOnlyDiff(), desired, current, info, 100, "add_user_email_index", policy, migrationwrite.Qualifier{})
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(), indexOnlyDiff(), desired, current, info, 100, "add_user_email_index", policy, migrationwrite.Qualifier{})
 			c.Assert(err, qt.IsNil)
 			c.Assert(specs, qt.HasLen, 1)
 			c.Assert(specs[0].NoTransaction, qt.IsFalse)
@@ -538,7 +537,7 @@ func TestPreviewMatchesGeneratedIndexAndOnlineAlterPolicies(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := indexOnlyGeneratedSchema()
 			options, err := test.policy.PreviewOptions(test.diff, desired, test.current, test.info)
 			c.Assert(err, qt.IsNil)

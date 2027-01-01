@@ -52,7 +52,7 @@ func (e *NotCleanError) Error() string {
 // An error that is not a *NotCleanError means the catalog could not be read,
 // and the caller must not treat the database as clean.
 //
-// An engine whose descriptor states CleanCheck.ResetListing, YDB's, has no
+// An engine whose descriptor states CleanCheck.ResetListing, such as Oracle, has no
 // catalog query: its dev database is clean when its writer's reset would drop
 // nothing; see [listedDevRefusal]. So is an engine an executable provider
 // serves, whose provider lists what its cleanup removes; the host has no

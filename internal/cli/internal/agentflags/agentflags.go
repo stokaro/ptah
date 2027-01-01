@@ -33,6 +33,8 @@ import (
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/embedprovider"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/mcpserver"
 	"ptah.run/internal/servertarget"
 )
@@ -77,7 +79,8 @@ type Options struct {
 	AutoApprove   bool
 	AuditLog      string
 	// DatabaseURL is the live database an agent may be permitted to inspect.
-	// It never reaches the model.
+	// It never reaches the model. A build replaces a reference to the address,
+	// env:NAME or file:PATH, with the address it names at startup.
 	DatabaseURL string
 	// DatabaseName is the identity a caller names the target by. It is a label
 	// and carries no authority.
@@ -95,6 +98,14 @@ type Options struct {
 	AllowDatabaseInspect string
 	// SchemaSourceRoots are the directories a declared schema may be read from.
 	SchemaSourceRoots []string
+
+	// ServesScheme reports whether an engine other than the built-in ones serves
+	// a URL scheme, for a command that can select a provider. Nil serves none.
+	ServesScheme func(scheme string) bool
+
+	// resolveDatabaseURL reads the referenced address again, and is nil when
+	// the operator gave the address itself.
+	resolveDatabaseURL func() (string, error)
 }
 
 // Build turns flags into an agent session, refusing anything ambiguous before a
@@ -133,6 +144,9 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 	noop := func() {}
 	if err := refuseDatabaseFlagsWithoutADatabase(cmd, opts); err != nil {
 		return nil, noop, err
+	}
+	if err := resolveDatabaseReference(opts); err != nil {
+		return nil, noop, cmdflags.WithEnvSource(cmd.Flags(), err, DatabaseURLFlag)
 	}
 	if opts.Workspace == "" {
 		if err := refuseWorkspaceFlagsWithoutAWorkspace(cmd, opts); err != nil {
@@ -301,7 +315,7 @@ func refuseDependent(cmd *cobra.Command, flags []dependentFlag, needs, reason st
 
 // resolveClasses maps the directory flags onto artifact classes.
 func resolveClasses(opts *Options) (map[agentpolicy.ArtifactClass]agentworkspace.ClassConfig, error) {
-	writable, err := writableClasses(opts.AllowWrite)
+	writable, err := artifactClasses(AllowWriteFlag, opts.AllowWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -352,15 +366,14 @@ func nameOverlappingFlags(opts *Options, err error) error {
 		outer.name, outer.dir, inner.name, inner.dir, err)
 }
 
-// writableClasses parses --allow-write, refusing a class this build does not
-// know rather than ignoring it.
-func writableClasses(values []string) ([]agentpolicy.ArtifactClass, error) {
+// artifactClasses parses a flag that lists artifact classes, refusing a class
+// this build does not know rather than ignoring it.
+func artifactClasses(flag string, values []string) ([]agentpolicy.ArtifactClass, error) {
 	classes := make([]agentpolicy.ArtifactClass, 0, len(values))
 	for _, value := range values {
-		class := agentpolicy.ArtifactClass(strings.TrimSpace(value))
-		if !slices.Contains(agentpolicy.ArtifactClasses(), class) {
-			return nil, fmt.Errorf("--%s: unknown artifact class %q; want migrations, schema or tests",
-				AllowWriteFlag, value)
+		class, err := flagvalue.OneOf(flag, value, agentpolicy.ArtifactClasses()...)
+		if err != nil {
+			return nil, err
 		}
 		classes = append(classes, class)
 	}
@@ -419,13 +432,16 @@ func buildWithoutWorkspace(opts *Options) (*agentapi.Session, func(), error) {
 // resolvePolicy assembles the invocation layer from the flags and the project
 // layer from the repository, in that order of authority.
 func resolvePolicy(opts *Options, root string) (*agentpolicy.Policy, error) {
-	writable, err := writableClasses(opts.AllowWrite)
+	writable, err := artifactClasses(AllowWriteFlag, opts.AllowWrite)
+	if err != nil {
+		return nil, err
+	}
+	deletes, err := artifactClasses(AllowDeleteFlag, opts.AllowDelete)
 	if err != nil {
 		return nil, err
 	}
 	deletable := make(map[agentpolicy.ArtifactClass]bool)
-	for _, value := range opts.AllowDelete {
-		class := agentpolicy.ArtifactClass(strings.TrimSpace(value))
+	for _, class := range deletes {
 		if !slices.Contains(writable, class) {
 			return nil, fmt.Errorf("--%s requires --%s for %q", AllowDeleteFlag, AllowWriteFlag, class)
 		}
@@ -502,14 +518,66 @@ func resolveTargets(opts *Options) (*agenttarget.Set, error) {
 		return nil, err
 	}
 	target, err := agenttarget.New(agenttarget.Config{
-		Name:  defaultTargetName(opts),
-		URL:   opts.DatabaseURL,
-		Class: class,
+		Name:    defaultTargetName(opts),
+		URL:     opts.DatabaseURL,
+		Resolve: opts.resolveDatabaseURL,
+		Class:   class,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return agenttarget.NewSet(target)
+}
+
+// resolveDatabaseReference reads the address a --database-url reference names.
+//
+// env:NAME and file:PATH are the references the provider profiles of Ptah Assist
+// take for a credential. The address is read here so that a mistyped reference
+// stops the command before a client connects, and again for each connection, so
+// a credential that is rotated in the file is used without a restart. No
+// database URL starts with either word.
+//
+// The value is refused when it is not the URL of an engine the command serves. A
+// reference to a bare password is the likely mistake, so the refusal names the
+// reference and no part of the value.
+func resolveDatabaseReference(opts *Options) error {
+	scheme, _, found := strings.Cut(strings.TrimSpace(opts.DatabaseURL), ":")
+	if !found || !flagvalue.Is(scheme, "env") && !flagvalue.Is(scheme, "file") {
+		return nil
+	}
+	reference, err := embedprovider.ParseCredentialRef(opts.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("--%s: %w", DatabaseURLFlag, err)
+	}
+	address, err := reference.Resolve()
+	if err != nil {
+		return fmt.Errorf("--%s: %w", DatabaseURLFlag, err)
+	}
+	if !opts.servesAddress(address) {
+		return fmt.Errorf("--%s: the value %s names does not start with the scheme of an engine this command serves, "+
+			"as in postgres://; it is not repeated here, because it can hold a password", DatabaseURLFlag, reference)
+	}
+	opts.DatabaseURL, opts.resolveDatabaseURL = address, reference.Resolve
+	return nil
+}
+
+// servesAddress reports whether address is written as the URL of an engine the
+// command serves. Only the URL of a database file can leave out the "//", so
+// postgres:secret is no URL.
+func (o *Options) servesAddress(address string) bool {
+	scheme, rest, found := strings.Cut(address, ":")
+	scheme = strings.ToLower(scheme)
+	described, builtIn := platform.Lookup(scheme)
+	switch {
+	case !found:
+		return false
+	case builtIn && slices.Contains(described.URLs.FileSchemes, scheme):
+		return true
+	case !strings.HasPrefix(rest, "//"):
+		return false
+	default:
+		return builtIn || o.ServesScheme != nil && o.ServesScheme(scheme)
+	}
 }
 
 // defaultTargetName is what a caller names the database by: the operator's
@@ -545,10 +613,9 @@ func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 	if opts.AllowDatabaseInspect == "" {
 		return nil, nil //nolint:nilnil // "the operator said nothing" is not a rule and not a failure
 	}
-	verdict, known := inspectionVerdicts[opts.AllowDatabaseInspect]
-	if !known {
-		return nil, fmt.Errorf("--%s: unknown verdict %q; want ask or allow",
-			AllowDatabaseInspectFlag, opts.AllowDatabaseInspect)
+	requested, err := flagvalue.OneOf(AllowDatabaseInspectFlag, opts.AllowDatabaseInspect, "ask", "allow")
+	if err != nil {
+		return nil, err
 	}
 	class, err := databaseClass(opts.DatabaseClass)
 	if err != nil {
@@ -560,7 +627,7 @@ func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 	return &agentpolicy.Rule{
 		Capability: agentpolicy.DatabaseInspect,
 		Database:   class,
-		Verdict:    verdict,
+		Verdict:    inspectionVerdicts[requested],
 	}, nil
 }
 
@@ -577,15 +644,7 @@ var inspectionVerdicts = map[string]agentpolicy.Verdict{
 // databaseClass resolves the operator's classification, defaulting to the one
 // that grants nothing.
 func databaseClass(requested string) (agentpolicy.DatabaseClass, error) {
-	if requested == "" {
-		return agentpolicy.ClassUnclassified, nil
-	}
-	for _, known := range agentpolicy.DatabaseClasses() {
-		if string(known) == requested {
-			return known, nil
-		}
-	}
-	return "", fmt.Errorf("--%s: unknown class %q", DatabaseClassFlag, requested)
+	return flagvalue.Optional(DatabaseClassFlag, requested, agentpolicy.ClassUnclassified, agentpolicy.DatabaseClasses()...)
 }
 
 // readProjectPolicy reads the repository's own policy file, if it has one.
@@ -685,7 +744,8 @@ func Register(cmd *cobra.Command) *Options {
 	flags.BoolVar(&opts.AutoApprove, AutoApproveFlag, false,
 		"Apply patches without asking for approval through the client")
 	flags.StringVar(&opts.DatabaseURL, DatabaseURLFlag, "",
-		"Live database an agent may be permitted to inspect; never sent to the model")
+		"Live database an agent may be permitted to inspect; never sent to the model. "+
+			"env:NAME or file:PATH reads the URL from there, again for each connection")
 	flags.StringVar(&opts.DatabaseName, DatabaseNameFlag, "",
 		"Name a caller selects the database by; defaults to the database in the URL")
 	flags.StringVar(&opts.DatabaseClass, DatabaseClassFlag, "",

@@ -84,22 +84,21 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 // openMySQL opens the pool without connecting.
 //
 // The usual URL is opened by the driver the dialect descriptor names,
-// from its DSN. A URL naming TLS files needs a driver configuration that
-// carries the TLS settings as a value. go-sql-driver otherwise takes custom TLS
-// settings only by name, from a registry every connection in the process
-// shares (mysql.RegisterTLSConfig), where two connections with different
-// roots or client identities would race for one name and a registered
-// name outlives its connection.
+// from its DSN. A URL with TLS parameters of Ptah's own needs a driver
+// configuration that carries the TLS settings as a value. go-sql-driver
+// otherwise takes custom TLS settings only by name, from a registry every
+// connection in the process shares (mysql.RegisterTLSConfig), where two
+// connections with different roots or client identities would race for one
+// name and a registered name outlives its connection.
 func openMySQL(request connector.Request) (*sql.DB, error) {
 	parsed, err := atlasurl.ParseMySQLURL(request.URL)
 	if err != nil && !errors.Is(err, atlasurl.ErrNotMySQLURL) {
 		return nil, err
 	}
-	certFile, _ := parsed.ClientCertificate()
-	if err != nil || (parsed.CAFile() == "" && certFile == "") {
+	if err != nil || !parsed.OwnsTLS() {
 		return connector.OpenDB(request.Dialect.Driver, convertMySQLURL(request.URL))
 	}
-	config, err := verifiedTLSConfig(parsed)
+	config, err := ownTLSConfig(parsed)
 	if err != nil {
 		return nil, err
 	}
@@ -110,15 +109,23 @@ func openMySQL(request connector.Request) (*sql.DB, error) {
 	return sql.OpenDB(driverConnector), nil
 }
 
-// verifiedTLSConfig keeps the system roots unless the URL names its own
-// authorities. It always verifies the host. Load the pair before opening
-// the pool so no connection can start with an incomplete identity.
-func verifiedTLSConfig(parsed atlasurl.MySQLURL) (*mysqldriver.Config, error) {
+// ownTLSConfig applies the TLS parameters Ptah owns. It keeps the system roots
+// unless the URL names its own authorities. It verifies the host unless the URL
+// leaves that out, which the parser allows only beside authorities of its own.
+// Load the pair before opening the pool so no connection can start with an
+// incomplete identity.
+//
+// ssl-mode=REQUIRED verifies nothing, and Ptah builds no configuration for it.
+// The parser hands it to the driver as tls=skip-verify, and only the client
+// certificate is added to the configuration the driver makes of that.
+func ownTLSConfig(parsed atlasurl.MySQLURL) (*mysqldriver.Config, error) {
 	host, _, _ := parsed.HostPort()
 	config := parsed.DriverConfig()
-	config.TLS = &tls.Config{
-		ServerName: host,
-		MinVersion: tls.VersionTLS12,
+	if parsed.TLS() != atlasurl.MySQLTLSEncrypted {
+		config.TLS = &tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+		}
 	}
 	if path := parsed.CAFile(); path != "" {
 		roots, err := cabundle.Load(path)
@@ -126,6 +133,9 @@ func verifiedTLSConfig(parsed atlasurl.MySQLURL) (*mysqldriver.Config, error) {
 			return nil, fmt.Errorf("the ssl-ca parameter names a CA bundle Ptah cannot use: %w", err)
 		}
 		config.TLS.RootCAs = roots
+		if parsed.TLS() == atlasurl.MySQLTLSVerifiedCA {
+			cabundle.VerifyAuthorityOnly(config.TLS)
+		}
 	}
 	if cert, key := parsed.ClientCertificate(); cert != "" {
 		pair, err := cabundle.LoadClientPair(cert, key)

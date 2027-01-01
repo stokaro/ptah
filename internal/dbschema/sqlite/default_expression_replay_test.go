@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/sqlite"
 )
@@ -18,7 +18,7 @@ func TestReadQuotedExpressionDefaultsReplaysValues(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	schema, err := sqlite.NewSQLiteReader(source, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "sqlite", must.Must(builtin.New()))
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "sqlite", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	statements, err := builtin.GetOrderedCreateStatements(desired, "sqlite")
 	c.Assert(err, qt.IsNil)

@@ -323,7 +323,8 @@ Common identity binding moves typed relative bounds with their subjects, using
 the selected target's connection defaults and identifier rules. Unknown parent
 regions stay unknown. Qualified native namespaces remain intact. Regions that
 mix common and qualified identities without sufficient bounds remain refused.
-Executable-provider comparison and planning services still require SDK support.
+An executable provider compares and plans its own models through `models.compare`
+and `models.plan`.
 
 Table selection preserves the selected tables' feature children and their source
 coverage. `Coverage.SelectSubjects` keeps kind-wide knowledge while filtering
@@ -856,8 +857,7 @@ Uncertain execution, transaction, and history results match
 
 Ordinary migration apply and rollback write revisions through this store using
 exact record comparisons. Pending records preserve uncertainty before execution.
-An unconfirmed commit does not overwrite an applied revision. History maintenance,
-logging, provider locks, and default versioned CLI integration remain unfinished.
+An unconfirmed commit does not overwrite an applied revision.
 
 `catalog.CancellationRollback` exposes transaction-lifetime evidence after
 `Rollback` is attempted. SQL-backed writers report cancellation of the context
@@ -871,9 +871,12 @@ history store. A missing service is refused, without switching to the parent
 session's unwrapped store. The subprocess adapter prevents commit after a
 dispatched history failure. SQL-backed connections retain their SQL storage path.
 
-The common migrator can read provider history for status. Versioned execution,
-provider lock ownership, and official-engine qualification remain required in
-[issue #4204](https://github.com/stokaro/ptah/issues/4204).
+The versioned commands use these services on a provider's session. The provider
+lists `sessions.history` for revisions, `sessions.locks` for
+`DatabaseConnection.SessionLocker`, and `sessions.migration-metadata` for the
+migration log and the tags. A missing service refuses with
+`ptaherr.ErrUnsupportedFeature`. See
+[Run versioned migrations](../executable-providers/#run-versioned-migrations).
 
 Native sessions do not expose `database/sql` handles. Raw queries, raw execution
 and SQL transactions return `ptaherr.ErrUnsupportedFeature`, and so do isolated

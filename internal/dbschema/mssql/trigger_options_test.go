@@ -7,12 +7,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mssql"
 	"ptah.run/internal/readscope"
@@ -123,7 +122,7 @@ func answeringATriggerBesideTables(query string, args []driver.NamedValue) (dbte
 // One that leaves the table out leaves the trigger out with it, and so does one
 // that keeps another table alone.
 func TestReader_LeavesATriggerOutWithItsTable(t *testing.T) {
-	selections := must.Must(builtin.New()).Selections()
+	selections := builtintest.Runtime().Selections()
 	for _, test := range []struct {
 		name             string
 		exclude, include []string
@@ -151,7 +150,7 @@ func TestReader_KeepsATriggerASelectorDoesNotName_FailurePath(t *testing.T) {
 		t.Run(exclude, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, answeringATriggerBesideTables)
-			ctx := atlasfilter.ReadScope(t.Context(), must.Must(builtin.New()).Selections(), []string{exclude}, nil)
+			ctx := atlasfilter.ReadScope(t.Context(), builtintest.Runtime().Selections(), []string{exclude}, nil)
 
 			_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)
 

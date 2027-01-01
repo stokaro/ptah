@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/internal/sqlschema"
@@ -30,8 +31,7 @@ func TestReaderKeepsAllExplicitChecks(t *testing.T) {
 	observed, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(observed.Constraints, qt.HasLen, 3)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	exported, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observed, "sqlite", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(exported.Constraints, qt.HasLen, 3)
@@ -97,8 +97,7 @@ func TestReaderPairsDistinctUnnamedConstraints(t *testing.T) {
 	reader := sqlite.NewSQLiteReader(db, "main")
 	observed, err := reader.ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	exported, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observed, "sqlite", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(exported.Constraints, qt.HasLen, 6)
@@ -119,8 +118,7 @@ func TestUnnamedTableConstraintRollsBack(t *testing.T) {
 	observed, err := reader.ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	desired := readSQLiteDesired(t, updated)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, observed, "sqlite", runtime)
 	c.Assert(err, qt.IsNil)
 	got, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
@@ -165,8 +163,7 @@ func TestReaderHoldsTablesWhenKeyClausesWouldBeLost(t *testing.T) {
 			c.Assert(observed.UnreadTables[0].Identity.Name.Source, qt.Equals, "guarded")
 			c.Assert(observed.UnreadTables[0].Reason, qt.Contains, test.clause)
 			desired := readSQLiteDesired(t, "CREATE TABLE guarded (n TEXT, added INTEGER)")
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			_, err = schemadiff.CompareWithDialect(t.Context(), &desired, observed, "sqlite", runtime)
 			c.Assert(err, qt.ErrorMatches, ".*guarded.*"+test.clause+".*")
 		})

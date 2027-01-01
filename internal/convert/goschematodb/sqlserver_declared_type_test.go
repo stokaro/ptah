@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
@@ -38,7 +37,7 @@ func sqlServerFileRead(c *qt.C, column string, typeNames sqlschema.TypeNames) sc
 // declaring from, both read with typeNames, as a diff of two files does.
 func compareSQLServerFiles(c *qt.C, from, to string, typeNames sqlschema.TypeNames) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := sqlServerFileRead(c, from, typeNames)
 	desired := sqlServerFileRead(c, to, typeNames)
 	converted, err := goschematodb.ToDBSchema(c.Context(), &current, platform.SQLServer, runtime)
@@ -127,7 +126,7 @@ func TestToDBSchema_SQLServerFilesCompareAsEngineTypes(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := sqlServerFileOf(c, test.from)
 			desired := sqlServerFileOf(c, test.to)
 			converted, err := goschematodb.ToDBSchema(c.Context(), &current, platform.SQLServer, runtime)
@@ -153,7 +152,7 @@ func TestToDBSchema_SQLServerFileComparedWithItself(t *testing.T) {
 	for _, column := range columns {
 		t.Run(column, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := sqlServerFileOf(c, column)
 			desired := sqlServerFileOf(c, column)
 			converted, err := goschematodb.ToDBSchema(c.Context(), &current, platform.SQLServer, runtime)

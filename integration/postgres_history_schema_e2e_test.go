@@ -132,13 +132,15 @@ func TestMigrationsLogReadsThePostgresHistoryBesideARoleNamedSchema_HappyPath(t 
 
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
 	c.Assert(logged.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", logged.Stdout, logged.Stderr))
-	var records []struct {
-		Version int64  `json:"version"`
-		Outcome string `json:"outcome"`
+	var document struct {
+		Attempts []struct {
+			Version int64  `json:"version"`
+			Outcome string `json:"outcome"`
+		} `json:"attempts"`
 	}
-	c.Assert(json.Unmarshal([]byte(logged.Stdout), &records), qt.IsNil, qt.Commentf("stdout:\n%s", logged.Stdout))
-	versions := make([]string, 0, len(records))
-	for _, record := range records {
+	c.Assert(json.Unmarshal([]byte(logged.Stdout), &document), qt.IsNil, qt.Commentf("stdout:\n%s", logged.Stdout))
+	versions := make([]string, 0, len(document.Attempts))
+	for _, record := range document.Attempts {
 		versions = append(versions, strconv.FormatInt(record.Version, 10)+" "+record.Outcome)
 	}
 	slices.Sort(versions)

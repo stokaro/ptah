@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -59,7 +58,7 @@ func TestCompareUnreadViews_FailurePath(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDialect(c.Context(), test.desired, unreadViewCurrent(test.unread...), "sqlserver",
-				must.Must(builtin.New()))
+				builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
@@ -73,7 +72,7 @@ func TestCompareUnreadViews_FailurePath(t *testing.T) {
 func TestCompareUnreadViews_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	diff, err := schemadiff.CompareWithDialect(c.Context(), unreadViewDesired(), unreadViewCurrent(), "sqlserver", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), unreadViewDesired(), unreadViewCurrent(), "sqlserver", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsRemoved, qt.HasLen, 0)

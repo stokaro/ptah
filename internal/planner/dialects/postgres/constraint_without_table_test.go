@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/migration/schemadiff"
 )
@@ -68,10 +69,10 @@ func TestPlanner_TableLevelConstraintWithoutAnExplicitTable(t *testing.T) {
 			// test is about and that resolution is the comparison's: the planner
 			// renders the record, and the record carries the table the
 			// declaration resolved to (stokaro/ptah#2315).
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, bookingsDatabase(), platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, bookingsDatabase(), platform.Postgres, builtintest.Runtime()))
 
 			nodes, err := postgres.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff,
 			)
 
@@ -102,10 +103,10 @@ func TestPlanner_TableLevelConstraintNamesItsOwnTable(t *testing.T) {
 			Table: "archived_bookings", CheckExpression: "price > 0",
 		}},
 	}
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, bookingsDatabase(), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, bookingsDatabase(), platform.Postgres, builtintest.Runtime()))
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -131,7 +132,7 @@ func TestPlanner_RefusesAConstraintTheDiffDoesNotDescribe(t *testing.T) {
 	diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{{Name: "positive_price"}}}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 

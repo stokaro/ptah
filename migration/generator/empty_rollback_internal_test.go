@@ -10,12 +10,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -26,7 +25,7 @@ import (
 func TestRenderedDown_AnEmptyReverseStatesItHasNoRollback(t *testing.T) {
 	c := qt.New(t)
 
-	down, err := downMigrationSQL(c.Context(), must.Must(builtin.New()), &difftypes.SchemaDiff{}, nil, nil, "postgres")
+	down, err := downMigrationSQL(c.Context(), builtintest.Runtime(), &difftypes.SchemaDiff{}, nil, nil, "postgres")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(down, qt.Contains, "-- No rollback operations needed\n")
@@ -48,7 +47,7 @@ func TestRenderedDown_NotesAloneStateTheyHaveNoRollback(t *testing.T) {
 		Subject: objectidentity.ID{Kind: "example.org/extension", Name: objectidentity.Part{Source: "pg_trgm", Normalized: "pg_trgm"}},
 		Label:   "PostgreSQL extension", Target: "mysql"}}}
 
-	down, err := downMigrationSQL(c.Context(), must.Must(builtin.New()), diff, nil, nil, "mysql")
+	down, err := downMigrationSQL(c.Context(), builtintest.Runtime(), diff, nil, nil, "mysql")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(down, qt.Contains, "-- MYSQL: PostgreSQL extension pg_trgm is not supported by this target; skipped.")

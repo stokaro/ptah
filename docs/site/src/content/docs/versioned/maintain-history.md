@@ -123,6 +123,14 @@ Only the version changes. Rebasing the last migration fails (exit `2`).
 error: migration version 1785255952 is already last; rebase would not move it
 ```
 
+To move several migrations, repeat `--version`. They go to the end in the order
+you give, and `ptah.sum` is written once. If one of them cannot move, no file is
+renamed.
+
+```bash
+ptah migrations rebase --version 2 --version 3 --db-url "$DATABASE_URL"
+```
+
 Rebase changes file order permanently. For runtime policies, see
 `--exec-order` in [Apply migrations](../apply/).
 

@@ -330,16 +330,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.qualifiedMetadataT
 	var position any
 	if entry.Position > 0 {
 		position = entry.Position
-	} else if m.revisionTable().TypedNulls {
-		position = (*int64)(nil)
 	}
 	marks := sensitivesql.Of(entry.Statement, m.connectionDialect())
 	_, err := m.conn.ExecContext(ctx, query,
-		l.runID, seq, m.nullableText(l.runReference), string(entry.State),
-		m.nullableText(l.actor), string(l.actorSource), m.nullableText(l.actorOrigin),
-		m.nullableText(l.plan.Name), m.nullableText(l.plan.Digest), l.plan.Statements, position,
-		time.Now().UTC(), m.nullableText(revisiontext.ValidUTF8(marks.Text(entry.Error))),
-		m.nullableText(revisiontext.ValidUTF8(marks.Statement(entry.Statement))))
+		l.runID, seq, nullableText(l.runReference), string(entry.State),
+		nullableText(l.actor), string(l.actorSource), nullableText(l.actorOrigin),
+		nullableText(l.plan.Name), nullableText(l.plan.Digest), l.plan.Statements, position,
+		time.Now().UTC(), nullableText(revisiontext.ValidUTF8(marks.Text(entry.Error))),
+		nullableText(revisiontext.ValidUTF8(marks.Statement(entry.Statement))))
 	return err
 }
 

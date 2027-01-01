@@ -6,15 +6,14 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
 )
 
@@ -54,7 +53,7 @@ func TestNativeRehearsalPlansOnTheRebuiltDevDatabase_FailurePath(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 	}
 	plan, err := atlasschema.PrepareApply(c.Context(), conn, atlasschema.ApplyRuntimeOptions{
-		Runtime: inputRuntime{Runtime: must.Must(builtin.New())},
+		Runtime: inputRuntime{Runtime: builtintest.Runtime()},
 		TxMode:  migrator.MigrationTxModeNone,
 		Desired: &schemamodel.Database{
 			Tables: []schemamodel.Table{{Name: "notes", StructName: "Notes"}, {Name: "tags", StructName: "Tags"}},

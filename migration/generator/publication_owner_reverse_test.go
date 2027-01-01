@@ -40,7 +40,7 @@ func statementLines(script string) []string {
 // rollback the owner the publication had before the plan (stokaro/ptah#7601).
 func TestPlanBidirectionalSchemaDiff_GivesARebuiltPublicationBackBothWays(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _ := must.Must2(sqlschema.ReadWith(c.Context(), []byte("CREATE PUBLICATION feed FOR ALL TABLES;"), platform.Postgres, nil,
 		sqlschema.Options{Owners: builtintest.Runtime().SQL()}))
 	feed := pgpublication.ObservedPublication{Tables: []pgpublication.Member{{Schema: "public", Table: "orders"}},

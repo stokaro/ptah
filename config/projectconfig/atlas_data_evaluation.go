@@ -185,7 +185,7 @@ func (e *atlasEvaluator) collectDataSources(blocks []*hclsyntax.Block) error {
 				block.TypeRange.Start.Line,
 			)
 		}
-		if err := validateAtlasDataSourceDeclarationShape(block); err != nil {
+		if err := validateAtlasDataSourceShape(block); err != nil {
 			return err
 		}
 		e.dataBlocks[key] = block
@@ -352,9 +352,6 @@ func (e *atlasEvaluator) resolveDataSource(key atlasDataSourceKey) error {
 	}
 	if key.typ == "cloud_databases" {
 		return fmt.Errorf("atlas.hcl %s needs Atlas Cloud. Query the staging revision table with data.sql or promote an artifact with ptah oci tag", key)
-	}
-	if err := validateAtlasDataSourceShape(block); err != nil {
-		return err
 	}
 	e.dataState[key] = atlasEvalVisiting
 	for _, expr := range atlasBodyExpressions(block.Body) {

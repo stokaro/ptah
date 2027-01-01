@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	mssqlplanner "ptah.run/internal/planner/dialects/mssql"
 )
 
@@ -39,7 +39,7 @@ func planProcedureReplacement(c *qt.C, kind string) string {
 	}
 
 	nodes, err := mssqlplanner.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)

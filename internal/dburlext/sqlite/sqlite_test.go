@@ -54,6 +54,10 @@ func TestSameDatabase_HappyPath(t *testing.T) {
 			right: "sqlite://" + filepath.ToSlash(existing) + "?_fk=1", want: true,
 		},
 		{
+			name: "one file under a libsql+file URL", left: atlasurl.SQLiteURLFromPath(existing),
+			right: "libsql+file://" + filepath.ToSlash(existing), want: true,
+		},
+		{
 			name: "two files that do not exist", left: atlasurl.SQLiteURLFromPath(filepath.Join(dir, "a.db")),
 			right: atlasurl.SQLiteURLFromPath(filepath.Join(dir, "b.db")), want: false,
 		},

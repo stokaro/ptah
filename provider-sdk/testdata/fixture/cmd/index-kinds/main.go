@@ -12,6 +12,19 @@
 // it writes, as a provider whose index parts spell part of a facet does. A
 // fanout written on an index of another type is refused: only a tree index
 // fans out.
+//
+// With FIXTURE_TREE_GO=types the engine claims no Go directive, so its index
+// types are all it reads of a Go source, and it claims the header kind "tree":
+// a file whose header does not describe the kind leaves every tree index set
+// of it unread.
+//
+// With FIXTURE_TREE_SECOND_ENGINE the program serves a second engine,
+// other-fixture, beside the first one, which claims an index type and Go
+// directives. The value says what the second one claims of a Go source:
+// "nothing", "types" for an index type of its own alone, or "directive" for
+// that type and the directive ptah:other-fixture:retention.
+// FIXTURE_TREE_SESSIONS is the engine whose sessions the program opens,
+// fixture by default.
 package main
 
 import (
@@ -38,11 +51,14 @@ import (
 // treeKind is the model of a table's tree index set.
 const treeKind = "example.org/fixture/tree-indexes"
 
+// retentionKind is the table setting of the base fixture.
+const retentionKind = "example.org/fixture/retention"
+
 const treeDefinition = `{"encoding":"json","kind":"example.org/fixture/tree-indexes","schema_version":1,` +
 	`"value":"the tree indexes of one table, by name, each with its type, columns, include, unique, comment, ops and fanout"}`
 
 func main() {
-	owner := &treeIndexes{Provider: &backend.Provider{}}
+	owner := &treeIndexes{Provider: &backend.Provider{Engine: os.Getenv("FIXTURE_TREE_SESSIONS")}}
 	err := runtime.Serve(runtime.Server{Description: description(), Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner, SQLAnalyzer: owner,
 		ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner, SourceEncoder: owner})
 	if err != nil {
@@ -95,8 +111,53 @@ func description() *protocol.Description {
 		{Site: protocol.HCLSourceBlock_INDEX_ATTRIBUTES, Type: "index", Selector: "fanout", Models: models,
 			Attributes: []*protocol.HCLSourceAttribute{{Name: "fanout", Kind: protocol.HCLSourceAttribute_TEXT}}},
 	}}
+	if goTypesOnly() {
+		description.Features = append(description.Features, provider.SourceLimitsFeature)
+		engine.Features = append(engine.Features, provider.SourceLimitsFeature)
+		engine.GoSourceDirectives, engine.GoHeaderKinds = nil, []string{"tree"}
+		engine.ValueModels[0].SourceFormats = slices.DeleteFunc(engine.ValueModels[0].SourceFormats, func(format protocol.SourceDocument_Format) bool {
+			return format == protocol.SourceDocument_GO_ANNOTATIONS
+		})
+	}
+	if claims := os.Getenv("FIXTURE_TREE_SECOND_ENGINE"); claims != "" {
+		description.Engines = append(description.Engines, secondEngine(engine, claims))
+	}
 	return description
 }
+
+// secondEngine is an engine beside first that reads no YAML and no HCL, and
+// of a Go source what claims says: "nothing", its index type with "types", and
+// a table directive of its own as well with "directive".
+func secondEngine(first *protocol.Engine, claims string) *protocol.Engine {
+	second := proto.CloneOf(first)
+	second.Id = "other-fixture"
+	second.YamlSourceKeys, second.HclSource = nil, nil
+	second.Features = slices.DeleteFunc(second.Features, func(feature string) bool {
+		return feature == provider.HCLSourceFeature || feature == provider.EntryKeysFeature
+	})
+	second.IndexKinds[0].Types = []string{"other tree"}
+	second.GoSourceDirectives = nil
+	goModels := []string{treeKind}
+	switch claims {
+	case "directive":
+		second.GoSourceDirectives = []*protocol.GoSourceDirective{{Scope: protocol.GoSourceDirective_TABLE, Directive: "ptah:other-fixture:retention",
+			Selector: "retention", Attributes: []string{"seconds"}, Models: []string{retentionKind}}}
+		goModels = append(goModels, retentionKind)
+	case "nothing":
+		goModels = nil
+		second.IndexKinds = nil
+		second.Features = slices.DeleteFunc(second.Features, func(feature string) bool { return feature == provider.IndexKindsFeature })
+	}
+	for _, model := range second.ValueModels {
+		model.SourceFormats = nil
+		if model.GetRepresentation() == protocol.ValueInput_DESIRED && slices.Contains(goModels, model.GetKind()) {
+			model.SourceFormats = []protocol.SourceDocument_Format{protocol.SourceDocument_GO_ANNOTATIONS}
+		}
+	}
+	return second
+}
+
+func goTypesOnly() bool { return os.Getenv("FIXTURE_TREE_GO") == "types" }
 
 type treeIndexes struct{ *backend.Provider }
 
@@ -193,6 +254,13 @@ func (p *treeIndexes) answer(ctx context.Context, document *protocol.SourceDocum
 		sets[fragment.GetBindingId()] = append(sets[fragment.GetBindingId()], index)
 	}
 	answered := &protocol.DecodedSourceDocument{Id: base.GetId(), Coverage: base.GetCoverage()}
+	if len(document.GetLimits()) != 0 {
+		for _, kind := range answered.GetCoverage().GetKinds() {
+			if kind.GetModel().GetKind() == treeKind {
+				kind.Knowledge = &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED, Reason: "the header does not describe the tree indexes"}
+			}
+		}
+	}
 	results := base.GetFragments()
 	for _, fragment := range document.GetFragments() {
 		if !ownFragment(fragment) {

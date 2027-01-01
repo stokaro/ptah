@@ -33,8 +33,9 @@ A finding names the file, line, rule, and remediation (exit `1`):
 
 ```text
 migrations/0000000003_drop_users.up.sql:1 [error] destructive/drop-table: DROP TABLE permanently deletes table users and every row in it; take a verified backup first and consider a rename-and-retire window instead (table dropped)
+migrations/0000000003_drop_users.up.sql:1 [warning] rollout/drop-table: dropping table users retires a name application versions already deployed against the old schema still query, so each of them starts failing the moment this migration commits -- a rollout break that lands even on an empty table, which no backup mitigates; deploy code that no longer reads it first, then drop it in a later release (dropped table breaks deployed code)
 
-1 finding(s).
+2 finding(s).
 ```
 
 A clean run prints `No lint findings.` and exits `0`. A statement the SQL parser

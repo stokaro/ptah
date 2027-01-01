@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // uniqueKeyRebuildDiff is a database `UNIQUE KEY uq_users_email (email)` against
@@ -52,7 +51,7 @@ func TestPlanner_MySQLFamilyDropsAConstraintBackedKeyAsAnIndex(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(uniqueKeyRebuildDiff(), uniqueKeyRebuildSchema()),
 			)
 
@@ -75,7 +74,7 @@ func TestPlanner_MySQLFamilyMarksTheUniquenessLossOnTheDrop(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(uniqueKeyRebuildDiff(), uniqueKeyRebuildSchema()),
 			)
 
@@ -102,7 +101,7 @@ func TestPlanner_MySQLFamilyLeavesAPlainIndexDropUnmarked(t *testing.T) {
 			}
 
 			nodes, err := test.planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff,
 			)
 

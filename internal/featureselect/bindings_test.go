@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featureselect"
 )
 
@@ -190,7 +190,7 @@ func TestCaptureBindings_SecurityPolicy(t *testing.T) {
 		mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{predicate("orders"), predicate("invoices")}}))
 	declared := featureselect.Side{Representation: schemaext.Desired, Objects: must.Must(schemaext.NewObjects(policy)),
 		Coverage: must.Must(mssqlschema.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))}
-	bindings := must.Must(featureselect.CaptureBindings(context.Background(), must.Must(builtin.New()), "sqlserver",
+	bindings := must.Must(featureselect.CaptureBindings(context.Background(), builtintest.Runtime(), "sqlserver",
 		identifier.ForDialect("sqlserver"), declared))
 
 	_, _, partial := bindings.Select(declared.Objects, declared.Coverage, keepTables("app.orders"))

@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -74,7 +74,7 @@ func TestClickHouseOutlivedRowPolicyIsPlannedBeforeItsTable(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), outlivedPolicySource(test.declared...), outlivedPolicyDatabase(), "clickhouse", runtime)
 
@@ -116,7 +116,7 @@ func noTableSource() *schemamodel.Database {
 func TestClickHouseOutlivedRowPolicyWithNoTableDeclared_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), noTableSource(), outlivedPolicyDatabase(), "clickhouse", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), noTableSource(), outlivedPolicyDatabase(), "clickhouse", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.HasLen, 1)
@@ -131,7 +131,7 @@ func TestClickHouseOutlivedRowPolicyWithNoTableDeclared_HappyPath(t *testing.T) 
 func TestClickHouseOutlivedRowPolicyWithNoTableDeclared_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), noTableSource(), outlivedPolicyDatabase(), "clickhouse", tableBoundRuntime{must.Must(builtin.New())})
+	diff, err := schemadiff.CompareWithDialect(t.Context(), noTableSource(), outlivedPolicyDatabase(), "clickhouse", tableBoundRuntime{builtintest.Runtime()})
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*feature change has no desired table .*orders.*`)
 	c.Assert(diff, qt.IsNil)
@@ -181,7 +181,7 @@ func TestClickHouseViewDropTakesItsRowPolicies(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			semantics := identifier.ForDialect("clickhouse")
 
 			diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.source, viewPolicyDatabase(),
@@ -203,7 +203,7 @@ func TestClickHouseViewDropTakesItsRowPolicies(t *testing.T) {
 // as undecided.
 func TestClickHouseViewDropLeavesOtherRowPolicies(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	semantics := identifier.ForDialect("clickhouse")
 	record := func(table, name string) schemaext.SubjectCoverage {
 		return schemaext.SubjectCoverage{Kind: chschema.RowPolicyKind, Subject: chschema.RowPolicyRef("", table, name),
@@ -240,7 +240,7 @@ func TestClickHouseViewDropReportsAKindBoundToItsTable(t *testing.T) {
 	semantics := identifier.ForDialect("clickhouse")
 
 	_, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), viewPolicySource(nil), viewPolicyDatabase(),
-		&config.CompareOptions{Dialect: "clickhouse", IdentifierSemantics: &semantics}, tableBoundRuntime{must.Must(builtin.New())})
+		&config.CompareOptions{Dialect: "clickhouse", IdentifierSemantics: &semantics}, tableBoundRuntime{builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diagnostics.Features, qt.HasLen, 1)
@@ -252,7 +252,7 @@ func TestClickHouseViewDropReportsAKindBoundToItsTable(t *testing.T) {
 // it, and the filter still applies.
 func TestClickHouseKeptViewKeepsItsRowPolicies(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	semantics := identifier.ForDialect("clickhouse")
 
 	diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), viewPolicySource([]schemamodel.View{{Name: "v", Body: "SELECT 1 AS id"}}),
@@ -275,7 +275,7 @@ func TestClickHouseKeptViewKeepsItsRowPolicies(t *testing.T) {
 // change which rows the view shows.
 func TestClickHouseRebuiltViewKeepsItsRowPolicies(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := &difftypes.SchemaDiff{
 		ViewsRemoved: difftypes.ViewChanges{{Name: "d1.v"}},
 		ViewsAdded:   difftypes.ViewChanges{{Name: "v", Body: "SELECT 1 AS id"}},

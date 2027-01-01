@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -23,7 +23,7 @@ import (
 // captured identity.
 func TestColumnChangeOfATableHoldingABacktick_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	storage := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "tuple()"}
 	source := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "t`q", StructName: "T", Facets: must.Must(schemaext.NewFacets(storage.Desired()))}},
@@ -51,7 +51,7 @@ func TestColumnChangeOfATableHoldingABacktick_HappyPath(t *testing.T) {
 // has.
 func TestSortingKeyColumnOfATableHoldingABacktick_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id", PrimaryKey: "id"}
 	after := before.Desired()
 	after.OrderBy.Value = "id, k"

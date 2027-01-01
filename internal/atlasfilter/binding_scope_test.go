@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featureselect"
 )
 
@@ -58,7 +58,7 @@ func policyDeclaration() *schemamodel.Database {
 // comparison does before it scopes them.
 func policyBindings(c *qt.C) featureselect.Bindings {
 	c.Helper()
-	bindings, err := featureselect.CaptureBindings(context.Background(), must.Must(builtin.New()), "sqlserver", identifier.ForDialect("sqlserver"),
+	bindings, err := featureselect.CaptureBindings(context.Background(), builtintest.Runtime(), "sqlserver", identifier.ForDialect("sqlserver"),
 		featureselect.Side{Representation: schemaext.Observed, Objects: policyDatabase().FeatureObjects, Coverage: policyDatabase().FeatureCoverage},
 		featureselect.Side{Representation: schemaext.Desired, Objects: policyDeclaration().FeatureObjects, Coverage: policyDeclaration().FeatureCoverage})
 	c.Assert(err, qt.IsNil)
@@ -153,7 +153,7 @@ func TestScopeLeavesANamedAggregateToItsSelector(t *testing.T) {
 					tsschema.ObservedContinuousAggregate{Definition: "SELECT 1", HypertableSchema: "app", HypertableName: "readings", MaterializedOnly: new(true)}))),
 				FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
 			}
-			bindings, err := featureselect.CaptureBindings(context.Background(), must.Must(builtin.New()), "postgres", identifier.ForDialect("postgres"),
+			bindings, err := featureselect.CaptureBindings(context.Background(), builtintest.Runtime(), "postgres", identifier.ForDialect("postgres"),
 				featureselect.Side{Representation: schemaext.Observed, Objects: read.FeatureObjects, Coverage: read.FeatureCoverage})
 			c.Assert(err, qt.IsNil)
 

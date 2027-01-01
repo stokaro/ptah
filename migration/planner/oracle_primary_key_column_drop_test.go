@@ -5,14 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
@@ -154,7 +152,7 @@ func serverNamedKeyColumnPlan(c *qt.C, held, desired string) []string {
 	})
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &desiredSchema, current, platform.Oracle, runtime)
 	c.Assert(err, qt.IsNil)
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.Oracle,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, platform.Oracle,
 		planext.Options{Capabilities: capability.ForDialect(platform.Oracle), Statements: planext.StatementStyleExact, Shape: planext.StatementShapePlanned})
 	c.Assert(err, qt.IsNil)
 	return statements

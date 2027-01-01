@@ -27,16 +27,35 @@ import (
 // the past so a clock a little behind the test's still accepts it.
 const validity = 24 * time.Hour
 
-// Authority is a self-signed certificate authority.
+// Authority is a certificate authority, self-signed or signed by another.
 type Authority struct {
 	certificate *x509.Certificate
 	key         *ecdsa.PrivateKey
 	der         []byte
 }
 
-// NewAuthority generates an authority whose subject is commonName.
+// NewAuthority generates a self-signed authority whose subject is commonName.
 func NewAuthority(commonName string) (*Authority, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return newAuthority(commonName, elliptic.P256(), nil)
+}
+
+// NewAuthorityOnCurve is [NewAuthority] with a key on curve. FIPS 140-3 mode
+// allows no key on P-224.
+func NewAuthorityOnCurve(commonName string, curve elliptic.Curve) (*Authority, error) {
+	return newAuthority(commonName, curve, nil)
+}
+
+// NewIntermediate generates an authority that a signs. A server whose
+// certificate the intermediate issued presents both, because a client that
+// trusts a alone cannot link the two without it.
+func (a *Authority) NewIntermediate(commonName string) (*Authority, error) {
+	return newAuthority(commonName, elliptic.P256(), a)
+}
+
+// newAuthority generates an authority with a key on curve, signed by parent, or
+// by itself when parent is nil.
+func newAuthority(commonName string, curve elliptic.Curve, parent *Authority) (*Authority, error) {
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate authority key: %w", err)
 	}
@@ -54,7 +73,11 @@ func NewAuthority(commonName string) (*Authority, error) {
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	signer, signerKey := template, key
+	if parent != nil {
+		signer, signerKey = parent.certificate, parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, signer, &key.PublicKey, signerKey)
 	if err != nil {
 		return nil, fmt.Errorf("create authority certificate: %w", err)
 	}
@@ -95,18 +118,35 @@ type Leaf struct {
 // subject's common name is the first host, which no current verifier reads
 // as a host name.
 func (a *Authority) Issue(hosts ...string) (Leaf, error) {
-	if len(hosts) == 0 {
-		return Leaf{}, errors.New("issue a server certificate: name at least one host")
-	}
-	return a.issue(hosts[0], x509.ExtKeyUsageServerAuth, hosts)
+	return issueServer(a, time.Now().Add(validity), hosts)
+}
+
+// IssueExpired is [Authority.Issue] with a validity that ended a minute ago.
+func (a *Authority) IssueExpired(hosts ...string) (Leaf, error) {
+	return issueServer(a, time.Now().Add(-time.Minute), hosts)
+}
+
+// SelfSigned generates a server certificate for hosts that no authority
+// signed.
+func SelfSigned(hosts ...string) (Leaf, error) {
+	return issueServer(nil, time.Now().Add(validity), hosts)
 }
 
 // IssueClient signs a certificate for client authentication only.
 func (a *Authority) IssueClient(name string) (Leaf, error) {
-	return a.issue(name, x509.ExtKeyUsageClientAuth, nil)
+	return issue(a, name, x509.ExtKeyUsageClientAuth, time.Now().Add(validity), nil)
 }
 
-func (a *Authority) issue(name string, usage x509.ExtKeyUsage, hosts []string) (Leaf, error) {
+func issueServer(signer *Authority, notAfter time.Time, hosts []string) (Leaf, error) {
+	if len(hosts) == 0 {
+		return Leaf{}, errors.New("issue a server certificate: name at least one host")
+	}
+	return issue(signer, hosts[0], x509.ExtKeyUsageServerAuth, notAfter, hosts)
+}
+
+// issue generates a leaf certificate signed by signer, or by its own key when
+// signer is nil.
+func issue(signer *Authority, name string, usage x509.ExtKeyUsage, notAfter time.Time, hosts []string) (Leaf, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return Leaf{}, fmt.Errorf("generate leaf key: %w", err)
@@ -115,12 +155,11 @@ func (a *Authority) issue(name string, usage x509.ExtKeyUsage, hosts []string) (
 	if err != nil {
 		return Leaf{}, err
 	}
-	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: name},
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(validity),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{usage},
 	}
@@ -131,7 +170,11 @@ func (a *Authority) issue(name string, usage x509.ExtKeyUsage, hosts []string) (
 		}
 		template.DNSNames = append(template.DNSNames, host)
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, a.certificate, &key.PublicKey, a.key)
+	parent, signingKey := template, key
+	if signer != nil {
+		parent, signingKey = signer.certificate, signer.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, &key.PublicKey, signingKey)
 	if err != nil {
 		return Leaf{}, fmt.Errorf("create leaf certificate: %w", err)
 	}

@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/renderer"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -73,7 +72,7 @@ func TestAssessSQL_RatesAnOwnerChange(t *testing.T) {
 		{statement: `ALTER TABLE "users" OWNER TO "app"`, want: verdict{safety.Warning, ownerReason}},
 		{statement: `CREATE VIEW "owner_to" AS SELECT 1`, want: verdict{safety.Safe, "nothing Ptah reads in the statement removes data or tightens a constraint"}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	for _, test := range tests {
 		t.Run(test.statement, func(t *testing.T) {
@@ -115,7 +114,7 @@ func TestAssessRendered_RatesAnOwnerChange(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			assessments, err := safety.AssessRendered(t.Context(), must.Must(builtin.New()), []ast.Node{test.node}, "postgres")
+			assessments, err := safety.AssessRendered(t.Context(), builtintest.Runtime(), []ast.Node{test.node}, "postgres")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(verdicts(assessments), qt.DeepEquals, []verdict{

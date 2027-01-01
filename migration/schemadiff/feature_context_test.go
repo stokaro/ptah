@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -15,7 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -52,7 +51,7 @@ func TestCompare_HandsOwnersTheRunsContext(t *testing.T) {
 	var received schemaext.ComparisonRequest
 
 	_, err := schemadiff.CompareWithOptions(t.Context(), desired, &catalog.Database{}, options,
-		capturingRuntime{Runtime: must.Must(builtin.New()), received: &received})
+		capturingRuntime{Runtime: builtintest.Runtime(), received: &received})
 
 	c.Assert(err, qt.IsNil)
 	documents := objectidentity.NewBuilder(identifier.ForDialect("postgres")).TableParts("app", "documents")

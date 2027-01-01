@@ -6,12 +6,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
@@ -430,7 +429,7 @@ func TestConstraints_FieldLevelForeignKey(t *testing.T) {
 
 			if len(tt.wantSQL) > 0 {
 				statements, err := planner.GenerateSchemaDiffSQLStatements(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					diff, "postgres",
 				)
 				c.Assert(err, qt.IsNil)

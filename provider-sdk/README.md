@@ -348,6 +348,19 @@ majors refuse each other during the handshake. They pair a contract 25
 host with a contract 26 provider and a contract 26 host with a contract 25
 provider.
 
+**A provider of another major.** The SDK server refuses the host's `Describe`
+with `FailedPrecondition` and its own version as a `ContractVersion` in the
+status details. The host compares the majors. For a newer provider it says to
+upgrade Ptah or to select an older release of the provider, and for an older
+one to update the provider. A provider that states no version is named only as
+one of another revision.
+
+**A provider that refuses a requirement.** The SDK's client sends the features
+its host requires in `Describe`. A refusal shows its code alone, because no
+reason is negotiated yet. So after a `FailedPrecondition` the client sends
+`Describe` once more without the requirements, and names the feature that the
+description lacks.
+
 ## Service contract
 
 | Operation | Required result |
@@ -585,13 +598,12 @@ available. Process-death checks retain the schema write committed before death.
 The host uses these locks through its shared migration lock guard. It retries
 only confirmed busy results, cancels guarded work after ownership loss, and
 retains uncertainty through release. The common migrator process checks keep
-locking enabled across its transaction modes. Provider lock previews are refused
-because this protocol does not establish acquisition without writes.
+locking enabled across its transaction modes. A preview takes no provider lock,
+because this protocol does not establish acquisition without writes, so it can
+read a schema that another run is changing.
 
 Native migration commands use this service for default locking and explicit
 migration lock timeouts. The fixture does not qualify YDB coordination leases.
-Published-module acceptance, read-only lock previews, and official-engine checks
-remain required under #4204.
 
 ## Error reasons
 
@@ -652,9 +664,18 @@ Both transport boundaries enforce the negotiation and the shape, each alone:
 - The client shows a reason only under the negotiated feature, and writes the
   same sentence for a malformed one. A result it finds malformed in another
   way is an unknown outcome and has no reason.
+- When a failed `TryLock`, `OpenMetadataRead` or `ReadMetadataPage` cannot be
+  cleaned up either, the SDK server keeps the code and the reason of the failed
+  operation. The outcome is unknown.
 
 A cancellation and a deadline stay the context's errors. Without the feature on
 both sides, the host's error is the operation and the code.
+
+The SDK server refuses a reply that breaks the contract with `Internal`, and its
+status message names the rule the reply broke, for an offline call and a
+session-bound one alike. A host does not show that message. The
+[conformance suite](#conformance-suite) does, and so does a test that reads the
+raw status.
 
 ## Trust and process lifetime
 
@@ -691,6 +712,13 @@ failed it on a loaded runner. Every other service call is limited to thirty
 seconds (`runtime.CallTimeout`) or the caller's earlier deadline, and an
 execution with a statement timeout to thirty seconds plus that timeout for each
 unit.
+
+A provider that ends before the bootstrap completes is an
+`ErrStartup`, which cannot name the cause for the same reason. The cause is on
+the provider's standard error, so the operator runs the executable from a
+shell to read it. `runtime.Serve` validates the description and the services
+first, and its error names the rule they break. One that passes reports
+`provider bootstrap requires authenticated transport`.
 
 The context passed to `Start` bounds startup. The returned client owns the process
 until `Close`, which is safe to call repeatedly. Session handles become invalid
@@ -845,9 +873,11 @@ modes, and unknown index namespaces are refused. The experimental contract
 supports exact and ASCII-insensitive comparison; it makes no claim about other
 collation semantics. Hosts must not infer these rules from a built-in target.
 
-The application runtime requires namespaced provider IDs and model kinds, such
-as `github.com/stokaro/ptah-ydb-plugin` and
-`github.com/stokaro/ptah-ydb-plugin/column-properties`. Official manifests use
+A provider ID and a model kind are namespaced paths, such as
+`github.com/stokaro/ptah-ydb-plugin` and
+`github.com/stokaro/ptah-ydb-plugin/column-properties`: two or more components,
+the first with a dot in it. `ValidateDescription` refuses any other name, and so
+does the host before it starts the provider. Official manifests use
 the provider ID from the catalog; repository shorthand is not an alias.
 
 A failed process launch or transport bootstrap wraps `runtime.ErrStartup`.
@@ -1060,6 +1090,29 @@ The offline part needs no database. It checks:
 - with `Config.CredentialAddress`, which carries `conformance.Canary` where a
   credential goes, that the resolved database context does not quote it.
 
+`ValidateDescription` holds a description to every rule that it can read from
+the description alone. Some of these rules concern several engines: two engines
+that declare one model give it one display name, two that select one kind select
+it alike, and an HCL block, a Go directive and a grant object type have one
+owner. A host applies further rules with words of its own, so the suite passes a
+description that breaks them, and Ptah refuses to start the provider. Run `ptah
+providers check` to test them:
+
+- an engine name or alias that the catalog of official providers gives to
+  another provider;
+- a Go claim that adds an attribute its `ptah:schema:*` directive already has,
+  that inherits one it does not have, or that extends another directive of the
+  host;
+- an HCL claim that inherits an attribute the host does not hand over at that
+  site;
+- a YAML key with a dot that is not `platform.` and the name of an engine of
+  the provider;
+- a SQL header kind that the host reads as a common kind;
+- a SQL statement claim that opens with words of the shared SQL grammar;
+- a capability key, a query spelling, a quoting style, a lexical rule, a
+  capability source or a rounding condition that the host does not know or
+  cannot use.
+
 With `Config.Live`, an address of a database the suite may change, the live
 part opens and closes sessions, reads the database under every host profile,
 takes one lock from two sessions in two processes, begins and finishes
@@ -1078,6 +1131,37 @@ find it busy. On an executable or a wire target, where each connection is a
 process, the check then requires a second process to fail to open the
 database while the first holds a session of it
 ([ADR 0107](../docs/adr/0107-the-lock-check-of-an-engine-one-process-holds-contends-from-that-process.md)).
+
+The validators say that a reply is well formed, and not that it is right. A
+provider that reads every column as `TEXT` passes them each time. The author
+knows the right answer, so the configuration can state it: `Call.Reply` is the
+reply of an offline call, and `Change.Tables` are tables that the read after
+the change must hold. The suite compares them field by field under the host
+that lists every two-way feature, and the failure names the first field that
+differs. It does not compare the database or the display name of a table's
+identity, which can differ in each run, and it ignores the tables of the read
+that the change does not state. An expectation is optional.
+
+An empty request reaches every RPC, and the run passes any answer to it but
+`Unimplemented`. So `services.exercised` names what the run did not put to use:
+each offered service with the RPCs that received nothing else, and each offered
+feature without an RPC that no message of the run used. A message uses a feature
+when its `target_features` names it, or when it sets a field or a value that the
+feature adds, such as the `FILE` form of a render. A complete read that finds
+nothing counts too. The copy of a claim that comes with a source fragment does
+not: the fragment has to write what the claim reads. The status is then
+`not-applicable`, and `passed` when nothing was left out. The check never fails
+a provider, because the configuration decides what a run exercises.
+
+A feature that adds to the description alone, such as `engine.rounding`, is
+checked with the description and is not listed. A feature that promises how the
+engine behaves, such as `schema.common-table-identity.v1`, shows in no message,
+so the detail names it even when the check passes.
+
+The suite sends no write of the seeds, the
+revision history, the migration log or the repeatable record, and no call of
+the dev database or the embedding store, so a provider that offers one of them
+tests it itself.
 
 A refusal or result may carry a reason only when both sides list
 `errors.reasons`. The suite checks the shape of the reason. It also checks
@@ -1104,6 +1188,12 @@ engine-specific names. So `sslkey`, `accessKeyId` and `auth_token` count,
 `allowPublicKeyRetrieval=true` and `_foreign_keys=false` are flags and do not,
 and `passfile`, which names a file, does not.
 
+A call during which the provider's process ends is a failure wherever it
+happens, and never a refusal, although gRPC gives both `Unavailable`. The detail
+says that the process ended during the call. A later check on the same process
+says that it had already ended, and during which call. This needs a process, so
+it applies to an executable target.
+
 Under a host that lists fewer features, a provider may refuse what it cannot
 serve without them, as long as it does not use what the host did not list. A
 refusal with `Internal`, or one whose message is the text of
@@ -1125,9 +1215,14 @@ go run ptah.run/provider-sdk/cmd/ptah-provider-conformance \
 ```
 
 `-fixtures` names a JSON file with `calls` (a `name`, a protocol `method`, its
-`request` in the Protobuf JSON mapping and `refused`), `models`, and `live`
-with `schemas`, `lock_name`, `in_process_locks`, `changes` (each `apply` and
-`revert` a `render` request or a list of `units`) and `refused` units.
+`request` in the Protobuf JSON mapping, `refused`, and the expected `reply`),
+`models`, and `live` with `schemas`, `lock_name`, `in_process_locks`, `changes`
+(each `apply` and `revert` a `render` request or a list of `units`, and the
+expected `tables`), `refused` units and `calls`, the session-bound reads (each
+a `name`, a `method`, its `request` and `refused`). The session exists only
+while the suite runs, so a live call leaves the session ID out, and the command
+fills it in, in the request or in its scope. It reports each one as
+`live.calls.<name>`.
 
 `PTAH_CONFORMANCE_ADDRESS` names the live database and
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS` the credential address; neither is a
@@ -1286,7 +1381,11 @@ fails: a request that does not name a `DOCUMENT` engine, a reply with the wrong
 document count or order, a span outside its text, an unowned or unnegotiated
 native object, a duplicate object under the engine's identifier rules,
 missing coverage, a missing or repeated trace, and an incomplete reply without
-an error diagnostic.
+an error diagnostic. Views, sequences, roles and grants follow the rules of a
+declaration in [Common objects](#common-objects), and sequence and enum names
+the rule for table names. So a reading with a membership that is empty,
+repeated or the role itself is refused, and so is a grant whose target has no
+name, other than a grant on the database.
 
 Every field of the host's common database model has a home in the reply or is
 refused by name:
@@ -1370,6 +1469,13 @@ In a SQL document of the engine the host reads a clause that opens with a
 claim's words, matched without regard to case, among the options after the
 column list, up to the next top-level comma or the end of the statement.
 `provider.SQLTableClauseClaim` matches a clause's text to a claim the same way.
+
+White space and comments may stand between the words, so the text a provider
+receives can be `ROW /* 30 days */ TTL 2 MINUTES`. The SDK reads a block
+comment there by the engine's `nested_comments` rule, and accepts either
+reading for an engine that states no lexical rules. A SQL statement claim is
+matched in the same way.
+
 The host sends the clause to `DecodeSource` as a fragment of a `SQL` document:
 `sql_table_clause` holds the claim, the content is the clause's text with its
 opening words, the binding is the table and the subject is that table. Each
@@ -2761,7 +2867,7 @@ validates, spells and renders:
 
 Both transport boundaries refuse a kind the engine does not carry, an empty
 name, a grant without a role, privileges or a target, a role that is a member
-of itself in a declaration, an identity repeated under the engine's identifier rules, and a
+of itself, an identity repeated under the engine's identifier rules, and a
 prepared entry that changed its identity or its collection's length.
 
 ### View facets and replacement observations
@@ -3989,8 +4095,9 @@ The list is the whole set: with the feature negotiated, an index the list does
 not name is absent, so a host compares declared indexes with the held ones
 instead of finding every declared index missing. Each index has a name unique
 within its table and binds the table's exact name and schema. It names a key,
-as columns or parts, and every key and covered column is a known column named
-once. A part with neither a column nor an expression refuses. A primary key is
+as columns, parts or both, and every key and covered column is a known column
+named once, in the columns and in the parts alike. A part with neither a column
+nor an expression refuses. A primary key is
 not an index here: `Table.primary_key` records it. An index the common model
 cannot describe stays in the provider's native facets and is left out of the
 list rather than approximated. The list is inspection evidence, never a table
@@ -4382,8 +4489,9 @@ changed input, gets that proof from `Schema.planning_context`.
 
 The inventory holds the observed values of the engine's context kinds that the
 read leaves out of its scope, and their coverage, which may span the session's
-database. Each object lies outside the scope and has complete subject
-coverage. An unfiltered read carries none. `provider.PlanningContextValues`
+database. Each object has complete subject coverage, and the normalized
+subject of that coverage lies outside the scope, whatever spelling the source
+used. An unfiltered read carries none. `provider.PlanningContextValues`
 returns the values for the host to normalize.
 
 The host never compares the inventory. It passes it to the planning service

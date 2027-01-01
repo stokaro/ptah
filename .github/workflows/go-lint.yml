@@ -164,11 +164,12 @@ jobs:
           set -euo pipefail
           scripts/check-release-image-mirror-selftest.sh
           scripts/check-release-image-signatures-selftest.sh
+          scripts/check-release-commit-selftest.sh
 
       # The report runs only on a night something failed, so the rule that keeps
       # one open issue is driven here with a stub in place of gh.
       - name: Check the nightly failure report
-        run: scripts/report-nightly-failure-selftest.sh
+        run: scripts/report-scheduled-failure-selftest.sh
 
       - name: Check the advisory refresh script
         run: scripts/refresh-security-snapshots.sh --selftest
@@ -252,6 +253,11 @@ jobs:
           set -euo pipefail
           scripts/check-action-run.sh
           scripts/check-action-run-selftest.sh
+
+      # What a reviewer sees of the action: the comment, the check run and the
+      # exit status of the last step.
+      - name: Check what the action reports
+        run: node scripts/check-action-report.mjs
 
   readme-example:
     name: README example

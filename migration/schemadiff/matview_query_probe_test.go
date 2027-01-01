@@ -15,7 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/migration/schemadiff"
 )
@@ -85,7 +85,7 @@ func TestCompareWithDatabase_SpellsAMaterializedViewsQuery(t *testing.T) {
 	}}}
 	current := &catalog.Database{MatViews: []catalog.MaterializedView{{Name: "day_numbers", Body: stored}}}
 
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), viewProbeConnection{db: db.SQL}, desired, current, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), viewProbeConnection{db: db.SQL}, desired, current, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(server.created, qt.HasLen, 1)

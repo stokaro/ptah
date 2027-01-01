@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -40,7 +39,7 @@ func srcDesired() *schemamodel.Database {
 // table is not one the plan drops.
 func TestCompareUnreadTables_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	diff, err := schemadiff.CompareWithDialect(c.Context(), srcDesired(), unreadCurrent(), "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), srcDesired(), unreadCurrent(), "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesRemoved, qt.HasLen, 0)
 	c.Assert(diff.TablesAdded, qt.HasLen, 0)
@@ -75,7 +74,7 @@ func TestCompareUnreadTables_FailurePath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff, err := schemadiff.CompareWithDialect(c.Context(), test.desired(), unreadCurrent(), "postgres", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), test.desired(), unreadCurrent(), "postgres", builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `table app\.rep: `+unreadReason)
 			var refusal *ptaherr.CapabilityError
@@ -103,7 +102,7 @@ func TestCompareUnreadTables_LeavesAKeptTableOut(t *testing.T) {
 	desired.Constraints = []schemamodel.Constraint{{Name: "rep_check", Type: "CHECK", Table: "app.rep", CheckExpression: "id > 0"}}
 	desired.Grants = []schemamodel.Grant{{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "app.rep"}}
 
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.KeptTablesDeclared, qt.DeepEquals, []string{"app.rep"})
@@ -121,7 +120,7 @@ func TestCompareUnreadTables_RefusesAForeignKeyIntoAKeptTable(t *testing.T) {
 	desired := srcDesired()
 	desired.Fields = append(desired.Fields, schemamodel.Field{Name: "rep_id", StructName: "Src", Type: "integer", Foreign: "app.rep(id)"})
 
-	_, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	_, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `table app\.rep: `+unreadReason)
@@ -151,7 +150,7 @@ func TestCompareUnreadTables_RefusesAnInvalidRecord(t *testing.T) {
 			c := qt.New(t)
 			current := unreadCurrent()
 			test.change(current)
-			diff, err := schemadiff.CompareWithDialect(c.Context(), srcDesired(), current, "postgres", must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(c.Context(), srcDesired(), current, "postgres", builtintest.Runtime())
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `.*invalid unread table`)
 			c.Assert(diff, qt.IsNil)

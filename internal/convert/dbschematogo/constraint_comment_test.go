@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematodb"
 )
@@ -34,8 +34,8 @@ func commentedCheckCatalog() *catalog.Database {
 func TestConvertDBSchemaToGoSchema_CarriesTheConstraintComment(t *testing.T) {
 	c := qt.New(t)
 
-	declared := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), commentedCheckCatalog(), "postgres", must.Must(builtin.New())))
-	roundTrip := must.Must(goschematodb.ToDBSchema(t.Context(), declared, "postgres", must.Must(builtin.New())))
+	declared := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), commentedCheckCatalog(), "postgres", builtintest.Runtime()))
+	roundTrip := must.Must(goschematodb.ToDBSchema(t.Context(), declared, "postgres", builtintest.Runtime()))
 
 	c.Assert(declared.Constraints, qt.HasLen, 1)
 	c.Assert(declared.Constraints[0].Comment, qt.Equals, "a total is positive")
@@ -55,7 +55,7 @@ func TestConvertDBSchemaToGoSchema_CommentedKeysRemainTableConstraints(t *testin
 		{TableName: "orders", Name: "orders_total_fkey", Type: "FOREIGN KEY", ColumnNames: []string{"total"},
 			ForeignTable: new("orders"), ForeignColumn: new("id"), Comment: "foreign key comment"},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 
 	declared := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, "postgres", runtime))
 	c.Assert(declared.Constraints, qt.HasLen, 2)

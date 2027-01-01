@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaprojection"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -37,7 +37,7 @@ func (r *projectionCounter) ProjectTableCreations(ctx context.Context, request s
 // projection.
 func TestReverseOfCreatedTablesProjectsThemTogether(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	names := []string{"events", "logs", "metrics"}
 	source := &schemamodel.Database{}
 	for _, name := range names {

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,6 +205,17 @@ func TestIndependentProviderProcess(t *testing.T) {
 		wrong.AllowUnpinned = true
 		client, err := startProvider(c.Context(), wrong)
 		c.Assert(err, qt.ErrorIs, transport.ErrStartup)
+		c.Assert(err, qt.ErrorMatches, `.*run the executable from a shell: a provider that refuses its own description prints the reason and exits`)
+		c.Assert(client, qt.IsNil)
+	})
+
+	t.Run("a required feature the provider lacks is named", func(t *testing.T) {
+		c := qt.New(t)
+		demanding := options
+		demanding.RequiredFeatures = append(slices.Clone(options.RequiredFeatures), "example.absent")
+		client, err := startProvider(c.Context(), demanding)
+		c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+		c.Assert(err, qt.ErrorMatches, `.*required feature "example.absent" is unavailable`)
 		c.Assert(client, qt.IsNil)
 	})
 

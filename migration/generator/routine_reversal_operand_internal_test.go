@@ -16,7 +16,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -51,7 +51,7 @@ func TestReverseSchemaDiff_RoutineOperandsComeFromThePriorSchema(t *testing.T) {
 			Body: "BEGIN RAISE NOTICE 'x'; END;",
 		},
 	}}, current, must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(),
-		current, platform.Postgres, must.Must(builtin.New()))),
+		current, platform.Postgres, builtintest.Runtime())),
 	)
 	c.Assert(functions, qt.HasLen, 1)
 	c.Assert(functions[0].Desired.Body, qt.Equals, "BEGIN END;",

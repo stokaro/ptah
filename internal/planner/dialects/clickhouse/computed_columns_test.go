@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -21,7 +21,7 @@ import (
 // statements the plan writes.
 func computedColumnStatements(c *qt.C, declared schemamodel.Field, live catalog.Column) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	storage := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id"}
 	declared.Name, declared.StructName, declared.Type = "m", "Event", "Int64"
 	live.Name, live.DataType, live.ColumnType, live.IsNullable = "m", "Int64", "Int64", "NO"

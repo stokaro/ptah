@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -30,7 +29,7 @@ func TestSQLiteViewReplacementPreservesUndescribedTrigger(t *testing.T) {
 		Views:        []schemamodel.View{{Name: "v", Body: "SELECT 2 AS label"}},
 		NotDescribed: coverage.Set{}.With(coverage.Object{Kind: coverage.Trigger, Name: "main.v.kept"}),
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	opts := config.DefaultCompareOptions()
 	opts.Dialect = platform.SQLite
 	diff, err := schemadiff.CompareWithOptions(c.Context(), desired, current, opts, runtime)

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -41,7 +40,7 @@ func TestCompareWithDatabaseInfoRefusesARoleTheReadCouldNotResolve(t *testing.T)
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), test.desired, unresolvedRead(), catalog.ServerInfo{Dialect: "mysql"}, nil, must.Must(builtin.New()),
+				t.Context(), test.desired, unresolvedRead(), catalog.ServerInfo{Dialect: "mysql"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorMatches, `role "nm@localhost" names a principal the read could not resolve, such as two accounts that read as one name, `+
@@ -73,7 +72,7 @@ func TestCompareWithDatabaseInfoComparesBesideAnUnresolvedRole(t *testing.T) {
 			}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, test.database, catalog.ServerInfo{Dialect: "mysql"}, nil, must.Must(builtin.New()),
+				t.Context(), desired, test.database, catalog.ServerInfo{Dialect: "mysql"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -98,7 +97,7 @@ func TestCompareWithDatabaseInfoComparesARoleLeftOutForAnotherReason(t *testing.
 			}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, database, catalog.ServerInfo{Dialect: "mysql"}, nil, must.Must(builtin.New()),
+				t.Context(), desired, database, catalog.ServerInfo{Dialect: "mysql"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

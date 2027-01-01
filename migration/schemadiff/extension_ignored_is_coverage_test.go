@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -80,7 +80,7 @@ func TestIgnoredExtension_RemovalIsWithheld(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), declaringOwnerExtensions(), holdingOwnerExtensions("public", ignoredExtensionName),
-		onPostgres(config.WithAdditionalIgnoredExtensions(ignoredExtensionName)), must.Must(builtin.New())))
+		onPostgres(config.WithAdditionalIgnoredExtensions(ignoredExtensionName)), builtintest.Runtime()))
 
 	c.Assert(extensionChanges(diff), qt.HasLen, 0)
 }
@@ -92,7 +92,7 @@ func TestIgnoredExtension_RemovalIsPlannedWithoutTheList(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), declaringOwnerExtensions(), holdingOwnerExtensions("public", ignoredExtensionName),
-		onPostgres(config.DefaultCompareOptions()), must.Must(builtin.New())))
+		onPostgres(config.DefaultCompareOptions()), builtintest.Runtime()))
 
 	installed, dropped := installedAndDropped(diff)
 	c.Assert(installed, qt.HasLen, 0)
@@ -107,7 +107,7 @@ func TestIgnoredExtension_AdditionIsWithheldToo(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), declaringOwnerExtensions(ignoredExtensionName), holdingOwnerExtensions("public"),
-		onPostgres(config.WithAdditionalIgnoredExtensions(ignoredExtensionName)), must.Must(builtin.New())))
+		onPostgres(config.WithAdditionalIgnoredExtensions(ignoredExtensionName)), builtintest.Runtime()))
 
 	c.Assert(extensionChanges(diff), qt.HasLen, 0)
 }
@@ -119,7 +119,7 @@ func TestIgnoredExtension_AdditionIsPlannedWithoutTheList(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), declaringOwnerExtensions(ignoredExtensionName), holdingOwnerExtensions("public"),
-		onPostgres(config.DefaultCompareOptions()), must.Must(builtin.New())))
+		onPostgres(config.DefaultCompareOptions()), builtintest.Runtime()))
 
 	installed, dropped := installedAndDropped(diff)
 	c.Assert(installed, qt.DeepEquals, []string{ignoredExtensionName})
@@ -135,11 +135,11 @@ func TestIgnoredExtension_AgreesWithTheDirective(t *testing.T) {
 	carried := holdingOwnerExtensions("public", "postgis")
 
 	byList := must.Must(schemadiff.CompareWithOptions(t.Context(), declaringOwnerExtensions(ignoredExtensionName), carried,
-		onPostgres(config.WithAdditionalIgnoredExtensions("postgis")), must.Must(builtin.New())))
+		onPostgres(config.WithAdditionalIgnoredExtensions("postgis")), builtintest.Runtime()))
 
 	described := declaringOwnerExtensions(ignoredExtensionName)
 	described.NotDescribed = described.NotDescribed.WithObject(coverage.Extension, "postgis")
-	byDirective := must.Must(schemadiff.CompareWithOptions(t.Context(), described, carried, onPostgres(config.DefaultCompareOptions()), must.Must(builtin.New())))
+	byDirective := must.Must(schemadiff.CompareWithOptions(t.Context(), described, carried, onPostgres(config.DefaultCompareOptions()), builtintest.Runtime()))
 
 	c.Assert(extensionChanges(byList), qt.DeepEquals, extensionChanges(byDirective))
 	installed, dropped := installedAndDropped(byList)
@@ -154,7 +154,7 @@ func TestIgnoredExtension_DefaultStillCoversPlpgsql(t *testing.T) {
 	c := qt.New(t)
 
 	diff := must.Must(schemadiff.CompareWithOptions(t.Context(), declaringOwnerExtensions(), holdingOwnerExtensions("pg_catalog", "plpgsql"),
-		onPostgres(config.DefaultCompareOptions()), must.Must(builtin.New())))
+		onPostgres(config.DefaultCompareOptions()), builtintest.Runtime()))
 
 	c.Assert(extensionChanges(diff), qt.HasLen, 0)
 }
@@ -174,7 +174,7 @@ func TestIgnoredExtension_LiteralOptions(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), declaringOwnerExtensions(),
-				holdingOwnerExtensions("pg_catalog", "plpgsql"), catalog.ServerInfo{Dialect: "postgres"}, row.opts, must.Must(builtin.New())))
+				holdingOwnerExtensions("pg_catalog", "plpgsql"), catalog.ServerInfo{Dialect: "postgres"}, row.opts, builtintest.Runtime()))
 			_, dropped := installedAndDropped(diff)
 			c.Assert(dropped, qt.DeepEquals, row.want)
 		})

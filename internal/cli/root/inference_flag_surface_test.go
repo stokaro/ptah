@@ -175,7 +175,7 @@ func TestInferenceDescribeChecksFormatBeforeTheNetwork(t *testing.T) {
 	_, err := runNativeRoot(c,
 		"inference", "describe", "--release", "oci://127.0.0.1:9/x:y", "--format", "bogus")
 
-	c.Assert(err, qt.ErrorMatches, `invalid --format value "bogus": text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "bogus": expected text or json`)
 }
 
 // TestInferenceDescribeStillResolvesForAGoodFormat is the control: a format the

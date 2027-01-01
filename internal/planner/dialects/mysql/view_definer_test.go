@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/internal/planrefusal"
 )
@@ -70,7 +70,7 @@ func TestPlanner_ViewDefiner_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()),
+			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{test.view}, ConnectedAccount: test.account})
 
 			c.Assert(err, qt.IsNil)
@@ -164,7 +164,7 @@ func TestPlanner_ViewDefiner_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()),
+			nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{ViewsModified: test.views, ConnectedAccount: test.account})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -198,7 +198,7 @@ func TestPlanner_ViewDefiner_TargetsWithoutAViewMode(t *testing.T) {
 			change := definerChange("", "", "")
 			change.Desired.Body = "SELECT 2 AS n"
 
-			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()),
+			nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{change}, ConnectedAccount: new("")})
 
 			c.Assert(err, qt.IsNil)

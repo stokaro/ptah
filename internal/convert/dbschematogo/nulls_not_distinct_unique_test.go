@@ -6,7 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -21,7 +21,7 @@ func TestConvert_KeepsAColumnsUniqueThatTreatsNullsAsEqual(t *testing.T) {
 	schema := uniqueSchema("customers_email_key")
 	schema.Constraints[0].NullsDistinct = new(false)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", builtintest.Runtime()))
 
 	c.Assert(database.Constraints, qt.HasLen, 1)
 	c.Assert(database.Constraints[0].Name, qt.Equals, "customers_email_key")
@@ -36,7 +36,7 @@ func TestConvert_LeavesAColumnsUniqueThatTreatsNullsAsDistinctToTheColumn(t *tes
 	schema := uniqueSchema("customers_email_key")
 	schema.Constraints[0].NullsDistinct = new(true)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", builtintest.Runtime()))
 
 	c.Assert(database.Constraints, qt.HasLen, 0)
 	c.Assert(emailField(c, database).Unique, qt.IsTrue)

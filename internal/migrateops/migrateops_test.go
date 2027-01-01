@@ -104,8 +104,10 @@ func TestRebaseMovesToEnd(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
 
-	newVersion, res, err := migrateops.Rebase(dir, "1", migrationfile.DirFormatAuto, migrationfile.AtlasTemplateData{})
+	moved, res, err := migrateops.Rebase(dir, []string{"1"}, migrationfile.DirFormatAuto, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
+	c.Assert(moved, qt.HasLen, 1)
+	newVersion := moved[0].NewVersion
 	c.Assert(newVersion > 3, qt.IsTrue, qt.Commentf("new version %d must exceed the previous max 3", newVersion))
 	c.Assert(res.SumFile, qt.Equals, "ptah.sum")
 
@@ -113,8 +115,7 @@ func TestRebaseMovesToEnd(t *testing.T) {
 	// exists; the directory validates.
 	_, statErr := os.Stat(filepath.Join(dir, "0000000001_first.up.sql"))
 	c.Assert(os.IsNotExist(statErr), qt.IsTrue)
-	moved := migrationfile.FileName(newVersion, "first", "up")
-	_, statErr = os.Stat(filepath.Join(dir, moved))
+	_, statErr = os.Stat(filepath.Join(dir, migrationfile.FileName(newVersion, "first", "up")))
 	c.Assert(statErr, qt.IsNil)
 	validates(c, dir, migrationfile.DirFormatPtah)
 }
@@ -122,7 +123,7 @@ func TestRebaseMovesToEnd(t *testing.T) {
 func TestRebaseAlreadyLast(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
-	_, _, err := migrateops.Rebase(dir, "3", migrationfile.DirFormatAuto, migrationfile.AtlasTemplateData{})
+	_, _, err := migrateops.Rebase(dir, []string{"3"}, migrationfile.DirFormatAuto, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.ErrorMatches, `migration version 3 is already last.*`)
 }
 
@@ -192,9 +193,10 @@ func TestAtlasRebase(t *testing.T) {
 	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 
-	newVersion, res, err := migrateops.Rebase(dir, "20230101120000", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
+	moved, res, err := migrateops.Rebase(dir, []string{"20230101120000"}, migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
-	c.Assert(newVersion > 20230102120000, qt.IsTrue)
+	c.Assert(moved, qt.HasLen, 1)
+	c.Assert(moved[0].NewVersion > 20230102120000, qt.IsTrue)
 	c.Assert(res.SumFile, qt.Equals, "atlas.sum")
 	_, statErr := os.Stat(filepath.Join(dir, "20230101120000_first.up.sql"))
 	c.Assert(os.IsNotExist(statErr), qt.IsTrue)

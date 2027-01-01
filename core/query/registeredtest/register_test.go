@@ -101,7 +101,7 @@ func TestRegisteredDialect_FailurePath(t *testing.T) {
 
 	joined := query.Select().From("a").FullJoin("b", "", query.Expr(query.ColExpr("a.id")).Eq(query.ColExpr("b.id"))).Build()
 	text, _, err := query.RenderSelect(joined, "registered-refusals")
-	c.Assert(err, qt.ErrorMatches, `renderer: registered-refusals does not support FULL OUTER JOIN`)
+	c.Assert(err, qt.ErrorMatches, `query: registered-refusals does not support FULL OUTER JOIN`)
 	c.Assert(text, qt.Equals, "")
 
 	returning := query.InsertInto("a").Columns("id").Values(1).Returning("id").Build()
@@ -111,7 +111,7 @@ func TestRegisteredDialect_FailurePath(t *testing.T) {
 
 	upsert := query.UpsertInto("a").Columns("id").Values(1).Build()
 	text, _, err = query.RenderInsert(upsert, "registered-refusals")
-	c.Assert(err, qt.ErrorMatches, `renderer: registered-refusals has no UPSERT statement: .*`)
+	c.Assert(err, qt.ErrorMatches, `query: registered-refusals has no UPSERT statement: .*`)
 	c.Assert(text, qt.Equals, "")
 }
 
@@ -158,7 +158,7 @@ func TestRegisterDialect_FailurePath_Invalid(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(query.RegisterDialect(row.engine, row.spelling), qt.ErrorMatches, row.wantErr)
 			text, _, err := query.RenderInsert(query.InsertInto("a").Columns("id").Values(1).Build(), row.engine)
-			c.Assert(err, qt.ErrorMatches, `renderer: INSERT rendering is not supported for dialect .*`)
+			c.Assert(err, qt.ErrorMatches, `query: INSERT rendering is not supported for dialect .*`)
 			c.Assert(text, qt.Equals, "")
 		})
 	}

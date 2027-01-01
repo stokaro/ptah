@@ -24,6 +24,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -405,22 +406,21 @@ func (i Installer) download(ctx context.Context, entry providercatalog.Entry, ad
 	if err != nil {
 		return fail(entry, CodeStoreFailed, err, "cannot create the download file: %v", err)
 	}
-	hash := sha256.New()
+	hash, stored := sha256.New(), &storeFile{file: file}
 	var size int64
+	var copyErr error
 	err = i.get(ctx, address, func(body io.Reader) error {
-		n, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, maxArchiveSize+1))
-		size = n
-		if err != nil {
-			return fmt.Errorf("%w: %w", errInterrupted, err)
-		}
-		return nil
+		size, copyErr = io.Copy(io.MultiWriter(stored, hash), io.LimitReader(body, maxArchiveSize+1))
+		return copyErr
 	})
 	closeErr := file.Close()
 	switch {
+	case stored.err != nil:
+		return fail(entry, CodeStoreFailed, stored.err, "cannot write the download file: %v", stored.err)
+	case copyErr != nil:
+		return fail(entry, CodeDownloadFailed, copyErr, "the download of %s was interrupted: %v", address, copyErr)
 	case errors.Is(err, errNotFound):
 		return fail(entry, CodeAssetMissing, nil, "the archive %s is not at %s", name, address)
-	case errors.Is(err, errInterrupted):
-		return fail(entry, CodeDownloadFailed, err, "the download of %s was interrupted: %v", address, err)
 	case err != nil:
 		return fail(entry, CodeDownloadFailed, err, "cannot download %s: %v", address, err)
 	case size > maxArchiveSize:
@@ -444,19 +444,43 @@ func extract(entry providercatalog.Entry, archive, dst string) (string, error) {
 	if err != nil {
 		return "", fail(entry, CodeStoreFailed, err, "cannot create the executable: %v", err)
 	}
-	hash := sha256.New()
-	copyErr := providerarchive.CopyExecutable(archive, filepath.Base(dst), io.MultiWriter(file, hash))
+	hash, stored := sha256.New(), &storeFile{file: file}
+	copyErr := providerarchive.CopyExecutable(archive, filepath.Base(dst), io.MultiWriter(stored, hash))
 	if copyErr == nil {
-		copyErr = file.Sync()
+		stored.sync()
 	}
 	closeErr := file.Close()
 	switch {
+	case stored.err != nil:
+		return "", fail(entry, CodeStoreFailed, stored.err, "cannot write the executable: %v", stored.err)
 	case copyErr != nil:
 		return "", fail(entry, CodeArchiveInvalid, copyErr, "the archive is not a valid provider archive: %v", copyErr)
 	case closeErr != nil:
 		return "", fail(entry, CodeStoreFailed, closeErr, "cannot write the executable: %v", closeErr)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// storeFile writes a file of the store and keeps the first error of its own.
+// A copy returns a failed read and a failed write alike, and only the write
+// is a failure of the store.
+type storeFile struct {
+	file *os.File
+	err  error
+}
+
+func (s *storeFile) Write(data []byte) (int, error) {
+	n, err := s.file.Write(data)
+	if s.err == nil {
+		s.err = err
+	}
+	return n, err
+}
+
+func (s *storeFile) sync() {
+	if err := s.file.Sync(); s.err == nil {
+		s.err = err
+	}
 }
 
 // publish renames the verified payload directory to target. A target that
@@ -484,7 +508,9 @@ func publish(entry providercatalog.Entry, payload, target, executable, wantDiges
 	return fail(entry, CodeStoreFailed, renameErr, "cannot publish the installation at %s: %v", target, renameErr)
 }
 
-// verified reports whether executable is a regular file with the given SHA-256.
+// verified reports whether executable is a regular file with the given
+// SHA-256 that its owner can run. Windows decides by the file's name, and its
+// mode says nothing.
 func verified(executable, wantDigest string) bool {
 	file, err := os.Open(executable)
 	if err != nil {
@@ -493,6 +519,9 @@ func verified(executable, wantDigest string) bool {
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0 {
 		return false
 	}
 	hash := sha256.New()

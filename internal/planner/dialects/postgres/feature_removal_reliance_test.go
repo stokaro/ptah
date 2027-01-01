@@ -14,7 +14,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -101,7 +101,7 @@ func TestPlanner_ExactStyleAsksRemovedFeatureObjects_HappyPath(t *testing.T) {
 				TablesRemoved:  difftypes.TableRemovals{{Name: "archive"}},
 				Features:       difftypes.FeatureContext{CurrentObjects: must.Must(schemaext.NewObjects(test.current...))},
 			}
-			runtime := phaseRuntime{Runtime: must.Must(builtin.New())}
+			runtime := phaseRuntime{Runtime: builtintest.Runtime()}
 			planner := postgres.New().WithStatementStyle(planext.StatementStyleExact)
 
 			nodes, err := planner.GenerateMigrationAST(context.Background(), runtime, diff)
@@ -139,7 +139,7 @@ func TestPlanner_ExactStyleMatchesARowTypeOfAnySchemaWhenTheSchemaIsUnknown(t *t
 			}
 			planner := postgres.New().WithStatementStyle(planext.StatementStyleExact)
 
-			nodes, err := planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+			nodes, err := planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(phaseOrder(nodes), qt.DeepEquals, test.want)
@@ -163,7 +163,7 @@ func TestPlanner_ExactStyleReleasesRemovedCheckBeforeRoutineAndView(t *testing.T
 	}
 	planner := postgres.New().WithStatementStyle(planext.StatementStyleExact)
 
-	nodes, err := planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(phaseOrder(nodes), qt.DeepEquals, []string{"drop constraint", "drop function", "drop view"})
@@ -190,7 +190,7 @@ func TestPlanner_ExactStyleReleasesGeneratedColumnBeforeRoutineAndView(t *testin
 	}
 	planner := postgres.New().WithStatementStyle(planext.StatementStyleExact)
 
-	nodes, err := planner.GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := planner.GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(phaseOrder(nodes), qt.DeepEquals, []string{"drop column", "drop function", "drop view"})

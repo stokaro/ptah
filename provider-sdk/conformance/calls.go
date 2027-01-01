@@ -20,6 +20,8 @@ import (
 type rpc struct {
 	// request is the full name of the request message.
 	request protoreflect.FullName
+	// reply is the full name of the message the RPC answers with.
+	reply   protoreflect.FullName
 	method  string
 	feature string
 	call    func(ctx context.Context, r *run, c *conn, request proto.Message) (proto.Message, error)
@@ -34,8 +36,9 @@ func described[Q, R proto.Message](method, feature string, client func(protocol.
 	request func(*protocol.Description, Q) error, reply func(*protocol.Description, Q, R) error,
 ) rpc {
 	var zero Q
+	var answer R
 	return rpc{
-		request: zero.ProtoReflect().Descriptor().FullName(), method: method, feature: feature,
+		request: zero.ProtoReflect().Descriptor().FullName(), reply: answer.ProtoReflect().Descriptor().FullName(), method: method, feature: feature,
 		call: func(ctx context.Context, r *run, c *conn, message proto.Message) (proto.Message, error) {
 			typed, _ := message.(Q)
 			bound := func(ctx context.Context, q Q, options ...grpc.CallOption) (R, error) {
@@ -180,7 +183,8 @@ func (r *run) calls(ctx context.Context) {
 
 // offlineCall checks one call. Under a host that lists every two-way
 // feature it requires the expected outcome, a reply the SDK's validator
-// accepts, and the same reply from a second call and from a second process;
+// accepts, the reply the author expects where the call states one, and the
+// same reply from a second call and from a second process;
 // the body an EncodeMigration call returns must split back into its units.
 // Under a host that lists none it requires a refusal of a request that uses
 // an addition, and otherwise a reply that uses none.
@@ -192,7 +196,7 @@ func (r *run) offlineCall(ctx context.Context, call Call) []string {
 	if err := entry.validRequest(r.all.description, call.Request); err != nil {
 		return []string{"the request is not one the SDK's client sends: " + err.Error()}
 	}
-	failures := r.answered(ctx, entry, call.Request, call.Refused, r.all, r.second)
+	failures := r.answered(ctx, entry, call.Request, call.Refused, r.all, r.second, call.Reply)
 	if encode, isEncode := call.Request.(*protocol.EncodeMigrationRequest); isEncode && !call.Refused && len(failures) == 0 {
 		failures = r.encodedCall(ctx, encode)
 	}
@@ -203,8 +207,9 @@ func (r *run) offlineCall(ctx context.Context, call Call) []string {
 }
 
 // answered sends request to c twice and to other once, and checks the
-// expected outcome, the reply and that the replies are equal.
-func (r *run) answered(ctx context.Context, entry *rpc, request proto.Message, refused bool, c, other *conn) []string {
+// expected outcome, the reply, that it is want where want is not nil, and that
+// the replies are equal.
+func (r *run) answered(ctx context.Context, entry *rpc, request proto.Message, refused bool, c, other *conn, want proto.Message) []string {
 	first, err := entry.call(ctx, r, c, proto.CloneOf(request))
 	switch {
 	case refused && err == nil:
@@ -219,7 +224,7 @@ func (r *run) answered(ctx context.Context, entry *rpc, request proto.Message, r
 	if err := entry.validReply(c.description, request, first); err != nil {
 		return []string{"the reply fails the SDK's validator: " + err.Error()}
 	}
-	var failures []string
+	failures := unexpectedReply(first, want)
 	targets := []*conn{c}
 	if other != nil {
 		targets = append(targets, other)

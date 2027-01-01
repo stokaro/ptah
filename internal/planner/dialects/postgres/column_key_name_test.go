@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -53,7 +53,7 @@ func TestPlanner_AColumnTakesItsKeyUnderTheComparisonsName(t *testing.T) {
 			caps := capability.Postgres17()
 
 			nodes, err := postgres.NewForDialect(platform.Postgres, caps).GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff,
 			)
 			c.Assert(err, qt.IsNil)

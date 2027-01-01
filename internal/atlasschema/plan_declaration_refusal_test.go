@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/migration/schemadiff"
 )
@@ -57,7 +56,7 @@ func TestPreparePlanFile_MarksWhatTheComparisonRefused_FailurePath(t *testing.T)
 
 		plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{
 			Desired: coveringUnique(),
-			Runtime: must.Must(builtin.New()),
+			Runtime: builtintest.Runtime(),
 		})
 
 		c.Assert(plan, qt.DeepEquals, atlasschema.PlanFile{})
@@ -75,7 +74,7 @@ func TestPreparePlanFile_MarksWhatTheComparisonRefused_FailurePath(t *testing.T)
 
 		plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{
 			Desired: foldedColumnNames(),
-			Runtime: must.Must(builtin.New()),
+			Runtime: builtintest.Runtime(),
 		})
 
 		c.Assert(plan, qt.DeepEquals, atlasschema.PlanFile{})
@@ -98,7 +97,7 @@ func TestPreparePlanFile_ReadsTheTargetBeforeItRefusesADeclaration_FailurePath(t
 
 	_, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{
 		Desired: coveringUnique(),
-		Runtime: must.Must(builtin.New()),
+		Runtime: builtintest.Runtime(),
 	})
 
 	c.Assert(err, qt.ErrorMatches, `read database schema: .*`)

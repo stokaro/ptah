@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -46,7 +46,7 @@ func TestConvertDBSchemaToGoSchema_ColumnSequenceGrantNamesTheReplayedSequence(t
 			{Role: "app", Privilege: "USAGE", ObjectType: "SEQUENCE", Schema: "app", ObjectName: "orders_id_seq"},
 			{Role: "app", Privilege: "USAGE", ObjectType: "SEQUENCE", ObjectName: "order_seq"},
 		},
-	}, "postgres", must.Must(builtin.New())))
+	}, "postgres", builtintest.Runtime()))
 
 	c.Assert(sequenceGrantTargets(converted.Grants), qt.DeepEquals, []string{
 		"products_id_seq", "products_code_seq", "app.orders_id_seq", "order_seq",
@@ -75,7 +75,7 @@ func TestConvertDBSchemaToGoSchema_ExplicitIdentitySequenceKeepsGrantAndRevoke(t
 			{Role: "owner", Privilege: "UPDATE", ObjectType: "SEQUENCE", Schema: "app", ObjectName: "items_code_seq", Implicit: true, IsPartialRevoke: true},
 		},
 	}
-	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", must.Must(builtin.New())))
+	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", builtintest.Runtime()))
 	c.Assert(sequenceGrantTargets(converted.Grants), qt.DeepEquals, []string{"app.items_code_seq"})
 	c.Assert(sequenceGrantTargets(converted.RevokedGrants), qt.DeepEquals, []string{"app.items_code_seq"})
 }

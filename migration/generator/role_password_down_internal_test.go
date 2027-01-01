@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -51,12 +51,12 @@ func TestGenerateDownMigration_RolledBackPasswordChangeSetsNoPassword(t *testing
 
 	caps := capability.Postgres17().With(capability.RoleManagement, true)
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, database, platform.Postgres, must.Must(builtin.New()),
+		desired, database, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(upDiff.RolesModified, qt.HasLen, 1)
 
 	up, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		upDiff, desired, platform.Postgres, caps,
 	)
 	c.Assert(err, qt.IsNil)
@@ -66,7 +66,7 @@ func TestGenerateDownMigration_RolledBackPasswordChangeSetsNoPassword(t *testing
 	c.Assert(up, qt.Not(qt.Contains), declaredPassword,
 		qt.Commentf("a migration file never holds the password itself (ADR 0071)"))
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, database, platform.Postgres, caps)
 	c.Assert(err, qt.IsNil)
 	c.Assert(down, qt.Contains, "ALTER ROLE \"app_user\" NOCREATEDB;",
@@ -113,7 +113,7 @@ func TestGenerateDownMigration_PutsRoleOptionsBack(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, test.held, platform.Postgres, runtime)
 			c.Assert(err, qt.IsNil)
 

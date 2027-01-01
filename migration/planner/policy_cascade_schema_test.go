@@ -14,8 +14,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -97,7 +97,7 @@ func namesakeDiff(c *qt.C, test namesakePolicy, semantics *identifier.Semantics)
 				Using: new(using), Composition: pgpolicy.Permissive})))),
 		FeatureCoverage: must.Must(pgpolicy.CompleteCoverage(schemaext.Observed)),
 	}
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
 	diff.IdentifierSemantics = semantics
 	return diff
 }
@@ -112,7 +112,7 @@ func TestGenerateSchemaDiffSQL_KeepsAPolicyOnANamesake_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 				namesakeDiff(c, test, sessionSemantics("public")), platform.Postgres)
 
 			c.Assert(err, qt.IsNil)
@@ -131,7 +131,7 @@ func TestGenerateSchemaDiffSQL_RefusesANamesakeInAnUnknownSchema_FailurePath(t *
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+			sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 				namesakeDiff(c, test, nil), platform.Postgres)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -150,7 +150,7 @@ func TestGenerateSchemaDiffSQL_RefusesANamesakeInAnUnknownSchema_FailurePath(t *
 func TestGenerateSchemaDiffSQL_RefusesAPolicyAlongTheSearchPath_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		namesakeDiff(c, reportingViewPolicy, sessionSemantics("public", "reporting")), platform.Postgres)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

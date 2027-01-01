@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -48,7 +47,7 @@ func TestOnlineAlter_MySQLAsksTheServerToApplyItInPlace(t *testing.T) {
 			c := qt.New(t)
 
 			sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				onlineAlterDiff(), test.dialect,
 				planext.Options{Capabilities: test.caps, OnlineAlter: true},
 			)
@@ -65,7 +64,7 @@ func TestOnlineAlter_MySQLWritesNoClauseWhenNothingAsked(t *testing.T) {
 	c := qt.New(t)
 
 	sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		onlineAlterDiff(), "mysql",
 		planext.Options{Capabilities: capability.MySQL84()},
 	)
@@ -93,7 +92,7 @@ func TestOnlineAlter_WritesNoClauseWhereTheGrammarIsAbsent(t *testing.T) {
 			c := qt.New(t)
 
 			sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				onlineAlterDiff(), test.dialect,
 				planext.Options{Capabilities: test.caps, OnlineAlter: true},
 			)
@@ -134,7 +133,7 @@ func TestOnlineAlter_PostgresAddsTheConstraintWithoutItsScan(t *testing.T) {
 			c := qt.New(t)
 
 			sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{test.constraint}},
 				"postgres",
 				planext.Options{Capabilities: capability.Postgres18(), OnlineAlter: true},
@@ -154,7 +153,7 @@ func TestOnlineAlter_PostgresLeavesAnIndexBackedConstraintAlone(t *testing.T) {
 	c := qt.New(t)
 
 	sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{{
 			Name: "uq_email", TableName: "users", Type: "UNIQUE", Columns: []string{"email"},
 		}}},
@@ -193,7 +192,7 @@ func TestOnlineAlter_MySQLAsksOnEveryStatementShape(t *testing.T) {
 			c := qt.New(t)
 
 			sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, "mysql",
 				planext.Options{Capabilities: capability.MySQL84(), OnlineAlter: true},
 			)
@@ -214,7 +213,7 @@ func TestOnlineAlter_SecondaryIndexes(t *testing.T) {
 				{TableName: "users", Index: schemamodel.Index{Name: "ft", TableName: "users", Fields: []string{"nickname"}, Type: "FULLTEXT"}},
 			})
 			diff.SetIndexRemovals([]difftypes.IndexRef{{TableName: "users", Name: "old"}})
-			sql, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), must.Must(builtin.New()), diff, dialect, planext.Options{Capabilities: capability.ForDialect(dialect), OnlineAlter: true})
+			sql, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), builtintest.Runtime(), diff, dialect, planext.Options{Capabilities: capability.ForDialect(dialect), OnlineAlter: true})
 			c.Assert(err, qt.IsNil)
 			c.Assert(sql, qt.Contains, "ADD FULLTEXT INDEX")
 			c.Assert(sql, qt.Contains, "DROP INDEX")

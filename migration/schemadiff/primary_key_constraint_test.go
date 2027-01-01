@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -63,7 +63,7 @@ func TestCompare_DeclaredPrimaryKey_Synced(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired(test.declared, ""), liveKeyCurrent(test.live), test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired(test.declared, ""), liveKeyCurrent(test.live), test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%#v", diff))
 		})
@@ -75,10 +75,10 @@ func TestCompare_DeclaredPrimaryKey_Synced(t *testing.T) {
 // rename: the key's index stays, and so does a foreign key over it.
 func TestCompare_DeclaredPrimaryKey_Renamed(t *testing.T) {
 	c := qt.New(t)
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired("hk_pk", ""), liveKeyCurrent("hk_pkey"), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired("hk_pk", ""), liveKeyCurrent("hk_pkey"), platform.Postgres, builtintest.Runtime()))
 
 	plan, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 
@@ -93,10 +93,10 @@ func TestCompare_DeclaredPrimaryKey_DefaultNameWritesNone(t *testing.T) {
 	c := qt.New(t)
 	current := liveKeyCurrent("hk_pkey")
 	current.Constraints = nil
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired("hk_pkey", ""), current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired("hk_pkey", ""), current, platform.Postgres, builtintest.Runtime()))
 
 	plan, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 
@@ -110,7 +110,7 @@ func TestCompare_DeclaredPrimaryKey_DefaultNameWritesNone(t *testing.T) {
 func TestCompare_DeclaredPrimaryKey_CommentIsCompared(t *testing.T) {
 	c := qt.New(t)
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired("", "the key"), liveKeyCurrent("hk_pkey"), platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), declaredKeyDesired("", "the key"), liveKeyCurrent("hk_pkey"), platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintCommentsChanged, qt.HasLen, 1)

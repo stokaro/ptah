@@ -12,7 +12,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func TestPlanSourceFingerprintIgnoresUnrelatedCreatedRoles(t *testing.T) {
@@ -29,7 +29,7 @@ func TestPlanSourceFingerprintIgnoresUnrelatedCreatedRoles(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			before := &catalog.Database{ConnectedRole: "runner", Roles: []catalog.Role{{Name: "runner"}}}
 			after := &catalog.Database{ConnectedRole: "runner", Roles: []catalog.Role{{Name: "runner"}, {Name: "created"}},
 				RoleMemberships: test.membership}
@@ -49,7 +49,7 @@ func TestPlanSourceFingerprintIgnoresUnrelatedCreatedRoles(t *testing.T) {
 
 func TestPlanSourceFingerprintScopesSQLServerMemberships(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	info := catalog.ServerInfo{Dialect: "sqlserver", Capabilities: capability.SQLServer2022()}
 	fingerprint := func(db *catalog.Database, sql string) string {
 		return must.Must(planSourceFingerprint(t.Context(), db, info, []PlanStatement{{SQL: sql}}, runtime))

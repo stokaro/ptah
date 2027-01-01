@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featureselect"
 )
 
@@ -29,7 +29,7 @@ func propertyCollation(collation, tableKey string) identifier.Semantics {
 // hold one record, and the table the property hangs off decides for both
 // sides of a scope. Under a case-sensitive collation they are two.
 func TestCaptureBindings_OneRecordPerObjectUnderTheCollation(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := mssqlproperty.Property{Schema: "b", Table: "T", Name: "flag", Value: "on"}
 	held := mssqlproperty.Property{Schema: "b", Table: "t", Name: "flag", Value: "on"}
 	sides := []featureselect.Side{
@@ -71,7 +71,7 @@ func TestCaptureBindings_OneRecordPerObjectUnderTheCollation(t *testing.T) {
 // judged by its own spelling.
 func TestBindingsSelect_DecidesOneObjectOnBothSides(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := mssqlproperty.Property{Schema: "b", Table: "T", Name: "flag", Value: "on"}
 	held := mssqlproperty.Property{Schema: "b", Table: "t", Name: "flag", Value: "on"}
 	desired := featureselect.Side{Representation: schemaext.Desired, Objects: must.Must(schemaext.NewObjects(

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -41,7 +40,7 @@ func TestCompareWithDatabaseInfo_PairsATableWithASpacedName(t *testing.T) {
 		},
 	}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, spacedTablesHeld(), spacedTablesInfo, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, spacedTablesHeld(), spacedTablesInfo, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesAdded.Names(), qt.HasLen, 0)
@@ -60,7 +59,7 @@ func TestCompareWithDatabaseInfo_RemovesATableWithASpacedName(t *testing.T) {
 		Fields: []schemamodel.Field{{StructName: "Plain", Name: "id", Type: "integer", Nullable: true}},
 	}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, spacedTablesHeld(), spacedTablesInfo, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, spacedTablesHeld(), spacedTablesInfo, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert([]string(diff.TablesRemoved.Names()), qt.DeepEquals, []string{`public." t"`})

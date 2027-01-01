@@ -10,8 +10,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featurejson"
 )
 
@@ -29,7 +29,7 @@ func clickHouseDiff() atlasreport.SchemaDiff {
 func TestSchemaDiffTemplateJSON_EncodesFeatureData(t *testing.T) {
 	c := qt.New(t)
 	t.Setenv(atlasreport.TemplateExtensionsEnvVar, "1")
-	codecs := must.Must(builtin.New()).Codecs()
+	codecs := builtintest.Runtime().Codecs()
 	report := clickHouseDiff()
 	var out bytes.Buffer
 

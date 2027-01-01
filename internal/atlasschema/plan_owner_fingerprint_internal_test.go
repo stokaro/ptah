@@ -13,7 +13,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // heldBy is a read of the view recent, owned by owner, whose role an exclude
@@ -32,7 +32,7 @@ func heldBy(owner string) *catalog.Database {
 // match the plan, and a read where the same role owns it does.
 func TestPlanSourceFingerprint_CountsTheOwnerOfAnExcludedRole_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	info := catalog.ServerInfo{Dialect: "postgres"}
 	statements := []PlanStatement{{SQL: `ALTER VIEW "public"."recent" OWNER TO "reporting"`}}
 

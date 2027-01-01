@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -63,7 +63,7 @@ func TestCompareWithDialect_PostgresDomainNamedLikeATypeStillReportsARealChange(
 		},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1,
 		qt.Commentf("a column of domain waypoint (over integer) against a desired BIGINT, and one of domain context "+

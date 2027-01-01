@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -73,7 +72,7 @@ func TestCompareWithDatabaseInfo_ComparesTheDatabasesOfAWholeServer_HappyPath(t 
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), declaredDatabases(test.r1), serverDatabases(),
-				catalog.ServerInfo{Dialect: test.dialect, WholeServer: true}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, WholeServer: true}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -101,7 +100,7 @@ func TestCompareWithDatabaseInfo_ComparesNoDatabasesWithoutAWholeServer(t *testi
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), declaredDatabases(schemamodel.Schema{}), serverDatabases(), test.info, nil, must.Must(builtin.New()),
+				t.Context(), declaredDatabases(schemamodel.Schema{}), serverDatabases(), test.info, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -124,7 +123,7 @@ func TestCompareWithDatabaseInfo_DeclaresTheDatabaseOfADesiredTable(t *testing.T
 	}}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(
-		t.Context(), desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, must.Must(builtin.New()),
+		t.Context(), desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -160,7 +159,7 @@ func TestCompareWithDatabaseInfo_KeepsADatabaseOfAView(t *testing.T) {
 			test.place("r4", desired)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, must.Must(builtin.New()),
+				t.Context(), desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -213,7 +212,7 @@ func TestCompareWithDatabaseInfo_ComparesTheDatabasesOfAWholeServer_FailurePath(
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), test.desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MariaDB, WholeServer: true}, nil, must.Must(builtin.New()),
+				t.Context(), test.desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MariaDB, WholeServer: true}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
@@ -280,7 +279,7 @@ func TestCompareWithDatabaseInfo_ComparesTheSelectedDatabase(t *testing.T) {
 			desired := &schemamodel.Database{Schemas: []schemamodel.Schema{test.declared}}
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), desired, selectedDatabase(), catalog.ServerInfo{Dialect: test.dialect, Schema: "r1"}, nil, must.Must(builtin.New()),
+				t.Context(), desired, selectedDatabase(), catalog.ServerInfo{Dialect: test.dialect, Schema: "r1"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -364,7 +363,7 @@ func TestCompareWithDatabaseInfo_ReadsADatabaseCharsetAlias(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), desired, current,
-				catalog.ServerInfo{Dialect: test.dialect, Schema: "r1", WholeServer: test.wholeServer}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, Schema: "r1", WholeServer: test.wholeServer}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

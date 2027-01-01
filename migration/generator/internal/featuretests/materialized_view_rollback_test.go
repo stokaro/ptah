@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -53,7 +53,7 @@ func TestPlanBidirectionalSchemaDiff_RefusesUnknownRemovedViewStorage(t *testing
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			semantics := identifier.ForDialect("clickhouse")
 			semantics.DefaultSchema = test.database
 			subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(
@@ -99,7 +99,7 @@ func TestPlanBidirectionalSchemaDiff_RestoresKnownViewStorageBesideUnknownStorag
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			semantics := identifier.ForDialect("clickhouse")
 			semantics.DefaultSchema = "analytics"
 			subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(

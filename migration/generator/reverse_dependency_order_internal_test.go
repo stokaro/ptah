@@ -16,7 +16,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/migration/schemadiff"
 )
@@ -39,12 +39,12 @@ func TestGenerateDownMigration_RecreatesDroppedTablesInDependencyOrder(t *testin
 	target, prior := dependencyOrderedDropFixtures()
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		target, prior, "postgres", must.Must(builtin.New()),
+		target, prior, "postgres", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TablesRemoved.Names(), qt.Contains, "aaa_orders")
 	c.Assert(upDiff.TablesRemoved.Names(), qt.Contains, "zzz_customers")
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, target, prior, "postgres")
 	c.Assert(err, qt.IsNil)
 	rendered := legacyRenderedSQL(down)
@@ -68,7 +68,7 @@ func TestGenerateDownMigration_RecreatesDroppedTablesInDependencyOrder(t *testin
 func TestPriorTableCreation_CarriesTheEdgeAndNotTheSelfReference(t *testing.T) {
 	_, catalogPrior := dependencyOrderedDropFixtures()
 	prior := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(),
-		catalogPrior, "postgres", must.Must(builtin.New()),
+		catalogPrior, "postgres", builtintest.Runtime(),
 	))
 
 	t.Run("the edge to the referenced table is carried", func(t *testing.T) {

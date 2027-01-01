@@ -98,11 +98,6 @@ The test uses the following components:
 - Compares schemas using schemadiff
 - Fails if any differences are detected
 
-### `rollbackToVersion()`
-- Loads target version entities
-- Generates migration SQL to reach target state
-- Applies the rollback migration if changes are needed
-
 ### `validateEmptySchema()`
 - Reads current database schema
 - Ensures no tables exist in the database

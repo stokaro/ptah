@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -62,7 +61,7 @@ func TestCompare_ViewOwner_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			desired, current := viewOwnerSides(test.viewOwner, test.materialized)
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			var views, materialized []map[string]string

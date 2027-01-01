@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/postgres/pgroutine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -37,7 +37,7 @@ func TestRoutineCoverageUsesConnectionIdentifiers(t *testing.T) {
 			semantics.DefaultSchema = "app"
 			info := catalog.ServerInfo{Dialect: "postgres", Schema: "app", IdentifierSemantics: semantics}
 
-			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, info, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, info, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FunctionsAdded, qt.HasLen, 0)
@@ -64,7 +64,7 @@ func TestRoutineCoverageRefusesCollidingClaims(t *testing.T) {
 	semantics.DefaultSchema = "app"
 	info := catalog.ServerInfo{Dialect: "postgres", Schema: "app", IdentifierSemantics: semantics}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, info, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{}, info, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, schemaext.ErrDuplicate)
 	c.Assert(diff, qt.IsNil)
@@ -90,7 +90,7 @@ func TestRoutineCoverageFollowsAnExcludedOwner(t *testing.T) {
 		FeatureCoverage: routineSubjectCoverage(c, schemaext.Desired, subject),
 	}
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -111,7 +111,7 @@ func TestProcedureCoverageUsesConnectionIdentifiers(t *testing.T) {
 	semantics.DefaultSchema = "app"
 	info := catalog.ServerInfo{Dialect: "sqlserver", Schema: "app", IdentifierSemantics: semantics}
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, info, nil, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, info, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FunctionsModified, qt.HasLen, 1)

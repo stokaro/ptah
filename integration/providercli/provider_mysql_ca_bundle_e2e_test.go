@@ -116,6 +116,23 @@ func TestProviderOfMySQLRefusesAClientCertificate_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
 }
 
+// TestProviderOfMySQLRefusesATLSMode_FailurePath refuses a URL whose ssl-mode
+// asks for a level of TLS, which this provider would open without applying it.
+func TestProviderOfMySQLRefusesATLSMode_FailurePath(t *testing.T) {
+	for _, query := range []string{"ssl_mode=VERIFY_IDENTITY", "ssl-mode=REQUIRED"} {
+		t.Run(query, func(t *testing.T) {
+			c := qt.New(t)
+			f := mysqlProviderCLI(c)
+			_, stderr, code := executeProviderCLI(c.Context(),
+				[]string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address + "?" + query})
+			c.Assert(code, qt.Equals, 2, qt.Commentf("%s", stderr))
+			c.Assert(stderr, qt.Contains, "the provider cannot apply ssl-mode")
+			_, err := os.Stat(f.databasePath)
+			c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+		})
+	}
+}
+
 // mysqlContextRuntime is a runtime over the value-context program serving the
 // engine name mysql. Its provider interprets the database a mysql:// URL
 // names and reads none of the URL's parameters, so it would bind a context
@@ -203,4 +220,17 @@ func TestProviderOfMySQLRefusesACABundleForADevRealm_FailurePath(t *testing.T) {
 			c.Assert(release, qt.IsNil)
 		})
 	}
+}
+
+// TestProviderOfMySQLRefusesASpacedURLForADevRealm_FailurePath refuses a URL
+// with a space before it, whose scheme still selects the provider.
+func TestProviderOfMySQLRefusesASpacedURLForADevRealm_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	address := " " + mysqlFileAddress("localhost", filepath.Join(c.TempDir(), "shop.db"), "ssl-mode=VERIFY_IDENTITY")
+
+	realm, release, err := mysqlRealmOwner(c).EnterRealm(c.Context(), address)
+
+	c.Assert(err, qt.ErrorMatches, `the provider cannot apply ssl-mode\. .*`)
+	c.Assert(realm, qt.Equals, "")
+	c.Assert(release, qt.IsNil)
 }

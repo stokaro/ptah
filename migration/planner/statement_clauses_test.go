@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
@@ -20,7 +19,7 @@ import (
 )
 
 func TestDiffStatementClauses(t *testing.T) {
-	rt := must.Must(builtin.New())
+	rt := builtintest.Runtime()
 	for _, tc := range []struct {
 		name    string
 		view    string
@@ -64,7 +63,7 @@ func TestDiffStatementClauses(t *testing.T) {
 }
 
 func TestDiffStatementClausesRefuseUnavailable(t *testing.T) {
-	rt := must.Must(builtin.New())
+	rt := builtintest.Runtime()
 	for _, tc := range []struct {
 		dialect, key string
 		policy       planext.StatementClauses
@@ -89,7 +88,7 @@ func TestDiffStatementClausesRefuseUnavailable(t *testing.T) {
 }
 
 func TestDiffStatementClausesDialects(t *testing.T) {
-	rt := must.Must(builtin.New())
+	rt := builtintest.Runtime()
 	tables := planext.StatementClauses{AddTableIfNotExists: true, DropTableIfExists: true}
 	indexes := tables
 	indexes.AddIndexIfNotExists = true

@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	mysqlplanner "ptah.run/internal/planner/dialects/mysql"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
@@ -50,7 +50,7 @@ func statementsOf(sql string) []string {
 func TestPlanner_OracleReplacesANamedCheckAddingItFirst(t *testing.T) {
 	c := qt.New(t)
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), checkChange("CK11", "ck11"))
+	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), checkChange("CK11", "ck11"))
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 
@@ -81,7 +81,7 @@ func leftoverOf(name, kind string) *difftypes.SchemaDiff {
 func TestPlanner_OracleDropsALeftoverTemporaryCheckFirst(t *testing.T) {
 	c := qt.New(t)
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), leftoverOf("PTAH_E2C5B8DCF1D8C385", "CHECK"))
+	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), leftoverOf("PTAH_E2C5B8DCF1D8C385", "CHECK"))
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 
@@ -125,7 +125,7 @@ func TestPlanner_OracleDropsALeftoverCheckTheAdditionDoesNotReplace(t *testing.T
 		}},
 	}
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 
@@ -165,7 +165,7 @@ func TestPlanner_OracleDropsOtherConstraintsWithTheRemovals(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), test.diff)
+			nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), test.diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL("oracle", nodes...)
 
@@ -185,7 +185,7 @@ func TestPlanner_OracleDropsOtherConstraintsWithTheRemovals(t *testing.T) {
 func TestPlanner_MySQLReplacesANamedCheckDroppingItFirst(t *testing.T) {
 	c := qt.New(t)
 
-	nodes, err := mysqlplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), checkChange("ck11", "ck11"))
+	nodes, err := mysqlplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), checkChange("ck11", "ck11"))
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("mysql", nodes...)
 
@@ -209,7 +209,7 @@ func TestPlanner_OracleAddsAnUnnamedCheckBeforeItDropsTheOldOne(t *testing.T) {
 		ConstraintsAdded: difftypes.ConstraintAdditions{{TableName: "T1", Type: "CHECK", CheckExpression: "a > 1"}},
 	}
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 
@@ -229,7 +229,7 @@ func TestPlanner_OracleEnablesADisabledCheck(t *testing.T) {
 		ConstraintsValidated: []difftypes.ConstraintValidation{{TableName: "T1", Name: "CK11"}},
 	}
 
-	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 

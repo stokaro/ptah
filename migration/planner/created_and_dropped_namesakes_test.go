@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -506,7 +505,7 @@ func TestGenerateSchemaDiffAST_RefusesCreatedAndDroppedNamesakes_FailurePath(t *
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &test.diff, test.dialect)
+			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &test.diff, test.dialect)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, ".*"+test.want+".*")
@@ -821,7 +820,7 @@ func TestGenerateSchemaDiffAST_RefusesCreatedAndDroppedNamesakes_HappyPath(t *te
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			_, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &test.diff, test.dialect)
+			_, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &test.diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 		})
@@ -856,7 +855,7 @@ func TestGenerateSchemaDiffAST_RefusesSemanticsThatIgnoreTheCatalog_FailurePath(
 				ProceduresRemoved: difftypes.FunctionChanges{procedure("dbo.MixedCase", "BEGIN SELECT 1 END")},
 			}
 
-			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &diff, platform.SQLServer)
+			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &diff, platform.SQLServer)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `.*the identifier semantics compare table names by the "`+string(test.comparison)+
@@ -889,7 +888,7 @@ func TestGenerateSchemaDiffAST_PlansSemanticsOfTheTargetsShape_HappyPath(t *test
 				ViewsAdded:          difftypes.ViewChanges{{Name: "recent", Body: "SELECT 1 AS a"}},
 			}
 
-			_, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &diff, test.dialect)
+			_, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 		})
@@ -909,7 +908,7 @@ func TestGenerateSchemaDiffSQLStatements_DropsACaseOnlyTriggerNamesakeFirst_Happ
 		TriggersRemoved: []difftypes.TriggerRef{{TriggerName: "MixedTrg", TableName: "dbo.orders"}},
 	}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), &diff, platform.SQLServer)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), &diff, platform.SQLServer)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statementHeads(statements), qt.DeepEquals, []string{"DROP TRIGGER", "CREATE TRIGGER"})

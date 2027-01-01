@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -97,7 +97,7 @@ func TestCompareWithDialect_MySQLUnchangedUniqueIndexIsSynced(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), mysqlUniqueKeyGeneratedSchema(),
 				mysqlUniqueKeyDatabaseSchema(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
@@ -128,7 +128,7 @@ func TestCompareWithDialect_NoObjectIsBothAddedAndRemoved(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), mysqlUniqueKeyGeneratedSchema(),
 				mysqlUniqueKeyDatabaseSchema(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(
@@ -172,7 +172,7 @@ func TestCompareWithDialect_NameHeuristicUniqueKeyIsSynced(t *testing.T) {
 			database.Indexes[0].Name = test.indexName
 			database.Constraints[0].Name = test.indexName
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "mysql", builtintest.Runtime()))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
 		})
@@ -207,7 +207,7 @@ func TestCompareWithDialect_UndeclaredUniqueKeyIsStillRemoved(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), desired,
 				mysqlUniqueKeyDatabaseSchema(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintsRemoved, qt.DeepEquals, difftypes.ConstraintRemovals{{
@@ -271,7 +271,7 @@ func TestCompareWithDialect_UniqueKeyOnAnotherTableIsNotTheSameObject(t *testing
 				}},
 			})
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{{
 				Name:      "uq_users_email",
@@ -316,7 +316,7 @@ func TestCompareWithDialect_DeclaredIndexUniquenessStillCompared(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), desired,
 				mysqlUniqueKeyDatabaseSchema(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{{
@@ -365,7 +365,7 @@ func TestCompareWithDialect_DeclaredIndexColumnsStillCompared(t *testing.T) {
 				IsNullable: "NO",
 			})
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{{
 				Name:      "uq_users_email",
@@ -411,7 +411,7 @@ func TestCompareWithDialect_DeclaredUniqueConstraintKeepsConstraintOwnership(t *
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), desired,
 				mysqlUniqueKeyDatabaseSchema(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
@@ -455,7 +455,7 @@ func TestCompareWithDialect_ConstraintBackedIndexRemovalIsRecordedEverywhere(t *
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), desired,
 				mysqlUniqueKeyDatabaseSchema(),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{{
@@ -484,7 +484,7 @@ func TestCompareWithDialect_PlainIndexRemovalIsNotConstraintBacked(t *testing.T)
 		database.Indexes[0].Name = "idx_users_email"
 		database.Indexes[0].IsUnique = false
 
-		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 		c.Assert(diff.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{{
 			Name:      "idx_users_email",
@@ -519,7 +519,7 @@ func TestCompareWithDialect_MySQLKeyWithAnUnreadablePartDoesNotChurn(t *testing.
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), expressionKeyGeneratedSchema(),
 				expressionKeyDatabaseSchema(true),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("round-trip diff: %+v", diff))
@@ -546,7 +546,7 @@ func TestCompareWithDialect_MySQLKeyReadWholeIsStillCompared(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), expressionKeyGeneratedSchema(),
 				expressionKeyDatabaseSchema(false),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{{
@@ -602,7 +602,7 @@ func TestCompareWithDialect_MySQLUnreadablePartDoesNotHideANamedDifference(t *te
 				IsNullable: "NO",
 			})
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, builtintest.Runtime()))
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{{
 				Name:      "idx_mixed",

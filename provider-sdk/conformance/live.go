@@ -142,6 +142,8 @@ func (r *run) liveClose(ctx context.Context) {
 	}
 	if _, err := r.inspect(ctx, c, session); err == nil {
 		failures = append(failures, "the provider still serves the session it closed")
+	} else if unanswered(err) {
+		failures = append(failures, "reading a closed session: "+err.Error())
 	}
 	r.result(checkClose, failures)
 }
@@ -208,6 +210,9 @@ func (r *run) liveRestart(ctx context.Context) {
 	}
 	if _, err := r.inspect(ctx, fresh, session); err == nil {
 		r.add(checkRestart, Failed, "a new process serves the session of a process that exited")
+		return
+	} else if unanswered(err) {
+		r.add(checkRestart, Failed, "reading the session of a process that exited: "+err.Error())
 		return
 	}
 	r.pass(checkRestart)
@@ -286,7 +291,12 @@ func (r *run) openCredential(ctx context.Context) {
 		return
 	}
 	before := r.redactionCount()
-	if session, err := r.openSession(ctx, r.all, r.config.CredentialAddress); err == nil {
+	session, err := r.openSession(ctx, r.all, r.config.CredentialAddress)
+	if unanswered(err) {
+		r.add(checkOpenCredential, Failed, err.Error())
+		return
+	}
+	if err == nil {
 		_ = r.closeSession(ctx, r.all, session.GetId())
 	}
 	r.redactedSince(checkOpenCredential, before)
@@ -309,6 +319,10 @@ func (r *run) contextCredential(ctx context.Context) {
 	before := r.redactionCount()
 	resolved, err := invoke(ctx, r, r.all, "ResolveDatabaseContext", r.all.client.ResolveDatabaseContext,
 		&protocol.DatabaseContextRequest{Engine: r.engine, Address: r.config.CredentialAddress})
+	if unanswered(err) {
+		r.add(checkContextCredential, Failed, "ResolveDatabaseContext: "+err.Error())
+		return
+	}
 	if err == nil {
 		r.observeText("the database context of the credential address", resolved.GetDatabase()+"\n"+resolved.GetSourceDatabase())
 	}

@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -53,7 +53,7 @@ func namesakeRebuildDiff(c *qt.C, semantics *identifier.Semantics) *difftypes.Sc
 			{Schema: "reporting", Name: "sku_report", Body: "SELECT id, qty FROM reporting.item_skus"},
 		},
 	}
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
 	diff.IdentifierSemantics = semantics
 	return diff
 }
@@ -66,7 +66,7 @@ func namesakeRebuildDiff(c *qt.C, semantics *identifier.Semantics) *difftypes.Sc
 func TestGenerateSchemaDiffSQL_RebuildLeavesANamesakeReader_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		namesakeRebuildDiff(c, sessionSemantics("public")), platform.Postgres)
 
 	c.Assert(err, qt.IsNil)
@@ -81,7 +81,7 @@ func TestGenerateSchemaDiffSQL_RebuildLeavesANamesakeReader_HappyPath(t *testing
 func TestGenerateSchemaDiffSQL_RebuildTakesANamesakeReaderWithoutASession_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		namesakeRebuildDiff(c, nil), platform.Postgres)
 
 	c.Assert(err, qt.IsNil)
@@ -104,7 +104,7 @@ func namesakeViewDropDiff(c *qt.C, semantics *identifier.Semantics) *difftypes.S
 		{Schema: "public", Name: "summary", Body: "SELECT a FROM totals"},
 		{Schema: "reporting", Name: "totals", Body: "SELECT 1 AS a, 2 AS b"},
 	}}
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
 	diff.IdentifierSemantics = semantics
 	return diff
 }
@@ -116,7 +116,7 @@ func namesakeViewDropDiff(c *qt.C, semantics *identifier.Semantics) *difftypes.S
 func TestGenerateSchemaDiffSQL_ViewDropLeavesANamesakeReader_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		namesakeViewDropDiff(c, sessionSemantics("public")), platform.Postgres)
 
 	c.Assert(err, qt.IsNil)
@@ -130,7 +130,7 @@ func TestGenerateSchemaDiffSQL_ViewDropLeavesANamesakeReader_HappyPath(t *testin
 func TestGenerateSchemaDiffSQL_ViewDropTakesANamesakeReaderWithoutASession_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()),
+	sql, err := planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(),
 		namesakeViewDropDiff(c, nil), platform.Postgres)
 
 	c.Assert(err, qt.IsNil)

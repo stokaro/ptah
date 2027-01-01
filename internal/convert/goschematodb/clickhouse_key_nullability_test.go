@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -34,7 +34,7 @@ func TestToDBSchema_HoldsTheClickHouseKeyNullability(t *testing.T) {
 		},
 	}
 
-	converted, err := goschematodb.ToDBSchema(c.Context(), db, "clickhouse", must.Must(builtin.New()))
+	converted, err := goschematodb.ToDBSchema(c.Context(), db, "clickhouse", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(converted.Tables, qt.HasLen, 1)
@@ -65,7 +65,7 @@ func TestToDBSchema_HoldsAClickHouseNestedColumnInParts(t *testing.T) {
 		},
 	}
 
-	converted, err := goschematodb.ToDBSchema(c.Context(), db, "clickhouse", must.Must(builtin.New()))
+	converted, err := goschematodb.ToDBSchema(c.Context(), db, "clickhouse", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(converted.Tables, qt.HasLen, 1)

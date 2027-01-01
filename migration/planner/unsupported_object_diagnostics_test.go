@@ -18,6 +18,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -118,7 +119,7 @@ func diagnosticLines(statements []string) []string {
 
 func planStatements(c *qt.C, diff *difftypes.SchemaDiff, desired *schemamodel.Database, dialect string) []string {
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, dialect,
 	)
 	c.Assert(err, qt.IsNil)
@@ -485,7 +486,7 @@ func TestPlan_MySQLFamilyRoleRefusalNamesTheSameRoleAtEitherGate(t *testing.T) {
 				c := qt.New(t)
 
 				statements, err := planner.GenerateSchemaDiffSQLStatements(
-					context.Background(), must.Must(builtin.New()),
+					context.Background(), builtintest.Runtime(),
 					&difftypes.SchemaDiff{RolesAdded: rolesCarrying(added...)}, dialect,
 				)
 
@@ -573,7 +574,7 @@ func TestPlan_SQLiteStillRefusesTheRoleItCannotManage(t *testing.T) {
 			c := qt.New(t)
 
 			_, err := planner.GenerateSchemaDiffAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				roleFamilyCreationDiff(), dialect,
 			)
 
@@ -662,7 +663,7 @@ func TestPlan_UserTypeCreationsOnTargetsThatCannotHostThem_FailurePath(t *testin
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, test.dialect, planext.Options{Capabilities: test.caps},
 			)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -707,7 +708,7 @@ func TestPlan_UserTypeCreationsOnTargetsThatHostThem_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := planner.GenerateSchemaDiffAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, test.dialect,
 			)
 			c.Assert(err, qt.IsNil)
@@ -738,7 +739,7 @@ func TestPlanRefusesTypeRemovalWithoutAnOwner(t *testing.T) {
 			t.Run(target+" "+change.name, func(t *testing.T) {
 				c := qt.New(t)
 				diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{change.change}}
-				nodes, err := planner.GenerateSchemaDiffAST(c.Context(), must.Must(builtin.New()), diff, target)
+				nodes, err := planner.GenerateSchemaDiffAST(c.Context(), builtintest.Runtime(), diff, target)
 				c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 				c.Assert(err.Error(), qt.Contains, string(change.kind))
 				c.Assert(nodes, qt.IsNil)

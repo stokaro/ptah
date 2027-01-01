@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/planner/dialects/mysql"
 )
@@ -67,7 +67,7 @@ func TestAPlainKeyOfAnAutoIncrementColumn_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := mysql.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), test.diff)
+			nodes, err := mysql.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), test.diff)
 
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL("mysql", nodes...)
@@ -88,7 +88,7 @@ func TestAPlainKeyOfAnotherColumnKeepsItsOwnStatement_FailurePath(t *testing.T) 
 		IndexesRemoved: []difftypes.IndexRef{{Name: "t_id", TableName: "t"}},
 	}
 
-	nodes, err := mysql.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := mysql.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("mysql", nodes...)
@@ -141,7 +141,7 @@ func counterChange(change string, desired schemamodel.Field, more ...string) dif
 // planStatements is the plan of diff on MySQL as statements, without its comments.
 func planStatements(c *qt.C, diff *difftypes.SchemaDiff) []string {
 	c.Helper()
-	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("mysql", nodes...)
 	c.Assert(err, qt.IsNil)
@@ -643,7 +643,7 @@ func TestAnAutoIncrementColumnUnderAPrimaryKeyOfItsOwnStatement_IsDescribed(t *t
 		ConstraintsRemoved: difftypes.ConstraintRemovals{removedKey("PRIMARY KEY", "PRIMARY", "v")},
 	}
 
-	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("mysql", nodes...)
 

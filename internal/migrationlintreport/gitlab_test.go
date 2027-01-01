@@ -175,10 +175,13 @@ func TestWrite_GitLabRendersAnEmptyArrayForACleanRun_HappyPath(t *testing.T) {
 	c.Assert(buf.String(), qt.Equals, "[]\n")
 }
 
-func TestValidateFormat_AcceptsGitLab_HappyPath(t *testing.T) {
+func TestParseFormat_AcceptsGitLab_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	c.Assert(migrationlintreport.ValidateFormat(migrationlintreport.FormatGitLab), qt.IsNil)
+	format, err := migrationlintreport.ParseFormat("GitLab")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(format, qt.Equals, migrationlintreport.FormatGitLab)
 }
 
 func TestLintReportMachinePaths(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -21,7 +22,7 @@ import (
 // accepted forward diff. A desired ACL alone cannot supply the prior state.
 func TestDefaultPrivilegesBidirectionalPlanRestoresCapturedACL(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.Postgres18()
 	ref := must.Must(pgdefaultprivilege.Ref(pgdefaultprivilege.Identity{
 		Grantor: "app_owner", Schema: "app", ObjectType: "TABLES", Grantee: "app_reader",

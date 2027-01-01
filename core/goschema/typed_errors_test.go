@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/goschema"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -124,9 +125,9 @@ func runEmbedPath(root string) error {
 	if err != nil {
 		return err
 	}
-	diff := must.Must(schemadiff.Compare(context.Background(), desired, &catalog.Database{}, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.Compare(context.Background(), desired, &catalog.Database{}, builtintest.Runtime()))
 	nodes, err := planner.GenerateSchemaDiffAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "postgres",
 	)
 	if err != nil {

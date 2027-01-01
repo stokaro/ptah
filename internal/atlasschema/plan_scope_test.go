@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
 )
 
@@ -107,7 +106,7 @@ func TestVerifyPlanTargetNamesTheScopeAPlanRecorded(t *testing.T) {
 	conn := connectPlanSQLite(c, filepath.Join(dir, "scope.db"))
 	desired := writePlanDesiredSchema(c, dir, "CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
 	plan, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
-		ToURLs: []string{desired}, Runtime: must.Must(builtin.New()),
+		ToURLs: []string{desired}, Runtime: builtintest.Runtime(),
 	})
 	c.Assert(err, qt.IsNil)
 	c.Assert(atlasschema.ApplySQL(context.Background(), conn, migrator.MigrationTxModeAll,
@@ -115,8 +114,8 @@ func TestVerifyPlanTargetNamesTheScopeAPlanRecorded(t *testing.T) {
 	elsewhere := plan
 	elsewhere.Scope = &atlasschema.PlanScope{Kind: atlasschema.PlanScopeServer}
 
-	sameScope := targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, plan, must.Must(builtin.New())))
-	otherScope := targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, elsewhere, must.Must(builtin.New())))
+	sameScope := targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, plan, builtintest.Runtime()))
+	otherScope := targetErr(atlasschema.VerifyPlanTarget(t.Context(), conn, elsewhere, builtintest.Runtime()))
 
 	c.Assert(plan.Scope, qt.DeepEquals, &atlasschema.PlanScope{Kind: atlasschema.PlanScopeSchema, Name: "main"})
 	c.Assert(sameScope, qt.ErrorMatches, `pre-planned migration is stale: the target database schema does not match .*`)

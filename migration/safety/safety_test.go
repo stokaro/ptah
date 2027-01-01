@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/risk"
 	"ptah.run/migration/safety"
 )
@@ -245,7 +244,7 @@ func TestNewReportDestructiveVerdictDoesNotDependOnAssessmentOrder(t *testing.T)
 func TestAssessRenderedSplitsPostgresModifyColumnStatements(t *testing.T) {
 	c := qt.New(t)
 
-	assessments, err := safety.AssessRendered(c.Context(), must.Must(builtin.New()), []ast.Node{
+	assessments, err := safety.AssessRendered(c.Context(), builtintest.Runtime(), []ast.Node{
 		&ast.AlterTableNode{
 			Name: "users",
 			Operations: []ast.AlterOperation{

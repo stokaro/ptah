@@ -87,12 +87,15 @@ func assertStatusTimesTheRun(c *qt.C, binary, url string) {
 
 	logOutput, err := runPtahNativeWithError("migrations", "log", "--db-url", url, "--json")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", logOutput))
-	var attempts []struct {
-		StartedAt  time.Time `json:"started_at"`
-		FinishedAt time.Time `json:"finished_at"`
-		Outcome    string    `json:"outcome"`
+	var logged struct {
+		Attempts []struct {
+			StartedAt  time.Time `json:"started_at"`
+			FinishedAt time.Time `json:"finished_at"`
+			Outcome    string    `json:"outcome"`
+		} `json:"attempts"`
 	}
-	c.Assert(json.Unmarshal([]byte(logOutput), &attempts), qt.IsNil, qt.Commentf("%s", logOutput))
+	c.Assert(json.Unmarshal([]byte(logOutput), &logged), qt.IsNil, qt.Commentf("%s", logOutput))
+	attempts := logged.Attempts
 	c.Assert(attempts, qt.HasLen, 1)
 	c.Assert(attempts[0].Outcome, qt.Equals, "applied")
 	for _, loggedAt := range []time.Time{attempts[0].StartedAt, attempts[0].FinishedAt} {

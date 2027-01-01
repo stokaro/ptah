@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -35,7 +35,7 @@ func TestGenerateSchemaDiffSQLStatements_AddsTheDeleteColumnList(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		deleteListAdditionDiff(), "postgres",
 	)
 
@@ -51,7 +51,7 @@ func TestGenerateSchemaDiffSQLStatements_RefusesTheDeleteColumnListOnMySQL(t *te
 	c := qt.New(t)
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		deleteListAdditionDiff(), "mysql",
 	)
 

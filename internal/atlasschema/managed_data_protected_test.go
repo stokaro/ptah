@@ -5,10 +5,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 // A fenced table is refused rather than rated. The severity a statement carries
@@ -24,7 +23,7 @@ func TestPreparePlanFile_RefusesAChangeToAProtectedTable(t *testing.T) {
 	_, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired:         regionsSchema(regionRow("NO", "Norge", 1)),
 		ProtectedTables: []string{"regions"},
-		Runtime:         must.Must(builtin.New())})
+		Runtime:         builtintest.Runtime()})
 
 	var fenced *atlasschema.ProtectedTableError
 	c.Assert(err, qt.ErrorAs, &fenced)
@@ -44,7 +43,7 @@ func TestPreparePlanFile_RefusesADeletionFromAProtectedTable(t *testing.T) {
 	_, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired:         regionsSchema(regionRow("NO", "Norway", 1)),
 		ProtectedTables: []string{"regions"},
-		Runtime:         must.Must(builtin.New())})
+		Runtime:         builtintest.Runtime()})
 
 	var fenced *atlasschema.ProtectedTableError
 	c.Assert(err, qt.ErrorAs, &fenced)
@@ -61,7 +60,7 @@ func TestPreparePlanFile_AProtectedTableTheDeclarationAgreesWithPlansNothing(t *
 	plan, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired:         regionsSchema(regionRow("NO", "Norway", 1)),
 		ProtectedTables: []string{"regions"},
-		Runtime:         must.Must(builtin.New())})
+		Runtime:         builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan.HasChanges(), qt.IsFalse)
@@ -77,7 +76,7 @@ func TestPreparePlanFile_AFenceOnAnotherTableLeavesThePlanAlone(t *testing.T) {
 	plan, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired:         regionsSchema(regionRow("NO", "Norge", 1)),
 		ProtectedTables: []string{"countries", "currencies"},
-		Runtime:         must.Must(builtin.New())})
+		Runtime:         builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(planSQL(plan), qt.Contains, `UPDATE "regions"`)
@@ -93,7 +92,7 @@ func TestPreparePlanFile_AProtectedEntryIsReadCaseInsensitively(t *testing.T) {
 	_, err := atlasschema.PreparePlanFile(context.Background(), conn, atlasschema.PlanFileOptions{
 		Desired:         regionsSchema(regionRow("NO", "Norge", 1)),
 		ProtectedTables: []string{"REGIONS"},
-		Runtime:         must.Must(builtin.New())})
+		Runtime:         builtintest.Runtime()})
 
 	var fenced *atlasschema.ProtectedTableError
 	c.Assert(err, qt.ErrorAs, &fenced)

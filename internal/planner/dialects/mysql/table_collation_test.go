@@ -4,13 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 // tableCollationDiff changes the default collation of users and resets its
@@ -38,7 +38,7 @@ func TestPlanner_MySQLFamilyPlansATableCollationWithItsColumns(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), tableCollationDiff())
+			nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), tableCollationDiff())
 			c.Assert(err, qt.IsNil)
 			rendered, err := builtin.RenderSQL(platform.MySQL, nodes...)
 
@@ -64,7 +64,7 @@ func TestPlanner_MySQLFamilyPlansATableCharsetWithItsColumns(t *testing.T) {
 			diff.TablesModified[0].ColumnsModified[0].Changes = map[string]string{"collation": "utf8mb4_bin -> latin1_bin"}
 			diff.TablesModified[0].ColumnsModified[0].CharsetChange = &difftypes.CharsetChange{Current: "utf8mb4", Desired: "latin1"}
 
-			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+			nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			rendered, err := builtin.RenderSQL(platform.MySQL, nodes...)
 
@@ -85,7 +85,7 @@ func TestPlanner_MySQLFamilyPlansNoTableCollationWithoutAChange(t *testing.T) {
 			diff := tableCollationDiff()
 			diff.TablesModified[0].CollationChange = nil
 
-			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+			nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			rendered, err := builtin.RenderSQL(platform.MySQL, nodes...)
 

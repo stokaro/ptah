@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 	"ptah.run/internal/planrefusal"
 )
@@ -110,7 +110,7 @@ ALTER TABLE "tasks" ALTER COLUMN "code" SET NOT NULL;
 			c := qt.New(t)
 			planner := postgres.NewWithCapabilities(test.caps).WithStatementStyle(planext.StatementStyleExact)
 
-			nodes, err := planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), generatedCodeChange(test.typ, test.changes, test.rename))
+			nodes, err := planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), generatedCodeChange(test.typ, test.changes, test.rename))
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, test.caps, nodes...)
 
@@ -128,7 +128,7 @@ func TestPlanner_AGeneratedColumnsChangesLeaveTheDiffAsItWas_HappyPath(t *testin
 	c := qt.New(t)
 	diff := generatedCodeChange("text", map[string]string{"nullable": "true -> false"}, nil)
 
-	_, err := postgres.NewWithCapabilities(capability.Postgres18()).GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	_, err := postgres.NewWithCapabilities(capability.Postgres18()).GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes, qt.DeepEquals, map[string]string{
@@ -178,7 +178,7 @@ func TestPlanner_AGeneratedColumnsKind_FailurePath(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := postgres.NewWithCapabilities(capability.Postgres18()).
-				GenerateMigrationAST(c.Context(), must.Must(builtin.New()), generatedKindChange(test.held, test.declared))
+				GenerateMigrationAST(c.Context(), builtintest.Runtime(), generatedKindChange(test.held, test.declared))
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
@@ -205,7 +205,7 @@ func TestPlanner_GeneratedKindRefusalNamesEveryColumn_FailurePath(t *testing.T) 
 	diff.TablesModified = append(diff.TablesModified, second)
 
 	nodes, err := postgres.NewWithCapabilities(capability.Postgres18()).
-		GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 
 	var refusal *planrefusal.GeneratedKindError
 	c.Assert(err, qt.ErrorAs, &refusal)
@@ -229,7 +229,7 @@ func TestPlanner_AGeneratedColumnsExpressionOfOneKind_HappyPath(t *testing.T) {
 	diff.TablesModified[0].ColumnsModified[0].Desired.GeneratedExpression = "lower(title)"
 
 	nodes, err := postgres.NewWithCapabilities(capability.Postgres18()).WithStatementStyle(planext.StatementStyleExact).
-		GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities(platform.Postgres, capability.Postgres18(), nodes...)
 

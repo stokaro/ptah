@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -24,7 +24,7 @@ import (
 // constraint additions, it answers ORA-02442 and the migration stops there.
 func TestPlan_OraclePrimaryKeyOverColumnKey_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.ReadWith(c.Context(),
 		[]byte("CREATE TABLE p (a NUMBER(10) NOT NULL, CONSTRAINT pg_pk PRIMARY KEY (a));"),
 		platform.Oracle, nil, sqlschema.Options{Owners: runtime.SQL()})
@@ -51,7 +51,7 @@ func TestPlan_OraclePrimaryKeyOverColumnKey_HappyPath(t *testing.T) {
 // comes back over it.
 func TestPlan_OracleKeyUnderForeignKey_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.ReadWith(c.Context(),
 		[]byte("CREATE TABLE pp (id NUMBER(10) PRIMARY KEY, a NUMBER(10), CONSTRAINT pp_k2 UNIQUE (a));\n"+
 			"CREATE TABLE pq (r NUMBER(10), CONSTRAINT pq_fk FOREIGN KEY (r) REFERENCES pp (a));"),
@@ -102,7 +102,7 @@ func keyUnderForeignKeyCatalog(keys ...catalog.Constraint) *catalog.Database {
 // [TestPlan_OracleKeyUnderForeignKey_HappyPath].
 func TestPlan_OracleColumnKeyUnderForeignKey_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.ReadWith(c.Context(),
 		[]byte("CREATE TABLE pp (id NUMBER(10) PRIMARY KEY, a NUMBER(10), CONSTRAINT pp_k2 UNIQUE (a));\n"+
 			"CREATE TABLE pq (r NUMBER(10), CONSTRAINT pq_fk FOREIGN KEY (r) REFERENCES pp (a));"),
@@ -129,7 +129,7 @@ func TestPlan_OracleColumnKeyUnderForeignKey_HappyPath(t *testing.T) {
 // dropped ahead of the column change.
 func TestPlan_OracleColumnKeyOverDroppedPrimaryKey_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired, _, err := sqlschema.ReadWith(c.Context(),
 		[]byte("CREATE TABLE p (a NUMBER(10) NOT NULL UNIQUE);"),
 		platform.Oracle, nil, sqlschema.Options{Owners: runtime.SQL()})
@@ -174,7 +174,7 @@ func TestPlan_OracleUnnamedPrimaryKeyUnderForeignKey_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired, _, err := sqlschema.ReadWith(c.Context(), []byte(test.parent+"\nCREATE TABLE pv (x NUMBER(10), y NUMBER(10));"),
 				platform.Oracle, nil, sqlschema.Options{Owners: runtime.SQL()})
 			c.Assert(err, qt.IsNil)

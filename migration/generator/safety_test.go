@@ -5,9 +5,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -21,16 +20,16 @@ func TestCheckDestructiveAllowed(t *testing.T) {
 		{Severity: safety.Warning, Reason: "CREATE UNIQUE INDEX can fail on existing duplicate values"},
 	}
 
-	err := checkDestructiveAllowed(GenerateMigrationOptions{Runtime: must.Must(builtin.New()), CheckDestructive: true}, destructive)
+	err := checkDestructiveAllowed(GenerateMigrationOptions{Runtime: builtintest.Runtime(), CheckDestructive: true}, destructive)
 	c.Assert(err, qt.ErrorMatches, `destructive migration statements require AllowDestructive: DROP TABLE audit \(DROP TABLE removes the table and all rows\)`)
 
-	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: must.Must(builtin.New()), CheckDestructive: true, AllowDestructive: true}, destructive)
+	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: builtintest.Runtime(), CheckDestructive: true, AllowDestructive: true}, destructive)
 	c.Assert(err, qt.IsNil)
 
-	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: must.Must(builtin.New()), CheckDestructive: false}, destructive)
+	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: builtintest.Runtime(), CheckDestructive: false}, destructive)
 	c.Assert(err, qt.IsNil)
 
-	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: must.Must(builtin.New()), CheckDestructive: true}, warning)
+	err = checkDestructiveAllowed(GenerateMigrationOptions{Runtime: builtintest.Runtime(), CheckDestructive: true}, warning)
 	c.Assert(err, qt.IsNil)
 }
 

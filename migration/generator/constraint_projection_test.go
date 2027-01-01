@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaprojection"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -19,8 +19,7 @@ import (
 
 func checkProjectionOptions(c *qt.C, addedFields []schemamodel.Field) generator.BidirectionalSchemaPlanOptions {
 	c.Helper()
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	before := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "items", Schema: "public", StructName: "Item"}},
 		Fields: []schemamodel.Field{{Name: "id", StructName: "Item", Type: "INTEGER"}},

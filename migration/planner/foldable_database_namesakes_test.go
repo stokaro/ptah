@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -59,7 +58,7 @@ func TestGenerateSchemaDiffSQLStatements_RefusesDatabasesThatDifferOnlyInCase_Fa
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, databaseCaseNamesakes(test.folding), test.dialect)
 			nodes, astErr := planner.GenerateSchemaDiffAST(t.Context(), runtime, databaseCaseNamesakes(test.folding), test.dialect)
@@ -112,7 +111,7 @@ func TestGenerateSchemaDiffSQLStatements_RefusesDatabasesThatDifferOnlyInCase_Ha
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), test.diff, test.dialect)
+			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), test.diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(statements, qt.DeepEquals, test.want)

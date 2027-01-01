@@ -16,8 +16,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -75,16 +75,16 @@ func policyCascadeSchemas(body, idType string) (*schemamodel.Database, *catalog.
 func planPolicyCascade(c *qt.C, body string) (string, error) {
 	c.Helper()
 	desired, current := policyCascadeSchemas(body, "INTEGER")
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
-	return planner.GenerateSchemaDiffSQL(context.Background(), must.Must(builtin.New()), diff, platform.Postgres)
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
+	return planner.GenerateSchemaDiffSQL(context.Background(), builtintest.Runtime(), diff, platform.Postgres)
 }
 
 // planPolicyCascadeInStyle plans the change from current to desired in the
 // statement style.
 func planPolicyCascadeInStyle(c *qt.C, desired *schemamodel.Database, current *catalog.Database, style planext.StatementStyle) ([]string, error) {
 	c.Helper()
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New())))
-	return planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), must.Must(builtin.New()), diff, platform.Postgres,
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, builtintest.Runtime()))
+	return planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), builtintest.Runtime(), diff, platform.Postgres,
 		planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: style})
 }
 
@@ -289,9 +289,9 @@ func TestGenerateSchemaDiffSQL_KeepsAPolicyThatReadsANamesake_HappyPath(t *testi
 			semantics := identifier.ForDialect(platform.Postgres)
 			semantics.SearchPath = []string{"public"}
 			diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
-				catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: semantics}, nil, must.Must(builtin.New())))
+				catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: semantics}, nil, builtintest.Runtime()))
 
-			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), must.Must(builtin.New()), diff,
+			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), builtintest.Runtime(), diff,
 				platform.Postgres, planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: test.style})
 
 			c.Assert(err, qt.IsNil)

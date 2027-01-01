@@ -4,10 +4,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -48,7 +47,7 @@ func TestConvertDBSchemaToGoSchema_StoredNames(t *testing.T) {
 			c := qt.New(t)
 			source := &catalog.Database{StoredNames: test.storedNames, Tables: tables, Roles: roles, Grants: grants}
 
-			database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "oracle", must.Must(builtin.New()))
+			database, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), source, "oracle", builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			names := make([]string, 0, len(database.Tables))

@@ -14,7 +14,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
@@ -47,9 +46,9 @@ func TestRLSFixturePipeline(t *testing.T) {
 			c.Assert(slices.DeleteFunc(slices.Clone(desired.Tables), func(table schemamodel.Table) bool {
 				return !slices.Contains(table.Facets.Kinds(), pgpolicy.TableStateKind)
 			}), qt.HasLen, test.expectedEnabledTables)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.Postgres, builtintest.Runtime()))
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, platform.Postgres,
 			)
 			c.Assert(err, qt.IsNil)

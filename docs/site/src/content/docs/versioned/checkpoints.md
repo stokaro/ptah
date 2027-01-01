@@ -141,6 +141,7 @@ a routine, which the server does not record in `mysql.procs_priv`.
 | `--migrations-dir` | Directory to checkpoint (default `./migrations`). |
 | `--version` | Checkpoint version; defaults to one above the newest migration (`ptah` format) or a UTC timestamp raised to that bound when the bound is higher (`atlas` format). Must be positive and above every existing version; at most ten digits under `ptah`, and never exactly ten rendered digits under `atlas`. |
 | `--description` | Description used in the file name (default `checkpoint`). |
+| `--tag` | Tag stored after the directive of an Atlas-format checkpoint, such as `v1.0`. |
 | `--dialect` | Asserted dialect; inferred from the shadow database when omitted. |
 | `--schemas` | Comma-separated schemas to introspect. |
 | `--dir-format` | Checkpoint convention: `ptah` (default) or `atlas`. `auto` is refused. |
@@ -311,9 +312,13 @@ named `<version>_<description>.sql` whose **first line** is the
 `ptah.sum`. The version is a UTC timestamp (`20060102150405`), as Atlas writes
 it. Ptah raises the timestamp to exceed the largest version number and
 sort after the last file by name. For example, a timestamp starting with
-`2` sorts before `3_b.sql`. An explicit `--version` must also sort after
-the files the checkpoint covers. If no numeric version can follow the last
-name, Ptah refuses to write the checkpoint. A checkpoint the migrator would refuse in transaction mode `file` carries
+`2` sorts before `3_b.sql`. An explicit `--version` must also sort after the
+files the checkpoint covers. If no numeric version can follow the last name,
+Ptah refuses to write the checkpoint.
+
+A `.sql` file in a subdirectory is not part of an Atlas-format directory: the
+checkpoint leaves it out and names it on standard error. A checkpoint the
+migrator would refuse in transaction mode `file` carries
 `-- atlas:txmode none` on the line after the checkpoint directive. There is no
 down body — the Atlas format is up-only, so an Atlas-format checkpoint is not
 reversible. See
@@ -404,10 +409,9 @@ fast.
 
 ## Atlas-compatible surface
 
-The `ptah-compat` binary's `migrate checkpoint [name]` forwards to the native
+The `ptah-compat` binary's `migrate checkpoint [tag]` forwards to the native
 command for drop-in Atlas familiarity: `--dir` maps to the migrations directory, `--dev-url`
-to the shadow database, and the optional positional name to the checkpoint
-description.
+to the shadow database, and the optional positional tag to `--tag`.
 
 On the compat surface `--dir-format` defaults to `atlas`, matching the default
 Atlas registers, so an unflagged Atlas pipeline gets an Atlas-format checkpoint

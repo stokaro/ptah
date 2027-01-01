@@ -564,6 +564,21 @@ func clearMigrationRevision(ctx context.Context, conn *dbschema.DatabaseConnecti
 	return nil
 }
 
+// expectFailedMigration applies one migration that the server has to refuse,
+// and removes the failed revision, so that the next migration runs as well. A
+// migration refused over an earlier failure never reached the server and proves
+// nothing, so that refusal is an error here.
+func expectFailedMigration(ctx context.Context, conn *dbschema.DatabaseConnection, migration *migrator.Migration) error {
+	err := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration)).MigrateUp(ctx)
+	if err == nil {
+		return fmt.Errorf("migration %d (%s) should fail", migration.Version, migration.Description)
+	}
+	if migrator.IsDirtyMigration(err) {
+		return fmt.Errorf("migration %d (%s) was not attempted: %w", migration.Version, migration.Description, err)
+	}
+	return clearMigrationRevision(ctx, conn, migration.Version)
+}
+
 func containsCreateTableStatement(stmt, dialect, tableName string) bool {
 	patterns := []string{fmt.Sprintf("CREATE TABLE %s", tableName)}
 
@@ -704,12 +719,8 @@ func testDynamicInvalidMigration(ctx context.Context, conn *dbschema.DatabaseCon
 			"THIS IS NOT VALID SQL AT ALL!!!;", // Clearly invalid syntax
 			"",
 		)
-		// Create a migrator and register all migrations with both up and down
-		m2 := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(syntaxErrorMigration))
-
-		// This should fail
-		if err := m2.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("syntax error migration should fail")
+		if err := expectFailedMigration(ctx, conn, syntaxErrorMigration); err != nil {
+			return err
 		}
 
 		// Test 3: Migration with conflicting table name
@@ -719,15 +730,7 @@ func testDynamicInvalidMigration(ctx context.Context, conn *dbschema.DatabaseCon
 			"CREATE TABLE users (id INTEGER);", // Table already exists
 			"DROP TABLE users;",
 		)
-		// Create a migrator and register all migrations with both up and down
-		m3 := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(conflictMigration))
-
-		// This should fail due to table already existing
-		if err := m3.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("conflicting table migration should fail")
-		}
-
-		return nil
+		return expectFailedMigration(ctx, conn, conflictMigration)
 	})
 }
 
@@ -799,21 +802,23 @@ func testDynamicConcurrentMigrations(ctx context.Context, conn *dbschema.Databas
 		err1 := <-result1Ch
 		err2 := <-result2Ch
 
-		// At least one should succeed (depending on database locking behavior)
-		// Both might succeed if the database handles concurrent schema changes well
-		if failure := workerFailure(err1, err2); failure != nil {
-			return failure
+		// The runners know one migration each. When 995 runs first, the other
+		// runner is refused, because 994 is then out of order. Every other
+		// error is a defect.
+		var outOfOrder *migrator.OutOfOrderError
+		if errors.As(err2, &outOfOrder) && outOfOrder.CurrentVersion == 995 {
+			err2 = nil
+		}
+		if err := errors.Join(err1, err2); err != nil {
+			return fmt.Errorf("concurrent migrations: %w", err)
 		}
 
-		// Verify final state
 		currentVersion, err := getCurrentMigrationVersion(ctx, conn)
 		if err != nil {
 			return fmt.Errorf("failed to get current version: %w", err)
 		}
-
-		// Should be at least version 2 (one of the concurrent migrations succeeded)
-		if currentVersion < 2 {
-			return fmt.Errorf("expected version >= 2 after concurrent migrations, got %d", currentVersion)
+		if currentVersion != 995 {
+			return fmt.Errorf("expected version 995 after concurrent migrations, got %d", currentVersion)
 		}
 
 		return nil
@@ -1079,12 +1084,8 @@ func testDynamicDuplicateNames(ctx context.Context, conn *dbschema.DatabaseConne
 			"CREATE TABLE test_table (id INTEGER, data TEXT);", // Same table name
 			"DROP TABLE test_table;",
 		)
-		// Create a migrator and register all migrations with both up and down
-		m2 := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(duplicateMigration))
-
-		// This should fail
-		if err := m2.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("duplicate table creation should fail")
+		if err := expectFailedMigration(ctx, conn, duplicateMigration); err != nil {
+			return err
 		}
 
 		// Try to add column with same name (should fail)
@@ -1094,12 +1095,8 @@ func testDynamicDuplicateNames(ctx context.Context, conn *dbschema.DatabaseConne
 			"ALTER TABLE test_table ADD COLUMN id VARCHAR(255);", // Column 'id' already exists
 			"ALTER TABLE test_table DROP COLUMN id;",
 		)
-		// Create a migrator and register all migrations with both up and down
-		m3 := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(duplicateColumnMigration))
-
-		// This should fail
-		if err := m3.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("duplicate column creation should fail")
+		if err := expectFailedMigration(ctx, conn, duplicateColumnMigration); err != nil {
+			return err
 		}
 
 		// Verify we're still at version 1 (only the first migration succeeded)
@@ -1255,14 +1252,8 @@ func testDynamicConstraintValidation(ctx context.Context, conn *dbschema.Databas
 			`ALTER TABLE constraint_test ADD CONSTRAINT uk_constraint_test_email UNIQUE (email);`,
 			`ALTER TABLE constraint_test DROP CONSTRAINT uk_constraint_test_email;`,
 		)
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-
-		// This should fail due to duplicate emails
-		if err := m.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("unique constraint should fail due to duplicate emails")
-		}
-		return nil
+		// The table holds one email twice.
+		return expectFailedMigration(ctx, conn, migration)
 	})
 	if err != nil {
 		return err
@@ -1276,14 +1267,8 @@ func testDynamicConstraintValidation(ctx context.Context, conn *dbschema.Databas
 			`ALTER TABLE constraint_test ADD CONSTRAINT ck_constraint_test_age CHECK (age >= 0);`,
 			`ALTER TABLE constraint_test DROP CONSTRAINT ck_constraint_test_age;`,
 		)
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-
-		// This should fail due to negative age
-		if err := m.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("check constraint should fail due to negative age")
-		}
-		return nil
+		// The table holds a negative age.
+		return expectFailedMigration(ctx, conn, migration)
 	})
 }
 
@@ -1353,17 +1338,8 @@ func testDynamicForeignKeyCascade(ctx context.Context, conn *dbschema.DatabaseCo
 			`DROP TABLE parent_table;`,
 			downSQL,
 		)
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-
-		// This should fail due to foreign key constraint
-		if err := m.MigrateUp(ctx); err == nil {
-			return fmt.Errorf("dropping parent table should fail due to FK constraint")
-		}
-		if err := clearMigrationRevision(ctx, conn, 2); err != nil {
-			return fmt.Errorf("failed to clear synthetic dirty migration: %w", err)
-		}
-		return nil
+		// The foreign key of child_table holds the table.
+		return expectFailedMigration(ctx, conn, migration)
 	})
 	if err != nil {
 		return err
@@ -1715,19 +1691,6 @@ func testDynamicEmbeddedFields(ctx context.Context, conn *dbschema.DatabaseConne
 
 // Helper functions for RLS and functions testing
 
-// skipNonPostgreSQL records that a PostgreSQL-only scenario has no work on this
-// target. The boolean tells the caller to return immediately: recording the
-// step does not stop the scenario.
-func skipNonPostgreSQL(conn *dbschema.DatabaseConnection, recorder *StepRecorder) (bool, error) {
-	if conn.Info().Dialect == platform.Postgres {
-		return false, nil
-	}
-	err := recorder.RecordStep("Skip Non-PostgreSQL", "RLS and functions are PostgreSQL-only features", func() error {
-		return nil
-	})
-	return true, err
-}
-
 // verifyBasicRowSecurity verifies the database holds what 014-rls-functions
 // declares: two functions, a policy on each table, and row-level security
 // enabled on both.
@@ -1759,8 +1722,8 @@ func verifyNoRowSecurity(ctx context.Context, conn *dbschema.DatabaseConnection)
 
 // testDynamicRLSFunctionsBasic tests basic PostgreSQL RLS and custom functions setup
 func testDynamicRLSFunctionsBasic(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	if skipped, err := skipNonPostgreSQL(conn, recorder); skipped || err != nil {
-		return err
+	if conn.Info().Dialect != platform.Postgres {
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -1796,8 +1759,8 @@ func verifyAdvancedRowSecurity(ctx context.Context, conn *dbschema.DatabaseConne
 
 // testDynamicRLSFunctionsAdvanced tests advanced PostgreSQL RLS with role-based policies
 func testDynamicRLSFunctionsAdvanced(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	if skipped, err := skipNonPostgreSQL(conn, recorder); skipped || err != nil {
-		return err
+	if conn.Info().Dialect != platform.Postgres {
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -1856,9 +1819,7 @@ func testDynamicRLSCrossDatabase(ctx context.Context, conn *dbschema.DatabaseCon
 func testDynamicFunctionsModification(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "Function modification is PostgreSQL-only", func() error {
-			return nil
-		})
+		return notApplicable("Function modification is PostgreSQL-only")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -1901,9 +1862,7 @@ func testDynamicFunctionsModification(ctx context.Context, conn *dbschema.Databa
 func testDynamicRLSPolicyModification(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "RLS policy modification is PostgreSQL-only", func() error {
-			return nil
-		})
+		return notApplicable("RLS policy modification is PostgreSQL-only")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -1950,9 +1909,7 @@ func testDynamicRLSPolicyModification(ctx context.Context, conn *dbschema.Databa
 func testDynamicRLSFunctionsRollback(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "RLS and functions are PostgreSQL-only features", func() error {
-			return nil
-		})
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -1987,9 +1944,7 @@ func testDynamicRLSFunctionsRollback(ctx context.Context, conn *dbschema.Databas
 func testDynamicRLSFunctionsPartialRollback(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "RLS and functions are PostgreSQL-only features", func() error {
-			return nil
-		})
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -2061,9 +2016,7 @@ func testDynamicRLSFunctionsPartialRollback(ctx context.Context, conn *dbschema.
 func testDynamicRLSFunctionsDependencyOrder(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "RLS and functions are PostgreSQL-only features", func() error {
-			return nil
-		})
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -2139,9 +2092,7 @@ func testDynamicRLSFunctionsDependencyOrder(ctx context.Context, conn *dbschema.
 func testDynamicRLSFunctionsDataIntegrity(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "RLS and functions are PostgreSQL-only features", func() error {
-			return nil
-		})
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -2259,9 +2210,7 @@ func testDynamicRLSFunctionsDataIntegrity(ctx context.Context, conn *dbschema.Da
 func testDynamicRLSFunctionsErrorHandling(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Skip test for non-PostgreSQL databases
 	if conn.Info().Dialect != "postgres" {
-		return recorder.RecordStep("Skip Non-PostgreSQL", "RLS and functions are PostgreSQL-only features", func() error {
-			return nil
-		})
+		return notApplicable("RLS and functions are PostgreSQL-only features")
 	}
 
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -2370,19 +2319,6 @@ func testDynamicRLSFunctionsErrorHandling(ctx context.Context, conn *dbschema.Da
 // ============================================================================
 
 // Helper functions for roles testing
-
-// skipNonPostgreSQLForRoles records that a PostgreSQL-only scenario has no
-// work on this target. The boolean tells the caller to return immediately;
-// recording a successful step alone does not stop the scenario.
-func skipNonPostgreSQLForRoles(conn *dbschema.DatabaseConnection, recorder *StepRecorder) (bool, error) {
-	if conn.Info().Dialect == platform.Postgres {
-		return false, nil
-	}
-	err := recorder.RecordStep("Skip Non-PostgreSQL", "Roles are PostgreSQL-only features", func() error {
-		return nil
-	})
-	return true, err
-}
 
 func testDynamicRolesBasic(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	return checkRoleVersions(ctx, conn, fixtures, recorder, "016-roles")

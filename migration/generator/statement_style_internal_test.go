@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -17,7 +16,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migrationwrite"
 )
 
@@ -46,7 +45,7 @@ func TestPlanGeneratedMigrationSpecs_PlansInTheExactStatementStyle(t *testing.T)
 			gone := catalog.Table{Name: "gone", Type: "BASE TABLE", Columns: []catalog.Column{{Name: "id", DataType: "integer", UDTName: "int4"}}}
 			diff := &difftypes.SchemaDiff{TablesRemoved: difftypes.TableRemovals{{Name: "gone", Current: schemacapture.TableObservation{Table: gone}}}}
 
-			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), builtintest.Runtime(),
 				diff,
 				&schemamodel.Database{},
 				&catalog.Database{Tables: []catalog.Table{gone}},

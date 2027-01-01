@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -48,7 +47,7 @@ func TestCompareReportingUndecidedAdditionsPairsNamesInThePinnedSchema(t *testin
 			opts.Dialect = "mysql"
 			opts.IdentifierSemantics = test.semantics
 
-			diff, _, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, opts, must.Must(builtin.New()))
+			diff, _, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, opts, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, test.added)

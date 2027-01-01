@@ -158,7 +158,9 @@ func layoutIndexProbe() indexProbe {
 // by the destination: the repository that resolves the subject, the target the
 // referrer is written to, and the probe that answers what discovery the policy
 // requires. Resolving them together is what lets a layout be the same operation
-// rather than a second code path (stokaro/ptah#2839).
+// rather than a second code path (stokaro/ptah#2839). The lifecycle verbs, which
+// read one manifest, list tags or move an alias, resolve their reference here
+// too, so a layout and a registry answer them through the same calls.
 type attachmentEndpoint struct {
 	target     oras.Target
 	repository referrerRepository
@@ -172,9 +174,9 @@ type attachmentEndpoint struct {
 type attachmentAccess int
 
 const (
-	// attachmentRead lists or fetches what is attached, and writes nothing.
+	// attachmentRead lists or fetches what the store holds, and writes nothing.
 	attachmentRead attachmentAccess = iota
-	// attachmentWrite attaches.
+	// attachmentWrite attaches, or moves an alias.
 	attachmentWrite
 )
 

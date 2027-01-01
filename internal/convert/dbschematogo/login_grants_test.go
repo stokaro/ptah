@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -29,7 +28,7 @@ func TestConvertDBSchemaToGoSchema_ALoginsGrantIsNotDescribed(t *testing.T) {
 				},
 			}
 
-			db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, dialect, must.Must(builtin.New()))
+			db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(db.Grants, qt.HasLen, 1)
@@ -53,7 +52,7 @@ func TestConvertDBSchemaToGoSchema_AGrantOnAnUndescribedObjectIsNotDescribed(t *
 		},
 	}
 
-	db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, platform.Oracle, must.Must(builtin.New()))
+	db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, platform.Oracle, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.Grants, qt.HasLen, 1)

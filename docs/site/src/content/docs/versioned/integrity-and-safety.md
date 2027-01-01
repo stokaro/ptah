@@ -93,11 +93,14 @@ noticed:
 | verb | what it executes from the directory |
 | --- | --- |
 | `up` | the pending up migrations, against `--db-url` |
+| `up --check-drift` | the applied history, against `--shadow-db` |
 | `down` | the rollback migrations, against `--db-url` |
 | `test` | up **and** down, against `--db-url` |
 | `checkpoint` | the whole history, against `--shadow-db` |
 | `baseline` | the baselined history, against `--shadow-db` |
+| `drift` | the applied history, against `--shadow-db` |
 | `lint` | the whole history, against `--dev-url` |
+| `validate --dev-url` | the whole history, against `--dev-url`; drift exits `1` here |
 | `repair --resume-from` | the remaining statements of the body that failed |
 | `generate --replay` | the current schema history, against `--dev-url` |
 | `generate --shadow-db` | prior history before candidate verification |
@@ -306,11 +309,10 @@ can select different bytes in between, so only the flag verifies the artifact
 the same invocation is about to execute. Pin a digest, or pass the flag, or
 both.
 
-`status` is the one verb that runs no gate without the flag. It executes none
-of the directory's SQL, so it is outside the always-on class below, and it is
-the verb an operator reaches for while diagnosing a directory that has drifted
-— gating it by default would refuse to describe the thing being investigated.
-Pass `--verify-sum` when the report itself has to be an integrity claim, such
+`status`, `ls` and `show` run no gate without the flag. They execute none of
+the directory's SQL, so they are outside the always-on class above, and an
+operator uses them to diagnose a directory that has drifted. A gate by default
+would refuse to describe the thing being investigated. Pass `--verify-sum` when the report itself has to be an integrity claim, such
 as in a CI job that reads it to decide whether to deploy.
 
 **A sum check is worth what the sum's provenance is worth.** Either gate
@@ -349,9 +351,8 @@ Error: checksum file not found
 
 Nothing executes and the target is never opened, exactly as with a checksum
 mismatch. Run `ptah-compat migrate hash` once and commit the `atlas.sum` it
-writes. A directory that holds no `.sql` file anywhere in its tree — a freshly
-created or `.gitkeep`-only migrations directory — is not a checksum error: it
-reports `No migration files to execute` and exits `0`, matching Atlas.
+writes. A directory that holds no top-level `.sql` file — a freshly created or
+`.gitkeep`-only migrations directory — is not a checksum error: it reports `No migration files to execute` and exits `0`, matching Atlas.
 
 Atlas reads top-level files whose names end in lowercase `.sql`. A
 migration with the header `-- atlas:sum ignore` still runs, but `atlas.sum`
@@ -794,12 +795,12 @@ rounds or cuts values carries one check for each such column, above the statemen
 writes, except under `PTAH_ATLAS_STRICT_COMPAT=1`. In a goose or dbmate file the
 check follows the up directive, and in a Liquibase file it follows the changeset
 line. `ptah-compat migrate apply` reads it in each layout; the tool that owns a
-foreign layout reads it as a comment:
+foreign layout reads it as a comment. A native file for PostgreSQL holds:
 
 ```sql
--- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), which keeps fewer digits after the point; the check refuses the migration while a row holds a value the server would round or cut
--- +ptah check kind=rounded-values name="prices.amount" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" WHERE CAST(""amount"" AS numeric) IS DISTINCT FROM CAST(""amount"" AS numeric(8,1))) THEN 0 ELSE 1 END"
-ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1);
+-- column "amount" of table "public.prices" goes from numeric(8,3) to numeric(8,1), which keeps fewer digits after the point; the check refuses the migration while a row holds a value the server would round or cut
+-- +ptah check kind=rounded-values name="public.prices.amount" assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""public"".""prices"" WHERE CAST(""amount"" AS numeric) IS DISTINCT FROM CAST(""amount"" AS numeric(8,1))) THEN 0 ELSE 1 END"
+ALTER TABLE "public"."prices" ALTER COLUMN "amount" TYPE numeric(8,1);
 ```
 
 The assertion compares the server's own `CAST` with the stored value. For a change
@@ -819,7 +820,7 @@ The migration command evaluates it before the body like any other check, so a ro
 written after the file was generated stops the migration with nothing applied:
 
 ```text
-error: pre-migration check prices.amount for migration 1795620874 was not satisfied:
+error: pre-migration check public.prices.amount for migration 1795620874 was not satisfied:
 the migration converts a column to a type that would change a value the table
 holds, which the server rounds, cuts or replaces without an error; store values the
 new type keeps, or ask for the change with --allow-value-rounding

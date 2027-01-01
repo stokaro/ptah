@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -35,7 +36,7 @@ func TestPlanner_GenerateMigrationAST_DefaultPrivileges(t *testing.T) {
 		},
 		RolesRemoved: difftypes.RoleChanges{{Name: "legacy_owner"}},
 	}
-	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("postgres", nodes...)
 	c.Assert(err, qt.IsNil)
@@ -61,7 +62,7 @@ func TestPlanner_GenerateMigrationAST_DefaultPrivilegeRemovalIsNeverADrop(t *tes
 	diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{
 		defaultPrivilegeChange("app_owner", "TABLES", "app_reader", pgdefaultprivilege.Change{Revoked: []pgdefaultprivilege.Grant{{Privilege: "SELECT"}}}),
 	}}
-	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("postgres", nodes...)
 	c.Assert(err, qt.IsNil)

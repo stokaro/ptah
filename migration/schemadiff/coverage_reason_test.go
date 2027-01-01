@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -73,7 +72,7 @@ func TestWithheldAdditionCarriesTheReasonTheReadRecorded(t *testing.T) {
 			desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "s1", Schema: "public"}}}
 			current := &catalog.Database{NotDescribed: test.notDescribed}
 
-			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, nil, must.Must(builtin.New()))
+			diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, nil, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 
 			c.Assert(diff.SequencesAdded.Names(), qt.HasLen, 0)
@@ -103,7 +102,7 @@ func TestWithheldTableCarriesTheSchemaRecordsReason(t *testing.T) {
 		Provenance: coverage.Configured,
 	})}
 
-	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, nil, must.Must(builtin.New()))
+	diff, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(diff.TablesAdded, qt.HasLen, 0)
@@ -131,7 +130,7 @@ func TestWithheldAdditionCarriesTheReasonOfTheRecordThatCoveredIt(t *testing.T) 
 		}).
 		With(coverage.Refused(coverage.Sequence))}
 
-	_, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, nil, must.Must(builtin.New()))
+	_, undecided, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), desired, current, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(undecided.Common, qt.DeepEquals, []coverage.Object{{

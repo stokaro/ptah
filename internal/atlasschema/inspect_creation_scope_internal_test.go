@@ -20,8 +20,8 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -48,7 +48,7 @@ func scopedPlanRead(c *qt.C) *catalog.Database {
 // the plan wrote.
 func planScopedRead(c *qt.C, read *catalog.Database, scope creationScope) (statements, notes string, err error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: identifier.ForDialect(platform.Postgres)}
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Postgres, runtime))
 	var diagnostics bytes.Buffer
@@ -177,7 +177,7 @@ func TestCreationPlanOf_ScopeFromTheRun(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			read := scopedPlanRead(c)
 			read.Schemas = test.read
 			info := catalog.ServerInfo{Dialect: platform.Postgres, URL: test.url, Schema: test.connected,
@@ -273,7 +273,7 @@ func TestNewCreationDatabase_TheInspectedDatabasePath(t *testing.T) {
 // twice is answered twice from one plan, with one note.
 func TestInspectCreationPlan_PlansOnce(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := scopedPlanRead(c)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: identifier.ForDialect(platform.Postgres)}
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Postgres, runtime))

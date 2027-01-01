@@ -11,12 +11,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/renderer"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/migration/migrator"
 )
@@ -35,7 +34,7 @@ func TestSimulateNativeOnDevChecksTheDevNaming_FailurePath(t *testing.T) {
 	c.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
 	devPath := filepath.Join(dir, "dev.db")
 	plan := ApplyRuntimePlan{
-		runtime: must.Must(builtin.New()),
+		runtime: builtintest.Runtime(),
 		plan: ApplyPlan{units: []renderer.Fragment{{
 			SQL:    "CREATE TABLE notes (id INTEGER);",
 			Inputs: []renderer.InputReference{{Source: renderer.InputEnvironment, Name: "PTAH_REHEARSAL_INPUT"}},

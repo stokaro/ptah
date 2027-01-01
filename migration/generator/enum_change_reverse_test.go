@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/pgtypeaccess"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
@@ -128,7 +129,7 @@ func TestPlanBidirectionalSchemaDiff_LeavesTheOrderBothWays(t *testing.T) {
 
 func planEnumBothWays(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (forward, rollback string) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime)
 	c.Assert(err, qt.IsNil)
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{

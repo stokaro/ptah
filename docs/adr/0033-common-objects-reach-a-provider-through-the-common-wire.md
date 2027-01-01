@@ -407,3 +407,15 @@ These are for the implementation. None holds today.
   current Ptah, on the YDB lines it supports.
 - `docs/site/src/content/docs/extend/executable-providers.md` documents the
   feature and its kinds.
+
+## Amendments
+
+- [ADR 0071](0071-a-declared-password-travels-as-an-execution-input.md) replaces
+  the first sentence of "Trust". The host sends the name of an execution input
+  in `password_input`, never the password, and the provider writes a reference
+  to it. A declaration with a password is refused for an engine that takes no
+  such input.
+- [ADR 0112](0112-a-sql-reading-returns-the-password-a-document-gives-a-role.md)
+  limits "The password itself never travels in a declaration" to what the host
+  sends. A provider that lists `source.sql-role-passwords` returns the password
+  of a role in its `ReadSQLSchema` reply.

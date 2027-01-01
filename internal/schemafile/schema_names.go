@@ -101,7 +101,7 @@ func documentOf(source Source, documents []schemaDocument, sources []Source) int
 	for i, document := range documents {
 		first := sources[document.sources[0]]
 		if !source.OwnDocument && !first.OwnDocument && source.VarsScoped == first.VarsScoped &&
-			(!source.VarsScoped || maps.Equal(source.VarValues, first.VarValues)) &&
+			(!source.VarsScoped || maps.EqualFunc(source.VarValues, first.VarValues, cty.Value.RawEquals)) &&
 			maps.EqualFunc(source.ProjectVars, first.ProjectVars, cty.Value.RawEquals) {
 			return i
 		}

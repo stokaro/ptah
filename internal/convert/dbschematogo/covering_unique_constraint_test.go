@@ -6,7 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -21,7 +21,7 @@ func TestConvert_KeepsAColumnsUniqueThatHasAPayload(t *testing.T) {
 			schema := uniqueSchema(name)
 			schema.Constraints[0].IncludeColumns = []string{"id"}
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", builtintest.Runtime()))
 
 			c.Assert(database.Constraints, qt.HasLen, 1)
 			c.Assert(database.Constraints[0].Name, qt.Equals, name)

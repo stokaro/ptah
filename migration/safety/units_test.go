@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/safety"
 )
 
@@ -19,7 +18,7 @@ func TestAssessUnitsPreservesMixedOrderAndAccessEffects(t *testing.T) {
 	narrow := policy(narrowsRows).(*ast.ExtensionStatement).Payload
 	widen := policy(widensRows).(*ast.ExtensionStatement).Payload
 	units := []renderer.Fragment{{SQL: "SELECT 1;"}, {Native: narrow}, {SQL: "DROP TABLE old;"}, {Native: widen}}
-	assessments, err := safety.AssessUnits(c.Context(), must.Must(builtin.New()), "sqlite", units, make([]safety.StatementAssessment, len(units)))
+	assessments, err := safety.AssessUnits(c.Context(), builtintest.Runtime(), "sqlite", units, make([]safety.StatementAssessment, len(units)))
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessments, qt.HasLen, 4)
 	c.Assert(assessments[0].Severity, qt.Equals, safety.Safe)
@@ -45,7 +44,7 @@ func (unassessedNative) CloneExtension() ast.ExtensionPayload { return unassesse
 
 func TestAssessUnitsKeepsUnknownNativeEffectDestructive(t *testing.T) {
 	c := qt.New(t)
-	assessments, err := safety.AssessUnits(c.Context(), must.Must(builtin.New()), "sqlite", []renderer.Fragment{{Native: unassessedNative{}}}, []safety.StatementAssessment{{}})
+	assessments, err := safety.AssessUnits(c.Context(), builtintest.Runtime(), "sqlite", []renderer.Fragment{{Native: unassessedNative{}}}, []safety.StatementAssessment{{}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessments, qt.HasLen, 1)
 	c.Assert(assessments[0].Severity, qt.Equals, safety.Destructive)
@@ -57,7 +56,7 @@ func TestAssessUnitsKeepsUnknownNativeEffectDestructive(t *testing.T) {
 // read as safe, to the stage's verdict and reason.
 func TestAssessUnitsRetainsManagedDataSeverity(t *testing.T) {
 	c := qt.New(t)
-	assessments, err := safety.AssessUnits(c.Context(), must.Must(builtin.New()), "sqlite", []renderer.Fragment{{SQL: "DELETE FROM reference_rows WHERE id = 1;"}}, []safety.StatementAssessment{{NodeType: "managed-data", Severity: safety.Destructive, Reason: "removes declared rows"}})
+	assessments, err := safety.AssessUnits(c.Context(), builtintest.Runtime(), "sqlite", []renderer.Fragment{{SQL: "DELETE FROM reference_rows WHERE id = 1;"}}, []safety.StatementAssessment{{NodeType: "managed-data", Severity: safety.Destructive, Reason: "removes declared rows"}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessments[0].Severity, qt.Equals, safety.Destructive)
 	c.Assert(assessments[0].Reason, qt.Equals, "removes declared rows")
@@ -65,7 +64,7 @@ func TestAssessUnitsRetainsManagedDataSeverity(t *testing.T) {
 
 func TestAssessUnitsRetainsOwnerRiskWithoutNodeType(t *testing.T) {
 	c := qt.New(t)
-	assessments, err := safety.AssessUnits(c.Context(), must.Must(builtin.New()), "sqlite", []renderer.Fragment{{SQL: "SELECT 1;"}}, []safety.StatementAssessment{{Severity: safety.Destructive, Reason: "owner risk", Access: schemaext.AccessWidens, AccessReason: "owner access"}})
+	assessments, err := safety.AssessUnits(c.Context(), builtintest.Runtime(), "sqlite", []renderer.Fragment{{SQL: "SELECT 1;"}}, []safety.StatementAssessment{{Severity: safety.Destructive, Reason: "owner risk", Access: schemaext.AccessWidens, AccessReason: "owner access"}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(assessments[0].Severity, qt.Equals, safety.Destructive)
 	c.Assert(assessments[0].Reason, qt.Equals, "owner risk")
@@ -75,7 +74,7 @@ func TestAssessUnitsRetainsOwnerRiskWithoutNodeType(t *testing.T) {
 
 func TestAssessUnitsRejectsInvalidSuffixWithoutPrefix(t *testing.T) {
 	c := qt.New(t)
-	assessments, err := safety.AssessUnits(c.Context(), must.Must(builtin.New()), "sqlite", []renderer.Fragment{{SQL: "SELECT 1;"}, {SQL: "SELECT 2;", Native: unassessedNative{}}}, make([]safety.StatementAssessment, 2))
+	assessments, err := safety.AssessUnits(c.Context(), builtintest.Runtime(), "sqlite", []renderer.Fragment{{SQL: "SELECT 1;"}, {SQL: "SELECT 2;", Native: unassessedNative{}}}, make([]safety.StatementAssessment, 2))
 	c.Assert(err, qt.ErrorIs, renderer.ErrInvalidResult)
 	c.Assert(assessments, qt.IsNil)
 }
@@ -84,7 +83,7 @@ func TestAssessUnitsRejectsCancellationWithoutPrefix(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithCancel(c.Context())
 	cancel()
-	assessments, err := safety.AssessUnits(ctx, must.Must(builtin.New()), "sqlite", []renderer.Fragment{{Native: unassessedNative{}}}, []safety.StatementAssessment{{}})
+	assessments, err := safety.AssessUnits(ctx, builtintest.Runtime(), "sqlite", []renderer.Fragment{{Native: unassessedNative{}}}, []safety.StatementAssessment{{}})
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(assessments, qt.IsNil)
 }
@@ -92,7 +91,7 @@ func TestAssessUnitsRejectsCancellationWithoutPrefix(t *testing.T) {
 func TestAssessUnitsRefusesAnnotationAsWork(t *testing.T) {
 	c := qt.New(t)
 	text := "review"
-	assessments, err := safety.AssessUnits(c.Context(), must.Must(builtin.New()), "sqlite", []renderer.Fragment{{SQL: "SELECT 1;"}, {Annotation: &text}}, make([]safety.StatementAssessment, 2))
+	assessments, err := safety.AssessUnits(c.Context(), builtintest.Runtime(), "sqlite", []renderer.Fragment{{SQL: "SELECT 1;"}, {Annotation: &text}}, make([]safety.StatementAssessment, 2))
 	c.Assert(err, qt.ErrorIs, renderer.ErrInvalidResult)
 	c.Assert(assessments, qt.IsNil)
 }

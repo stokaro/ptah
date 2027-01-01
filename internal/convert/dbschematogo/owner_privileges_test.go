@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -91,7 +90,7 @@ func TestConvertDBSchemaToGoSchema_AnOwnersRevokedPrivilegeIsARevoke(t *testing.
 
 func convertOwnerPrivileges(c *qt.C, read *catalog.Database) *schemamodel.Database {
 	c.Helper()
-	db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, platform.Postgres, must.Must(builtin.New()))
+	db, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), read, platform.Postgres, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return db
 }

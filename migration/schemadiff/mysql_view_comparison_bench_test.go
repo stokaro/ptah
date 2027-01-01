@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -71,7 +70,7 @@ func BenchmarkMySQLViewComparison(b *testing.B) {
 				"select "+repeatedItems(shape.held, shape.count, ",")+" from `t`"+shape.heldOrder,
 			)
 			options := mysqlLocalOptions(shape.dialect)
-			engine := must.Must(builtin.New())
+			engine := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithOptions(b.Context(), desired, held, options, engine)
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, shape.modified)

@@ -31,7 +31,7 @@ func TestReferrers_RejectsUnsupportedTypeBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported referrer type "schema": expected all, lint, plan, or deployment`)
+	c.Assert(err, qt.ErrorMatches, `invalid --type value "schema": expected all, lint, plan, or deployment`)
 }
 
 func TestReferrers_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
@@ -45,7 +45,7 @@ func TestReferrers_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }
 
 func TestCommandTree_RegistersTheLifecycleVerbs(t *testing.T) {
@@ -79,7 +79,7 @@ func TestResolve_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }
 
 func TestInspect_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
@@ -89,7 +89,7 @@ func TestInspect_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }
 
 func TestFetch_RejectsUnsupportedTypeBeforeNetworkAccess(t *testing.T) {
@@ -99,7 +99,7 @@ func TestFetch_RejectsUnsupportedTypeBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported referrer type "schema": expected all, lint, plan, or deployment`)
+	c.Assert(err, qt.ErrorMatches, `invalid --type value "schema": expected all, lint, plan, or deployment`)
 }
 
 func TestCommandTree_RegistersThePromotionVerbs(t *testing.T) {
@@ -144,7 +144,7 @@ func TestCapabilities_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) 
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }
 
 func TestTags_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
@@ -154,7 +154,7 @@ func TestTags_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }
 
 func TestCommandTree_RegistersReindex(t *testing.T) {
@@ -176,7 +176,7 @@ func TestReindex_RejectsUnsupportedFormatBeforeNetworkAccess(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `unsupported output format "yaml": expected text or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "yaml": expected text or json`)
 }
 
 func TestCommandTree_RegistersVerify(t *testing.T) {

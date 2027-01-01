@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -88,7 +88,7 @@ func TestConvert_KeepsTheIncludePayloadOfACoveringPrimaryKey(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), coveringSchema(tt.keyColumns, []string{"payload"}), "postgres", must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), coveringSchema(tt.keyColumns, []string{"payload"}), "postgres", builtintest.Runtime()))
 
 			table := coveringTable(c, database)
 			c.Assert(table.PrimaryKey, qt.DeepEquals, tt.keyColumns)
@@ -122,7 +122,7 @@ func TestConvert_LeavesAPlainPrimaryKeyAsItWas(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), coveringSchema(tt.keyColumns, nil), "postgres", must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), coveringSchema(tt.keyColumns, nil), "postgres", builtintest.Runtime()))
 
 			table := coveringTable(c, database)
 			c.Assert(table.PrimaryKey, qt.DeepEquals, tt.wantTableLevel)

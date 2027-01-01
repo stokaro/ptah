@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -255,6 +256,10 @@ func runIntegrationTests(_ *cobra.Command, _ []string, opts *rootOptions) error 
 
 	if writesReportFile(reportFormats) {
 		fmt.Printf("\n📄 Report saved to: %s\n", opts.outputDir)
+	}
+
+	if report.TotalTests == 0 {
+		return errors.New("no scenario ran: select at least one database and one scenario")
 	}
 
 	// Exit with error code if any tests failed

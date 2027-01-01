@@ -152,8 +152,8 @@ func TestGenerateSchemaDiffSQL_CreatesRoutinesAfterWhatTheyName(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 
 			sql, err := planner.GenerateSchemaDiffSQL(
-				context.Background(), must.Must(builtin.New()),
-				must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, platform.Postgres, must.Must(builtin.New()))), platform.Postgres,
+				context.Background(), builtintest.Runtime(),
+				must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, platform.Postgres, builtintest.Runtime())), platform.Postgres,
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -174,8 +174,8 @@ CREATE TABLE invoices (id bigint PRIMARY KEY, pct integer NOT NULL DEFAULT defau
 	c.Assert(err, qt.IsNil)
 
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
-		must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, platform.Postgres, must.Must(builtin.New()))), platform.Postgres,
+		context.Background(), builtintest.Runtime(),
+		must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, platform.Postgres, builtintest.Runtime())), platform.Postgres,
 	)
 
 	c.Assert(err, qt.IsNil)

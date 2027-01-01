@@ -130,6 +130,37 @@ Ptah does not infer the class from a database or hostname. Approval binds to the
 exact configured target, not to every database with the same class.
 `--auto-approve` applies to artifact patches and grants no database access.
 
+### Keep the URL out of the command line
+
+`--database-url` also takes a reference: `env:NAME` reads the URL from an
+environment variable, and `file:PATH` from a file. `ptah assist` takes the same
+references.
+
+```bash
+ptah mcp \
+  --database-url "file:/run/secrets/app-database-url" \
+  --database-class dev \
+  --allow-database-inspect ask
+```
+
+Ptah reads the reference at startup and again for each connection. A job that
+writes a new password or a short-lived token into the file therefore needs no
+restart of the server. The file must be readable by its owner alone. A reference
+that cannot be read stops the command, and so does one that names a bare
+password instead of a URL.
+
+Only the login may change: the password, a parameter that holds a password or a
+token, and the user name where the URL names a database. The user name has to
+stay on Oracle, where it names the schema, and on an engine a provider serves.
+If the URL names another server, database or connection option than at startup,
+the call is refused, because the class and the approvals belong to the database
+you started with.
+
+Percent-encode a reserved character in the password and in the parameters: write
+`@` as `%40`, `#` as `%23` and `/` as `%2F`. With a raw `@` or `#` anywhere beside
+the login, as in `?application_name=me@host`, Ptah cannot tell where the login
+ends. It then refuses a later change of the URL, and the error says so.
+
 ## Serve a database through a provider
 
 A database whose engine an executable provider serves is read through that

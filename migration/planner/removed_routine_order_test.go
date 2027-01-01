@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -37,7 +37,7 @@ func defaultCallingRoutine() catalog.Function {
 // nothing else to change.
 func heldRoutinesPlan(c *qt.C, dialect string, style planext.StatementStyle, routines ...catalog.Function) []string {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	held := styleHeldWith(func(h *catalog.Database) { h.Functions = routines })
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), styleDeclared(), held,
 		catalog.ServerInfo{Dialect: dialect, Schema: "public"}, nil, runtime)
@@ -174,7 +174,7 @@ func TestRemovedRoutineOrder_OnCockroachDBAQuotedBodyHoldsItsCallee(t *testing.T
 // its caller.
 func TestRemovedRoutineOrder_ADomainHoldsTheFunctionsItsRoutineCalls(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declared := styleDeclared()
 	declared.FeatureCoverage = must.Must(pgtype.CompleteCoverage(schemaext.Desired))
 	held := styleHeldWith(func(h *catalog.Database) {

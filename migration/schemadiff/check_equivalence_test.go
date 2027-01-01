@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -16,7 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemavalidation"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/schemadiff"
 )
@@ -107,7 +106,7 @@ func enumSchemas() (*schemamodel.Database, *catalog.Database) {
 // CHECK equivalence with checks.
 func checkComparison(c *qt.C, checks schemacomparison.Checks, desired *schemamodel.Database, current *catalog.Database) (*difftypes.SchemaDiff, error) {
 	c.Helper()
-	embedded := must.Must(builtin.New())
+	embedded := builtintest.Runtime()
 	runtime := checkRuntime{selectedProbeRuntime: &selectedProbeRuntime{TargetRuntime: embedded, NormalizationService: embedded,
 		FacetNormalizationService: embedded}, checks: checks}
 	return schemadiff.CompareWithDatabase(c.Context(), probeComparisonSession{dialect: "sqlite"}, desired, current, nil, runtime)

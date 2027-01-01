@@ -14,6 +14,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/ptaherr"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/connectgate"
@@ -172,6 +173,29 @@ func TestConnectToDatabase_InvalidURL(t *testing.T) {
 			c := qt.New(t)
 			conn, err := dbschema.ConnectToDatabase(context.Background(), tt.dbURL)
 			c.Assert(err, qt.ErrorMatches, ".*"+tt.errMsg+".*")
+			c.Assert(conn, qt.IsNil)
+		})
+	}
+}
+
+// TestConnect_AnUnknownScheme_FailurePath tells a caller that Ptah does not
+// know the kind of database, apart from every error a known one gives. The
+// error says it through the sentinel, so the caller need not read the text.
+func TestConnect_AnUnknownScheme_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		connect func(context.Context, string) (*dbschema.DatabaseConnection, error)
+	}{
+		{name: "a database", connect: dbschema.ConnectToDatabase},
+		{name: "a server", connect: dbschema.ConnectToServer},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			conn, err := test.connect(t.Context(), "NoSuchDB://app:secret@127.0.0.1:1/shop")
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
+			c.Assert(err, qt.ErrorMatches, `unsupported database dialect: nosuchdb`)
 			c.Assert(conn, qt.IsNil)
 		})
 	}
@@ -504,8 +528,8 @@ func TestConnectToDatabase_DeadlineExceeded(t *testing.T) {
 
 // TestDatabaseConnection_SeedsIsNilWhereSeedsRunAsStatements pins that an
 // engine whose seed files run as split statements hands the seeder no seed
-// service, so the seeder takes its own path there. YDB's service is driven by
-// the live seed tests, which a missing one would refuse.
+// service, so the seeder takes its own path there. A provider session
+// brings its own service.
 func TestDatabaseConnection_SeedsIsNilWhereSeedsRunAsStatements(t *testing.T) {
 	c := qt.New(t)
 	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://:memory:")

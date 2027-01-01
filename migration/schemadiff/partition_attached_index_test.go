@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -228,7 +228,7 @@ func TestCompareWithDialect_PartitionAttachedIndexIsNeverPlanned(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), test.desired, test.database, "postgres", must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), test.desired, test.database, "postgres", builtintest.Runtime()))
 
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, test.wantRemovals)
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, test.wantAdditions)

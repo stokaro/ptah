@@ -50,7 +50,7 @@ naming:
   primary key constraint counts as an index, as it does for Atlas.
 - `message` is appended to each finding. `severity` is the level the six
   findings report at, `warning` by default; a `rules` entry for one of the
-  codes still wins, so `rules: { naming/column-name: { severity: info } }` softens columns
+  rules still wins, so `rules: { naming/column-name: { severity: info } }` softens columns
   alone.
 - A rename checks the new name. The rules also check inline constraint
   names, each column in an `ADD` list, and full-text and clustered indexes.

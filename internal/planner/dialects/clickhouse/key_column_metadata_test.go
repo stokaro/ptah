@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -59,7 +59,7 @@ func TestKeyColumnMetadataChangeIsPlannedInPlace(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(t.Context(), keyedSource(test.d), keyedCatalog(), "clickhouse", runtime)
 			c.Assert(err, qt.IsNil)
 
@@ -76,7 +76,7 @@ func TestKeyColumnMetadataChangeIsPlannedInPlace(t *testing.T) {
 // forbidden`.
 func TestKeyColumnTypeChangeIsRefused(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	d := schemamodel.Field{Type: "Date32", DefaultExpr: "toDate('2000-01-01')", Comment: "day"}
 	diff, err := schemadiff.CompareWithDialect(t.Context(), keyedSource(d), keyedCatalog(), "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)

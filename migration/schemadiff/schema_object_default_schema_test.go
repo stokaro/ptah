@@ -10,8 +10,8 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -19,7 +19,7 @@ func TestCompareWithDialect_ImplicitSchemaMatchesSchemaObjects(t *testing.T) {
 	c := qt.New(t)
 	desired, database := schemaObjectIdentityFixtures("public", "")
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %#v", diff))
 }
@@ -28,7 +28,7 @@ func TestCompareWithDialect_DifferentSchemaDoesNotMatchSchemaObjects(t *testing.
 	c := qt.New(t)
 	desired, database := schemaObjectIdentityFixtures("public", "reporting")
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.FunctionsAdded.Names(), qt.DeepEquals, []string{"public.f_ctl"})
 	c.Assert(diff.FunctionsRemoved.Names(), qt.DeepEquals, []string{"reporting.f_ctl"})

@@ -6,14 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
@@ -67,7 +65,7 @@ func nullSafeSchema(c *qt.C, source string) *schemamodel.Database {
 // planNullSafe plans the change from nullSafeCurrent to desired under caps.
 func planNullSafe(c *qt.C, desired string, caps capability.Capabilities) ([]string, error) {
 	c.Helper()
-	engine := must.Must(builtin.New())
+	engine := builtintest.Runtime()
 	diff, err := schemadiff.CompareSchemas(c.Context(), nullSafeSchema(c, desired), nullSafeSchema(c, nullSafeCurrent), platform.ClickHouse, engine)
 	c.Assert(err, qt.IsNil)
 	return planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), engine, diff, platform.ClickHouse,

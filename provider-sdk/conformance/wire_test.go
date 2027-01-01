@@ -40,6 +40,8 @@ type wireDefects struct {
 	// list schema.common-objects itself, as InvalidArgument with a protocol
 	// error of its own words, before the SDK's server sees the request.
 	ownProtocolRefusal bool
+	// loseCommit answers no commit.
+	loseCommit bool
 }
 
 // wireProvider forwards each call to the memory provider behind the SDK's
@@ -327,6 +329,9 @@ func (w *wireProvider) BeginTransaction(ctx context.Context, request *protocol.B
 }
 
 func (w *wireProvider) FinishTransaction(ctx context.Context, request *protocol.FinishTransactionRequest) (*protocol.TransactionResult, error) {
+	if w.defects.loseCommit && request.GetAction() == protocol.FinishTransactionRequest_COMMIT {
+		return nil, status.Error(codes.Unavailable, "the commit got no answer")
+	}
 	reply, err := w.inner.FinishTransaction(ctx, request)
 	return reply, w.refusal(err)
 }

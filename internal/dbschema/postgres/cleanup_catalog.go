@@ -17,9 +17,9 @@ import (
 // the runtime objects the schema reader does not describe, the depth of each
 // view and the relation locks of a scoped plan. It is nil on a dialect whose
 // descriptor does not state that the cleanup was measured against its
-// catalog (descriptor.Cleanup.CatalogInventory): CockroachDB, YugabyteDB and
-// Spanner answer the PostgreSQL wire protocol through the same writer, and
-// the inventory was measured on PostgreSQL alone.
+// catalog (descriptor.Cleanup.CatalogInventory): CockroachDB and YugabyteDB
+// answer the PostgreSQL wire protocol through the same writer, and the
+// inventory was measured on PostgreSQL alone.
 func (w *PostgreSQLWriter) CleanupCatalog() dbreset.CleanupCatalog {
 	if described, _ := platform.Lookup(w.dialect); !described.Cleanup.CatalogInventory {
 		return nil

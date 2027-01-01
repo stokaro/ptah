@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
@@ -62,7 +62,7 @@ func TestRehearsalBaselineRefusesAPlannedBaseline(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired, _, err := sqlschema.ReadWith(t.Context(), []byte(test.sql), test.info.Dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
 			c.Assert(err, qt.IsNil)
 			// An empty target that a read describes completely, extensions

@@ -75,7 +75,7 @@ listed.
 | `ptah-compat migrate ls` | List the migration files in the directory | — |
 | `ptah-compat migrate new` | Create a new migration file | — |
 | `ptah-compat migrate push` | Publish a migration directory to its configured repository | — |
-| `ptah-compat migrate rebase` | Move a migration to the end of history and update the directory checksum | — |
+| `ptah-compat migrate rebase` | Move migrations to the end of history and update the directory checksum | — |
 | `ptah-compat migrate rm` | Remove a migration file and update the directory checksum | — |
 | `ptah-compat migrate set` | Set migration revision state | — |
 | `ptah-compat migrate show` | Print the contents of one or more migration files | — |
@@ -989,7 +989,7 @@ refused, as `migrate apply` refuses `PTAH_TO_VERSION`.
 | Flag | Behavior |
 | --- | --- |
 | `--dev-url` | Replays and verifies the rollback plan on the dev database before the target is touched (native `--shadow-db`). |
-| `--format` | Flag or `PTAH_FORMAT`; renders an Atlas Go-template report. Real and dry-run rollbacks are non-interactive. |
+| `--format` | Flag or `PTAH_FORMAT`; renders an Atlas Go-template report. Overrides `format.migrate.down` in `atlas.hcl`. Real and dry-run rollbacks are non-interactive. |
 | `--revision-format` | Defaults to the `atlas` table layout, like `migrate set`. The native `ptah` pass-through selects the `ptah` layout. Both retain recoverable failed-down state. |
 
 Because the forward defaults to the Atlas revision-table layout, a bare invocation
@@ -1125,7 +1125,7 @@ target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, 
 read. `--trust-replay-sql` is refused too, but `PTAH_TRUST_REPLAY_SQL=1` is
 read: it trusts the SQL the replay runs on the dev database, as it does on
 [`migrate down`](#ptah-compat-migrate-down) and
-[`migrate checkpoint`](#ptah-compat-migrate-checkpoint-name); see
+[`migrate checkpoint`](#ptah-compat-migrate-checkpoint-tag); see
 [SQL you trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust).
 
 ### `ptah-compat migrate diff`
@@ -1250,7 +1250,8 @@ Zero or a negative duration tries each lock once without waiting.
 - PostgreSQL, YugabyteDB 2025.1 and later, MySQL, MariaDB, and SQL Server use session advisory
   locks;
 - SQLite, ClickHouse, and CockroachDB use an operating-system lock keyed by
-  normalized database identity;
+  normalized database identity. An in-memory SQLite database takes none, because
+  no other process can reach it;
 - dialects without a safe dev-database lock fail before cleanup.
 
 Local PGlite Socket clients share one PostgreSQL session, so a PostgreSQL
@@ -1326,7 +1327,7 @@ the Atlas layout, then the target scheme, then the source checksum, then the
 target layout. A source directory that is not there
 is reported as missing rather than as a layout conflict.
 
-### `ptah-compat migrate checkpoint [name]`
+### `ptah-compat migrate checkpoint [tag]`
 
 Forwards to `ptah migrations checkpoint`, replaying the migration directory on
 the `--dev-url` dev database and writing a cumulative-schema checkpoint.
@@ -1334,13 +1335,18 @@ the `--dev-url` dev database and writing a cumulative-schema checkpoint.
 | Argument | Maps to |
 | --- | --- |
 | `--dir` | The native migrations directory. |
-| Positional name (optional) | The checkpoint description, used as the file-name stem. |
+| Positional tag (optional) | The native `--tag`: stored after the directive, as in `-- atlas:checkpoint v1.0`. The file keeps the name `<version>_checkpoint.sql`. |
 | `--dir-format=atlas` | Writes the Atlas single-file checkpoint (default). |
 | `--dir-format=ptah` | Writes the ptah reversible checkpoint pair. |
 | `-s, --schema` | The native `--schemas` allow-list; repeat the flag or pass one comma-separated value. |
 | `--qualifier` | The native `--qualifier`: prefixes every object the checkpoint creates with a schema qualifier. |
 | `--lock-timeout` | The native `--migration-lock-timeout`, bounding the wait for the dev database's migration lock during the replay. |
 | `--edit` | The native `--edit`: opens the written checkpoint files in `$VISUAL`, then `$EDITOR`, and refreshes the directory checksum afterwards. |
+
+A tag is one word of letters, digits and the characters `.`, `_`, `+`, `/` and
+`-`. Another value is refused, because the file would not read back as a
+checkpoint. The pair that `--dir-format=ptah` writes stores no tag, so there the
+argument is the description in the file names.
 
 `--edit` refuses before it replays anything when the session could not finish:
 with no editor configured, and when standard input is not a terminal. The second
@@ -1376,8 +1382,8 @@ compat migrate verb:
 - **`atlas`** writes one up-only file, `<version>_<name>.sql`, whose first line
   is the `-- atlas:checkpoint` directive, and refreshes `atlas.sum`. The version
   is a UTC timestamp, raised to one above the newest migration in the directory
-  when that is higher — including migrations in subdirectories, which the replay
-  and the reader both see but a bare timestamp would sort below. There is no
+  when that is higher. A `.sql` file in a subdirectory is left out of the
+  checkpoint and named on standard error. There is no
   down file: the Atlas format is up-only, so an Atlas checkpoint is not
   reversible.
 - **`ptah`** writes the reversible pair
@@ -1450,12 +1456,12 @@ directory checksum is rewritten afterwards. Atlas keeps `migrate edit` outside
 its community build, so this is a free Ptah capability rather than an Atlas CE
 stub.
 
-### `ptah-compat migrate rebase {name | version}`
+### `ptah-compat migrate rebase {name | version}...`
 
-Forwards to `ptah migrations rebase`: re-timestamps the selected migration
-past every existing version and rewrites the directory checksum. Multiple
-positional values and `a...b` version ranges are rejected loudly; forward one
-migration per run. Atlas keeps `migrate rebase` outside its community build,
+Forwards to `ptah migrations rebase`: re-timestamps the selected migrations
+past every existing version, in the order given, and rewrites the directory
+checksum once. If one of them cannot move, no file is renamed. An `a...b`
+version range is refused. Atlas keeps `migrate rebase` outside its community build,
 so this is a free Ptah capability rather than an Atlas CE stub.
 
 ### `ptah-compat migrate rm {name | version}`

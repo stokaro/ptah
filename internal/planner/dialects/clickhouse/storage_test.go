@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
@@ -23,7 +24,7 @@ import (
 )
 
 func observedStorageCoverage() schemaext.Coverage {
-	models := must.Must(builtin.New()).Codecs().Definitions()
+	models := builtintest.Runtime().Codecs().Definitions()
 	var kinds []schemaext.KindCoverage
 	for _, kind := range []schemaext.Kind{chschema.TableKind, chschema.ColumnKind} {
 		model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
@@ -49,7 +50,7 @@ func capturedColumnFixture(table schemamodel.Table) difftypes.TableDiff {
 
 func TestTTLColumnReplacementPlansBothDirections(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	before := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "tuple()", TTL: "old_time + INTERVAL 1 DAY"}
 	after := before.Desired()
 	after.TTL.Value = "new_time + INTERVAL 7 DAY"
@@ -124,7 +125,7 @@ func TestClickHousePlansDependentsAroundColumnChanges(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			options := sqlschema.Options{Owners: runtime.SQL()}
 			before, _, err := sqlschema.ReadWith(t.Context(), []byte(test.before), "clickhouse", nil, options)
 			c.Assert(err, qt.IsNil)
@@ -173,7 +174,7 @@ func sortingKeyFixture(orderBy string, fields ...schemamodel.Field) (*schemamode
 // the key before it drops the columns.
 func TestSortingKeyColumnPlansBothDirections(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source, current := sortingKeyFixture("a, u, k",
 		schemamodel.Field{Name: "u", StructName: "Event", Type: "UInt64"},
 		schemamodel.Field{Name: "k", StructName: "Event", Type: "Int32", Facets: storageFacets(c, &chschema.DesiredColumn{Codec: "Delta, ZSTD(3)"})},
@@ -205,7 +206,7 @@ func TestSortingKeyColumnPlansBothDirections(t *testing.T) {
 // refuses, so a migration with a down direction is refused.
 func TestSortingKeyDropWithoutItsColumnHasNoReverse(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source, current := sortingKeyFixture("a", schemamodel.Field{Name: "u", StructName: "Event", Type: "UInt64"})
 	diff, err := schemadiff.CompareWithDialect(t.Context(), source, current, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)

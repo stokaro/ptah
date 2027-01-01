@@ -36,9 +36,12 @@ func validateIndexPredicatesFeature(description *protocol.Description, engine *p
 // states under a negotiated feature: one exactly when the declaration states
 // one, without surrounding white space.
 func validatePreparedIndexCondition(declared *protocol.DeclaredIndex, prepared *protocol.PreparedIndex) error {
-	condition := prepared.GetCondition()
-	if (strings.TrimSpace(declared.GetCondition()) == "") != (condition == "") {
-		return fmt.Errorf("%w: table preparation states a predicate for index %q exactly when the declaration states one", ErrProtocol, declared.GetName())
+	condition, partial := prepared.GetCondition(), strings.TrimSpace(declared.GetCondition()) != ""
+	if partial && condition == "" {
+		return fmt.Errorf("%w: table preparation states no predicate for index %q, which declares one", ErrProtocol, declared.GetName())
+	}
+	if !partial && condition != "" {
+		return fmt.Errorf("%w: table preparation states a predicate for index %q, which declares none", ErrProtocol, declared.GetName())
 	}
 	if strings.TrimSpace(condition) != condition {
 		return fmt.Errorf("%w: table preparation states the predicate of index %q with surrounding white space", ErrProtocol, declared.GetName())

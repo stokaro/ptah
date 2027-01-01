@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -52,7 +51,7 @@ func TestCompareWithDatabase_SQLServerUnnamedForeignKey_HappyPath(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, &catalog.Database{}, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, test.desired, &catalog.Database{}, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesAdded.Names(), qt.ContentEquals, []string{"documents", "orders"})

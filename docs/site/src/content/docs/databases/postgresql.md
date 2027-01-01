@@ -3781,7 +3781,8 @@ signature in the plan.
 Cleanup removes a column default or a table `CHECK` that calls a routine in
 the selected schemas before it drops either object. This lets cleanup drop
 a function that also reads the table. A dependency from a schema outside
-the selection still blocks the drop.
+the selection still blocks the drop, and the error names it:
+`failed to drop table w1 (view app.v depends on table w1)`.
 
 `//ptah:schema:extension` manages `CREATE EXTENSION`. Some extensions are
 pre-installed and should not be migration-managed, so Ptah keeps an ignore

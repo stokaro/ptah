@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -32,7 +32,7 @@ func TestConvertViews_CarriesTheCheckOptionLevel(t *testing.T) {
 
 			converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{
 				Views: []catalog.View{{Schema: "public", Name: "own_rows", Body: "SELECT 1", CheckOption: test.checkOption}},
-			}, "postgres", must.Must(builtin.New())))
+			}, "postgres", builtintest.Runtime()))
 
 			c.Assert(converted.Views, qt.HasLen, 1)
 			c.Assert(converted.Views[0].WithCheck, qt.Equals, test.wantWithCheck)

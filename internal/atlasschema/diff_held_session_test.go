@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 )
 
 // heldDatabase opens the SQLite database at url and runs the statements in
@@ -101,7 +100,7 @@ const (
 func heldDiff(c *qt.C, fromURL, toSide string, from, to *dbschema.DatabaseConnection) []string {
 	c.Helper()
 	report, err := atlasschema.Diff(c.Context(), atlasschema.DiffOptions{
-		Runtime:  must.Must(builtin.New()),
+		Runtime:  builtintest.Runtime(),
 		FromURLs: []string{fromURL},
 		ToURLs:   []string{toSide},
 		FromHeld: from,
@@ -128,7 +127,7 @@ func TestDiffHeldSession_FileIsOpenedAgain(t *testing.T) {
 	c.Assert(from.Close(), qt.IsNil)
 
 	report, err := atlasschema.Diff(c.Context(), atlasschema.DiffOptions{
-		Runtime:  must.Must(builtin.New()),
+		Runtime:  builtintest.Runtime(),
 		FromURLs: []string{fromURL},
 		ToURLs:   []string{toURL},
 		FromHeld: from,
@@ -151,7 +150,7 @@ func TestDiffHeldSession_LeavesTheConnectionOpen(t *testing.T) {
 	to := heldDatabase(c, toURL, "CREATE TABLE a (id INTEGER PRIMARY KEY);")
 
 	_, err := atlasschema.Diff(c.Context(), atlasschema.DiffOptions{
-		Runtime:  must.Must(builtin.New()),
+		Runtime:  builtintest.Runtime(),
 		FromURLs: []string{fromURL},
 		ToURLs:   []string{toURL},
 		FromHeld: from,

@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -70,7 +70,7 @@ func TestViewAndTriggerLookupsDoNotCrossSchemas(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, "postgres",
 			)
 			c.Assert(err, qt.IsNil)
@@ -116,7 +116,7 @@ func TestCompare_ATriggerResolvesTheDiffSpelling(t *testing.T) {
 		}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.TriggersAdded, qt.HasLen, 0,
 		qt.Commentf("the two spellings are one trigger, not one to add and one to drop"))
@@ -126,7 +126,7 @@ func TestCompare_ATriggerResolvesTheDiffSpelling(t *testing.T) {
 		qt.Commentf("the comparison resolved the two spellings to one declaration"))
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "postgres",
 	)
 
@@ -152,14 +152,14 @@ func TestCompare_AModifiedViewResolvesTheDiffSpelling(t *testing.T) {
 		Views: []catalog.View{{Schema: "public", Name: "active_users", Body: "SELECT id FROM users"}},
 	}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	c.Assert(diff.ViewsModified[0].Desired.Name, qt.Equals, "active_users",
 		qt.Commentf("the comparison resolved the two spellings to one declaration"))
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "postgres",
 	)
 

@@ -583,7 +583,12 @@ func main() {
 `runtime.Serve` refuses a server that offers a service it does not implement,
 or implements one it does not offer. It reserves standard output for the
 transport, and Ptah discards what the provider writes to standard error. The
-executable runs only under Ptah: started by hand, it exits with an error.
+executable runs only under Ptah: started from a shell, it exits with an error.
+
+Read that error when Ptah reports `provider startup failed`. A server that
+`runtime.Serve` refuses prints the rule it breaks, for example
+`sessions.locks advertisement differs from implementation`. One that is ready
+to run prints `provider bootstrap requires authenticated transport`.
 
 Tidy the module and build the provider:
 

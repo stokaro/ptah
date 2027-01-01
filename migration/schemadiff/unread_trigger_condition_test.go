@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -43,7 +43,7 @@ func cockroachOrders(trigger bool, when string, whenUnread bool) *catalog.Databa
 // (stokaro/ptah#7344).
 func TestUnreadDesiredTriggerCondition_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(c.Context(),
 		cockroachOrders(true, "", true), platform.CockroachDB, runtime))
 	current := cockroachOrders(true, "(new).id > 0:::INT8", false)
@@ -64,7 +64,7 @@ func TestUnreadDesiredTriggerCondition_HappyPath(t *testing.T) {
 // the server it was read from holds, so it is refused.
 func TestUnreadDesiredTriggerCondition_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(c.Context(),
 		cockroachOrders(true, "", true), platform.CockroachDB, runtime))
 	current := cockroachOrders(false, "", false)

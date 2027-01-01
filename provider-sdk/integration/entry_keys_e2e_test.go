@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/protobuf/proto"
 
+	"ptah.run/provider-sdk/conformance"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 	transport "ptah.run/provider-sdk/runtime"
@@ -53,6 +55,49 @@ func indexRetention(client *transport.Client, indexType string) *protocol.Decode
 		Models: []*protocol.ValueModel{proto.CloneOf(engine.GetValueModels()[0])}, Fragments: []*protocol.SourceFragment{fragment},
 		Bindings: []*protocol.SourceBinding{{Id: "records", EntryKey: "records", Object: &protocol.Reference{Engine: "fixture", Kind: "table", Name: "records"}}}}
 	return &protocol.DecodeSourceRequest{Engine: "fixture", Documents: []*protocol.SourceDocument{document}}
+}
+
+// indexDirective is a Go document with the seconds attribute of the program on
+// the index directive of by_body, and the attributes inherited with it.
+func indexDirective(client *transport.Client, inherited ...*protocol.SourceEntry) *protocol.DecodeSourceRequest {
+	request := indexRetention(client, "btree")
+	document := request.GetDocuments()[0]
+	document.Format, document.File = protocol.SourceDocument_GO_ANNOTATIONS, "schema.go"
+	fragment := document.GetFragments()[0]
+	fragment.YamlKey, fragment.InheritedAttributes = nil, &protocol.SourceMapping{Entries: inherited}
+	for _, declared := range client.Description().GetEngines()[0].GetGoSourceDirectives() {
+		if declared.GetDirective() == "ptah:schema:index" {
+			fragment.GoDirective, fragment.Selector = proto.CloneOf(declared), declared.GetSelector()
+		}
+	}
+	seconds := fragment.GetValue().GetMapping().GetEntries()[0].GetValue()
+	seconds.Value = &protocol.SourceValue_Text{Text: "9"}
+	return request
+}
+
+// The suite counts the feature as used when a directive writes an attribute
+// it inherits. A copy of the claim, which lists that attribute, comes with every
+// directive and does not count.
+func TestConformanceCountsAnInheritedAttributeAsWritten(t *testing.T) {
+	c := qt.New(t)
+	binary := buildFixture(c, "entry-keys")
+	client := entryKeysClient(c, provider.EntryKeysFeature)
+	written := indexRetention(client, "btree").GetDocuments()[0].GetFragments()[0].GetInheritedAttributes().GetEntries()
+	for _, test := range []struct {
+		name    string
+		request *protocol.DecodeSourceRequest
+		unused  int
+	}{
+		{name: "a directive that writes its type", request: indexDirective(client, written...)},
+		{name: "a directive that writes none", request: indexDirective(client), unused: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			detail := exercisedDetail(c, conformance.Config{Target: conformance.Executable(binary, digestOf(c, binary)), ProviderID: "example.org/fixture",
+				RequiredFeatures: fixtureRequiredFeatures(), Calls: []conformance.Call{{Name: "index", Request: test.request}}})
+			c.Assert(strings.Count(detail, provider.EntryKeysFeature), qt.Equals, test.unused, qt.Commentf("%s", detail))
+		})
+	}
 }
 
 // TestEntryKeys_HappyPath negotiates the column and index scopes and the

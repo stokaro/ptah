@@ -120,18 +120,35 @@ func (s *serverAdapter) lockCall(ctx context.Context, request *protocol.LockRequ
 	if err == nil {
 		result = negotiatedReceipt(s.negotiated(), result)
 		if failure := provider.ValidateLockResultReply(operation, request, result); failure != nil {
-			err = status.Error(codes.Internal, "provider returned an invalid lock receipt")
+			err = invalidReply(failure)
 		}
 	}
 	if operation == provider.LockTry && (err != nil || result.GetOutcome() == protocol.LockResult_UNKNOWN) {
 		if cleanupErr := s.cleanupLock(ctx, request); cleanupErr != nil {
-			return nil, status.Error(codes.Internal, "provider lock acquisition and cleanup could not be confirmed")
+			if err == nil {
+				err = unknownLock(result)
+			}
+			return nil, uncleanedFailure(err, "the lock cleanup could not be confirmed")
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	return proto.CloneOf(result), nil
+}
+
+// unknownLock is the failure of an acquisition whose receipt says that its
+// outcome is unknown, with the reason the receipt gives.
+func unknownLock(result *protocol.LockResult) error {
+	const unknown = "the outcome of the lock acquisition is unknown"
+	if result.GetDiagnostic() == nil {
+		return status.Error(codes.Internal, unknown)
+	}
+	reasoned, err := status.New(codes.Internal, unknown).WithDetails(result.GetDiagnostic())
+	if err != nil {
+		return status.Error(codes.Internal, unknown)
+	}
+	return reasoned.Err()
 }
 
 func (s *serverAdapter) cleanupLock(ctx context.Context, request *protocol.LockRequest) error {

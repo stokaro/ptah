@@ -11,8 +11,8 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -97,20 +97,20 @@ func TestMigrationFileGeneration_ExtensionSQL(t *testing.T) {
 
 			// 1. Calculate schema diff
 			diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-				tt.generatedSchema, tt.databaseSchema, "postgres", must.Must(builtin.New()),
+				tt.generatedSchema, tt.databaseSchema, "postgres", builtintest.Runtime(),
 			))
 			c.Assert(diff.HasChanges(), qt.IsTrue)
 
 			// 2. Generate up migration SQL
 			upSQL, err := upMigrationSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, tt.generatedSchema, "postgres",
 			)
 			c.Assert(err, qt.IsNil)
 			upSQL = legacyRenderedSQL(upSQL)
 
 			// 3. Generate down migration SQL using the fixed reverseSchemaDiff function
-			downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+			downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 				diff, tt.generatedSchema, tt.databaseSchema, "postgres")
 			c.Assert(err, qt.IsNil)
 			downSQL = legacyRenderedSQL(downSQL)
@@ -149,10 +149,10 @@ func TestExtensionMigrationSQL_CompleteFlow(t *testing.T) {
 
 	// 1. Generate up migration (should create extension)
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		generatedSchema, emptyDatabase, "postgres", must.Must(builtin.New()),
+		generatedSchema, emptyDatabase, "postgres", builtintest.Runtime(),
 	))
 	upSQL, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		upDiff, generatedSchema, "postgres",
 	)
 	c.Assert(err, qt.IsNil)
@@ -164,7 +164,7 @@ func TestExtensionMigrationSQL_CompleteFlow(t *testing.T) {
 
 	// 3. Generate down migration (should drop extension)
 	// For down migration, we use the original upDiff and reverse it
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, generatedSchema, databaseAfterUp, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)
@@ -288,7 +288,7 @@ func TestMigrationFileGeneration_EmptyDiffPrevention(t *testing.T) {
 
 			// Generate up migration SQL - should return success with empty SQL for no changes
 			upSQL, err := upMigrationSQL(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				tt.diff, tt.generatedSchema, "postgres",
 			)
 			c.Assert(err, qt.IsNil, qt.Commentf("Expected success for empty migration, but got error: %v", err))
@@ -314,7 +314,7 @@ func TestGenerateUpMigrationSQL_NoChangesSuccess(t *testing.T) {
 
 	// Generate up migration SQL - should return success with empty SQL
 	upSQL, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		emptyDiff, emptySchema, "postgres",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("Expected success for empty diff, but got error: %v", err))

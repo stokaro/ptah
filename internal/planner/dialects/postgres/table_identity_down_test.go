@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -50,8 +50,8 @@ func downColumnDatabase(tableSchema string) *catalog.Database {
 // database converted back to a schema.
 func planDownStatements(c *qt.C, desired *schemamodel.Database, current *catalog.Database) []string {
 	c.Helper()
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New())))
-	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()),
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime()))
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(),
 		Diff:          diff,
 		DesiredSchema: desired,
 		CurrentSchema: current,
@@ -63,7 +63,7 @@ func planDownStatements(c *qt.C, desired *schemamodel.Database, current *catalog
 	})
 	c.Assert(err, qt.IsNil)
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		plan.Reverse.Diff,
 
 		"postgres",
@@ -188,9 +188,9 @@ func TestPlannerColumnLookupDoesNotGuessBetweenSchemas(t *testing.T) {
 				},
 			},
 		}
-		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", must.Must(builtin.New())))
+		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, "postgres", builtintest.Runtime()))
 		statements, err := planner.GenerateSchemaDiffSQLStatements(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			diff, "postgres",
 		)
 		c.Assert(err, qt.IsNil)
@@ -209,7 +209,7 @@ func TestPlannerColumnLookupDoesNotGuessBetweenSchemas(t *testing.T) {
 	t.Run("a table the schema does not declare gets no column DDL", func(t *testing.T) {
 		c := qt.New(t)
 		statements, err := planner.GenerateSchemaDiffSQLStatements(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
 				TableName:    "reporting.users",
 				ColumnsAdded: difftypes.ColumnChanges{{StructName: "AppUser", Name: "note", Type: "TEXT"}},

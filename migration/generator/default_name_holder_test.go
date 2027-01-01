@@ -11,7 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -56,7 +56,7 @@ func TestSQLServerDefaultOfAHeldColumnTakingTheNameOfASynonym_HappyPath(t *testi
 func TestSQLServerDefaultOfAnAddedColumnTakingTheNameOfASynonym_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	desired, current := defaultBesideASynonym(catalog.Column{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true})
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: capability.ForDialect(platform.SQLServer)}, nil, runtime))
 

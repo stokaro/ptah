@@ -64,6 +64,7 @@ func NewReadResolver(definitions []schemaext.DefinedType) func([]string) []plang
 			byName[name] = definition.ID
 		}
 	}
+	index := deporder.NewUserTypeIndex(types)
 	resolved := make(map[string]string)
 	return func(spellings []string) []plangraph.Effect {
 		var reads []plangraph.Effect
@@ -71,7 +72,7 @@ func NewReadResolver(definitions []schemaext.DefinedType) func([]string) []plang
 		for _, spelled := range spellings {
 			name, known := resolved[spelled]
 			if !known {
-				name, _ = deporder.ResolveUserTypeReference(types, spelled)
+				name, _ = index.Resolve(spelled)
 				resolved[spelled] = name
 			}
 			id, ok := byName[name]
@@ -176,14 +177,23 @@ func reachedRelations(types []deporder.UserType, relations []RelationStep, seman
 	if len(relations) == 0 {
 		return nil
 	}
+	named := make(map[string][]RelationStep, len(relations))
+	for _, relation := range relations {
+		if name, ok := deporder.RowTypeName(Name(relation.Relation)); ok {
+			named[name] = append(named[name], relation)
+		}
+	}
+	// A relation that two references of a type name is listed twice here, and
+	// once in the result.
 	direct := make(map[string][]RelationStep)
 	for _, typ := range types {
 		name := deporder.NormalizeTypeReference(typ.Name)
-		for _, relation := range relations {
-			if slices.ContainsFunc(typ.References, func(spelled string) bool {
-				return deporder.NamesRowType(spelled, Name(relation.Relation), semantics)
-			}) {
-				direct[name] = append(direct[name], relation)
+		for _, spelled := range typ.References {
+			rowType, _ := deporder.RowTypeName(spelled)
+			for _, relation := range named[rowType] {
+				if deporder.NamesRowType(spelled, Name(relation.Relation), semantics) {
+					direct[name] = append(direct[name], relation)
+				}
 			}
 		}
 	}

@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -40,7 +39,7 @@ func TestCompare_GeneratedNameUnique_HappyPath(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), pairsWithUnique("", "a", "b"),
 		pairsHolding(catalog.Constraint{Name: "SYS_C008753", GeneratedName: true, ColumnNames: []string{"A", "B"}}),
-		oracleRead(), nil, must.Must(builtin.New()))
+		oracleRead(), nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -100,7 +99,7 @@ func TestCompare_GeneratedNameUnique_NotPaired(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared, pairsHolding(test.held),
-				oracleRead(), nil, must.Must(builtin.New()))
+				oracleRead(), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.added)

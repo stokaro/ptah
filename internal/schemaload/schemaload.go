@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/catalog"
 	"ptah.run/core/annotation"
@@ -112,7 +113,7 @@ type Options struct {
 	// rather than folded into it because a value containing `=` survives a map
 	// and does not survive a round trip through the flag spelling. See
 	// [schemafile.Options.VarValues].
-	VarValues map[string]string
+	VarValues map[string]cty.Value
 	// PlainHTTP explicitly permits an unencrypted local OCI registry.
 	PlainHTTP bool
 	// Logf, when non-nil, receives human-readable progress messages. Commands

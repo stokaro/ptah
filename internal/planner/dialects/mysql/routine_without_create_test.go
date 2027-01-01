@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
@@ -12,7 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/planner"
 )
@@ -44,7 +43,7 @@ func TestPlanner_RefusesADropWhoseCreateIsANote(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(t.Context(), must.Must(builtin.New()), handover(test.created))
+			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(t.Context(), builtintest.Runtime(), handover(test.created))
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(nodes, qt.IsNil)
@@ -59,7 +58,7 @@ func TestPlanner_KeepsTheNoteOfARoutineThatReplacesNothing(t *testing.T) {
 	c := qt.New(t)
 	diff := handover(schemamodel.Function{Language: "plpgsql"})
 	diff.FunctionsRemoved[0].Name = "other"
-	nodes, err := mysql.NewForDialect(platform.Oracle, capability.Oracle23()).GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := mysql.NewForDialect(platform.Oracle, capability.Oracle23()).GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodes, qt.HasLen, 2)
 }
@@ -78,7 +77,7 @@ func TestPlanner_DropsARoutineForOneItCreates(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(t.Context(), must.Must(builtin.New()), handover(test.created))
+			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(t.Context(), builtintest.Runtime(), handover(test.created))
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodes, qt.HasLen, 2)
 		})
@@ -99,7 +98,7 @@ func TestPlanner_RefusesOracleHandoverInDefaultSchema(t *testing.T) {
 	c := qt.New(t)
 	diff := oracleRoutineHandover("APP.CALC")
 
-	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.Oracle)
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), diff, platform.Oracle)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*procedure APP\.CALC would take the place of the function.*`)
 	c.Assert(nodes, qt.IsNil)
@@ -109,7 +108,7 @@ func TestPlanner_AllowsOracleRoutinesInDifferentSchemas(t *testing.T) {
 	c := qt.New(t)
 	diff := oracleRoutineHandover("OTHER.CALC")
 
-	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.Oracle)
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), diff, platform.Oracle)
 	c.Assert(err, qt.IsNil)
 	c.Assert(nodes, qt.HasLen, 2)
 }

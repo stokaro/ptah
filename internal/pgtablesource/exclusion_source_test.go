@@ -21,6 +21,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematogo"
 	"ptah.run/internal/pgtablesource"
 	"ptah.run/internal/sqlschema"
@@ -63,7 +64,7 @@ func exclusionSourceOwners() annotation.Set {
 
 func TestExclusionSources_GoReachesBuiltinRenderer(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	db, err := goschema.ParseSource(runtime.Annotations(), "schema.go", exclusionGo)
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.Constraints, qt.HasLen, 0)

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mssql"
 )
 
@@ -34,7 +34,7 @@ func TestNewWithCapabilitiesUsesSQLServerDialect(t *testing.T) {
 	}
 
 	_, err := plan.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -53,7 +53,7 @@ func TestNewWithCapabilitiesRejectsSQLServerColumnRemoval(t *testing.T) {
 	}
 
 	_, err := plan.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -70,7 +70,7 @@ func TestPlanner_RefusesASequenceTypeChange_FailurePath(t *testing.T) {
 		{SequenceName: "app.s", Changes: map[string]string{"as": "int -> bigint"}, Desired: schemamodel.Sequence{Schema: "app", Name: "s", AsType: "bigint"}},
 	}}
 
-	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `sequence app\.s cannot change its type \(int -> bigint\): ALTER SEQUENCE takes no AS clause; .*`)
@@ -116,7 +116,7 @@ func TestAUniqueOverOneColumnIsAConstraintChange(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := mssql.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), test.diff)
+			nodes, err := mssql.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), test.diff)
 
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL("sqlserver", nodes...)
@@ -153,7 +153,7 @@ func TestAUniqueOverAnotherColumnLeavesTheChange_FailurePath(t *testing.T) {
 				ConstraintsRemoved: difftypes.ConstraintRemovals{{Name: "x", TableName: "t", Type: "UNIQUE"}},
 			}
 
-			_, err := mssql.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+			_, err := mssql.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.ErrorMatches, `.*unsupported changes: unique.*`)
 		})
@@ -164,7 +164,7 @@ func TestAUniqueOverAnotherColumnLeavesTheChange_FailurePath(t *testing.T) {
 // and a later file and the rollback have to write it.
 func TestAddingAPrimaryKeyKeepsItsName(t *testing.T) {
 	c := qt.New(t)
-	engine := must.Must(builtin.New())
+	engine := builtintest.Runtime()
 	diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{{
 		Name: "t_pk", TableName: "t", Type: "PRIMARY KEY", Columns: []string{"id", "k"},
 	}}}
@@ -193,7 +193,7 @@ func TestPlanner_RefusesSequenceReversalWithoutANewStart(t *testing.T) {
 				Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: test.start},
 			}}}
 
-			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, `.*sequence app\.s cannot reverse direction without a new START WITH.*`)
@@ -224,7 +224,7 @@ func TestPlanner_KeepsAReachedStart(t *testing.T) {
 				Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))},
 			}}}
 
-			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), diff)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodes, qt.HasLen, 1)
@@ -241,7 +241,7 @@ func TestPlanner_KeepsAReachedStart(t *testing.T) {
 // read says which columns one covers. A longer nvarchar is no such change.
 func TestPlanner_RefusesAChangeUnderAnIndexItOnlyNames(t *testing.T) {
 	plan := func(c *qt.C, change string) error {
-		_, err := mssql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+		_, err := mssql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
 			TableName: "dbo.t",
 			Current: schemacapture.TableObservation{
 				Table:            catalog.Table{Name: "t", Schema: "dbo"},

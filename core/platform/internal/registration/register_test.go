@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func described(name, family string, aliases ...string) descriptor.Dialect {
@@ -82,10 +82,9 @@ func TestRegister_TheSameDescriptorTwice(t *testing.T) {
 func TestRegister_IsNotABuiltIn(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(platform.Register(described("outside", "")), qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 
-	_, err = runtime.ResolveTarget("outside")
+	_, err := runtime.ResolveTarget("outside")
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
 }

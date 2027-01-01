@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -26,7 +27,7 @@ import (
 func TestPreparationDoesNotMaskInvalidSourceIdentity(t *testing.T) {
 	c := qt.New(t)
 	called := false
-	runtime := comparisonPreparation{Runtime: must.Must(builtin.New()), prepare: func(context.Context, schemapreparation.Request) (schemapreparation.Result, error) {
+	runtime := comparisonPreparation{Runtime: builtintest.Runtime(), prepare: func(context.Context, schemapreparation.Request) (schemapreparation.Result, error) {
 		called = true
 		return schemapreparation.Result{}, nil
 	}}
@@ -52,7 +53,7 @@ func TestClickHouseResolvedFacetsReachCreatePlanning(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			declared := &chschema.DesiredTable{}
 			facets := must.Must(schemaext.NewFacets(declared))
 			facets = must.Must(facets.WithTargetScope(chschema.TableKind, "clickhouse"))
@@ -84,7 +85,7 @@ func TestClickHouseResolvedFacetsReachCreatePlanning(t *testing.T) {
 
 func TestClickHouseResolvedFacetsRetainCatalogStateBeforeComparison(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	models := runtime.Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
@@ -113,7 +114,7 @@ func TestClickHouseResolvedFacetsRetainCatalogStateBeforeComparison(t *testing.T
 
 func TestClickHouseCreationLeavesUnrelatedUnmanagedSettingsAlone(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source := &schemamodel.Database{
 		Tables: []schemamodel.Table{
 			{Name: "existing", StructName: "Existing"},
@@ -147,7 +148,7 @@ func TestClickHouseScopedObservationUsesTheConnectionDatabase(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			models := runtime.Codecs().Definitions()
 			model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 				return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed

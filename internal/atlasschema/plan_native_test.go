@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/safety"
 )
@@ -117,8 +116,7 @@ func TestSavedPlanWithNativeOperationsRefusesSQLExecution_FailurePath(t *testing
 	c.Assert(err, qt.IsNil)
 	path := filepath.Join(c.TempDir(), "native.plan.json")
 	c.Assert(os.WriteFile(path, encoded, 0o600), qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	_, _, err = atlasschema.ReadPlanDocument(c.Context(), runtime, path)
 	c.Assert(err, qt.ErrorIs, renderer.ErrNativeSQL)
 	complete, format, err := atlasschema.ReadExecutionPlanDocument(c.Context(), runtime, path)
@@ -134,7 +132,7 @@ func TestDirectiveHeaderKeepsNativeUnitsAndComments(t *testing.T) {
 	plan.Statements[0].Change = "Create table"
 	plan.Statements[0].ExplainingLines = 1
 	original := plan.Statements[0].SQL
-	decorated, err := plan.WithDirectiveHeader(c.Context(), must.Must(builtin.New()), []atlasschema.PlanDirective{"atlas:txmode none"})
+	decorated, err := plan.WithDirectiveHeader(c.Context(), builtintest.Runtime(), []atlasschema.PlanDirective{"atlas:txmode none"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(decorated.HasNative(), qt.IsTrue)
 	c.Assert(decorated.Statements, qt.HasLen, len(plan.Statements))

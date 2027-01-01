@@ -137,8 +137,9 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 	description, err := client.rpc.Describe(startup, &protocol.DescribeRequest{Revision: provider.Revision, RequiredFeatures: options.RequiredFeatures,
 		HostContract: provider.Contract(), HostFeatures: options.HostFeatures})
 	if err != nil {
+		err = client.describeRefusal(startup, options, err)
 		client.Close()
-		return nil, revisionRefusal(err, remoteError(startup, nil, "negotiate", err))
+		return nil, err
 	}
 	description, err = negotiate(description, options)
 	if err != nil {
@@ -186,11 +187,15 @@ func negotiate(description *protocol.Description, options Options) (*protocol.De
 	return negotiated, nil
 }
 
+// startupError is the error of a process that did not complete the bootstrap.
+// What the process wrote stays unread, because it may hold a credential, so
+// the error says how the operator can read it.
 func startupError(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: verify the executable, checksum, and bootstrap contract", ErrStartup)
+	return fmt.Errorf("%w: verify the executable, checksum, and bootstrap contract; if they are right, run the executable from a shell: "+
+		"a provider that refuses its own description prints the reason and exits", ErrStartup)
 }
 
 // Description returns a private copy of the negotiated identity and services.
@@ -440,22 +445,88 @@ func (c *Client) AnalyzeSQL(ctx context.Context, request *protocol.AnalyzeSQLReq
 	return result, nil
 }
 
+// describeRefusal is the error of a provider that refused Describe with cause.
+// A provider of another contract major is named by version. Any other refusal
+// shows its code alone, because no reason is negotiated yet. So a provider
+// that refused a host for a required feature is described once more without
+// the requirements, and the host names the feature it lacks itself.
+func (c *Client) describeRefusal(ctx context.Context, options Options, cause error) error {
+	if refusal := revisionRefusal(cause); refusal != nil {
+		return refusal
+	}
+	if status.Code(cause) == codes.FailedPrecondition && len(options.RequiredFeatures) != 0 {
+		description, err := c.rpc.Describe(ctx, &protocol.DescribeRequest{Revision: provider.Revision, HostContract: provider.Contract(), HostFeatures: options.HostFeatures})
+		if err == nil {
+			_, err = negotiate(description, options)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return remoteError(ctx, nil, "negotiate", cause)
+}
+
 // incompatibleRevision opens the refusal a provider sends a host of another
 // contract revision. Every SDK of a revision sends it, an earlier one without
 // the text after it.
 const incompatibleRevision = "incompatible provider protocol revision"
 
-// revisionRefusal names the contract a host needs when its provider refused
-// the handshake for another revision. An executable built with an SDK of an
-// earlier revision refuses before it describes itself, so all it tells the
-// host is that the revisions differ; the host adds the one it speaks and what
-// it needs, instead of leaving a bare "provider negotiate failed". Any other
-// error is returned as it was.
-func revisionRefusal(cause, fallback error) error {
-	if status.Code(cause) != codes.FailedPrecondition || !strings.Contains(status.Convert(cause).Message(), incompatibleRevision) {
-		return fallback
+// lintRuleNamesRevision is the contract revision from which a lint rule is
+// identified by name and not by code. A provider of an earlier one needs its
+// rules renamed beside the rebuild.
+const lintRuleNamesRevision = 26
+
+// otherRevision is the refusal a server of this SDK sends a host that asks
+// for revision. Its detail is the contract the provider speaks, which the
+// host compares with its own.
+func otherRevision(revision uint32) error {
+	refusal := status.New(codes.FailedPrecondition, fmt.Sprintf("%s: this provider speaks contract %s and the host asked for revision %d",
+		incompatibleRevision, provider.ContractString(provider.Contract()), revision))
+	stated, err := refusal.WithDetails(provider.Contract())
+	if err != nil {
+		return refusal.Err()
 	}
-	return fmt.Errorf("%w: the provider speaks another contract revision than this host, which speaks contract %s; "+
-		"rebuild the provider with an SDK of revision %d (revision %d identifies lint rules by name, category/name)",
-		provider.ErrProtocol, provider.ContractString(provider.Contract()), provider.Revision, provider.Revision)
+	return stated.Err()
+}
+
+// revisionRefusal says what to do when the provider refused the handshake
+// for another contract revision, and returns nil for any other refusal. A
+// provider that states its contract is older or newer than this host, and
+// each needs another remedy. One built with an SDK that states none tells the
+// host only that the revisions differ.
+func revisionRefusal(cause error) error {
+	refused := status.Convert(cause)
+	if refused.Code() != codes.FailedPrecondition || !strings.Contains(refused.Message(), incompatibleRevision) {
+		return nil
+	}
+	host := provider.ContractString(provider.Contract())
+	lintRules := fmt.Sprintf(" (revision %d identifies lint rules by name, category/name)", lintRuleNamesRevision)
+	stated := statedContract(refused)
+	switch {
+	case stated.GetMajor() > provider.Revision:
+		return fmt.Errorf("%w: the provider speaks contract %s, which is newer than this host's contract %s; "+
+			"upgrade Ptah, or select an older release of the provider, built for contract %d",
+			provider.ErrProtocol, provider.ContractString(stated), host, provider.Revision)
+	case stated.GetMajor() != 0 && stated.GetMajor() < provider.Revision:
+		if stated.GetMajor() >= lintRuleNamesRevision {
+			lintRules = ""
+		}
+		return fmt.Errorf("%w: the provider speaks contract %s, which is older than this host's contract %s; "+
+			"update the provider to a release built for contract %d%s",
+			provider.ErrProtocol, provider.ContractString(stated), host, provider.Revision, lintRules)
+	default:
+		return fmt.Errorf("%w: the provider speaks another contract revision than this host, which speaks contract %s; "+
+			"rebuild the provider with an SDK of revision %d%s",
+			provider.ErrProtocol, host, provider.Revision, lintRules)
+	}
+}
+
+// statedContract returns the contract version a refusal carries, or nil.
+func statedContract(refused *status.Status) *protocol.ContractVersion {
+	for _, detail := range refused.Details() {
+		if stated, isContract := detail.(*protocol.ContractVersion); isContract {
+			return stated
+		}
+	}
+	return nil
 }

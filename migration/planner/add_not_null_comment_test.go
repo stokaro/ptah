@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -48,7 +49,7 @@ func TestGenerateSchemaDiffAST_AddNotNullComment_HappyPath(t *testing.T) {
 			}}}
 
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				context.Background(), must.Must(builtin.New()), diff, platform.Postgres,
+				context.Background(), builtintest.Runtime(), diff, platform.Postgres,
 				planext.Options{Capabilities: caps, Statements: planext.StatementStyleExact, Shape: test.shape},
 			)
 

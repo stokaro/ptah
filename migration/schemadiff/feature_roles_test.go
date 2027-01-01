@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -31,13 +31,12 @@ func (r *roleCaptureRuntime) CompareFeatures(ctx context.Context, request schema
 // not grant an owner authority to remove their state.
 func TestFeatureComparison_CapturesDeclaredRoles(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	recording := &roleCaptureRuntime{Runtime: runtime}
 	desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "app_owner"}, {Name: "Ops Team"}}}
 	current := &catalog.Database{Roles: []catalog.Role{{Name: "observed_only"}}}
 
-	_, err = schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", recording)
+	_, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", recording)
 
 	c.Assert(err, qt.IsNil)
 	builder := objectidentity.NewBuilder(identifier.ForDialect("postgres"))

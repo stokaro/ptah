@@ -8,6 +8,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/schemadoc"
+	"ptah.run/internal/schemascope"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/safety"
@@ -115,10 +116,25 @@ func writeStatus(out *strings.Builder, current observation) {
 	default:
 		out.WriteString(`<div class="card"><div class="empty">The database matches the declared schema.</div></div>`)
 	}
+	writeUndescribed(out, current.Undescribed)
 	writeUndecided(out, current.Undecided)
 	writeNotCompared(out, current.NotCompared)
 	writeNotPlanned(out, current.NotPlanned)
 	writeStamp(out, current, "compared")
+}
+
+// writeUndescribed names each schema the desired schema does not mention, with
+// the sentence `schema drift` warns with: its tables count as removed, and it
+// says how to keep them.
+func writeUndescribed(out *strings.Builder, schemas []schemascope.Undescribed) {
+	if len(schemas) == 0 {
+		return
+	}
+	out.WriteString(`<div class="card"><div class="card-head"><h3>Not in the desired schema</h3></div>`)
+	for _, schema := range schemas {
+		fmt.Fprintf(out, `<div class="empty">%s.</div>`, escape(schema.Warning()))
+	}
+	out.WriteString(`</div>`)
 }
 
 // writeUndecided lists the declared objects the comparison could not check,

@@ -88,9 +88,6 @@ const aggregateReadsQuery = `
 //
 // Reading the answer off a list already in hand rather than asking the server
 // again is what keeps the aggregate query off a database that would refuse it.
-// A server whose preset left the extension read out reports none, which is the
-// right answer for the two targets that happens to: neither Spanner nor a
-// catalog without pg_extension has TimescaleDB.
 func hasTimescaleExtension(installed []string) bool {
 	return slices.ContainsFunc(installed, func(name string) bool { return strings.EqualFold(name, timescaleExtension) })
 }

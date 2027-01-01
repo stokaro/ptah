@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -31,7 +31,7 @@ func planPostgres18(c *qt.C, diff *difftypes.SchemaDiff, desired *schemamodel.Da
 	c.Helper()
 	nodes, err := postgres.NewForDialect(platform.Postgres, capability.Postgres18()).
 		GenerateMigrationAST(
-			context.Background(), must.Must(builtin.New()),
+			context.Background(), builtintest.Runtime(),
 			withDeclaredObjects(diff, desired),
 		)
 	c.Assert(err, qt.IsNil)

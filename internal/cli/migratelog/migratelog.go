@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/envbinding"
+	"ptah.run/internal/jsonreport"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -190,6 +191,16 @@ type logRecord struct {
 	Error        string     `json:"error,omitempty"`
 }
 
+// logDocument is what --json prints.
+type logDocument struct {
+	jsonreport.Header
+	// Attempts are the log's attempts, newest first. The list is never null.
+	Attempts []logRecord `json:"attempts"`
+}
+
+// logHeader names the document and the version of its contract.
+var logHeader = jsonreport.Header{ContractVersion: 1, Command: "migrations log"}
+
 func writeJSON(out io.Writer, attempts []migrator.MigrationLogAttempt) error {
 	records := make([]logRecord, 0, len(attempts))
 	for _, attempt := range attempts {
@@ -197,7 +208,7 @@ func writeJSON(out io.Writer, attempts []migrator.MigrationLogAttempt) error {
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(records)
+	return encoder.Encode(logDocument{Header: logHeader, Attempts: records})
 }
 
 func newLogRecord(attempt migrator.MigrationLogAttempt) logRecord {

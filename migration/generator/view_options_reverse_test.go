@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -39,7 +40,7 @@ func TestPlanBidirectionalSchemaDiff_ChangesViewOptionsInPlaceBothWays(t *testin
 			{Name: "m", Schema: "public", Body: "SELECT id, a FROM t", Options: []string{"fillfactor=70"}},
 		},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, runtime))
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
@@ -81,7 +82,7 @@ func viewSecurityPlan(
 	current := &catalog.Database{Tables: []catalog.Table{table},
 		Views: []catalog.View{{Name: "v", Schema: "public", Body: heldBody, Options: heldOptions}},
 	}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime))
 	return generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
 		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.Postgres,

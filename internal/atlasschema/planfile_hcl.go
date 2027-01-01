@@ -251,6 +251,11 @@ func CheckPlanFormatSupported(plan PlanFile, format PlanFormat) error {
 // file parses in Atlas's reader, but Atlas verifies its own
 // base64 hashes, which Ptah cannot compute locally. The output is
 // deterministic for identical plan contents.
+//
+// The format records no dialect, so the statements have to be told apart by the
+// text alone. A SQL Server plan ends each one with a GO line, as the printed
+// plan does: a routine whose body is not one BEGIN ... END block would otherwise
+// take the statement after it into its body.
 func MarshalPlanFileHCL(plan PlanFile) ([]byte, error) {
 	if err := CheckPlanFormatSupported(plan, PlanFormatHCL); err != nil {
 		return nil, err
@@ -271,7 +276,7 @@ func MarshalPlanFileHCL(plan PlanFile) ([]byte, error) {
 	var migration strings.Builder
 	for _, statement := range plan.Statements {
 		text := strings.TrimSuffix(strings.TrimSpace(statement.SQL), ";")
-		text += sqlscript.Terminator(text)
+		text += sqlscript.Terminator(text) + sqlscript.BatchEnd(plan.Dialect, text)
 		text = statement.namedSQL(text)
 		for line := range strings.Lines(text + "\n") {
 			// Only the line separator is removed here: a carriage return must
@@ -469,10 +474,15 @@ func firstAttributeName(attributes hclsyntax.Attributes) string {
 }
 
 // ForPlanSession reads an Atlas migration with the target's quoting rules.
-// Native files already record individual statements.
+// Native files already record individual statements. A text that does not say
+// where a T-SQL routine ends is refused, because its statements cannot be told
+// apart.
 func (p PlanFile) ForPlanSession(ctx context.Context, runtime safety.Runtime, info catalog.ServerInfo) (PlanFile, error) {
 	if p.HCLMigration == "" {
 		return p, nil
+	}
+	if err := sqlutil.VerifyRoutineBodiesEnd(p.HCLMigration, info.Dialect); err != nil {
+		return PlanFile{}, fmt.Errorf("read the migration text of plan %q: %w", p.Name, err)
 	}
 	raw := splitPlanStatements(p.HCLMigration, info.Dialect, info.Capabilities)
 	statements, destructive, err := classifyPlanStatements(ctx, runtime, raw, info.Dialect, nil, nil, nil)

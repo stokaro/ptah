@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemavalidate"
 )
 
@@ -41,7 +41,7 @@ func messages(problems []schemavalidate.Problem) []string {
 func TestCollect_IndexNamingAnUndeclaredColumnIsAProblem(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName: "Order",
 		Name:       "idx_missing",
 		Fields:     []string{"nosuchcolumn"},
@@ -59,7 +59,7 @@ func TestCollect_IndexNamingAnUndeclaredColumnIsAProblem(t *testing.T) {
 func TestCollect_IndexPartSpellingIsCheckedToo(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName: "Order",
 		Name:       "idx_parts",
 		Parts:      []schemamodel.IndexPart{{Name: "total"}, {Name: "nosuchcolumn"}},
@@ -80,12 +80,12 @@ func TestCollect_IndexPartSpellingIsCheckedToo(t *testing.T) {
 func TestCollect_ExpressionPartsNameNoColumn(t *testing.T) {
 	c := qt.New(t)
 
-	exprOnly := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	exprOnly := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName: "Order",
 		Name:       "idx_expr",
 		Parts:      []schemamodel.IndexPart{{Expr: "lower(total)"}},
 	}), "postgres"))
-	exprAndName := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	exprAndName := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName: "Order",
 		Name:       "idx_expr_named",
 		Parts:      []schemamodel.IndexPart{{Name: "nosuchcolumn", Expr: "lower(total)"}},
@@ -98,7 +98,7 @@ func TestCollect_ExpressionPartsNameNoColumn(t *testing.T) {
 func TestCollect_IncludeColumnsAreChecked(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName:     "Order",
 		Name:           "idx_include",
 		Fields:         []string{"total"},
@@ -112,7 +112,7 @@ func TestCollect_IncludeColumnsAreChecked(t *testing.T) {
 func TestCollect_IndexNamingAnUndeclaredTableIsAProblem(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName: "NoSuchStruct",
 		TableName:  "nosuchtable",
 		Name:       "idx_orphan",
@@ -128,7 +128,7 @@ func TestCollect_IndexNamingAnUndeclaredTableIsAProblem(t *testing.T) {
 func TestCollect_ReportsEveryProblemNotTheFirst(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(
 		schemamodel.Index{StructName: "Order", Name: "a", Fields: []string{"missing_one"}},
 		schemamodel.Index{StructName: "Order", Name: "b", Fields: []string{"missing_two"}},
 		schemamodel.Index{StructName: "Order", Name: "c", Fields: []string{"missing_three"}},
@@ -143,7 +143,7 @@ func TestCollect_ReportsEveryProblemNotTheFirst(t *testing.T) {
 func TestCollect_AValidSchemaHasNoProblems(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), ordersSchema(schemamodel.Index{
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), ordersSchema(schemamodel.Index{
 		StructName: "Order",
 		Name:       "idx_total",
 		Fields:     []string{"total"},
@@ -176,8 +176,8 @@ func TestCollect_AnIndexOnAScopedAwayMaterializedViewIsAnOrphan(t *testing.T) {
 		Indexes: []schemamodel.Index{{StructName: "Summary", Name: "idx_summary", Fields: []string{"id"}}},
 	}
 
-	postgresProblems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), database, "postgres"))
-	mysqlProblems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), database, "mysql"))
+	postgresProblems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), database, "postgres"))
+	mysqlProblems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), database, "mysql"))
 
 	// PostgreSQL was given the view, so the index has an owner and the columns
 	// of a view are not checkable here.
@@ -189,7 +189,7 @@ func TestCollect_AnIndexOnAScopedAwayMaterializedViewIsAnOrphan(t *testing.T) {
 func TestCollect_ANilSchemaIsReportedRatherThanPanicking(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), nil, "postgres"))
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), nil, "postgres"))
 
 	c.Assert(problems, qt.HasLen, 1)
 	c.Assert(problems[0].Kind, qt.Equals, "schema")
@@ -198,7 +198,7 @@ func TestCollect_ANilSchemaIsReportedRatherThanPanicking(t *testing.T) {
 func TestDialects_NormalizesAndDeduplicatesPreservingOrder(t *testing.T) {
 	c := qt.New(t)
 
-	got := must.Must(schemavalidate.Dialects([]string{"postgres", " mysql ", "postgres", "mysql"}, must.Must(builtin.New())))
+	got := must.Must(schemavalidate.Dialects([]string{"postgres", " mysql ", "postgres", "mysql"}, builtintest.Runtime()))
 
 	c.Assert(got, qt.DeepEquals, []string{"postgres", "mysql"})
 }
@@ -236,7 +236,7 @@ func partitionSchema(indexes ...schemamodel.Index) *schemamodel.Database {
 func TestCollect_PartitionColumnsAreItsParents(t *testing.T) {
 	c := qt.New(t)
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), partitionSchema(
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), partitionSchema(
 		schemamodel.Index{StructName: "E1", Name: "idx_e1", Fields: []string{"id"}},
 		schemamodel.Index{StructName: "E1", Name: "idx_e1_missing", Fields: []string{"nosuchcolumn"}},
 	), "postgres"))
@@ -252,7 +252,7 @@ func TestCollect_PartitionOfAnUndeclaredParentIsAProblem(t *testing.T) {
 	schema := partitionSchema(schemamodel.Index{StructName: "E1", Name: "idx_e1", Fields: []string{"anything"}})
 	schema.Tables, schema.Fields = schema.Tables[1:], nil
 
-	problems := must.Must(schemavalidate.Collect(c.Context(), must.Must(builtin.New()), schema, "postgres"))
+	problems := must.Must(schemavalidate.Collect(c.Context(), builtintest.Runtime(), schema, "postgres"))
 
 	c.Assert(messages(problems), qt.DeepEquals, []string{`postgres: table "e1": names parent table "events", which no declaration defines`})
 }
@@ -281,7 +281,7 @@ func TestCollect_AnIndexOnAPartOfANestedColumn(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			problems, err := schemavalidate.CollectTargetColumnReferenceProblems(must.Must(builtin.New()), schema(test.column), "clickhouse")
+			problems, err := schemavalidate.CollectTargetColumnReferenceProblems(builtintest.Runtime(), schema(test.column), "clickhouse")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(messages(problems), qt.DeepEquals, test.want)

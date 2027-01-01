@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -123,7 +122,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_FailurePath(t *
 			c := qt.New(t)
 
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				t.Context(), must.Must(builtin.New()), &test.diff, test.dialect, test.opts,
+				t.Context(), builtintest.Runtime(), &test.diff, test.dialect, test.opts,
 			)
 
 			c.Assert(err, qt.ErrorIs, planner.ErrMovedTable)
@@ -195,7 +194,7 @@ func TestGenerateSchemaDiffAST_RefusesATableMovedToAnotherSchema_HappyPath(t *te
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), &test.diff, test.dialect)
+			statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), builtintest.Runtime(), &test.diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(planHolds(statements, test.want), qt.DeepEquals, test.want)
@@ -214,7 +213,7 @@ func TestGenerateSchemaDiffAST_RecreatesAMovedTableOnRequest(t *testing.T) {
 	want := []string{`CREATE TABLE "app"."t"`, `DROP TABLE IF EXISTS "t"`}
 
 	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		t.Context(), must.Must(builtin.New()), &diff, platform.Postgres, planext.Options{RecreateMovedTables: true},
+		t.Context(), builtintest.Runtime(), &diff, platform.Postgres, planext.Options{RecreateMovedTables: true},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -303,7 +302,7 @@ func TestGenerateSchemaDiffAST_RefusesARespelledTableOrColumn_FailurePath(t *tes
 			c := qt.New(t)
 
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				t.Context(), must.Must(builtin.New()), &test.diff, test.dialect, test.opts,
+				t.Context(), builtintest.Runtime(), &test.diff, test.dialect, test.opts,
 			)
 
 			c.Assert(err, qt.ErrorIs, planner.ErrMovedTable)
@@ -348,7 +347,7 @@ func TestGenerateSchemaDiffAST_RefusesARespelledTableOrColumn_HappyPath(t *testi
 			c := qt.New(t)
 
 			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-				t.Context(), must.Must(builtin.New()), &test.diff, platform.Postgres, test.opts,
+				t.Context(), builtintest.Runtime(), &test.diff, platform.Postgres, test.opts,
 			)
 
 			c.Assert(err, qt.IsNil)

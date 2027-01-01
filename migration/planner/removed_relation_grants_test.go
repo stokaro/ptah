@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -43,7 +42,7 @@ func TestGenerateSchemaDiffAST_RefusesAGrantOnARemovedRelation_FailurePath(t *te
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), &test.diff, platform.Postgres)
+			nodes, err := planner.GenerateSchemaDiffAST(t.Context(), builtintest.Runtime(), &test.diff, platform.Postgres)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, ".*"+test.want)
@@ -74,7 +73,7 @@ func TestGenerateSchemaDiffAST_RefusesAGrantOnARemovedRelation_HappyPath(t *test
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			_, err := planner.GenerateSchemaDiffASTWithOptions(t.Context(), must.Must(builtin.New()), &test.diff, platform.Postgres, test.opts)
+			_, err := planner.GenerateSchemaDiffASTWithOptions(t.Context(), builtintest.Runtime(), &test.diff, platform.Postgres, test.opts)
 
 			c.Assert(err, qt.IsNil)
 		})

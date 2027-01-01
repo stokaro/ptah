@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 )
 
 // TestPreparePlanFile_DeclaredRowsFollowTheForeignKey is the shape
@@ -32,7 +31,7 @@ func TestPreparePlanFile_DeclaredRowsFollowTheForeignKey(t *testing.T) {
 			[]schemamodel.ManagedRow{regionRow("emea", "Europe, Middle East and Africa", 1)},
 			[]schemamodel.ManagedRow{countryRow("CZ", "Czechia", "emea")},
 		),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	sql := planSQL(plan)
@@ -94,7 +93,7 @@ func TestPreparePlanFile_DeletedRowsFollowTheForeignKeyBackwards(t *testing.T) {
 			[]schemamodel.ManagedRow{regionRow("emea", "Europe, Middle East and Africa", 1)},
 			[]schemamodel.ManagedRow{countryRow("CZ", "Czechia", "emea")},
 		),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	sql := planSQL(plan)
@@ -127,7 +126,7 @@ func TestPreparePlanFile_AnInsertPrecedesEveryDelete(t *testing.T) {
 			},
 			[]schemamodel.ManagedRow{countryRow("US", "United States", "amer")},
 		),
-		Runtime: must.Must(builtin.New())})
+		Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	sql := planSQL(plan)
@@ -211,7 +210,7 @@ func TestPreparePlanFile_SelfReferenceDeletionOrder(t *testing.T) {
 	schemamodel.Finalize(db)
 	applyPlan(c, conn, db)
 	db.ManagedData[0].Rows = make([]schemamodel.ManagedRow, 0)
-	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Desired: db, Runtime: must.Must(builtin.New())})
+	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Desired: db, Runtime: builtintest.Runtime()})
 	c.Assert(err, qt.IsNil)
 	c.Assert(planSQL(plan), qt.Matches, `(?s).*DELETE FROM "nodes" WHERE "id" = 2.*DELETE FROM "nodes" WHERE "id" = 3.*DELETE FROM "nodes" WHERE "id" = 1.*`)
 }

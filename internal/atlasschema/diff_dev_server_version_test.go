@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/builtintest"
 )
 
 // notEnforcedCheck declares a CHECK only PostgreSQL 18 and later can hold.
@@ -25,7 +24,7 @@ func notEnforcedDiffOptions(c *qt.C, devURL string) atlasschema.DiffOptions {
 		FromURLs: []string{"file://" + path},
 		ToURLs:   []string{"file://" + path},
 		DevURL:   devURL,
-		Runtime:  must.Must(builtin.New())}
+		Runtime:  builtintest.Runtime()}
 }
 
 // TestDiff_TwoDocumentsPlanForTheDevServer_HappyPath compares two documents
@@ -67,7 +66,7 @@ func TestDiff_TwoDocumentsLeaveASQLiteDevFileAlone(t *testing.T) {
 		FromURLs: []string{"file://" + path},
 		ToURLs:   []string{"file://" + path},
 		DevURL:   atlasurl.SQLiteURLFromPath(devPath),
-		Runtime:  must.Must(builtin.New())})
+		Runtime:  builtintest.Runtime()})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Changes, qt.HasLen, 0)

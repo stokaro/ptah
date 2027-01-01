@@ -14,6 +14,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/builtinlowering"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/sqlschema"
@@ -30,7 +31,7 @@ func TestRangeBidirectionalPlanRestoresCapturedDefinition(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.Postgres18()
 			before := &pgtype.ObservedRange{Subtype: "numeric", SubtypeOpClass: "numeric_ops", SubtypeDiff: "numrange_subdiff", Comment: "captured"}
 			current := &catalog.Database{
@@ -71,7 +72,7 @@ func TestRangePlanOrdersDependenciesAcrossTypeOwners(t *testing.T) {
 	for _, schema := range []string{"", "app", "public"} {
 		t.Run("schema="+schema, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.Postgres18()
 			qualify := func(name string) string {
 				return strings.TrimPrefix(schema+"."+name, ".")
@@ -127,7 +128,7 @@ func TestRangeReplacementOrdersChangedDependents(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			caps := capability.Postgres18()
 			options := sqlschema.Options{Owners: runtime.SQL()}
 			before, _, err := sqlschema.ReadWith(c.Context(), []byte(test.before), "postgres", nil, options)

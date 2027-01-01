@@ -1,6 +1,7 @@
 package dbschema
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/connectgate"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dburldisplay"
@@ -31,9 +33,10 @@ import (
 // resolves that URL syntax can carry as a scheme is accepted -- the canonical
 // names and the aliases that fold onto them, barring the underscore spellings,
 // which a scheme cannot hold -- and a scheme it does not know is refused with
-// an error rather than guessed at. Within SQLite's dialect the URL also
-// selects the transport: libsql:// and libsql+ws:// reach a remote libsql
-// (Turso) server, while any other sqlite URL opens a local file or an
+// an error that wraps [ptaherr.ErrUnsupportedDialect] rather than guessed at.
+// Within SQLite's dialect the URL also selects the transport: libsql://,
+// libsql+ws:// and libsql+wss:// reach a remote libsql (Turso) server, while any
+// other sqlite URL, libsql+file:// among them, opens a local file or an
 // in-memory database. An in-memory SQLite database has no existence apart from
 // its connection: every caller of the returned *DatabaseConnection shares one
 // session, and closing it discards the database.
@@ -59,7 +62,8 @@ func ConnectToDatabase(ctx context.Context, dbURL string) (*DatabaseConnection, 
 // [catalog.ServerInfo.Schema] is empty, and a read of it describes every user
 // database, each object under the database it is in; see
 // [ReadSchemaWithSchemasContext] for reading some of them. Every other URL
-// connects exactly as ConnectToDatabase connects it.
+// connects exactly as ConnectToDatabase connects it, and an unknown scheme
+// fails with an error that wraps [ptaherr.ErrUnsupportedDialect] here too.
 //
 // The pinned Atlas community binary reads such a URL the same way
 // (stokaro/ptah#3789).
@@ -73,7 +77,8 @@ func ConnectToServer(ctx context.Context, dbURL string) (*DatabaseConnection, er
 // rather than opening a second one from a URL.
 //
 // dialect is any spelling [platform.NormalizeDialect] resolves, such as
-// "postgres" or "postgresql". It must name an engine Ptah reaches through
+// "postgres" or "postgresql"; any other fails with an error that wraps
+// [ptaherr.ErrUnsupportedDialect]. It must name an engine Ptah reaches through
 // database/sql; one Ptah reaches through its own SDK or through a provider,
 // such as YDB, is refused, because Ptah opens that connection itself.
 //
@@ -115,7 +120,7 @@ func ConnectWithPool(ctx context.Context, db *sql.DB, dialect string) (*Database
 	}
 	described, known := platform.Lookup(platform.NormalizeDialect(dialect))
 	if !known {
-		return nil, fmt.Errorf("unsupported dialect %q", dialect)
+		return nil, unsupportedDialect(dialect)
 	}
 	if err := connectgate.Check(ctx, described.Name); err != nil {
 		return nil, err
@@ -534,24 +539,18 @@ func (dc *DatabaseConnection) readerScopedTo(schemas []string) (catalog.SchemaRe
 	return reader, func() { scoped.SetSchemas(nil) }
 }
 
-// Seeds returns the seed service of the engine the connection reaches: the
-// one that runs a seed file and lists the tables a seed run guards, for an
-// engine whose seed files do not run as split statements in one transaction.
-// It is nil for every other engine. A seed runs through the database driver,
-// so the service comes with the connection rather than with the rendering
-// runtime, which links no driver. On an executable provider's session it is
-// the provider's seed service, which keeps a ledger of its own. migration/seeder
-// refuses an engine whose descriptor asks for one (descriptor.Seeds.ByOwner)
-// when this is nil.
+// Seeds returns the seed service of an executable provider's session: the one
+// that runs a seed file, lists the tables a seed run guards and keeps a ledger
+// of its own. It is nil for an engine Ptah connects to itself, whose seed files
+// run as split statements in one transaction. A seed runs through the database
+// connection, so the service comes with the connection rather than with the
+// rendering runtime. migration/seeder refuses an engine whose descriptor asks
+// for a service (descriptor.Seeds.ByOwner) when this is nil.
 func (dc *DatabaseConnection) Seeds() dataext.Seeds {
-	if dc.native != nil {
-		owner, ok := dc.native.(nativeSeeds)
-		if !ok {
-			return nil
-		}
+	if owner, ok := dc.native.(nativeSeeds); ok {
 		return owner.Seeds()
 	}
-	return dc.engine().Seeds()
+	return nil
 }
 
 // nativeSeeds is a native session whose owner runs seed files itself.
@@ -835,7 +834,7 @@ func runIsolatedQuery(ctx context.Context, session *sql.Conn, service connector.
 	}
 	defer func() {
 		rollbackErr := tx.Rollback()
-		if rollbackErr == nil || errors.Is(rollbackErr, sql.ErrTxDone) || service.TransactionEnded(rollbackErr) || rollbackAfterCancel(ctx) {
+		if rollbackErr == nil || errors.Is(rollbackErr, sql.ErrTxDone) || rollbackAfterCancel(ctx) {
 			return
 		}
 		resultErr = errors.Join(resultErr, fmt.Errorf("roll back transaction: %w", rollbackErr))
@@ -853,8 +852,7 @@ func runIsolatedQuery(ctx context.Context, session *sql.Conn, service connector.
 // transaction with, and a statement to run first in it, for the read-only
 // request opts carries. A driver that cannot carry the request has its engine
 // move it to the server: Oracle sets the transaction read-only with a
-// statement, and YDB asks for the snapshot isolation a read-only transaction
-// needs there.
+// statement.
 func isolatedSessionReadOnly(service connector.Service, opts *sql.TxOptions) (*sql.TxOptions, string) {
 	if opts == nil || !opts.ReadOnly {
 		return opts, ""
@@ -1214,7 +1212,12 @@ func connectionDialect(parsedURL *url.URL) (string, error) {
 	rawDialect := strings.ToLower(parsedURL.Scheme)
 	dialect := platform.NormalizeDialect(rawDialect)
 	if dialect == "" {
-		return "", fmt.Errorf("unsupported database dialect: %s", rawDialect)
+		return "", unsupportedDialect(rawDialect)
 	}
 	return dialect, nil
+}
+
+// unsupportedDialect refuses a dialect name no descriptor declares.
+func unsupportedDialect(name string) error {
+	return fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedDialect, cmp.Or(name, `""`))
 }

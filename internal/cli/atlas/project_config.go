@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasargs"
@@ -29,6 +31,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/schema"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/pathguard"
@@ -493,6 +496,7 @@ func atlasProjectLoadOptions(
 		StrictSensitiveMode:       policy.IsStrictCE(),
 		RejectCloudDatabases:      policy.IsStrictCE(),
 		StrictLint:                policy.IsStrictCE(),
+		RejectBareTxMode:          policy.IsStrictCE(),
 		ResolveLintCheck:          atlascodes.NamesFor,
 		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
@@ -1549,20 +1553,41 @@ func atlasTestNativeVarArgs(vars []string) []string {
 	return args
 }
 
-func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
-	vars, err := atlasSchemaTestScopedVars(values)
+// withAtlasSchemaTestVars hands the variables of the env's data source to the
+// native `schema test`, which reads the schema file with them. They keep their
+// types: --var spells a list of one element like a scalar, so the file would
+// take a list for a string variable, and it has no form for a map. The values
+// belong to the source the env selects, so a run that names another source with
+// --url gets none.
+func withAtlasSchemaTestVars(ctx context.Context, flags []atlasargs.Flag, args []string, cfg projectconfig.Config) context.Context {
+	sources := cfg.SchemaSourcesValue().Value
+	if atlasFlagValueSet(flags, args, "url") || len(sources) != 1 {
+		return ctx
+	}
+	values, scoped := cfg.SchemaSourceVars(sources[0])
+	if !scoped {
+		return ctx
+	}
+	return schema.WithTestSchemaVars(ctx, values)
+}
+
+// atlasSchemaTestScopedVarArgs spells the text variables of a data source as
+// --var flags, for the .test.hcl files of the run. The schema file reads its
+// variables from [withAtlasSchemaTestVars].
+func atlasSchemaTestScopedVarArgs(values map[string]cty.Value) ([]string, error) {
+	texts := make(map[string]string, len(values))
+	for name, value := range values {
+		if value.Type() == cty.String && !value.IsNull() {
+			texts[name] = value.AsString()
+		}
+	}
+	vars, err := atlasSchemaTestScopedVars(texts)
 	return atlasTestNativeVarArgs(vars), err
 }
 
 func atlasSchemaTestScopedVars(values map[string]string) ([]string, error) {
-	names := make([]string, 0, len(values))
-	for name := range values {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	vars := make([]string, 0, len(names))
-	for _, name := range names {
+	vars := make([]string, 0, len(values))
+	for _, name := range slices.Sorted(maps.Keys(values)) {
 		var encoded strings.Builder
 		writer := csv.NewWriter(&encoded)
 		if err := writer.Write([]string{name + "=" + values[name]}); err != nil {
@@ -1747,7 +1772,7 @@ func atlasProjectSourceURLs(flag string, urls []string) map[string][]string {
 // [ptah.run/internal/atlassource.ClassifySet] -- where every other verb
 // picks the scope up -- is not on their path. The caller decides provenance by
 // where it calls this, exactly as it does for [atlasProjectSourceURLs].
-func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, scope func(string) (map[string]string, bool)) []schemafile.Source {
+func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, scope func(string) (map[string]cty.Value, bool)) []schemafile.Source {
 	projectVars := cfg.SchemaVariables()
 	if scope == nil && len(projectVars) == 0 {
 		return nil

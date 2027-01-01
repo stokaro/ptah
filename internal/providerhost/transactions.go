@@ -160,6 +160,14 @@ func (t *transaction) RolledBackAtCommit() bool {
 	return t.commitOutcome == protocol.TransactionResult_ROLLED_BACK
 }
 
+// commitSent reports whether a commit went past the host's own refusals. The
+// provider may have received it, whatever Commit answered.
+func (t *transaction) commitSent() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.commitTried
+}
+
 func (t *transaction) finish(action protocol.FinishTransactionRequest_Action) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -20,6 +20,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 )
 
@@ -83,7 +84,7 @@ func TestGenerateMigrationAST_AddTableDropTableAndAlter(t *testing.T) {
 
 	p := clickhouse.New()
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, gen),
 	)
 	c.Assert(err, qt.IsNil)
@@ -143,7 +144,7 @@ func TestGenerateMigrationAST_IndexAddRemove(t *testing.T) {
 
 	p := clickhouse.New()
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, gen),
 	)
 	c.Assert(err, qt.IsNil)
@@ -165,7 +166,7 @@ func TestGenerateMigrationAST_EnumChangesAreSurfacedAsComment(t *testing.T) {
 	}
 	p := clickhouse.New()
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, mkDB()),
 	)
 	c.Assert(err, qt.IsNil)
@@ -189,7 +190,7 @@ func TestGenerateMigrationAST_IndexUnresolvedStructRejected(t *testing.T) {
 
 	p := clickhouse.New()
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, gen),
 	)
 
@@ -211,7 +212,7 @@ func TestGenerateMigrationAST_IndexExplicitTableNameWins(t *testing.T) {
 
 	p := clickhouse.New()
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, gen),
 	)
 	c.Assert(err, qt.IsNil)
@@ -240,7 +241,7 @@ func TestGenerateMigrationAST_IndexTypeAndGranularityPropagate(t *testing.T) {
 
 	p := clickhouse.New()
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredTables(diff, gen),
 	)
 	c.Assert(err, qt.IsNil)
@@ -259,7 +260,7 @@ func TestGenerateMigrationAST_NilSchemaHappyPath(t *testing.T) {
 	p := clickhouse.New()
 
 	nodes, err := p.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{},
 	)
 	c.Assert(err, qt.IsNil)
@@ -286,7 +287,7 @@ func TestGenerateMigrationAST_MissingDesiredViewRejected(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := clickhouse.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff,
 			)
 
@@ -318,7 +319,7 @@ func TestGenerateMigrationAST_DisabledViewsNeedNoDesiredDeclaration(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff,
 			)
 
@@ -338,7 +339,7 @@ func TestNewWithCapabilities_NilIsConservative(t *testing.T) {
 	planner := clickhouse.NewWithCapabilities(capability.Capabilities{})
 
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{ViewsAdded: difftypes.ViewChanges{{Name: "analytics.report"}}},
 	)
 
@@ -363,7 +364,7 @@ func TestGenerateMigrationAST_TableAdditionPreservesStructuralIdentity(t *testin
 	}
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		// Two declared tables answer to the string `tenant.data`: one literally
 		// named that, and one named `data` in schema `tenant`. A comparison
 		// produces the creation from the table it MATCHED, so the fixture names
@@ -390,7 +391,7 @@ func TestGenerateMigrationAST_MaterializedViewCreateCarriesItsBody(t *testing.T)
 	c := qt.New(t)
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{MaterializedViewsAdded: difftypes.MaterializedViewChanges{
 			{Name: "analytics.user_counts", Body: "SELECT count() AS c FROM analytics.users"},
 		}},
@@ -419,7 +420,7 @@ func TestGenerateMigrationAST_MaterializedViewChangeDropsBeforeCreating(t *testi
 	// The view travels WITH the change (stokaro/ptah#2315), so the schema is
 	// empty and the create below is rendered from the entry alone.
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{MaterializedViewsModified: []difftypes.MaterializedViewDiff{{
 			ViewName: "analytics.user_counts",
 			Changes:  map[string]string{"body": "old -> new"},
@@ -454,7 +455,7 @@ func TestGenerateMigrationAST_ViewReadingAMaterializedViewIsOrderedAfterIt(t *te
 	c := qt.New(t)
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{
 			// The body travels WITH the change, and the order this test is
 			// about is computed from it.
@@ -483,7 +484,7 @@ func TestGenerateMigrationAST_MaterializedViewRemovalIsGuarded(t *testing.T) {
 	c := qt.New(t)
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{MaterializedViewsRemoved: difftypes.MaterializedViewChanges{{Name: "analytics.user_counts"}}},
 	)
 
@@ -517,7 +518,7 @@ func TestGenerateMigrationAST_MissingDesiredMaterializedViewRejected(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := clickhouse.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff,
 			)
 
@@ -555,7 +556,7 @@ func TestGenerateMigrationAST_DisabledMaterializedViewsNeedNoDeclaration(t *test
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := planner.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff,
 			)
 
@@ -640,7 +641,7 @@ func TestGenerateMigrationAST_KindChangeDropsTheLiveObjectFirst(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := clickhouse.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff,
 			)
 
@@ -662,7 +663,7 @@ func TestGenerateMigrationAST_UnrelatedRemovalStaysAfterTheCreates(t *testing.T)
 	c := qt.New(t)
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{
 			ViewsAdded:               difftypes.ViewChanges{{Name: "analytics.reader"}},
 			MaterializedViewsRemoved: difftypes.MaterializedViewChanges{{Name: "analytics.user_counts"}},
@@ -693,7 +694,7 @@ func TestGenerateMigrationAST_NilDiffFailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			nodes, err := p.GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				nil,
 			)
 
@@ -751,7 +752,7 @@ func TestGenerateMigrationAST_RefreshOnlyChangeAltersInPlace(t *testing.T) {
 	diff := matViewRefreshDiff(desiredEvery("2 HOUR"), observedEvery("1 HOUR"))
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -817,7 +818,7 @@ func TestGenerateMigrationAST_RefreshTransitionsThatCannotBeAltered(t *testing.T
 			c := qt.New(t)
 
 			nodes, err := clickhouse.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff,
 			)
 
@@ -846,7 +847,7 @@ func TestGenerateMigrationAST_AnAddedViewNeedsNoDesiredDeclaration(t *testing.T)
 	}}
 
 	nodes, err := clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 
@@ -864,7 +865,7 @@ func TestGenerateMigrationAST_AnAddedViewNeedsNoDesiredDeclaration(t *testing.T)
 	}}
 
 	nodes, err = clickhouse.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		materialized,
 	)
 
@@ -925,7 +926,7 @@ func TestGenerateMigrationAST_CarriesTheComparisonsAnswerOnANarrowing(t *testing
 			}
 
 			nodes, err := clickhouse.New().GenerateMigrationAST(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				withDeclaredTables(diff, gen),
 			)
 

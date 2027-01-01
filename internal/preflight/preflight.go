@@ -543,16 +543,23 @@ func (r Runner) mysqlDumpClientArgs(ctx context.Context, opts Options, server at
 	switch {
 	case demand == atlasurl.MySQLTLSOptional:
 		return args, nil
+	case demand == atlasurl.MySQLTLSVerifiedCA && mariaDB:
+		return nil, errors.New("the database URL leaves out the host name with ssl-mode=VERIFY_CA, and the mysqldump on PATH " +
+			"is MariaDB's, which has no option that verifies the certificate authority without the host name; " +
+			"remove ssl-mode where the server's certificate names the host of the URL, " +
+			"use the mysqldump of MySQL for a MySQL server, or remove the hook")
+	case demand == atlasurl.MySQLTLSVerifiedCA:
+		args = append(args, "--ssl-mode=VERIFY_CA", "--ssl-ca", server.CAFile())
 	case demand == atlasurl.MySQLTLSVerified && mariaDB:
 		args = append(args, "--ssl", "--ssl-verify-server-cert", "--ssl-ca", server.CAFile())
 	case demand == atlasurl.MySQLTLSVerified:
 		args = append(args, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", server.CAFile())
 	case mariaDB:
-		return nil, errors.New("the database URL refuses an unencrypted connection with tls=skip-verify, and the mysqldump on PATH " +
-			"is MariaDB's, which has no option for that and continues in plaintext when the server offers no TLS; " +
-			"verify the server with ssl-ca, use the mysqldump of MySQL, or remove the hook")
+		return nil, errors.New("the database URL refuses an unencrypted connection with tls=skip-verify or ssl-mode=REQUIRED, " +
+			"and the mysqldump on PATH is MariaDB's, which has no option for that and continues in plaintext when the server offers no TLS; " +
+			"verify the server with ssl-ca, use the mysqldump of MySQL for a MySQL server, or remove the hook")
 	default:
-		return append(args, "--ssl-mode=REQUIRED"), nil
+		args = append(args, "--ssl-mode=REQUIRED")
 	}
 	if cert, key := server.ClientCertificate(); cert != "" {
 		args = append(args, "--ssl-cert", cert, "--ssl-key", key)

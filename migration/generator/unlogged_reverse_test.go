@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -31,7 +32,7 @@ func TestPlanBidirectionalSchemaDiff_UnloggedTableRollsBack(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			desired := &schemamodel.Database{
 				Tables: []schemamodel.Table{{StructName: "Cache", Schema: "app", Name: "cache", PrimaryKey: []string{"id"},
 					Facets: must.Must(pgtable.WithPersistence(schemaext.Facets{}, pgtable.Persistence{Unlogged: test.unlogged}))}},

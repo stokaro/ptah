@@ -9,7 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -63,7 +63,7 @@ func TestConvert_CoveringUniqueIndexKeepsItsPayload(t *testing.T) {
 	c := qt.New(t)
 
 	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(
-		t.Context(), coveringUniqueSchema([]catalog.Constraint{bareUniqueConstraint()}), "postgres", must.Must(builtin.New())))
+		t.Context(), coveringUniqueSchema([]catalog.Constraint{bareUniqueConstraint()}), "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Indexes, qt.HasLen, 1)
 	c.Assert(converted.Indexes[0].Name, qt.Equals, "i2")
@@ -88,7 +88,7 @@ func TestConvert_UniqueConstraintStillOwnsAnIndexWithNothingToLose(t *testing.T)
 	schema.Indexes[0].IncludeColumns = nil
 
 	c := qt.New(t)
-	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", must.Must(builtin.New())))
+	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Indexes, qt.HasLen, 0)
 	names := make([]string, 0, len(converted.Constraints))
@@ -111,7 +111,7 @@ func TestConvert_ConstraintCarryingItsOwnPayloadKeepsTheObject(t *testing.T) {
 
 	c := qt.New(t)
 	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(
-		t.Context(), coveringUniqueSchema([]catalog.Constraint{constraint}), "postgres", must.Must(builtin.New())))
+		t.Context(), coveringUniqueSchema([]catalog.Constraint{constraint}), "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Indexes, qt.HasLen, 0)
 	names := make([]string, 0, len(converted.Constraints))
@@ -127,7 +127,7 @@ func TestConvert_ConstraintCarryingItsOwnPayloadKeepsTheObject(t *testing.T) {
 func TestConvert_CoveringUniqueIndexWithNoConstraintRowIsUntouched(t *testing.T) {
 	c := qt.New(t)
 
-	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), coveringUniqueSchema(nil), "postgres", must.Must(builtin.New())))
+	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), coveringUniqueSchema(nil), "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Indexes, qt.HasLen, 1)
 	c.Assert(converted.Indexes[0].IncludeColumns, qt.DeepEquals, []string{"name"})
@@ -145,7 +145,7 @@ func TestConvert_ColumnUniqueIsClearedByTheOwningIndex(t *testing.T) {
 	schema.Tables[0].Columns[1].IsUnique = true
 
 	c := qt.New(t)
-	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", must.Must(builtin.New())))
+	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", builtintest.Runtime()))
 
 	c.Assert(converted.Indexes, qt.HasLen, 1)
 	for _, field := range converted.Fields {
@@ -179,7 +179,7 @@ func TestConvert_MySQLUniqueIndexOptions(t *testing.T) {
 			schema := coveringUniqueSchema([]catalog.Constraint{constraint})
 			schema.Indexes = []catalog.Index{test.index}
 			schema.Tables[0].Columns[1].IsUnique = len(test.index.Columns) > 0
-			converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "mysql", must.Must(builtin.New())))
+			converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "mysql", builtintest.Runtime()))
 			c.Assert(converted.Indexes, qt.HasLen, 1)
 			c.Assert(converted.Constraints, qt.HasLen, 0)
 			c.Assert(blockSize(c, converted.Indexes[0].Facets), qt.Equals, blockSize(c, test.index.Facets))

@@ -117,3 +117,21 @@ asking. A criterion that regresses is visible as a failing gate, because every
 met criterion above names one. And the two open questions are recorded as
 questions, so the next person does not re-derive that they are open — which is
 what this record exists to prevent.
+
+## Amendments
+
+- The server has eleven tools. `inference_plan` and `inference_status` joined the
+  nine that section 2 counts.
+- Criterion 2.4: a direct call and MCP are compared for `validate_schema`,
+  `render_schema`, `schema_lineage`, `describe_session` and `read_artifact`. Six
+  tools are not compared. The two inference tools need a live target, as
+  `read_database` does.
+- Criteria 2.5 and 2.6: the adversarial content tests and the credential sweep
+  that they name have no inference case, so the criteria are met for the other
+  nine tools. `integration/passworddisplay/address_forms_e2e_test.go` covers the
+  password of the target address in the answer of `inference_status`.
+- Criterion 2.9: `integration/agentapi` also runs the inference tools on
+  PostgreSQL, in `inference_live_test.go` and `inference_filter_live_test.go`,
+  and `integration/providercli/provider_inference_mcp_e2e_test.go` runs both
+  over MCP with an executable provider. The criterion stays not met for the
+  agent loop.

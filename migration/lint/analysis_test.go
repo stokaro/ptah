@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/lintext"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
@@ -185,6 +186,51 @@ func TestAnalyzeFS_ReturnedDataCannotMutateSnapshot(t *testing.T) {
 	freshSource, err := fs.ReadFile(analysis.SnapshotFS(), "1_drop.sql")
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(freshSource), qt.Equals, "DROP TABLE users;")
+}
+
+// TestAnalyzeFS_RoutineBodyCannotBeMutated changes the words of a routine's
+// body in what the analysis returns and in the file a custom rule receives.
+// Neither reaches the analysis, whose next caller reads the body as written.
+func TestAnalyzeFS_RoutineBodyCannotBeMutated(t *testing.T) {
+	c := qt.New(t)
+	clearing := lint.Rule{Name: "design/zz201", Title: "clears bodies", Severity: lint.SeverityInfo,
+		CheckFile: func(file *lint.File) []lint.Finding {
+			file.Statements[0].Routine.BodyWords[0] = "CLEARED"
+			return nil
+		}}
+
+	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+		"1_f.sql": "CREATE FUNCTION f() RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT gen_random_uuid() $$;",
+	}), lint.Options{Dialect: "postgres", DirFormat: migrationfile.DirFormatAtlas, ExtraRules: []lint.Rule{clearing}})
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(analysis.Files()[0].Statements[0].Routine.BodyWords[0], qt.Equals, "SELECT")
+	analysis.Files()[0].Statements[0].Routine.BodyWords[0] = "MUTATED"
+	analysis.SelectedFiles()[0].Statements[0].Routine.BodyWords[0] = "MUTATED"
+	c.Assert(analysis.Files()[0].Statements[0].Routine.BodyWords[0], qt.Equals, "SELECT")
+}
+
+// TestAnalyzeFS_AddedBackCannotBeMutated changes the lists of the constraints
+// the analysis returns. The next caller reads them as the state holds them.
+func TestAnalyzeFS_AddedBackCannotBeMutated(t *testing.T) {
+	c := qt.New(t)
+	state := []lintext.BaselineConstraint{
+		{Version: 2, Table: "t", Name: "uq", Kind: lintext.BaselineUnique, Columns: []string{"a", "b"}},
+		{Version: 2, Table: "t", Name: "fk", Kind: lintext.BaselineForeignKey, Columns: []string{"a"}, ForeignTable: "p", ForeignColumns: []string{"id"},
+			OnDelete: "NO ACTION", OnUpdate: "NO ACTION"},
+	}
+	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+		"2_change.sql": "ALTER TABLE t DROP CONSTRAINT uq; ALTER TABLE t ADD CONSTRAINT uq UNIQUE (a, b);\n" +
+			"ALTER TABLE t DROP CONSTRAINT fk; ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (id);",
+	}), lint.Options{Dialect: "postgres", DirFormat: migrationfile.DirFormatAtlas, ConstraintsAtStart: state})
+	c.Assert(err, qt.IsNil)
+	want := analysis.AddedBack()
+	c.Assert(want, qt.HasLen, 2)
+
+	returned := analysis.AddedBack()
+	returned[0].Columns[0], returned[1].Columns[0], returned[1].ForeignColumns[0] = "MUTATED", "MUTATED", "MUTATED"
+
+	c.Assert(analysis.AddedBack(), qt.DeepEquals, want)
 }
 
 func TestAnalyzeFS_SameLineStatementsHaveStableContexts(t *testing.T) {

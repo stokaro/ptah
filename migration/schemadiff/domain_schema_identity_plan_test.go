@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -86,7 +86,7 @@ func TestGenerateSchemaDiffSQL_DomainColumnIsConvertedBeforeTheOldDomainIsDroppe
 
 	desired, database := crossSchemaDomainColumn()
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, builtintest.Runtime()))
 
 	removals := slices.DeleteFunc(typeChangesOf(diff, pgtype.DomainChangeKind), func(change schemaext.ChangeRecord) bool {
 		return change.Value.(*pgtype.DomainChange).After != nil
@@ -96,7 +96,7 @@ func TestGenerateSchemaDiffSQL_DomainColumnIsConvertedBeforeTheOldDomainIsDroppe
 	c.Assert(removals[0].Subject.Name.Source, qt.Equals, "status")
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, platform.Postgres,
 	)
 	c.Assert(err, qt.IsNil)

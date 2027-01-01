@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -36,7 +35,7 @@ func TestSequenceAdditionFollowsItsOperand(t *testing.T) {
 	// The desired schema deliberately declares a DIFFERENT sequence, to prove
 	// the plan does not read placement out of it.
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{SequencesAdded: difftypes.SequenceChanges{
 			{Name: "order_id_seq", Schema: "app", AsType: "bigint"},
 		}},
@@ -97,7 +96,7 @@ func TestEnumLookupResolvesAcrossSchemaSpellings(t *testing.T) {
 			}
 
 			removed, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{
 					EnumsModified: []difftypes.EnumDiff{{
 						EnumName:      test.diffName,
@@ -131,7 +130,7 @@ func TestEnumAdditionFollowsItsOperand(t *testing.T) {
 	// The desired schema deliberately declares the enum in a DIFFERENT schema,
 	// to prove the plan does not read placement out of it.
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{EnumsAdded: difftypes.EnumChanges{
 			{Name: "status", Schema: "app", Values: []string{"draft", "live"}},
 		}},
@@ -191,7 +190,7 @@ func TestUserTypeRecreationPairsAcrossSchemaSpellings(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, "postgres",
 			)
 
@@ -257,7 +256,7 @@ func TestPlannerWritesNoDDLForARelationTheSchemaDoesNotDeclare(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, "postgres",
 			)
 			c.Assert(err, qt.IsNil)

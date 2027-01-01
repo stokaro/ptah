@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -40,7 +39,7 @@ func keyMovePlan(c *qt.C, dialect string, change func(*difftypes.SchemaDiff)) []
 	c.Helper()
 	diff := movedKeyDiff()
 	change(diff)
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, dialect,
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), builtintest.Runtime(), diff, dialect,
 		planext.Options{Capabilities: capability.ForDialect(dialect), Statements: planext.StatementStyleExact})
 	c.Assert(err, qt.IsNil)
 	return statements

@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -32,7 +32,7 @@ type keyNullabilityCase struct {
 var readNullability = map[string]string{"Date": "NO", "Nullable(Date)": "YES"}
 
 func (k keyNullabilityCase) compare(c *qt.C) *difftypes.SchemaDiff {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	models := runtime.Codecs().Definitions()
 	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
 		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed

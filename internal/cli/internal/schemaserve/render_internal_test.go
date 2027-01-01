@@ -6,6 +6,7 @@ package schemaserve
 // and render draws it, so what the page says about a comparison is pinned here.
 
 import (
+	"html"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/internal/cli/internal/schemaops"
+	"ptah.run/internal/schemascope"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -56,6 +58,20 @@ func TestRender_NamesWhatTheComparisonDidNotCover(t *testing.T) {
 	c.Assert(page, qt.Contains, `<td class="name">event &#34;e_tick&#34;</td><td>nothing compares it</td>`)
 }
 
+// A schema the desired schema does not mention is named with the sentence
+// schema drift prints, so its removed tables do not read as a real removal.
+func TestRender_NamesASchemaNobodyDescribed(t *testing.T) {
+	c := qt.New(t)
+	audit := schemascope.Undescribed{Schema: "audit", Tables: 1}
+	result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{}, Undescribed: []schemascope.Undescribed{audit}}
+	s := &server{opts: Options{DatabaseURL: "postgres://app@db/app", Now: time.Now}}
+
+	page := s.render(observationOf(result, time.Unix(0, 0)))
+
+	c.Assert(page, qt.Contains, `<h3>Not in the desired schema</h3>`)
+	c.Assert(html.UnescapeString(page), qt.Contains, audit.Warning()+".</div>")
+}
+
 // TestRender_SaysTheDatabaseMatchesWhenNothingWasWithheld is the control.
 func TestRender_SaysTheDatabaseMatchesWhenNothingWasWithheld(t *testing.T) {
 	c := qt.New(t)
@@ -66,4 +82,5 @@ func TestRender_SaysTheDatabaseMatchesWhenNothingWasWithheld(t *testing.T) {
 	c.Assert(page, qt.Contains, "The database matches the declared schema.")
 	c.Assert(page, qt.Not(qt.Contains), "<h3>Undecided</h3>")
 	c.Assert(page, qt.Not(qt.Contains), "<h3>Not compared</h3>")
+	c.Assert(page, qt.Not(qt.Contains), "<h3>Not in the desired schema</h3>")
 }

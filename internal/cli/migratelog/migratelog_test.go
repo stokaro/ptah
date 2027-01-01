@@ -33,6 +33,20 @@ func lostStartFixture(c *qt.C) (*dbschema.DatabaseConnection, string) {
 	return conn, url
 }
 
+// decodeAttempts reads the attempts of a --json document.
+func decodeAttempts(c *qt.C, stdout string) []map[string]any {
+	c.Helper()
+	var document struct {
+		ContractVersion int              `json:"contract_version"`
+		Command         string           `json:"command"`
+		Attempts        []map[string]any `json:"attempts"`
+	}
+	c.Assert(json.Unmarshal([]byte(stdout), &document), qt.IsNil, qt.Commentf("%s", stdout))
+	c.Assert(document.ContractVersion, qt.Equals, 1)
+	c.Assert(document.Command, qt.Equals, "migrations log")
+	return document.Attempts
+}
+
 // runLog runs the command and returns what it printed.
 func runLog(c *qt.C, args ...string) string {
 	c.Helper()
@@ -93,8 +107,7 @@ func TestLogJSON_NamesAnAttemptWhoseStartWasLost(t *testing.T) {
 
 	stdout := runLog(c, "--db-url", url, "--json")
 
-	var records []map[string]any
-	c.Assert(json.Unmarshal([]byte(stdout), &records), qt.IsNil, qt.Commentf("%s", stdout))
+	records := decodeAttempts(c, stdout)
 	c.Assert(records, qt.HasLen, 2)
 	lost, whole := records[0], records[1]
 	c.Assert(lost["start_lost"], qt.IsTrue)
@@ -134,8 +147,7 @@ func TestLogJSON_CarriesTheRunReference_HappyPath(t *testing.T) {
 
 	stdout := runLog(c, "--db-url", url, "--json")
 
-	var records []map[string]any
-	c.Assert(json.Unmarshal([]byte(stdout), &records), qt.IsNil, qt.Commentf("%s", stdout))
+	records := decodeAttempts(c, stdout)
 	c.Assert(records, qt.HasLen, 2)
 	referenced, unreferenced := records[0], records[1]
 	c.Assert(referenced["version"], qt.Equals, float64(2))

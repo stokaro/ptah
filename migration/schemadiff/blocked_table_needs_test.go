@@ -12,9 +12,9 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -36,7 +36,7 @@ func compareBlockingU(c *qt.C, dialect, schema string, desired *schemamodel.Data
 // on a connection to schema of dialect.
 func compareExcludingIn(c *qt.C, dialect, schema, exclude string, desired *schemamodel.Database, current *catalog.Database) *difftypes.SchemaDiff {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	filtered, err := atlasfilter.ScopeDatabase(current, atlasfilter.Scope{
 		Selections: runtime.Selections(), Dialect: dialect, Exclude: []string{exclude}, DefaultSchema: schema,
 	})
@@ -183,7 +183,7 @@ func TestCompareWithDatabaseInfo_KeepsTheDatabaseOfATableABlockedTableReferences
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			current := &catalog.Database{
 				Schemas: []catalog.Schema{{Name: "xa"}, {Name: "xo"}, {Name: "xz"}},
 				Tables: []catalog.Table{
@@ -222,7 +222,7 @@ func TestCompareWithDatabaseInfo_KeepsTheDatabaseOfATableABlockedTableReferences
 // described: the comparison plans no drop there to withhold.
 func TestCompareWithDatabaseInfo_LeavesANotDescribedDatabaseABlockedTableReferences(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	current := &catalog.Database{
 		Schemas: []catalog.Schema{{Name: "xa"}, {Name: "xo"}},
 		Tables: []catalog.Table{

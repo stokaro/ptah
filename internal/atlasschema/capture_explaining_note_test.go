@@ -4,15 +4,14 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -57,7 +56,7 @@ func TestCaptureApplyPlan_NamesAStatementAboveTheNoteThatExplainsIt_HappyPath(t 
 				}}}},
 				ast.NewRawSQL(scan + ";"),
 			}}
-			result, err := renderer.Render(c.Context(), must.Must(builtin.New()), request)
+			result, err := renderer.Render(c.Context(), builtintest.Runtime(), request)
 			c.Assert(err, qt.IsNil)
 
 			plan, err := atlasschema.CaptureApplyPlan(info, planner.RenderedPlan{Request: request, Result: result, Dialect: info.Dialect})

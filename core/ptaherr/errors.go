@@ -212,8 +212,8 @@ func (e *PlanError) Unwrap() error {
 	return e.Err
 }
 
-// RenderError reports a SQL rendering failure. The engine/builtin package
-// returns it, and errors.As(err, &renderErr) retrieves it. Err wraps
+// RenderError reports a SQL rendering failure. The engine/builtin and core/query
+// packages return it, and errors.As(err, &renderErr) retrieves it. Err wraps
 // [ErrUnsupportedDialect] for a dialect Ptah cannot render,
 // [ErrInvalidSchemaDiff] for a schema or node that is malformed, and
 // otherwise whatever the render target reported. Branch with errors.Is on the

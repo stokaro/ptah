@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -92,7 +92,7 @@ type rebuildTrigger struct {
 // style and returns the planned statements.
 func planRebuild(c *qt.C, style planext.StatementStyle, live, declared rebuildState) ([]string, error) {
 	c.Helper()
-	return planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), must.Must(builtin.New()),
+	return planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), builtintest.Runtime(),
 		compareRebuild(c, live, declared), "postgres",
 		planext.Options{Capabilities: capability.ForDialect("postgres"), Statements: style})
 }
@@ -103,7 +103,7 @@ func compareRebuild(c *qt.C, live, declared rebuildState) *difftypes.SchemaDiff 
 	semantics := identifier.ForDialect("postgres")
 	semantics.SearchPath = []string{"public"}
 	return must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), declaredRebuild(declared), liveRebuild(live),
-		catalog.ServerInfo{Dialect: "postgres", Schema: "public", IdentifierSemantics: semantics}, nil, must.Must(builtin.New())))
+		catalog.ServerInfo{Dialect: "postgres", Schema: "public", IdentifierSemantics: semantics}, nil, builtintest.Runtime()))
 }
 
 // declaredRebuild is the declaration side of a rebuild comparison.
@@ -1333,7 +1333,7 @@ func TestViewRebuild_KeepsViewSecurityRefusalToForwardPlans_HappyPath(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), must.Must(builtin.New()),
+			statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), builtintest.Runtime(),
 				&test.diff, "postgres", planext.Options{Capabilities: capability.ForDialect("postgres")})
 
 			c.Assert(err, qt.IsNil)
@@ -1355,7 +1355,7 @@ func TestViewRebuild_FailurePath(t *testing.T) {
 			Desired:  schemamodel.MaterializedView{Name: "order_totals", Body: "SELECT 2"},
 		}}}
 
-		statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), must.Must(builtin.New()),
+		statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(context.Background(), builtintest.Runtime(),
 			diff, "postgres", planext.Options{Capabilities: capability.ForDialect("postgres")})
 
 		c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)

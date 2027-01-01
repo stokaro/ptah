@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -36,7 +36,7 @@ func domainColumnTableDiffs(column catalog.Column, desiredType string, desiredDo
 		Fields:         []schemamodel.Field{{StructName: "T", Name: column.Name, Type: desiredType}},
 		FeatureObjects: must.Must(schemaext.NewObjects(objects...)),
 	}
-	return must.Must(schemadiff.CompareWithDialect(context.Background(), desired, database, platform.Postgres, must.Must(builtin.New()))).TablesModified
+	return must.Must(schemadiff.CompareWithDialect(context.Background(), desired, database, platform.Postgres, builtintest.Runtime())).TablesModified
 }
 
 // domainDecl is a domain the desired schema declares, which the PostgreSQL

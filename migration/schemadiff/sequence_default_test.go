@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -74,7 +73,7 @@ func TestCompareWithDatabaseInfo_SequenceDefault_HappyPath(t *testing.T) {
 				desired, held := sequenceDefaultTables(schemamodel.Field{DefaultExpr: row.declared}, row.held, schema.schema)
 
 				diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{StoredNames: true, Tables: []catalog.Table{held}},
-					oracleRead(), nil, must.Must(builtin.New()))
+					oracleRead(), nil, builtintest.Runtime())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(changedDefaults(diff), qt.HasLen, 0)
@@ -105,7 +104,7 @@ func TestCompareWithDatabaseInfo_SequenceDefault_Changed(t *testing.T) {
 				desired, held := sequenceDefaultTables(row.field, row.held, schema.schema)
 
 				diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, &catalog.Database{StoredNames: true, Tables: []catalog.Table{held}},
-					oracleRead(), nil, must.Must(builtin.New()))
+					oracleRead(), nil, builtintest.Runtime())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(changedDefaults(diff), qt.DeepEquals, []string{"n"})
@@ -128,7 +127,7 @@ func sqlServerSequenceDefault(c *qt.C, field schemamodel.Field, held string) *di
 		{Name: "n", DataType: "bigint", UDTName: "bigint", IsNullable: "YES", ColumnDefault: &held},
 	}}
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, &catalog.Database{Tables: []catalog.Table{table}},
-		catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return diff
 }
@@ -203,7 +202,7 @@ func sqlServerCollatedSequenceDefault(c *qt.C, semantics identifier.Semantics) *
 		{Name: "n", DataType: "bigint", UDTName: "bigint", IsNullable: "YES", ColumnDefault: &held},
 	}}
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, &catalog.Database{Tables: []catalog.Table{table}},
-		catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo", IdentifierSemantics: semantics}, nil, must.Must(builtin.New()))
+		catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo", IdentifierSemantics: semantics}, nil, builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	return diff
 }
@@ -256,7 +255,7 @@ func TestCompareWithDialect_SequenceDefault_HappyPath(t *testing.T) {
 			desired, held := sequenceDefaultTables(schemamodel.Field{DefaultExpr: row.declared}, row.held, "")
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{StoredNames: true, Tables: []catalog.Table{held}},
-				"oracle", must.Must(builtin.New()))
+				"oracle", builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(changedDefaults(diff), qt.HasLen, 0)
@@ -275,7 +274,7 @@ func TestCompareWithDialect_SequenceDefaultNamingTheAccount(t *testing.T) {
 	desired, held := sequenceDefaultTables(schemamodel.Field{DefaultExpr: "app.seq.NEXTVAL"}, `"SEQ"."NEXTVAL"`, "")
 
 	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{StoredNames: true, Tables: []catalog.Table{held}},
-		"oracle", must.Must(builtin.New()))
+		"oracle", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(changedDefaults(diff), qt.DeepEquals, []string{"n"})

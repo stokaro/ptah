@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/envbinding"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/schemaviz"
@@ -107,10 +107,13 @@ sending the reader to a separate report:
 func run(cmd *cobra.Command, opts options) error {
 	// Checked here because the renderer knows only the text formats: it draws an
 	// SVG from DOT, and its own refusal leaves svg out.
-	format := strings.ToLower(strings.TrimSpace(opts.format))
-	if !slices.Contains([]string{schemaviz.FormatDOT, schemaviz.FormatMermaid, formatSVG}, format) {
-		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(),
-			fmt.Errorf("unsupported visualization format %q: expected dot, mermaid, or svg", opts.format), formatFlag))
+	format, err := flagvalue.OneOf(formatFlag, opts.format, schemaviz.FormatDOT, schemaviz.FormatMermaid, formatSVG)
+	if err != nil {
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, formatFlag))
+	}
+	opts.theme, err = flagvalue.Optional(themeFlag, opts.theme, schemaviz.ThemeLight, schemaviz.ThemeLight, schemaviz.ThemeDark)
+	if err != nil {
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, themeFlag))
 	}
 	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
 	if err != nil {

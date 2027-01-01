@@ -9,9 +9,9 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/schemadiff"
@@ -47,7 +47,7 @@ func TestToDBSchema_PreservesExtendedSchemaObjects(t *testing.T) {
 	}
 	schemamodel.Finalize(db)
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(got.Schemas, qt.HasLen, 1)
 	c.Assert(got.Schemas[0].Comment, qt.Equals, "Application")
@@ -74,7 +74,7 @@ func TestToDBSchema_PreservesExtendedSchemaObjects(t *testing.T) {
 	c.Assert(got.Grants[0].ObjectType, qt.Equals, "SEQUENCE")
 	c.Assert(got.Grants[0].Schema, qt.Equals, "app")
 	c.Assert(got.Grants[0].ObjectName, qt.Equals, "order_seq")
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, got, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, got, platform.Postgres, builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("extended HCL objects should not churn: %#v", diff))
 }
 
@@ -106,8 +106,8 @@ func TestToDBSchema_FieldLevelConstraintsStayIdempotent(t *testing.T) {
 		},
 	}
 
-	current := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, current, platform.Postgres, must.Must(builtin.New())))
+	current := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, current, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("field-level CHECK/FK should not produce a file-to-file churn diff: %#v", diff))
 }
@@ -136,7 +136,7 @@ func TestToDBSchema_AColumnCheckAndATableCheckOfOneName_FailurePath(t *testing.T
 		}},
 	}
 
-	got, err := goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New()))
+	got, err := goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorIs, schemaprep.ErrDuplicateCheckName)
 	c.Assert(err, qt.ErrorMatches, `two CHECK constraints claim the same name: table "users" declares CHECK "users_status_check" and CHECK "users_status_check", `+
@@ -189,7 +189,7 @@ func TestToDBSchema_PreservesStructuralObjectIdentities(t *testing.T) {
 	}
 	schemamodel.Finalize(db)
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(got.Tables[0].Columns[0].IsPrimaryKey, qt.IsTrue)
 	c.Assert(got.Tables[0].Columns[1].IsPrimaryKey, qt.IsFalse)
@@ -210,7 +210,7 @@ func TestToDBSchema_PreservesStructuralObjectIdentities(t *testing.T) {
 	c.Assert(got.Grants[0].QualifiedTarget(), qt.Equals, `"tenant.data"`)
 	c.Assert(got.Grants[1].QualifiedTarget(), qt.Equals, "tenant.data")
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, got, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, got, platform.Postgres, builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %#v", diff))
 }
 
@@ -226,7 +226,7 @@ func TestToDBSchema_PreservesFunctionIdentities(t *testing.T) {
 	}}
 	schemamodel.Finalize(db)
 
-	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+	got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 	c.Assert(got.Functions, qt.HasLen, 2)
 	c.Assert(got.Functions[0].Name, qt.Equals, "tenant.data")
@@ -238,7 +238,7 @@ func TestToDBSchema_PreservesFunctionIdentities(t *testing.T) {
 	c.Assert(got.Functions[1].QualifiedName(), qt.Equals, "tenant.data")
 	c.Assert(got.Functions[1].Parameters, qt.Equals, "value text")
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, got, platform.Postgres, must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), db, got, platform.Postgres, builtintest.Runtime()))
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %#v", diff))
 }
 
@@ -288,7 +288,7 @@ func TestToDBSchema_KeepsForceAndRestrictive(t *testing.T) {
 				}},
 			}
 
-			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New())))
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime()))
 
 			c.Assert(got.Tables, qt.HasLen, 1)
 			c.Assert(got.Tables[0].RLSEnabled, qt.Equals, test.wantEnabled)
@@ -323,7 +323,7 @@ func TestToDBSchema_KeepsAnUnreadTriggerCondition(t *testing.T) {
 				}},
 			}
 
-			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, must.Must(builtin.New())))
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, builtintest.Runtime()))
 
 			c.Assert(got.Triggers, qt.HasLen, 1)
 			c.Assert(got.Triggers[0].WhenUnread, qt.Equals, test.whenUnread)
@@ -357,7 +357,7 @@ func TestToDBSchema_KeepsTheFunctionATriggerNames(t *testing.T) {
 				}},
 			}
 
-			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, must.Must(builtin.New())))
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, builtintest.Runtime()))
 
 			c.Assert(got.Triggers, qt.HasLen, 1)
 			c.Assert(got.Triggers[0].ExecuteFunction, qt.Equals, test.function)

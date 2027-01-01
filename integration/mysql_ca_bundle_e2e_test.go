@@ -188,6 +188,165 @@ func closeConnection(conn *dbschema.DatabaseConnection) {
 	}
 }
 
+// requireClientCertificate makes the account's login need a client certificate,
+// writes one into dir, and returns the query that names it.
+func (s *tlsMySQL) requireClientCertificate(c *qt.C, dir string) string {
+	c.Helper()
+	_, err := s.admin.ExecContext(c.Context(), "ALTER USER '"+tlsMySQLUser+"'@'%' REQUIRE X509")
+	c.Assert(err, qt.IsNil)
+	client, err := s.authority.IssueClient("Ptah client")
+	c.Assert(err, qt.IsNil)
+	cert, key := filepath.Join(dir, "client.pem"), filepath.Join(dir, "client-key.pem")
+	c.Assert(os.WriteFile(cert, client.CertificatePEM, 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(key, client.KeyPEM, 0o600), qt.IsNil)
+	return url.Values{"ssl-cert": {cert}, "ssl-key": {key}}.Encode()
+}
+
+// TestMySQLRequiredModeE2E logs in to an account that needs a client
+// certificate, on a server whose certificate the URL gives no way to verify.
+func TestMySQLRequiredModeE2E(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	server.present(c, "another-host", "mysql.invalid")
+	pair := server.requireClientCertificate(c, c.TempDir())
+	address := server.url(server.host, "ssl-mode=REQUIRED&"+pair)
+
+	t.Run("the connection is encrypted", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, address)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(encryption(c, conn), qt.Matches, `TLSv1\.[23]`)
+	})
+
+	t.Run("both commands read the protected table", func(t *testing.T) {
+		c := qt.New(t)
+		options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute}
+
+		native := clirun.Run(c, clirun.Ptah, options, "db", "read", "--db-url", address)
+		compat := clirun.Run(c, clirun.Compat, options, "schema", "inspect", "-u", address)
+
+		c.Assert(native.ExitCode, qt.Equals, 0, qt.Commentf("%s", native.Stderr))
+		c.Assert(native.Stdout, qt.Contains, "tls_probe")
+		c.Assert(compat.ExitCode, qt.Equals, 0, qt.Commentf("%s", compat.Stderr))
+		c.Assert(compat.Stdout, qt.Contains, `table "tls_probe"`)
+	})
+
+	t.Run("the mode alone does not admit the account", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, server.url(server.host, "ssl-mode=REQUIRED"))
+
+		var refused *mysqldriver.MySQLError
+		c.Assert(err, qt.ErrorAs, &refused)
+		c.Assert(refused.Number, qt.Equals, uint16(1045))
+		c.Assert(conn, qt.IsNil)
+	})
+
+	t.Run("the certificate alone verifies the server", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, server.url(server.host, pair))
+
+		c.Assert(err, qt.ErrorAs, new(*tls.CertificateVerificationError))
+		c.Assert(conn, qt.IsNil)
+	})
+}
+
+// verifyCA is the query that verifies the server against bundle and leaves out
+// its host name.
+func verifyCA(bundle string) string {
+	return "ssl-mode=VERIFY_CA&" + caQuery(bundle)
+}
+
+// TestMySQLVerifyCAE2E_HappyPath reaches a server whose certificate names
+// another host, on the surfaces that share the connection.
+func TestMySQLVerifyCAE2E_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	server.present(c, "another-host", "mysql.invalid")
+	address := server.url(server.host, verifyCA(server.bundle))
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute}
+
+	t.Run("the connection is encrypted", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, address)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(encryption(c, conn), qt.Matches, `TLSv1\.[23]`)
+	})
+
+	t.Run("native migrations up and db read", func(t *testing.T) {
+		c := qt.New(t)
+		dir := c.TempDir()
+		c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_create_tls_widgets.up.sql"),
+			[]byte("CREATE TABLE tls_widgets (id int PRIMARY KEY);\n"), 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_create_tls_widgets.down.sql"),
+			[]byte("DROP TABLE tls_widgets;\n"), 0o600), qt.IsNil)
+
+		up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", address, "--migrations-dir", dir)
+		read := clirun.Run(c, clirun.Ptah, options, "db", "read", "--db-url", address)
+
+		c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+		c.Assert(read.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", read.Stdout, read.Stderr))
+		c.Assert(read.Stdout, qt.Contains, "tls_widgets")
+	})
+
+	t.Run("compatibility schema inspect", func(t *testing.T) {
+		c := qt.New(t)
+
+		got := clirun.Run(c, clirun.Compat, options, "schema", "inspect", "-u", address)
+
+		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+		c.Assert(got.Stdout, qt.Contains, `table "tls_probe"`)
+	})
+
+	t.Run("with a client certificate", func(t *testing.T) {
+		c := qt.New(t)
+		pair := server.requireClientCertificate(c, c.TempDir())
+
+		conn, err := connectTLS(c, address+"&"+pair)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(encryption(c, conn), qt.Matches, `TLSv1\.[23]`)
+	})
+}
+
+// TestMySQLVerifyCAE2E_FailurePath refuses a server of another authority, and
+// compares the host name where the URL does not leave it out. MySQL loads no
+// expired certificate, so the unit tests of the connector hold that refusal.
+func TestMySQLVerifyCAE2E_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	server := startTLSMySQL(c)
+	server.present(c, "another-host", "mysql.invalid")
+
+	for _, test := range []struct{ name, query string }{
+		{name: "no ssl-mode", query: caQuery(server.bundle)},
+		{name: "VERIFY_IDENTITY", query: "ssl-mode=VERIFY_IDENTITY&" + caQuery(server.bundle)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			conn, err := connectTLS(c, server.url(server.host, test.query))
+
+			c.Assert(err, qt.ErrorAs, new(x509.HostnameError))
+			c.Assert(conn, qt.IsNil)
+		})
+	}
+
+	t.Run("an unrelated root", func(t *testing.T) {
+		c := qt.New(t)
+
+		conn, err := connectTLS(c, server.url(server.host, verifyCA(server.unrelated)))
+
+		c.Assert(err, qt.ErrorAs, new(x509.UnknownAuthorityError))
+		c.Assert(err, qt.Not(qt.ErrorMatches), `(?s).*`+tlsMySQLPassword+`.*`)
+		c.Assert(conn, qt.IsNil)
+	})
+}
+
 func TestMySQLClientCertificateE2E(t *testing.T) {
 	c := qt.New(t)
 	server := startTLSMySQL(c)

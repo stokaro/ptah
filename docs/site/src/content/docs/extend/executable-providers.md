@@ -371,10 +371,12 @@ Neither the captured context nor the digest contains the connection address.
 typed diagnostics. It requires neither SQL rendering nor a database session.
 The host rejects declaration families it cannot transport completely; a valid
 declaration does not establish that its migration can be planned or applied.
-An engine without `schema.validate` still plans: `ptah schema plan`, `schema
-apply`, `schema compare`, `schema diff` and `migrations generate` compare
-without that check and say so in one `warning:` line on stderr. The engine then refuses an object it
-cannot hold only when the plan runs.
+An engine with `schema.common-table-identity.v1` needs no `schema.validate`:
+the host renders its declarations to check them. An engine with neither still
+plans: `ptah schema plan`, `schema apply`, `schema compare`, `schema diff` and
+`migrations generate` compare without that check and say so in one `warning:`
+line on stderr. The engine then refuses an object it cannot hold only when the
+plan runs.
 
 A diagnostic names the declaration it refuses in its kind and object, and its
 message states the reason. A plan or an apply that a diagnostic stops prints
@@ -543,8 +545,8 @@ when it is done, and the provider removes the leases it still holds when its
 process ends. An engine that also declares `database.dev-realms` gets a realm of
 the run's own inside the database a `--dev-url` names, created and removed by
 the provider, for a database the operator cannot create. A `parallel` case of
-`ptah migrations test` or `ptah schema test` gets a realm of its own the same
-way, removed when the case ends.
+`ptah migrations test` gets a realm of its own the same way, removed when the
+case ends.
 
 If the provider cannot release a database or realm, Ptah warns with the
 engine, lease and provider error. Check that the provider removed the
@@ -787,6 +789,14 @@ in it, without `CASCADE`. This also covers a schema inferred from a table.
 A schema the database already held survives the down file. A rehearsal on a dev database removes the schemas it
 created when it cleans up.
 
+The engine's identifier rules decide which names are one schema, and that schema
+is created once. Two spellings of one schema that are not declared alike, such as
+`schema "app" {}` beside `schema "App"` with a comment, are refused by a render
+and by a comparison, since one creation cannot carry both. A render from nothing
+creates every schema but the engine's own default one. The schema a session
+resolved is created as well, so the statements of `ptah db read` also run in a
+database that does not hold it.
+
 A rehearsal of a comparison narrowed to some schemas recreates on the dev
 database the objects of the target that its statements name outside the
 comparison. With the feature, Ptah finds them through the filtered inspection
@@ -836,8 +846,8 @@ that matches a server's version. Its label names the preset, its support level
 names the provider's claim, and its facts are the baseline compared with the
 server's own answers. The release line prints as the line alone.
 
-[Issue #4204](https://github.com/stokaro/ptah/issues/4204)
-owns official provider extraction, installation, and the eventual stable contract.
+[Issue #5686](https://github.com/stokaro/ptah/issues/5686) owns the stable
+provider contract.
 
 ## Install an official provider
 
@@ -895,7 +905,10 @@ readable only by you. Then it writes the install record
 `ptah/providers/<provider-id>/installed-<os>_<arch>.json`, which names that
 version and holds the executable's SHA-256. The command never runs the
 executable and never edits a manifest. Installing the release the record already
-names downloads no archive. Runs that install one provider at the same time,
+names downloads no archive, unless the stored executable is missing, was changed
+or lost its execute permission. The command then replaces it.
+
+Runs that install one provider at the same time,
 in one process or in several, take turns on the lock file
 `ptah/providers/<provider-id>/.install.lock`, so parallel runs of one release
 download it once. An interrupted or parallel run leaves no executable that is
@@ -956,7 +969,8 @@ installed provider changes nothing.
 A provider of an engine Ptah also builds in is handed the URL as text. A TLS
 parameter that Ptah's own connector applies has no meaning the contract carries
 to the provider, so the host refuses a URL with one before any request names the
-address. MySQL and MariaDB URLs reserve `ssl-ca`, `ssl-cert` and `ssl-key` (see
+address. MySQL and MariaDB URLs reserve `ssl-ca`, `ssl-cert`, `ssl-key` and
+`ssl-mode` (see
 [MySQL and MariaDB](../../databases/mysql/#tls-with-a-private-certificate-authority)).
 
 Rule 2 builds the installation in memory from the catalog and the install
@@ -1024,6 +1038,10 @@ entry then trusts whichever executable is at that path when Ptah launches it.
 A file replaced after review starts without a checksum error. Keep a digest
 on shared machines and in CI. A present value must be a 64-digit hexadecimal
 SHA-256 digest. `ptah providers install` always records and verifies a digest.
+
+`provider_id` is the identity the executable describes, a path with a domain
+first, such as `example.org/fixture`. Ptah refuses an identity without one
+before it starts the executable.
 
 Only environment entries explicitly listed as `NAME=value` reach the provider.
 Database credentials belong in the database address, which travels in the session
@@ -1699,14 +1717,6 @@ the `--to` side's values move to the `--from` side's context. When either side
 was read in a dev realm, both sides leave out the permissions on the database
 root, since a realm's root does not stand in for its database's.
 
-`schema diff`, native and compatible, compares two reads the same way. When
-the `--to` side is read from one context of a source database and the `--from`
-side from another, such as a database and a dev realm of it, or a `--from`
-file created in a dev realm of the `--to` database, the `--to` side's values
-move to the `--from` side's context. Both sides then leave out the permissions
-on the database root, since a realm's root does not stand in for its
-database's.
-
 `ptah migrations generate` writes the reverse migration of a provider's change
 from the provider's own reversal of it. A provider that lists `models.reverse`
 undoes each change its comparison returned, predicts what the forward change
@@ -1822,7 +1832,7 @@ preserve these fields in `provider_diagnostic`. Installation checks use `diagnos
 | `provider_version_invalid` | Pass a semantic version such as `0.2.0`. |
 | `provider_download_failed` | Check the network, the proxy and `--download-base-url`, then run `providers install` again. When the GitHub API limit is reached, pass `--version`. |
 | `provider_archive_invalid` | The archive is not a valid provider archive or lacks the executable. Nothing was installed. |
-| `provider_store_failed` | Check the user cache directory and its permissions. |
+| `provider_store_failed` | Check the user cache directory, its permissions and its free space. |
 | `provider_store_invalid` | The install record cannot be used. Run `ptah providers install <engine>` to replace it. |
 | `provider_unknown_engine` | Name an engine from `ptah providers list`. |
 | `provider_disabled` | Enable the intended installation explicitly. |
@@ -2196,19 +2206,15 @@ Ptah also refuses a reply it could use only by dropping part of it:
 A command that selects a provider for the engine fails with `provider_missing`
 before it reads the file when none is installed.
 
-The execution adapter does not support managed data or isolated execution of
-untrusted SQL. It does not add
-provider selection to `ptah-compat` or native commands outside the list above. Project-file
-URLs and saved plans do not select a provider: pass `--provider-engine` with
-`--provider-config` for those workflows. The selected connection scope refuses
-every unregistered URL scheme, including schemes with embedded drivers.
+The execution adapter does not run untrusted SQL in isolation. The selected
+connection scope refuses every unregistered URL scheme, including schemes with
+embedded drivers.
 
 The official catalog recognizes [YDB](../providers/ydb/),
 [DuckDB](../providers/duckdb/), [Spanner](../providers/spanner/), and
 [MongoDB](../providers/mongodb/). These entries
 state provider ownership and the GitHub repository whose releases
-`providers install` reads. Official extraction remains part of
-[issue #4204](https://github.com/stokaro/ptah/issues/4204).
+`providers install` reads.
 
 Continue with [plan approval and target checks](../../direct/plan-and-approve/) or the
 [public embedding API](../public-api/).

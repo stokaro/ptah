@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/goschema"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/shadow"
 )
@@ -57,7 +56,7 @@ func shadowDesiredFixture(c *qt.C) (dir, targetURL, shadowURL, modelsDir, migrat
 func TestGenerateMigration_ShadowComparesWithTheShadowDesiredSchema(t *testing.T) {
 	c := qt.New(t)
 	dir, targetURL, shadowURL, modelsDir, migrationsDir := shadowDesiredFixture(c)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	shadowModels := filepath.Join(dir, "shadow-models")
 	c.Assert(os.MkdirAll(shadowModels, 0o755), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(shadowModels, "models.go"), []byte(usersEntities("email", "phone")), 0o600), qt.IsNil)
@@ -83,7 +82,7 @@ func TestGenerateMigration_ShadowComparesWithThePlansDesiredSchema(t *testing.T)
 	c := qt.New(t)
 	_, targetURL, shadowURL, modelsDir, migrationsDir := shadowDesiredFixture(c)
 
-	files, err := generator.GenerateMigration(c.Context(), generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: modelsDir,
+	files, err := generator.GenerateMigration(c.Context(), generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), GoEntitiesDir: modelsDir,
 		DatabaseURL: targetURL, MigrationName: "add_email", OutputDir: migrationsDir, ShadowDatabaseURL: shadowURL,
 	})
 

@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/migration/migrator"
 )
 
@@ -92,9 +93,11 @@ func runVerify(cmd *cobra.Command, opts *options) error {
 	// Asked before the dial, like `db capabilities` does: a --format typo
 	// resolved afterwards reports a connection failure for a target the
 	// operator never meant to reach.
-	if err := validateFormat(opts.format); err != nil {
+	format, err := flagvalue.OneOf("format", opts.format, formatText, formatJSON)
+	if err != nil {
 		return err
 	}
+	opts.format = format
 
 	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
 	if err != nil {
@@ -168,15 +171,6 @@ func verdictError(report migrator.VerifyReport) error {
 	default:
 		return exitcode.New(1, errors.New(
 			"nothing was verified: the checks path holds no `-- +ptah check` directives"))
-	}
-}
-
-func validateFormat(format string) error {
-	switch format {
-	case formatText, formatJSON:
-		return nil
-	default:
-		return fmt.Errorf("unsupported --format %q (want %s or %s)", format, formatText, formatJSON)
 	}
 }
 

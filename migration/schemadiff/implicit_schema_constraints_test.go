@@ -8,7 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -115,7 +115,7 @@ func TestCompareWithDialect_ImplicitDatabaseSchemaMatchesTheDesiredSchema(t *tes
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), implicitSchemaDesired(test.genSchema),
 				implicitSchemaDatabase(test.dbSchema, test.dbTableName),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintsRemoved.Names(), qt.DeepEquals, test.wantRemoved,
@@ -151,7 +151,7 @@ func TestCompareWithDialect_ImplicitDatabaseSchemaPlansNothingAtAll(t *testing.T
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), implicitSchemaDesired(test.genSchema),
 				implicitSchemaDatabase("", "users"),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("diff: %#v", diff))
@@ -205,7 +205,7 @@ func TestCompareWithDialect_ImplicitDatabaseSchemaMatchesTriggers(t *testing.T) 
 				Body:   "SELECT 1",
 			}}
 
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, test.dialect, builtintest.Runtime()))
 
 			c.Assert(len(diff.TriggersRemoved) == 0, qt.Equals, test.wantSame,
 				qt.Commentf("removed: %#v", diff.TriggersRemoved))

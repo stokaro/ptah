@@ -6,79 +6,14 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/modelast"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
-
-// TestMySQLTypeCompatibilityForEmbeddedRelations tests that embedded relation mode
-// generates compatible types for MySQL/MariaDB foreign key constraints
-func TestMySQLTypeCompatibilityForEmbeddedRelations(t *testing.T) {
-	c := qt.New(t)
-
-	// Create a schema with embedded relation that should generate compatible types
-	db := &schemamodel.Database{
-		Tables: []schemamodel.Table{
-			{Name: "users", StructName: "User"},
-			{Name: "articles", StructName: "Article"},
-		},
-		Fields: []schemamodel.Field{
-			// User table with SERIAL id (becomes INT AUTO_INCREMENT in MySQL)
-			{StructName: "User", Name: "id", Type: "SERIAL", Primary: true, AutoInc: true},
-			{StructName: "User", Name: "email", Type: "VARCHAR(255)"},
-		},
-		EmbeddedFields: []schemamodel.EmbeddedField{
-			{
-				StructName:       "Article",
-				EmbeddedTypeName: "User",
-				Mode:             "relation",
-				Field:            "author_id",
-				Ref:              "users(id)",
-			},
-		},
-		Dependencies:               make(map[string][]string),
-		SelfReferencingForeignKeys: make(map[string][]schemamodel.SelfReferencingFK),
-	}
-
-	// Process embedded fields to generate the author_id field
-	processEmbeddedFieldsTest(db)
-
-	// Find the generated author_id field
-	var authorField *schemamodel.Field
-	for _, field := range db.Fields {
-		if field.Name == "author_id" {
-			authorField = &field
-			break
-		}
-	}
-
-	c.Assert(authorField, qt.IsNotNil, qt.Commentf("author_id field should be generated"))
-	c.Assert(authorField.Type, qt.Equals, "INTEGER")
-	c.Assert(authorField.Foreign, qt.Equals, "users(id)")
-
-	// Verify platform overrides are set for MySQL/MariaDB
-	c.Assert(authorField.Overrides, qt.IsNotNil)
-	c.Assert(authorField.Overrides["mysql"], qt.IsNotNil)
-	c.Assert(authorField.Overrides["mysql"]["type"], qt.Equals, "INT")
-	c.Assert(authorField.Overrides["mariadb"], qt.IsNotNil)
-	c.Assert(authorField.Overrides["mariadb"]["type"], qt.Equals, "INT")
-
-	// Test that the field conversion works correctly by creating columns
-	// This tests the platform override functionality indirectly
-	mysqlColumn := modelast.FromField(*authorField, nil, "mysql")
-	c.Assert(mysqlColumn.Type, qt.Equals, "INT")
-
-	mariadbColumn := modelast.FromField(*authorField, nil, "mariadb")
-	c.Assert(mariadbColumn.Type, qt.Equals, "INT")
-
-	postgresColumn := modelast.FromField(*authorField, nil, "postgres")
-	c.Assert(postgresColumn.Type, qt.Equals, "INTEGER")
-}
 
 // TestMySQLMigrationGeneratesCompatibleTypes tests that the full migration generation
 // produces compatible types for MySQL foreign key constraints
@@ -122,7 +57,7 @@ func TestMySQLMigrationGeneratesCompatibleTypes(t *testing.T) {
 	// Generate migration using MySQL planner
 	planner := &mysql.Planner{}
 	nodes, err := planner.GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -173,27 +108,4 @@ func TestMySQLMigrationGeneratesCompatibleTypes(t *testing.T) {
 
 	// The key test: both should use INT type, making them compatible
 	// This should prevent the "incompatible column types" error in MySQL
-}
-
-// Helper function to process embedded fields (simplified version for testing)
-func processEmbeddedFieldsTest(db *schemamodel.Database) {
-	for _, embedded := range db.EmbeddedFields {
-		if embedded.Mode == "relation" && embedded.Field != "" && embedded.Ref != "" {
-			// Create platform-specific overrides for MySQL/MariaDB compatibility
-			overrides := make(map[string]map[string]string)
-			overrides["mysql"] = map[string]string{"type": "INT"}
-			overrides["mariadb"] = map[string]string{"type": "INT"}
-
-			// Generate the foreign key field
-			db.Fields = append(db.Fields, schemamodel.Field{
-				StructName:     embedded.StructName,
-				FieldName:      embedded.EmbeddedTypeName,
-				Name:           embedded.Field,
-				Type:           "INTEGER",
-				Foreign:        embedded.Ref,
-				ForeignKeyName: "fk_" + strings.ToLower(embedded.StructName) + "_" + strings.ToLower(embedded.Field),
-				Overrides:      overrides,
-			})
-		}
-	}
 }

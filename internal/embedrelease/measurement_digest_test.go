@@ -61,12 +61,6 @@ func TestVerification_TheMeasurementDigestCoversWhatWasMeasured(t *testing.T) {
 				v.Unmeasured = append(v.Unmeasured, "the stored vectors were not read back")
 			},
 		},
-		{
-			name: "a retrieval measurement appearing",
-			change: func(v *embedrelease.Verification) {
-				v.Retrieval = &embedrelease.Retrieval{RecallAtK: 0.9}
-			},
-		},
 	}
 	base := embedrelease.Verification{
 		Generation: "gen-1", Passed: true, SourceRows: 3, TargetRows: 3, MeasuredAt: at,

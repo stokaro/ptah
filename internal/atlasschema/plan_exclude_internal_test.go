@@ -15,8 +15,8 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 )
 
 // excludedPolicy is a policy named with its schema and its table, three parts.
@@ -46,7 +46,7 @@ func TestSelectPlanCurrent_CountsARealmScope(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", URL: "postgres://localhost/app"}
 
-	current, err := selectPlanCurrent(t.Context(), policyRead(), nil, excludedPolicy, info, must.Must(builtin.New()))
+	current, err := selectPlanCurrent(t.Context(), policyRead(), nil, excludedPolicy, info, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(current.FeatureObjects.Refs(), qt.DeepEquals, []objectidentity.ID{pgpolicy.PolicyRef("public", "other", "p")})
@@ -59,7 +59,7 @@ func TestSelectPlanCurrent_CountsASchemaBoundScope_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", URL: "postgres://localhost/app?search_path=public"}
 
-	current, err := selectPlanCurrent(t.Context(), policyRead(), nil, excludedPolicy, info, must.Must(builtin.New()))
+	current, err := selectPlanCurrent(t.Context(), policyRead(), nil, excludedPolicy, info, builtintest.Runtime())
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*too many parts in pattern "public\.notes\.p\[type=policy\]".*`)
 	c.Assert(current, qt.IsNil)
@@ -68,7 +68,7 @@ func TestSelectPlanCurrent_CountsASchemaBoundScope_FailurePath(t *testing.T) {
 func TestSelectPlanCurrentKeepsEmptySchemaForDesiredTable(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", URL: "postgres://localhost/app"}
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	plan := PlanFile{Include: []string{"app.orders"}, SupportSchemas: []string{"app"}}
 	scope := recordedReadScope(plan)
 	source := &catalog.Database{

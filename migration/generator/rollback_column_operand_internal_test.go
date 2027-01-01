@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -55,20 +55,20 @@ func TestGenerateDownMigrationSQL_RestoresTheColumnThePriorDatabaseHeld(t *testi
 	}
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, database, platform.Postgres, must.Must(builtin.New()),
+		desired, database, platform.Postgres, builtintest.Runtime(),
 	))
 	c.Assert(upDiff.TablesModified, qt.HasLen, 1)
 	c.Assert(upDiff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
 	c.Assert(upDiff.TablesModified[0].ColumnsModified[0].Desired.Type, qt.Equals, "BIGINT")
 
 	up, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		upDiff, desired, platform.Postgres, capability.Postgres17(),
 	)
 	c.Assert(err, qt.IsNil)
 	c.Assert(up, qt.Contains, "BIGINT")
 
-	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	down, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, database, platform.Postgres, capability.Postgres17())
 	c.Assert(err, qt.IsNil)
 	// The server's own spelling, because prior is the database read: a rollback

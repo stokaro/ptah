@@ -2,6 +2,7 @@ package agentapi_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"ptah.run/internal/agentapi"
 	"ptah.run/internal/agentaudit"
+	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agenttarget"
 )
@@ -324,4 +326,34 @@ func TestReadDatabase_AnUnknownTargetIsRefusedBeforeConnecting(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, agenttarget.ErrUnknown)
 	c.Assert(dialed.Load(), qt.Equals, int64(0))
+}
+
+// An address that cannot be used is the operator's to correct, and the code says
+// so: a reference that no longer resolves, or that names another database than
+// at startup. Neither reaches a database.
+func TestReadDatabase_AnAddressThatCannotBeUsed_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		next string
+		err  error
+	}{
+		{name: "a reference that does not resolve", err: errors.New("no such file")},
+		{name: "another database", next: "postgres://app@db.internal/other"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			databaseURL, dialed := countingDatabase(c)
+			session := sessionOptions{targets: []agenttarget.Config{{
+				Name: "app", URL: databaseURL, Class: agentpolicy.ClassEphemeral,
+				Resolve: func() (string, error) { return test.next, test.err },
+			}}}.build(c)
+
+			_, err := session.ReadDatabase(t.Context(), agentapi.ReadDatabaseRequest{})
+
+			code, _ := agentdiag.CodeOf(err)
+			c.Assert(code, qt.Equals, agentdiag.CodeInvalidDatabaseURL)
+			c.Assert(dialed.Load(), qt.Equals, int64(0))
+		})
+	}
 }

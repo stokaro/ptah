@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -26,7 +26,7 @@ func TestConvert_ExclusionOwnsItsBackingIndex(t *testing.T) {
 		FeatureObjects:  must.Must(schemaext.NewObjects(schemaext.Object{Ref: ref, Value: &pgtable.ObservedExclusion{UsingMethod: "btree", Elements: "room WITH =", Comment: "Room schedule"}})),
 		FeatureCoverage: must.Must(pgtable.ExclusionCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
 	}
-	result, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), database, "postgres", must.Must(builtin.New()))
+	result, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), database, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Constraints, qt.HasLen, 0)
 	c.Assert(result.Indexes, qt.HasLen, 1)

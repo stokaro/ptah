@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemadoc"
 	"ptah.run/internal/schemaload"
+	"ptah.run/internal/schemascope"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -113,8 +114,12 @@ type observation struct {
 	// NotPlanned names each enum whose values stand in another order, which no
 	// plan changes. It is not a finding either.
 	NotPlanned []string
-	Err        error
-	Schema     *schemaSnapshot
+	// Undescribed are the schemas whose tables count as removed only because
+	// nobody named the schema. Their removals are findings, and without this
+	// they read like the removal of a table somebody dropped from the schema.
+	Undescribed []schemascope.Undescribed
+	Err         error
+	Schema      *schemaSnapshot
 }
 
 // schemaSnapshot is the declared schema as the page renders it, resolved with
@@ -283,6 +288,7 @@ func observationOf(result *schemaops.CompareResult, at time.Time) observation {
 		Undecided:   result.Undecided,
 		NotCompared: result.NotCompared(),
 		NotPlanned:  enumrebuild.KeptOrders(result.Diff),
+		Undescribed: result.Undescribed,
 	}
 }
 

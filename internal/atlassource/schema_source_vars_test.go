@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlassource"
@@ -153,7 +154,19 @@ env "local" {
 			c.Assert(err, qt.IsNil)
 			c.Assert(set.Sources, qt.HasLen, 1)
 			c.Check(set.Sources[0].VarsScoped, qt.Equals, test.wantScoped)
-			c.Check(set.Sources[0].VarValues, qt.DeepEquals, test.wantValues)
+			c.Check(textVars(set.Sources[0].VarValues), qt.DeepEquals, test.wantValues)
 		})
 	}
+}
+
+// textVars is a variable scope of text values, in a form DeepEquals compares.
+func textVars(values map[string]cty.Value) map[string]string {
+	if values == nil {
+		return nil
+	}
+	texts := make(map[string]string, len(values))
+	for name, value := range values {
+		texts[name] = value.AsString()
+	}
+	return texts
 }

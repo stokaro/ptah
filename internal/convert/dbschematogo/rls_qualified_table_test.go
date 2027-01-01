@@ -7,7 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -58,7 +58,7 @@ func rlsSchema(schemaName string) *catalog.Database {
 func TestConvert_EnablesRLSOnTheSchemaQualifiedTable(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), rlsSchema("app"), "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), rlsSchema("app"), "postgres", builtintest.Runtime()))
 
 	c.Assert(database.RLSEnabledTables, qt.HasLen, 1)
 	c.Assert(database.RLSEnabledTables[0].Table, qt.Equals, "app.users")
@@ -77,7 +77,7 @@ func TestConvert_EnablesRLSOnTheSchemaQualifiedTable(t *testing.T) {
 func TestConvert_LeavesAnUnqualifiedRLSTableAlone(t *testing.T) {
 	c := qt.New(t)
 
-	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), rlsSchema(""), "postgres", must.Must(builtin.New())))
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), rlsSchema(""), "postgres", builtintest.Runtime()))
 
 	c.Assert(database.RLSEnabledTables, qt.HasLen, 1)
 	c.Assert(database.RLSEnabledTables[0].Table, qt.Equals, "users")
@@ -107,7 +107,7 @@ func TestConvert_KeepsForceAndRestrictive(t *testing.T) {
 			schema.Tables[0].RLSForced = test.forced
 			schema.RLSPolicies[0].Restrictive = test.restrictive
 
-			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", must.Must(builtin.New())))
+			database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "postgres", builtintest.Runtime()))
 
 			c.Assert(database.RLSEnabledTables, qt.HasLen, 1)
 			c.Assert(database.RLSEnabledTables[0].Forced, qt.Equals, test.wantForced)

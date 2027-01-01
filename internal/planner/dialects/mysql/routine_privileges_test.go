@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -16,6 +15,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 	"ptah.run/migration/planner"
 )
@@ -61,7 +61,7 @@ func TestPlan_GivesBackThePrivilegesOnAReplacedMySQLRoutine(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 				replacedProcedure("rt", heldOnShopRt()...), dialect)
 
 			c.Assert(err, qt.IsNil)
@@ -85,7 +85,7 @@ func TestPlan_GivesBackThePrivilegesOnAQualifiedMySQLRoutine(t *testing.T) {
 		catalog.RoutineGrant{User: "svc", Host: "%", Schema: "shop", Name: "rt", Type: "PROCEDURE", Privileges: []string{"EXECUTE"}, ReaderMayGrant: true},
 	)
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.MySQL)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.MySQL)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements[2:], qt.DeepEquals, []string{"GRANT EXECUTE ON PROCEDURE `shop`.`rt` TO `svc`@`%`"})
@@ -96,7 +96,7 @@ func TestPlan_GivesBackThePrivilegesOnAQualifiedMySQLRoutine(t *testing.T) {
 func TestPlan_GivesBackNoMySQLRoutinePrivilegeOnAnotherTarget(t *testing.T) {
 	c := qt.New(t)
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 		replacedProcedure("rt", heldOnShopRt()...), platform.SQLServer)
 
 	c.Assert(err, qt.IsNil)
@@ -112,7 +112,7 @@ func TestPlan_MySQLRoutineGrantLeavesALaterDropUnguarded(t *testing.T) {
 	caps := capability.ForDialect(platform.MySQL)
 
 	nodes, err := mysql.NewForDialect(platform.MySQL, caps).WithStatementStyle(planext.StatementStyleExact).
-		GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+		GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities(platform.MySQL, caps, nodes...)
@@ -129,7 +129,7 @@ func TestPlan_RefusesToReplaceAMySQLRoutineWhosePrivilegesWereNotRead(t *testing
 	diff := replacedProcedure("rt")
 	diff.CurrentRoutinePrivileges = catalog.RoutinePrivileges{Refused: true}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.MariaDB)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.MariaDB)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*mariadb: cannot replace procedure rt: the account may not read mysql.procs_priv, `+
@@ -147,7 +147,7 @@ func TestPlan_ChangesATableWhereThePrivilegesOnRoutinesWereNotRead(t *testing.T)
 		CurrentRoutinePrivileges: catalog.RoutinePrivileges{Refused: true},
 	}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.MySQL)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.MySQL)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.DeepEquals, []string{"-- WARNING: This will delete all data!\nDROP TABLE IF EXISTS `t1`"})
@@ -162,7 +162,7 @@ func TestPlan_GivesBackThePrivilegesOnAReplacedMySQLRoutine_FailurePath(t *testi
 		ReaderMayGrant: true,
 	})
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.MySQL)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.MySQL)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*mysql: cannot grant "EXECUTE ON \*\.\* TO x; DROP" on procedure rt to "svc" again `+
@@ -200,7 +200,7 @@ func TestPlan_RefusesToReplaceAMySQLRoutineItMayNotGrantThePrivilegesOnAgain(t *
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()),
+			statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(),
 				replacedProcedure("p", test.grant), platform.MySQL)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
@@ -228,7 +228,7 @@ func TestPlan_GivesBackNoPrivilegeTheMySQLPlanRevokes(t *testing.T) {
 		{Role: "m_r", Privilege: "USAGE", ObjectType: "PROCEDURE", ObjectName: "rt", WithOption: true},
 	}
 
-	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.MariaDB)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, platform.MariaDB)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.DeepEquals, []string{

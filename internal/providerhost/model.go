@@ -120,14 +120,14 @@ func (t *target) commonSchema(schema *schemamodel.Database) ([]ast.Node, error) 
 		"Views", "MaterializedViews", "Sequences", "Roles", "Grants", "RevokedGrants"); err != nil {
 		return nil, err
 	}
+	if err := validateFieldOwners(schema); err != nil {
+		return nil, err
+	}
 	namespaces, err := t.declaredNamespaceCreations(schema)
 	if err != nil {
 		return nil, err
 	}
 	creations := make(difftypes.TableChanges, 0, len(schema.Tables))
-	if err := validateFieldOwners(schema); err != nil {
-		return nil, err
-	}
 	owners := make(map[string]bool, len(schema.Tables))
 	for _, table := range schema.Tables {
 		if owners[table.StructName] {

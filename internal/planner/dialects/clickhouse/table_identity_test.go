@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -65,7 +64,7 @@ func TestColumnDDLResolvesTheTableAcrossSchemaSpellings(t *testing.T) {
 			change.TableName = test.diffName
 			change.ColumnsAdded = difftypes.ColumnChanges{{StructName: "Event", Name: "note", Type: "String"}}
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				t.Context(), must.Must(builtin.New()),
+				t.Context(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{IdentifierSemantics: &semantics, TablesModified: []difftypes.TableDiff{change}}, "clickhouse",
 			)
 
@@ -88,7 +87,7 @@ func TestColumnDDLDoesNotGuessBetweenSchemas(t *testing.T) {
 	change.TableName = "app.events"
 	change.ColumnsAdded = difftypes.ColumnChanges{{StructName: "Event", Name: "note", Type: "String"}}
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		t.Context(), must.Must(builtin.New()),
+		t.Context(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{change}}, "clickhouse",
 	)
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
@@ -136,7 +135,7 @@ func TestCreateTableResolvesTheTableAcrossSchemaSpellings(t *testing.T) {
 			creations := difftypes.TableCreationsFor(declared, identifier.ForDialect("clickhouse"), "events")
 			creations[0].Name = test.diffName
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				&difftypes.SchemaDiff{TablesAdded: creations},
 
 				"clickhouse",
@@ -156,7 +155,7 @@ func TestCreateTableDoesNotGuessBetweenSchemas(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		&difftypes.SchemaDiff{TablesAdded: difftypes.TableCreationsFor(eventsTable("reporting"), identifier.ForDialect("clickhouse"), "app.events")},
 
 		"clickhouse",

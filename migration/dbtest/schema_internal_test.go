@@ -18,9 +18,9 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -49,7 +49,7 @@ func TestPreserveUnmanagedObjects_UsesIdentifierSemantics(t *testing.T) {
 		},
 	}
 
-	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "sqlite", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "sqlite", builtintest.Runtime().Selections()), qt.IsNil)
 
 	c.Assert(diff.IndexesRemoved, qt.DeepEquals, []difftypes.IndexRef{{
 		Name:      "idx_users_name",
@@ -79,7 +79,7 @@ func TestPreserveUnmanagedObjects_KeepsTheDefaultPrivilegesTheDatabaseHolds(t *t
 		granted, {Subject: ref, Value: &pgdefaultprivilege.Change{Revoked: []pgdefaultprivilege.Grant{{Privilege: "INSERT"}}}},
 		option, {Subject: ref, Value: &pgdefaultprivilege.Change{GrantOptionsRevoked: []string{"DELETE"}}},
 	}}
-	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", builtintest.Runtime().Selections()), qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.DeepEquals, []schemaext.ChangeRecord{granted, option})
 }
 
@@ -101,9 +101,9 @@ func TestPreserveUnmanagedObjects_NormalizesReplacementForPlanner(t *testing.T) 
 		}},
 	}
 
-	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", builtintest.Runtime().Selections()), qt.IsNil)
 	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "postgres",
 	)
 
@@ -146,7 +146,7 @@ func TestPreserveUnmanagedObjects_KeepsFeatureChangesThatAddState(t *testing.T) 
 		},
 	}
 
-	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", builtintest.Runtime().Selections()), qt.IsNil)
 
 	c.Assert(diff.FeatureChanges, qt.HasLen, 0)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
@@ -164,7 +164,7 @@ func TestPreserveUnmanagedObjects_KeepsAdditionsFromMixedDefaultPrivileges(t *te
 	}
 	snapshot := mixed.Copy()
 	diff := &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{{Subject: ref, Value: mixed}}}
-	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(preserveUnmanagedObjects(t.Context(), diff, "postgres", builtintest.Runtime().Selections()), qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.DeepEquals, []schemaext.ChangeRecord{{Subject: ref, Value: &pgdefaultprivilege.Change{
 		Before: snapshot.Before, Granted: []pgdefaultprivilege.Grant{{Privilege: "SELECT"}}, GrantOptionsAdded: []string{"UPDATE"},
 	}}})
@@ -180,7 +180,7 @@ func TestPreserveUnmanagedObjects_AllRemovalsAndTableProperties(t *testing.T) {
 		{TableName: "notes", CommentChange: &difftypes.CommentChange{}},
 		{TableName: "codes", CollationChange: &difftypes.CollationChange{}},
 	}
-	c.Assert(preserveUnmanagedObjects(c.Context(), diff, "postgres", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(preserveUnmanagedObjects(c.Context(), diff, "postgres", builtintest.Runtime().Selections()), qt.IsNil)
 	c.Assert(removals, qt.Not(qt.HasLen), 0)
 	for _, i := range removals {
 		c.Assert(fields.Field(i).Len(), qt.Equals, 0, qt.Commentf("%s", fields.Type().Field(i).Name))

@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -39,7 +38,7 @@ func TestToDBSchema_HoldsALiteralDefaultAsACatalogReportsIt(t *testing.T) {
 				Fields: []schemamodel.Field{field},
 			}
 
-			got, err := goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, must.Must(builtin.New()))
+			got, err := goschematodb.ToDBSchema(t.Context(), db, platform.Postgres, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Tables, qt.HasLen, 1)
@@ -72,7 +71,7 @@ func TestToDBSchema_HoldsABackslashAsTheDialectReportsIt(t *testing.T) {
 				Fields: []schemamodel.Field{key, field},
 			}
 
-			got, err := goschematodb.ToDBSchema(t.Context(), db, test.dialect, must.Must(builtin.New()))
+			got, err := goschematodb.ToDBSchema(t.Context(), db, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Tables, qt.HasLen, 1)

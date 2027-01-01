@@ -168,7 +168,7 @@ func TestSchemaPush_RefusesAnUnsupportedFormatBeforePushing(t *testing.T) {
 
 	c.Assert(got.code, qt.Equals, 2)
 	c.Assert(got.stdout, qt.Equals, "")
-	c.Assert(got.stderr, qt.Contains, `unsupported output format "yaml": expected text, json, or reference`)
+	c.Assert(got.stderr, qt.Contains, `invalid --format value "yaml": expected text, json, or reference`)
 	c.Assert(registry.Requests(), qt.Equals, int64(0))
 }
 

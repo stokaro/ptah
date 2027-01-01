@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/httpsource"
 	"ptah.run/internal/sourcearchive"
 )
@@ -26,9 +27,9 @@ func FetchHTTPS(ctx context.Context, raw string, f Flags, kind Kind) (httpsource
 			return httpsource.Result{}, fmt.Errorf("--%s is required for an https:// reference", required.name)
 		}
 	}
-	format, err := sourcearchive.ParseFormat(f.Format)
+	format, err := flagvalue.OneOf(FormatFlag, f.Format, sourcearchive.Formats...)
 	if err != nil {
-		return httpsource.Result{}, fmt.Errorf("--%s: %w", FormatFlag, err)
+		return httpsource.Result{}, err
 	}
 	credentials, err := httpsource.CredentialsFromEnvironment(os.Getenv)
 	if err != nil {

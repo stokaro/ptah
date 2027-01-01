@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -52,7 +51,7 @@ func heldTable(checks ...catalog.Constraint) *catalog.Database {
 // and its rollback.
 func planBothWays(c *qt.C, dialect string, desired *schemamodel.Database, current *catalog.Database) *generator.BidirectionalSchemaPlan {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect(dialect)
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 		catalog.ServerInfo{Dialect: dialect, Capabilities: caps}, nil, runtime)

@@ -18,7 +18,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -26,6 +25,7 @@ import (
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/envbool/envbooltest"
 	"ptah.run/internal/mssqlstorage"
 	migrationlint "ptah.run/migration/lint"
@@ -410,7 +410,7 @@ func TestStrictCEIgnoresOnlyInspectedSystemPlpgsqlExtension(t *testing.T) {
 // extension owner's object, and refuses one that holds another extension.
 func TestPrepareInspectedSchemaRemovesTheOwnedPlpgsqlBaseline(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := func(names ...string) *catalog.Database {
 		var objects []schemaext.Object
 		for _, name := range names {
@@ -479,8 +479,7 @@ func TestStrictCEIgnoresOnlyInspectedPostgresPublicUsageBaseline(t *testing.T) {
 
 func TestPrepareInspectedSchemaRemovesOnlyStrictPostgresBaselines(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	baseline := &catalog.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("plpgsql"),
 			pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.0"})))),
@@ -516,8 +515,7 @@ func TestPrepareInspectedSchemaRefusesTheUsageOfAnotherPublicSchema(t *testing.T
 	for _, schema := range []string{" public", "PUBLIC"} {
 		t.Run(schema, func(t *testing.T) {
 			c := qt.New(t)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			other := &catalog.Database{
 				Grants: []catalog.Grant{{
 					Role:       "PUBLIC",
@@ -829,8 +827,16 @@ func TestStrictCERefusesTheCABundleParameter(t *testing.T) {
 		c.Assert(atlascompatpolicy.StrictCE().ValidateURL(raw), qt.ErrorMatches, `.*does not support ssl-cert and ssl-key`)
 		c.Assert(atlascompatpolicy.Full().ValidateURL(raw), qt.IsNil)
 	})
+	t.Run("a mode without a private CA", func(t *testing.T) {
+		c := qt.New(t)
+		const raw = "mysql://app@localhost:3306/shop?ssl_mode=VERIFY_IDENTITY"
+		c.Assert(atlascompatpolicy.StrictCE().ValidateURL(raw), qt.ErrorMatches,
+			`Atlas Community Edition strict compatibility does not support the ssl-mode URL parameter`)
+		c.Assert(atlascompatpolicy.Full().ValidateURL(raw), qt.IsNil)
+	})
 	for _, rawURL := range []string{
 		"mysql://app@localhost:3306/shop?ssl-ca=/etc/mysql/ca.pem",
+		"mysql://app@localhost:3306/shop?ssl-ca=/etc/mysql/ca.pem&ssl-mode=VERIFY_CA",
 		" mariadb://app@localhost:3306/shop?tls=true&ssl-ca=ca.pem ",
 		"maria://app@tcp(localhost:3306)/shop?ssl-ca=/etc/mysql/ca.pem",
 		"mysql://app@localhost:3306/shop?SSL_CA=/etc/mysql/ca.pem",
@@ -1206,7 +1212,7 @@ func inspectedPublications(c *qt.C, names ...string) *catalog.Database {
 // planning loses it, so a live database on the desired side plans none.
 func TestStrictCEInspectedPublication_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	read := inspectedPublications(c, "supabase_realtime", "dbz_publication")
 	model := &schemamodel.Database{FeatureObjects: read.FeatureObjects}
 
@@ -1299,7 +1305,7 @@ func TestFullCompatibilityRetainsSQLServerStorage_HappyPath(t *testing.T) {
 func TestStrictCEAcceptsPostgresPublicDefaultsAfterUpgrade(t *testing.T) {
 	c := qt.New(t)
 	policy := atlascompatpolicy.StrictCE()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	snapshot := &catalog.Database{Grants: []catalog.Grant{
 		{Role: "PUBLIC", Privilege: "USAGE", ObjectName: "public", ObjectType: "SCHEMA"},
 		{Role: "PUBLIC", Privilege: "CREATE", ObjectName: "public", ObjectType: "SCHEMA"},

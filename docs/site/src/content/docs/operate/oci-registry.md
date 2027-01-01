@@ -387,14 +387,11 @@ type, and size; JSON output also contains annotations when present.
 bytes and does not interpret them.
 
 A registry that gained the referrers index after Ptah published through its
-durable tag holds attachments no other OCI client can find, and nothing about
-the artifact says so. `ptah oci reindex` repairs that by republishing the
-manifest: the content is byte-identical, so the digest does not move, and a
-registry serving the index builds the entry when it receives a manifest
-carrying a subject. The pass ends by asking the registry again, because one
-that accepted the manifest and built no entry looks exactly like one that did
-until somebody checks — anything still missing is reported as unrepaired rather
-than counted as fixed.
+durable tag holds attachments no other OCI client can find. `ptah oci reindex`
+republishes each manifest, and the registry then builds the index entry. The
+content is byte-identical, so the digest does not move. The command ends by
+asking the registry again. It reports an attachment that is still missing as
+unrepaired and exits nonzero.
 
 The subject follows the ordinary reference rules. An unqualified subject
 resolves to `:latest`, a tag resolves to its current manifest, and a digest
@@ -407,9 +404,8 @@ trusted local registry.
 
 Four questions come up before an artifact is applied, and each has a verb.
 
-**Which aliases exist?** `ptah oci tags` lists them. The aliases are what a
-promotion moves and what a pin replaces, so this is the view that says which of
-them a repository currently carries.
+**Which aliases exist?** `ptah oci tags` lists the aliases that a repository
+carries now.
 
 ```bash
 ptah oci tags oci://ghcr.io/acme/db
@@ -423,8 +419,8 @@ DIGEST=$(ptah oci resolve oci://ghcr.io/acme/db:latest)
 ptah migrations up --db-url "$DATABASE_URL" --migrations-dir "$DIGEST"
 ```
 
-Pinning is what makes the two commands describe the same artifact. A tag moved
-between them would otherwise change what runs without changing the pipeline.
+With the pin, both commands read the same artifact even when somebody moves the
+tag between them.
 
 **What does the artifact declare?** `ptah oci inspect` reads the manifest and
 stops there — the descriptor, the artifact type, the subject when the artifact
@@ -448,11 +444,14 @@ the registry rather than inferring it:
 ptah oci capabilities oci://ghcr.io/acme/db
 ```
 
-The question is put with the client pinned to the referrers API, so it cannot
-quietly fall back to the tag schema and report a success that came from
-somewhere else. A refusal naming the API as unsupported is the registry saying
-no; anything else is a failure to ask, and is reported as an error rather than
-as a no.
+The client is pinned to the referrers API, so it cannot fall back to the tag
+schema and report a false success. A refusal that names the API as unsupported
+is a no. Any other failure is reported as an error.
+
+These verbs, `tag` and `verify` also read an `oci-layout://` directory, except
+`capabilities`, which needs a registry. A layout reference selects by tag only:
+`resolve` prints the digest alone, and `verify` refuses the layout under
+`require_digest_pin`.
 
 ## Publish a desired schema
 
@@ -640,8 +639,12 @@ HCL names `managed-data.json` for inline declarations and retains the
 original file name for YAML declarations. Keep the pair together.
 `--schema-file` reads every table's rows from the layer beside the HCL,
 whether you name the HCL or the directory holding it. Neither file is written
-when the other cannot be, because a canonical HCL beside a missing row layer
-reads exactly like an artifact that declares no rows.
+when the other cannot be: an HCL without its row layer reads like an artifact
+that declares no rows.
+
+Release checks stay in the artifact. The receipt then prints a `Not written`
+line with the `ptah db verify --checks` reference that runs them, and `--json`
+lists `checks.sql` under `unwritten`.
 
 ### Pull without reading the schema
 

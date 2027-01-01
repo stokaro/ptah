@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -148,7 +147,7 @@ func TestGenerateSchemaDiffSQLStatements_KeyHoldingTheColumnKeysNameGoesFirst(t 
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, test.dialect,
 			)
 
@@ -224,7 +223,7 @@ func TestGenerateSchemaDiffSQLStatements_KeyUnderAnotherNameStaysWithTheRemovals
 			c := qt.New(t)
 
 			got, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				test.diff, test.dialect,
 			)
 

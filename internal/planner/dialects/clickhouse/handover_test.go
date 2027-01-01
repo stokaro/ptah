@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/clickhouse"
 )
 
@@ -50,7 +51,7 @@ func tableRemoved(name string) difftypes.TableRemoval {
 // out the comments the renderer writes above one.
 func planHeads(c *qt.C, diff *difftypes.SchemaDiff) []string {
 	c.Helper()
-	nodes, err := clickhouse.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := clickhouse.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("clickhouse", nodes...)
 	c.Assert(err, qt.IsNil)

@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -63,10 +63,10 @@ func TestGenerateDownMigration_RestoresTheDeleteColumnList(t *testing.T) {
 	desired.FeatureCoverage = must.Must(pgtable.DeleteColumnsCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	current.FeatureCoverage = must.Must(pgtable.DeleteColumnsCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		desired, current, "postgres", must.Must(builtin.New()),
+		desired, current, "postgres", builtintest.Runtime(),
 	))
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, desired, current, "postgres")
 
 	c.Assert(err, qt.IsNil)

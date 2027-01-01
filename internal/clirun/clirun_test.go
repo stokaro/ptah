@@ -31,23 +31,28 @@ func TestMain(m *testing.M) {
 }
 
 // smallTarget is the cheapest program Build can compile: gofmt, from the
-// toolchain every test already has. The tests that run a child test binary
-// build it there instead of Ptah, which is a hundred megabytes each time.
+// toolchain every test already has. The properties here hold for any program,
+// and Ptah is a hundred megabytes each time. cmd/ptah and cmd/ptah-compat test
+// that the shipped binaries start and refuse an unknown command.
 const smallTarget = clirun.Target("cmd/gofmt")
 
-// TestRun_HappyPath drives the real binary and reads back each stream on its
-// own.
-//
-// `version` is the cheapest command that proves the whole path: the binary
-// built, it ran, it wrote where it says it writes, and it exited 0.
+// otherSmallTarget is a second cheap program, for the test that needs two.
+const otherSmallTarget = clirun.Target("cmd/test2json")
+
+// unformatted is a Go file gofmt -l reports by name.
+const unformatted = "package x\nvar  a int\n"
+
+// TestRun_HappyPath reads back each stream of a program that succeeds: gofmt -l
+// names a file it would change on stdout and exits 0.
 func TestRun_HappyPath(t *testing.T) {
 	c := qt.New(t)
+	file := filepath.Join(c.TempDir(), "x.go")
+	c.Assert(os.WriteFile(file, []byte(unformatted), 0o600), qt.IsNil)
 
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{}, "version")
+	got := clirun.Run(c, smallTarget, clirun.Options{}, "-l", file)
 
 	c.Assert(got.ExitCode, qt.Equals, 0)
-	c.Assert(got.Stdout, qt.Contains, "Version:")
-	c.Assert(got.Stdout, qt.Contains, "Platform:")
+	c.Assert(strings.TrimSpace(got.Stdout), qt.Equals, file)
 	c.Assert(got.Stderr, qt.Equals, "")
 }
 
@@ -59,28 +64,27 @@ func TestRun_HappyPath(t *testing.T) {
 func TestRun_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{}, "no-such-command")
+	got := clirun.Run(c, smallTarget, clirun.Options{}, "-l", filepath.Join(c.TempDir(), "missing.go"))
 
-	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(got.Stderr, qt.Not(qt.Equals), "")
+	c.Assert(got.ExitCode, qt.Equals, 2)
+	c.Assert(got.Stderr, qt.Contains, "missing.go")
 	c.Assert(got.Stdout, qt.Equals, "")
 }
 
 // TestRun_RunsInTheDirectoryItIsGiven pins the option an end-to-end test needs
 // most.
 //
-// These commands read and write files relative to where they run, so a harness
-// that ignored Dir would measure the test process's directory and quietly agree
-// with whatever was already there.
+// These commands read and write files relative to where they run. The file is
+// named without its directory, so gofmt finds it only in the one Dir gives.
 func TestRun_RunsInTheDirectoryItIsGiven(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "x.go"), []byte(unformatted), 0o600), qt.IsNil)
 
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "ls", "--dir", ".")
+	got := clirun.Run(c, smallTarget, clirun.Options{Dir: dir}, "-l", "x.go")
 
-	c.Assert(got.ExitCode, qt.Not(qt.Equals), -1)
-	c.Assert(got.Stdout+got.Stderr, qt.Not(qt.Contains), filepath.Dir(dir)+"/..")
+	c.Assert(got.ExitCode, qt.Equals, 0)
+	c.Assert(strings.TrimSpace(got.Stdout), qt.Equals, "x.go")
 }
 
 // heldStdinChild is the child mode in which
@@ -127,8 +131,8 @@ func TestRun_HoldStdinStopsACommandThatReads(t *testing.T) {
 func TestBuild_CompilesOncePerTarget(t *testing.T) {
 	c := qt.New(t)
 
-	first := clirun.Build(c, clirun.Ptah)
-	second := clirun.Build(c, clirun.Ptah)
+	first := clirun.Build(c, smallTarget)
+	second := clirun.Build(c, smallTarget)
 
 	c.Assert(second, qt.Equals, first)
 	c.Assert(first, qt.Not(qt.Equals), "")
@@ -142,10 +146,10 @@ func TestBuild_CompilesOncePerTarget(t *testing.T) {
 func TestBuild_KeepsTargetsApart(t *testing.T) {
 	c := qt.New(t)
 
-	native := clirun.Build(c, clirun.Ptah)
-	compat := clirun.Build(c, clirun.Compat)
+	one := clirun.Build(c, smallTarget)
+	other := clirun.Build(c, otherSmallTarget)
 
-	c.Assert(compat, qt.Not(qt.Equals), native)
+	c.Assert(other, qt.Not(qt.Equals), one)
 }
 
 // TestBuildAs_NamesTheFileItIsAsked is what lets a test run ptah-compat under

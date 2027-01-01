@@ -6,10 +6,10 @@ import (
 	"io"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/goschema"
 	"ptah.run/core/planext"
@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
@@ -304,8 +305,8 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (
 	if err := validateTestSources(opts); err != nil {
 		return err
 	}
-	if opts.report != "" && !slices.Contains(testReportFormats, opts.report) {
-		return fmt.Errorf("unsupported report format %q: want text, json, or html", opts.report)
+	if opts.report, err = flagvalue.Optional(testReportFlag, opts.report, testReportFormatText, testReportFormats...); err != nil {
+		return err
 	}
 
 	// Loaded twice, deliberately. This first read validates the documents
@@ -831,13 +832,28 @@ func testServerDialect(ctx context.Context, dbURL string) (string, error) {
 
 // loadTestSchemaFiles reads files as dialect, with the explicit root a live
 // source uses. The URL is context; reading the files opens no connection.
+// Variables from [WithTestSchemaVars] replace the ones --var gives.
 func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, dialect string) (*schemamodel.Database, error) {
+	vars := opts.vars
+	values, scoped := ctx.Value(testSchemaVarsKey{}).(map[string]cty.Value)
+	if scoped {
+		vars = nil
+	}
 	return schemaload.LoadContext(ctx, schemaload.Options{
 		Owners:      opts.runtime,
-		SchemaFiles: files, Vars: opts.vars, PlainHTTP: opts.plainHTTP,
+		SchemaFiles: files, Vars: vars, VarValues: values, PlainHTTP: opts.plainHTTP,
 		Dialect: dialect, DatabaseURL: opts.dbURL,
 		SQLTypeNames: opts.sqlTypeNames,
 	})
+}
+
+type testSchemaVarsKey struct{}
+
+// WithTestSchemaVars carries the variables of the desired schema files across
+// the command adapter, with their types. The files then read these values alone,
+// also when there are none, and --var stays with the test files.
+func WithTestSchemaVars(ctx context.Context, values map[string]cty.Value) context.Context {
+	return context.WithValue(ctx, testSchemaVarsKey{}, values)
 }
 
 type testProjectEnvKey struct{}

@@ -94,7 +94,7 @@ type contextSizes struct {
 
 // runContext prints the boundary report.
 func runContext(cmd *cobra.Command, opts *contextOptions, question string) error {
-	if err := validateFormat(cmd, opts.format); err != nil {
+	if err := readFormat(cmd, &opts.format); err != nil {
 		return err
 	}
 	provider, err := resolveProvider(cmd, opts.profile, opts.model)

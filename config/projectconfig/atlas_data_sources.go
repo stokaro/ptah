@@ -92,14 +92,11 @@ func (p atlasParser) resolveExternalSchemaDataSource(block *hclsyntax.Block) (ct
 }
 
 func (p atlasParser) sqlDataSource(block *hclsyntax.Block) (_ cty.Value, resultErr error) {
-	if err := validateAtlasDataSourceBody(block, "url", "query", "args"); err != nil {
-		return cty.NilVal, err
-	}
-	rawURL, err := p.requiredDataSourceString(block, "url")
+	rawURL, err := p.stringAttr("url", block.Body.Attributes["url"])
 	if err != nil {
 		return cty.NilVal, err
 	}
-	query, err := p.requiredDataSourceString(block, "query")
+	query, err := p.stringAttr("query", block.Body.Attributes["query"])
 	if err != nil {
 		return cty.NilVal, err
 	}
@@ -250,13 +247,7 @@ func atlasSQLResult(values []cty.Value) (cty.Value, error) {
 }
 
 func (p atlasParser) externalDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateAtlasDataSourceBody(block, "program", "working_dir", "timeout"); err != nil {
-		return cty.NilVal, err
-	}
-	attr, ok := block.Body.Attributes["program"]
-	if !ok {
-		return cty.NilVal, missingAtlasDataSourceAttr(block, "program")
-	}
+	attr := block.Body.Attributes["program"]
 	program, err := p.stringListAttr("program", attr)
 	if err != nil {
 		return cty.NilVal, err
@@ -326,10 +317,7 @@ func (p atlasParser) externalDataSourceError(
 }
 
 func (p atlasParser) runtimeVariableDataSource(block *hclsyntax.Block) (_ cty.Value, resultErr error) {
-	if err := validateAtlasDataSourceBody(block, "url"); err != nil {
-		return cty.NilVal, err
-	}
-	rawURL, err := p.requiredDataSourceString(block, "url")
+	rawURL, err := p.stringAttr("url", block.Body.Attributes["url"])
 	if err != nil {
 		return cty.NilVal, err
 	}
@@ -388,10 +376,7 @@ func atlasRuntimeVariableURL(rawURL string) (string, time.Duration, error) {
 }
 
 func (p atlasParser) templateDirectoryDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateAtlasDataSourceBody(block, "path", "vars"); err != nil {
-		return cty.NilVal, err
-	}
-	rawPath, err := p.requiredDataSourceString(block, "path")
+	rawPath, err := p.stringAttr("path", block.Body.Attributes["path"])
 	if err != nil {
 		return cty.NilVal, err
 	}
@@ -642,6 +627,10 @@ func validateAtlasDataSourceBody(block *hclsyntax.Block, allowed ...string) erro
 	return nil
 }
 
+// validateAtlasDataSourceShape checks the names a data block uses without
+// evaluating any of them. It runs for every declared block, referenced or not,
+// and it is the only statement of the attributes each source takes: a resolver
+// reads a block that passed it.
 func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 	typ := block.Labels[0]
 	switch typ {
@@ -669,13 +658,22 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 	case "template_dir":
 		return validateRequiredAtlasDataSourceAttrs(block, []string{"path"}, "path", "vars")
 	case "aws_rds_token":
-		return validateAWSRDSTokenShape(block)
+		return validateRequiredAtlasDataSourceAttrs(
+			block, []string{"endpoint", "username"}, "endpoint", "username", "region", "profile",
+		)
 	case "azure_db_token":
-		return validateAzureDBTokenShape(block)
+		// Both attributes are optional. Any other name is refused rather than
+		// ignored, so a misspelled `tenant` cannot sign in to the wrong tenant
+		// unnoticed.
+		return validateAtlasDataSourceBody(block, "tenant_id", "scope")
 	case "databricks_lakebase_token":
 		return validateRequiredAtlasDataSourceAttrs(block, []string{"endpoint"}, "endpoint", "profile")
 	case "composite_schema":
 		return validateCompositeSchemaShape(block)
+	case "cloud_databases":
+		// Ptah cannot resolve this source whatever its body holds. An env that
+		// reads it is refused by name, before any input is evaluated.
+		return nil
 	case "gcp_cloudsql_token":
 		// No body schema, and none required: the pinned community binary
 		// decodes a block carrying an unrecognized attribute and goes
@@ -693,18 +691,6 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 	}
 }
 
-// validateAtlasDataSourceDeclarationShape validates the syntax Ptah knows
-// without executing a data source. Recognized cloud sources stay lazy because
-// this compatibility layer does not implement their runtime contracts yet.
-func validateAtlasDataSourceDeclarationShape(block *hclsyntax.Block) error {
-	// cloud_databases is unavailable even with a valid body. Refuse it only
-	// when the selected environment reads it, before evaluating any of its inputs.
-	if block.Labels[0] == "cloud_databases" {
-		return nil
-	}
-	return validateAtlasDataSourceShape(block)
-}
-
 func validateRequiredAtlasDataSourceAttrs(
 	block *hclsyntax.Block,
 	required []string,
@@ -719,14 +705,6 @@ func validateRequiredAtlasDataSourceAttrs(
 		}
 	}
 	return nil
-}
-
-func (p atlasParser) requiredDataSourceString(block *hclsyntax.Block, name string) (string, error) {
-	attr, ok := block.Body.Attributes[name]
-	if !ok {
-		return "", missingAtlasDataSourceAttr(block, name)
-	}
-	return p.stringAttr(name, attr)
 }
 
 func missingAtlasDataSourceAttr(block *hclsyntax.Block, name string) error {
@@ -763,14 +741,11 @@ func (p atlasParser) dataSourceError(
 // diagnostic: a signing or credential failure that echoed the token would put
 // a live credential in a log line.
 func (p atlasParser) awsRDSTokenDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateAWSRDSTokenShape(block); err != nil {
-		return cty.NilVal, err
-	}
-	endpoint, err := p.requiredDataSourceString(block, "endpoint")
+	endpoint, err := p.stringAttr("endpoint", block.Body.Attributes["endpoint"])
 	if err != nil {
 		return cty.NilVal, err
 	}
-	username, err := p.requiredDataSourceString(block, "username")
+	username, err := p.stringAttr("username", block.Body.Attributes["username"])
 	if err != nil {
 		return cty.NilVal, err
 	}
@@ -839,28 +814,12 @@ func (p atlasParser) recordSensitiveValue(value string) {
 	)
 }
 
-// validateAWSRDSTokenShape is the single statement of the block's schema.
-//
-// It is one function because the shape is asked for twice -- once when a
-// declaration is validated and once when it is resolved -- and two copies of
-// an attribute list are two lists that drift.
-func validateAWSRDSTokenShape(block *hclsyntax.Block) error {
-	return validateRequiredAtlasDataSourceAttrs(
-		block,
-		[]string{"endpoint", "username"},
-		"endpoint", "username", "region", "profile",
-	)
-}
-
 // azureDBTokenDataSource mints a Microsoft Entra access token for an Azure
 // database, which the env writes as the password of its URL.
 //
 // The value joins the sensitive set before it can reach a diagnostic, as the
 // RDS token does: it is a live credential for as long as it lasts.
 func (p atlasParser) azureDBTokenDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateAzureDBTokenShape(block); err != nil {
-		return cty.NilVal, err
-	}
 	tenantID, err := p.optionalAtlasDataSourceString(block, "tenant_id")
 	if err != nil {
 		return cty.NilVal, err
@@ -878,13 +837,6 @@ func (p atlasParser) azureDBTokenDataSource(block *hclsyntax.Block) (cty.Value, 
 	}
 	p.recordSensitiveValue(token)
 	return cty.StringVal(token), nil
-}
-
-// validateAzureDBTokenShape checks the block's syntax without minting: both
-// attributes are optional, and any other name is refused rather than ignored,
-// so a misspelled `tenant` cannot sign in to the wrong tenant unnoticed.
-func validateAzureDBTokenShape(block *hclsyntax.Block) error {
-	return validateRequiredAtlasDataSourceAttrs(block, nil, "tenant_id", "scope")
 }
 
 // azureDBTokenRefusal is the pinned community binary's refusal of the data
@@ -916,11 +868,6 @@ func azureDBTokenRefusal() error {
 // [bindRemoteDirectories]. Deferring the pull is also what migration.dir does,
 // for the reason given at [atlasParser.migrationDirValue].
 func (p atlasParser) remoteDirectoryDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateRequiredAtlasDataSourceAttrs(
-		block, []string{"name"}, "name", "tag", "version",
-	); err != nil {
-		return cty.NilVal, err
-	}
 	reference, err := p.remoteArtifactReference(block)
 	if err != nil {
 		return cty.NilVal, err
@@ -1004,8 +951,6 @@ const RemoteSchemaMarkerScheme = "ptah-remote-schema"
 // project addressing a migration directory and a schema in the same namespace
 // cannot have the two disagree about what `version` means.
 func (p atlasParser) remoteSchemaDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	// The block's shape is checked by the data-source shape validator, which
-	// runs for a declaration whether or not anything references it.
 	reference, err := p.remoteArtifactReference(block)
 	if err != nil {
 		return cty.NilVal, err
@@ -1026,7 +971,7 @@ func (p atlasParser) remoteSchemaDataSource(block *hclsyntax.Block) (cty.Value, 
 // means. Only the reference's own mistakes are refused here; where it is read
 // from depends on a repo block parsed later.
 func (p atlasParser) remoteArtifactReference(block *hclsyntax.Block) (string, error) {
-	name, err := p.requiredDataSourceString(block, "name")
+	name, err := p.stringAttr("name", block.Body.Attributes["name"])
 	if err != nil {
 		return "", err
 	}
@@ -1063,10 +1008,7 @@ func (p atlasParser) programTimeout(attr *hclsyntax.Attribute) (time.Duration, e
 }
 
 func (p atlasParser) lakebaseTokenDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateAtlasDataSourceShape(block); err != nil {
-		return cty.NilVal, err
-	}
-	endpoint, err := p.requiredDataSourceString(block, "endpoint")
+	endpoint, err := p.stringAttr("endpoint", block.Body.Attributes["endpoint"])
 	if err != nil {
 		return cty.NilVal, err
 	}

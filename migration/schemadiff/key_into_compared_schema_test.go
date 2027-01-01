@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -59,7 +58,7 @@ func TestCompareWithDatabaseInfo_KeyIntoAnUncomparedSchema_HappyPath(t *testing.
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), ordersIntoCRM(), test.database, catalog.ServerInfo{Dialect: test.dialect, Schema: "public"}, nil, must.Must(builtin.New()),
+				t.Context(), ordersIntoCRM(), test.database, catalog.ServerInfo{Dialect: test.dialect, Schema: "public"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -99,7 +98,7 @@ func TestCompareWithDatabaseInfo_KeyIntoAComparedSchema_FailurePath(t *testing.T
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
-				t.Context(), ordersIntoCRM(), test.database, catalog.ServerInfo{Dialect: test.dialect, Schema: "public"}, nil, must.Must(builtin.New()),
+				t.Context(), ordersIntoCRM(), test.database, catalog.ServerInfo{Dialect: test.dialect, Schema: "public"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -163,7 +162,7 @@ func TestCompareWithDatabaseInfo_KeyIntoTheConnectionsSchema_HappyPath(t *testin
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), ordersBesideCustomers(test.reference), test.database,
-				catalog.ServerInfo{Dialect: test.dialect, Schema: test.schema}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, Schema: test.schema}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -200,7 +199,7 @@ func TestCompareWithDatabaseInfo_KeyIntoTheConnectionsSchema_FailurePath(t *test
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), ordersInto(test.reference), test.database,
-				catalog.ServerInfo{Dialect: test.dialect, Schema: test.schema}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect, Schema: test.schema}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -233,7 +232,7 @@ func TestCompareWithDatabaseInfo_KeyIntoAComparedSchemaSpelledAnotherWay_Failure
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), ordersInto(test.reference), database,
-				catalog.ServerInfo{Dialect: "oracle", Schema: "APP"}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: "oracle", Schema: "APP"}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -254,7 +253,7 @@ func TestCompareWithDatabaseInfo_KeyIntoAnotherAccount_HappyPath(t *testing.T) {
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(
 		t.Context(), ordersInto(`"crm".customers`), database,
-		catalog.ServerInfo{Dialect: "oracle", Schema: "APP"}, nil, must.Must(builtin.New()),
+		catalog.ServerInfo{Dialect: "oracle", Schema: "APP"}, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

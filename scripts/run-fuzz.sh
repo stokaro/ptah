@@ -24,12 +24,18 @@ target="$1"
 fuzztime="$2"
 package="$3"
 
-output="$("${FUZZ_RUNNER:-go}" test -run '^$' -fuzz="$target" -fuzztime="$fuzztime" -timeout=15m "$package" 2>&1)"
+output="$("${FUZZ_RUNNER:-go}" test -run '^$' -fuzz="^${target}\$" -fuzztime="$fuzztime" -timeout=15m "$package" 2>&1)"
 status=$?
 printf '%s\n' "$output"
 
 if [ "$status" -eq 0 ]; then
-	exit 0
+	# go test also exits 0 when it found no such target, for example behind a
+	# build tag, and when the time ran out while it still read the seeds.
+	if printf '%s' "$output" | grep -q 'now fuzzing with'; then
+		exit 0
+	fi
+	printf 'run-fuzz: %s passed without fuzzing anything\n' "$target" >&2
+	exit 1
 fi
 
 if printf '%s' "$output" | grep -q 'Failing input written to'; then

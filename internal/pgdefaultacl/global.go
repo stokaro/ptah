@@ -332,50 +332,25 @@ var classCodes = map[string]string{
 }
 
 // ReadGlobalResets returns the statements that return every global default to
-// the built-in one, read from pg_default_acl: for each grantee a row differs
-// on, one ALTER DEFAULT PRIVILEGES without IN SCHEMA that revokes everything,
-// and for a grantee the built-in default holds something, a second that grants
-// it back -- ALL to the owner, EXECUTE on functions and USAGE on types to
-// PUBLIC. The server removes a global row once it equals the built-in default
-// again, so after them pg_default_acl holds no global row.
+// the built-in one, from the rows [ReadGlobalRows] reads: for each grantee a
+// row differs on, one ALTER DEFAULT PRIVILEGES without IN SCHEMA that revokes
+// everything, and for a grantee the built-in default holds something, a second
+// that grants it back -- ALL to the owner, EXECUTE on functions and USAGE on
+// types to PUBLIC. The server removes a global row once it equals the built-in
+// default again, so after them pg_default_acl holds no global row.
 //
 // A global default applies in every schema, so only a cleanup that owns the
 // whole database runs them; one scoped to some schemas does not own it. The
 // caller decides whether the server has pg_default_acl at all, as for
 // [ReadRevokes]. CockroachDB is read through [ReadGlobalResetsFromShow].
 func ReadGlobalResets(ctx context.Context, q Querier) ([]Revoke, error) {
-	query := `
-		SELECT
-			pg_get_userbyid(d.defaclrole) AS grantor,
-			` + ObjectTypeSQL("d") + ` AS object_type,
-			` + ListSQL("d") + ` AS acl,
-			` + BuiltinListSQL("d") + ` AS builtin
-		FROM pg_default_acl d
-		WHERE ` + GlobalSQL("d")
-	rows, err := q.QueryContext(ctx, query)
+	rows, err := ReadGlobalRows(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query global default privileges: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
 	var resets []Revoke
-	for rows.Next() {
-		var grantor, objectType, acl, builtin string
-		if err := rows.Scan(&grantor, &objectType, &acl, &builtin); err != nil {
-			return nil, fmt.Errorf("failed to scan global default privileges: %w", err)
-		}
-		held, err := aclitem.ParseJSON(acl)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read the global default privileges %s set on %s: %w", grantor, objectType, err)
-		}
-		base, err := aclitem.ParseJSON(builtin)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read the built-in default privileges of %s on %s: %w", grantor, objectType, err)
-		}
-		resets = append(resets, globalResets(grantor, objectType, deltaGrantees(GlobalDeltas(held, base)))...)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to iterate global default privileges: %w", err)
+	for _, row := range rows {
+		resets = append(resets, globalResets(row.Grantor, row.ObjectType, deltaGrantees(GlobalDeltas(row.ACL, row.Builtin)))...)
 	}
 	sortResets(resets)
 	return resets, nil
@@ -428,15 +403,16 @@ func deltaGrantees(deltas []Delta) []string {
 func globalResets(grantor, objectType string, grantees []string) []Revoke {
 	grantees = slices.Sorted(slices.Values(grantees))
 	class := classCodes[objectType]
+	key := rowKey{grantor: grantor, objectType: objectType}
 	var resets []Revoke
 	for _, grantee := range grantees {
 		reset := Revoke{Grantor: grantor, Class: class, Grantee: grantee}
 		revoke := reset
-		revoke.Statement = globalStatement("REVOKE ALL PRIVILEGES ON "+objectType+" FROM", grantor, grantee)
+		revoke.Statement = revokeAllStatement(key, grantee)
 		resets = append(resets, revoke)
 		if restored := builtinPrivileges(objectType, grantor, grantee); restored != "" {
 			grant := reset
-			grant.Statement = globalStatement("GRANT "+restored+" ON "+objectType+" TO", grantor, grantee)
+			grant.Statement = defaultPrivilegeStatement(key, "GRANT "+restored+" ON "+objectType+" TO", grantee)
 			resets = append(resets, grant)
 		}
 	}
@@ -460,14 +436,4 @@ func builtinPrivileges(objectType, grantor, grantee string) string {
 	default:
 		return ""
 	}
-}
-
-// globalStatement spells an ALTER DEFAULT PRIVILEGES without IN SCHEMA: the
-// grantor clause, then action, then the grantee, PUBLIC for the empty one.
-func globalStatement(action, grantor, grantee string) string {
-	granteeClause := Public
-	if grantee != "" {
-		granteeClause = quote(grantee)
-	}
-	return "ALTER DEFAULT PRIVILEGES FOR ROLE " + quote(grantor) + " " + action + " " + granteeClause
 }

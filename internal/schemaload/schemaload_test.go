@@ -558,17 +558,17 @@ tables:
 	c.Assert(compositeRender, qt.DeepEquals, handMergedRender)
 
 	emptyDatabase := &catalog.Database{}
-	compositeDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), composite, emptyDatabase, "postgres", must.Must(builtin.New())))
-	handMergedDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), handMerged, emptyDatabase, "postgres", must.Must(builtin.New())))
+	compositeDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), composite, emptyDatabase, "postgres", builtintest.Runtime()))
+	handMergedDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), handMerged, emptyDatabase, "postgres", builtintest.Runtime()))
 	c.Assert(compositeDiff, qt.DeepEquals, handMergedDiff)
 
 	compositeMigration, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		compositeDiff, "postgres",
 	)
 	c.Assert(err, qt.IsNil)
 	handMergedMigration, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		handMergedDiff, "postgres",
 	)
 	c.Assert(err, qt.IsNil)

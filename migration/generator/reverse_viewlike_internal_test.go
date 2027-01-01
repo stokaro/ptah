@@ -18,7 +18,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -126,7 +126,7 @@ func TestGenerateDownMigrationSQL_DropsViewLikeObjectsCreatedByUp(t *testing.T) 
 	schema := viewLikeGoSchemaWithObjects(revViewBody, revMatViewBody, revTriggerBody)
 	db := viewLikeDBWithTableOnly()
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, db, "postgres", must.Must(builtin.New()),
+		schema, db, "postgres", builtintest.Runtime(),
 	))
 
 	c.Assert(upDiff.ViewsAdded.Names(), qt.DeepEquals, []string{"rev_active_users"})
@@ -137,7 +137,7 @@ func TestGenerateDownMigrationSQL_DropsViewLikeObjectsCreatedByUp(t *testing.T) 
 	c.Assert(upDiff.TriggersAdded[0].Desired.Name, qt.Equals, "rev_touch",
 		qt.Commentf("an addition carries the declaration it renders from (stokaro/ptah#2315)"))
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, db, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)
@@ -178,7 +178,7 @@ func TestGenerateDownMigrationSQL_RestoresViewLikeObjectsDroppedByUp(t *testing.
 	db := viewLikeDBWithObjects(revViewBody, revMatViewBody, revTriggerBody)
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, db, "postgres", must.Must(builtin.New()),
+		schema, db, "postgres", builtintest.Runtime(),
 	))
 
 	c.Assert(upDiff.ViewsRemoved.Names(), qt.DeepEquals, []string{"rev_active_users"})
@@ -187,7 +187,7 @@ func TestGenerateDownMigrationSQL_RestoresViewLikeObjectsDroppedByUp(t *testing.
 		{TriggerName: "rev_touch", TableName: "rev_view_users"},
 	})
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, db, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)
@@ -228,13 +228,13 @@ func TestGenerateDownMigrationSQL_ModifiedViewRollbackDropsInsteadOfReplacing(t 
 	db := viewLikeDBWithObjects(oldBody, revMatViewBody, revTriggerBody)
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, db, "postgres", must.Must(builtin.New()),
+		schema, db, "postgres", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.ViewsModified, qt.HasLen, 1)
 	c.Assert(upDiff.ViewsModified[0].ViewName, qt.Equals, "rev_active_users")
 
 	upSQL, err := upMigrationSQL(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		upDiff, schema, "postgres",
 	)
 	c.Assert(err, qt.IsNil)
@@ -242,7 +242,7 @@ func TestGenerateDownMigrationSQL_ModifiedViewRollbackDropsInsteadOfReplacing(t 
 	// the up direction keeps the dependency-preserving replace.
 	c.Assert(legacyRenderedSQL(upSQL), qt.Contains, "CREATE OR REPLACE VIEW rev_active_users")
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, db, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)
@@ -292,11 +292,11 @@ func TestGenerateDownMigrationSQL_ModifiedViewKeepsLegalReplace(t *testing.T) {
 	db := viewLikeDBWithObjects(oldBody, revMatViewBody, revTriggerBody)
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, db, "postgres", must.Must(builtin.New()),
+		schema, db, "postgres", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.ViewsModified, qt.HasLen, 1)
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, db, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)
@@ -332,12 +332,12 @@ func TestGenerateDownMigrationSQL_ModifiedMatViewAndTriggerRollback(t *testing.T
 	db := viewLikeDBWithObjects(revViewBody, oldMatView, oldTrigger)
 
 	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		schema, db, "postgres", must.Must(builtin.New()),
+		schema, db, "postgres", builtintest.Runtime(),
 	))
 	c.Assert(upDiff.MaterializedViewsModified, qt.HasLen, 1)
 	c.Assert(upDiff.TriggersModified, qt.HasLen, 1)
 
-	downSQL, err := downMigrationSQL(t.Context(), must.Must(builtin.New()),
+	downSQL, err := downMigrationSQL(t.Context(), builtintest.Runtime(),
 		upDiff, schema, db, "postgres")
 	c.Assert(err, qt.IsNil)
 	downSQL = legacyRenderedSQL(downSQL)

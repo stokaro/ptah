@@ -44,7 +44,6 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/routineloss"
 	"ptah.run/internal/rundiag"
-	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
@@ -1532,36 +1531,19 @@ func comparesTwoServers(fromState, toState schemastate.State) bool {
 // supplies the path needed to render database permissions; retain it only
 // as comparison context, never as part of the portable desired schema.
 //
-// The engines this applies to name objects by absolute paths under a database
-// root, and the root is the one their root reader reads from the dev URL; see
-// [schemafile.RootReader]. A dev URL that names none is refused in the
-// reader's words. An engine an executable provider serves has no root reader:
-// its provider interprets the dev URL (schemaext.DatabaseContext), and the root
-// is the one authored references are read against, SourceDatabase.
+// It applies to an engine that an executable provider serves and whose objects
+// are named by absolute paths under a database root. The provider interprets
+// the dev URL (schemaext.DatabaseContext), and the root is the one authored
+// references are read against, SourceDatabase. A built-in engine has no root.
 func setDiffRoot(ctx context.Context, dialect, devURL string, current *catalog.Database, contexts schemaext.DatabaseContextResolver) error {
-	if current.DatabasePath != "" || devURL == "" {
+	if current.DatabasePath != "" || devURL == "" || contexts == nil || platform.NormalizeDialect(dialect) != "" {
 		return nil
 	}
-	reader, err := schemafile.RootReader(dialect)
+	bound, err := contexts.ResolveDatabaseContext(ctx, schemaext.DatabaseContextRequest{Target: dialect, Address: devURL})
 	if err != nil {
 		return err
 	}
-	if reader == nil {
-		if contexts == nil || platform.NormalizeDialect(dialect) != "" {
-			return nil
-		}
-		bound, err := contexts.ResolveDatabaseContext(ctx, schemaext.DatabaseContextRequest{Target: dialect, Address: devURL})
-		if err != nil {
-			return err
-		}
-		current.DatabasePath = bound.SourceDatabase
-		return nil
-	}
-	root, err := schemafile.SourceRoot(dialect, devURL)
-	if err != nil {
-		return reader.DiffRefusal()
-	}
-	current.DatabasePath = root
+	current.DatabasePath = bound.SourceDatabase
 	return nil
 }
 

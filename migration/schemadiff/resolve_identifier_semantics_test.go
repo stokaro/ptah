@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
@@ -12,7 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -29,7 +28,7 @@ func TestResolveIdentifierSemantics_PairsTwoDocumentsAsTheServerDoes_HappyPath(t
 	for _, test := range caseOnlyNamesakes() {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			semantics, err := schemadiff.ResolveIdentifierSemantics(c.Context(), caseInsensitiveDatabase, test.desired, test.held, runtime)
 			c.Assert(err, qt.IsNil)
 			opts := config.DefaultCompareOptions()
@@ -62,7 +61,7 @@ func TestResolveIdentifierSemantics_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			semantics, err := schemadiff.ResolveIdentifierSemantics(c.Context(), test.resolver, test.desired, test.held, must.Must(builtin.New()))
+			semantics, err := schemadiff.ResolveIdentifierSemantics(c.Context(), test.resolver, test.desired, test.held, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(semantics.IsZero(), qt.IsTrue)
@@ -86,7 +85,7 @@ func TestConnection_NilIsRefused_FailurePath(t *testing.T) {
 		t.Run(test.name+" to CompareWithDatabase", func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDatabase(c.Context(), test.conn, desired, held, nil, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDatabase(c.Context(), test.conn, desired, held, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `.*comparison requires a database connection`)
@@ -95,7 +94,7 @@ func TestConnection_NilIsRefused_FailurePath(t *testing.T) {
 		t.Run(test.name+" to CompareWithDatabaseReportingUndecidedAdditions", func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, _, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(c.Context(), test.conn, desired, held, nil, must.Must(builtin.New()))
+			diff, _, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(c.Context(), test.conn, desired, held, nil, builtintest.Runtime())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(diff, qt.IsNil)
@@ -148,7 +147,7 @@ func TestValidateDesiredSchema_SQLServerOfflineNonASCIIDeclarations_FailurePath(
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := schemadiff.ValidateDesiredSchema(c.Context(), must.Must(builtin.New()), test.desired,
+			err := schemadiff.ValidateDesiredSchema(c.Context(), builtintest.Runtime(), test.desired,
 				catalog.ServerInfo{Dialect: platform.SQLServer})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -164,7 +163,7 @@ func TestCompareWithDatabase_SQLServerNonASCIIDeclarations_HappyPath(t *testing.
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, nonASCIIViews("Größe", "v2"),
-		&catalog.Database{}, nil, must.Must(builtin.New()))
+		&catalog.Database{}, nil, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(namedObjectChanges(diff), qt.DeepEquals, []string{"view added Größe", "view added v2"})

@@ -12,8 +12,9 @@ import (
 // MoveDirNoReplace publishes the directory at oldPath as newPath and refuses an
 // entry that already exists there, of any kind. Both paths must be absolute.
 //
-// MoveFileNoReplace cannot do this: it claims the destination with os.Link,
-// and hard links to directories are not permitted.
+// MoveFileNoReplace cannot do this: where the filesystem has no conditional
+// rename it claims the destination with os.Link, and hard links to directories
+// are not permitted.
 //
 // os.Rename already refuses an existing destination here -- measured on APFS
 // and on ext4, a non-empty directory renamed onto an existing empty directory
@@ -35,14 +36,7 @@ func MoveDirNoReplace(oldPath, newPath string) error {
 			newPath,
 		)
 	}
-	return classifyConditionalRename(
-		"renameat-noreplace",
-		oldPath,
-		newPath,
-		withDirFD(filepath.Dir(newPath), func(dirfd int) error {
-			return renameNoReplaceAt(dirfd, oldPath, newPath)
-		}),
-	)
+	return renamePathNoReplace(oldPath, newPath)
 }
 
 // withDirFD runs fn with a descriptor for dir, borrowed under

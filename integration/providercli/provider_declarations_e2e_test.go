@@ -52,6 +52,23 @@ func TestProviderRendersCompleteAuthoredSchemaWithoutSession(t *testing.T) {
 	c.Assert(request.Schema.Indexes[0].Name, qt.Equals, "by_id")
 }
 
+// A render through the declaration services starts from a database that holds
+// the engine's default schema alone. The schema a session resolved is one the
+// script has to create, which this engine cannot, so a render for that session
+// refuses it rather than leave it out.
+func TestProviderAuthoredRenderRefusesTheSessionSchema(t *testing.T) {
+	c := qt.New(t)
+	_, runtime := yamlProviderEnvironment(c, "operation-models", []string{"FIXTURE_RENDER_MODE=declarations"})
+	request := authoredRequest(c, runtime, "standalone")
+	request.Identifiers.DefaultSchema = "app"
+	request.Schema.Schemas = []schemamodel.Schema{{Name: "main"}, {Name: "app"}}
+
+	rendered, err := runtime.RenderSchema(c.Context(), request)
+
+	c.Assert(err, qt.ErrorMatches, `.*schema "app" on the fixture engine, whose provider does not carry namespaces \(schema\.common-namespaces\).*`)
+	c.Assert(rendered, qt.DeepEquals, renderer.SchemaResult{})
+}
+
 func TestProviderAuthoredRefusalsDiscardTheCompleteSchema(t *testing.T) {
 	c := qt.New(t)
 	_, runtime := yamlProviderEnvironment(c, "operation-models", []string{"FIXTURE_RENDER_MODE=declarations"})

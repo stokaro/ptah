@@ -9,8 +9,8 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemastats"
 )
 
@@ -51,7 +51,7 @@ func TestCollect_CountsTheOwnersTypes(t *testing.T) {
 func TestCollect_KeepsTheTypeMetricsAmongTheCommonOnes(t *testing.T) {
 	c := qt.New(t)
 
-	stats, err := schemastats.Collect(c.Context(), &schemamodel.Database{}, "postgres", must.Must(builtin.New()))
+	stats, err := schemastats.Collect(c.Context(), &schemamodel.Database{}, "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	names := make([]string, 0, len(stats.Metrics))

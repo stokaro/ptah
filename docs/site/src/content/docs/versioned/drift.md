@@ -15,6 +15,8 @@ generated: false
 searchAliases:
   - "migrate drift"
   - "migration drift"
+  - "scheduled drift check"
+  - "drift alert"
 overlaps: []
 disposition: keep
 owns:
@@ -355,6 +357,123 @@ which carries `error` and no `check` or `targets`.
 
 A `for_each` env whose `name` selects one instance prints this shape too, so a
 script reads the same document however many targets the env holds.
+
+## Run the check on a schedule
+
+Run the report from a scheduler and send a message when the status is not `0`.
+Keep the statuses apart. Status `1` means that the database changed. Status `2`
+means that the check did not work, so the database was not compared, and it must
+not be read as a match. A scheduler that only runs the command and ignores its
+status reports nothing in both cases.
+
+The JSON report names objects and holds SQL. Send it only to a channel whose
+members may see the schema.
+
+### GitHub Actions
+
+This workflow posts a summary to a Slack incoming webhook. The `shadow` service
+is the empty database that the history is replayed on. Replace `<version>` with
+the Ptah release you use.
+
+```yaml
+name: Database drift
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    services:
+      shadow:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: shadow
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the database with its history
+        env:
+          PTAH_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+          PTAH_SHADOW_DB: postgres://postgres:shadow@localhost:5432/postgres?sslmode=disable
+          WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          status=0
+          docker run --rm --network host -v "$PWD/migrations:/migrations:ro" \
+            -e PTAH_DB_URL -e PTAH_SHADOW_DB ghcr.io/stokaro/ptah:<version> \
+            migrations drift --migrations-dir /migrations --json > report.json || status=$?
+          case "$status" in
+            0) exit 0 ;;
+            1) title="The production schema changed outside its migrations" ;;
+            *) title="The drift check did not work (status $status)" ;;
+          esac
+          details=$(jq -r '[.check.findings[]?.message, .check.message, .error.message] | map(select(. != null)) | join("\n")' report.json || true)
+          jq -n --arg text "$title"$'\n'"$details" '{text: $text}' |
+            curl --fail --silent --show-error -H 'Content-Type: application/json' --data @- "$WEBHOOK_URL"
+          exit "$status"
+```
+
+The last line fails the run for status `1` and `2`, so the run history shows
+them too. GitHub can start a scheduled run late, and it disables the schedule of
+a public repository that had no activity for 60 days.
+
+### Kubernetes CronJob
+
+This CronJob posts the whole JSON report. The receiver reads `check.outcome`,
+which is `drifted` or `unable`, or finds `error` in a run that could not start.
+The Secret `ptah-drift` holds the two database URLs and the webhook address.
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ptah-drift
+spec:
+  schedule: "17 5 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: drift
+              image: ghcr.io/stokaro/ptah:<version>
+              workingDir: /tmp
+              envFrom:
+                - secretRef:
+                    name: ptah-drift # PTAH_DB_URL, PTAH_SHADOW_DB, WEBHOOK_URL
+              env:
+                - name: PTAH_MIGRATIONS_DIR
+                  value: oci://registry.example.com/acme/app-migrations:production
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  status=0
+                  ptah migrations drift --json > report.json || status=$?
+                  [ "$status" -eq 0 ] && exit 0
+                  [ -s report.json ] || echo "{\"error\":{\"message\":\"status $status and no report\"}}" > report.json
+                  wget -q -O /dev/null --header 'Content-Type: application/json' \
+                    --post-file report.json "$WEBHOOK_URL"
+                  exit "$status"
+```
+
+A registry that asks for a login needs a Docker `config.json` in the container.
+Mount it from a secret and name its directory in `DOCKER_CONFIG`; see
+[OCI registry](../../operate/oci-registry/).
+
+`backoffLimit: 0` keeps a failed Job from running again and sending the message
+twice. A missed message looks like a match, so watch the schedule itself too:
+alert when the last successful or failed Job is older than the schedule allows.
 
 ## When the report cannot decide
 

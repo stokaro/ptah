@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/planner/dialects/mysql"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
@@ -40,7 +40,7 @@ func replacedForeignKey(foreignTable string, foreignColumns ...string) *difftype
 
 func oracleStatements(c *qt.C, diff *difftypes.SchemaDiff) []string {
 	c.Helper()
-	nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 	c.Assert(err, qt.IsNil)
@@ -117,7 +117,7 @@ func TestPlanner_OracleKeepsTheOrderOfAnUnrelatedForeignKey_HappyPath(t *testing
 func TestPlanner_MySQLKeepsTheOrderOfAReplacedForeignKey_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), replacedForeignKey("P", "A", "B"))
+	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), replacedForeignKey("P", "A", "B"))
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("mysql", nodes...)
 

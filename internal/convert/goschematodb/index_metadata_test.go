@@ -7,15 +7,14 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 )
 
 func TestIndexConversionPreservesPrefixAndDependenciesWithoutAliasing(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{Indexes: []schemamodel.Index{{
 		TableName: "items", Name: "by_label", Parts: []schemamodel.IndexPart{{Name: "label", Prefix: "20"}},
 		NullsDistinct: new(false), Requires: []objectidentity.ID{pgextension.Subject(pgextension.Ref("bloom"))},

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -34,7 +34,7 @@ func TestPlanBidirectionalSchemaDiff_TableCollationRollsBack(t *testing.T) {
 	}
 
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-		Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: desired, CurrentSchema: current,
+		Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: desired, CurrentSchema: current,
 		Dialect: platform.MySQL, Capabilities: capability.MySQL84(),
 	})
 	c.Assert(err, qt.IsNil)

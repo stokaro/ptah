@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/mysql"
 )
 
@@ -20,7 +21,7 @@ func TestAddingAPrimaryKeyWritesNoName(t *testing.T) {
 		Name: "t_pk", TableName: "t", Type: "PRIMARY KEY", Columns: []string{"id"},
 	}}}
 
-	nodes, err := mysql.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), diff)
+	nodes, err := mysql.New().GenerateMigrationAST(context.Background(), builtintest.Runtime(), diff)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(must.Must(builtin.RenderSQL("mysql", nodes...)), qt.Not(qt.Contains), "t_pk")

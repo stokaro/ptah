@@ -423,6 +423,104 @@ func TestSQLLint_PolicySetsSeverityByName(t *testing.T) {
 
 // TestSQLLint_DisableByName silences a rule by its Ptah name, and refuses a
 // name the linter does not have with exit code 2.
+// The schema declares the table a file with only the index names, from a file,
+// from Go entities, or from a schema file with a variable.
+func TestSQLLint_ReadsTheSuppliedSchema(t *testing.T) {
+	tests := []struct {
+		name       string
+		sql        string
+		args       []string
+		wantStatus int
+		wantOut    string
+	}{
+		{
+			name: "a column the schema file does not declare", sql: "CREATE INDEX i ON users (emial);",
+			args: []string{"--schema-file", "schema.sql"}, wantStatus: 1,
+			wantOut: `(?s)<stdin>:1:1: error correctness/index-on-undeclared-column: i indexes emial on users.*`,
+		},
+		{
+			name: "a column the schema file declares", sql: "CREATE INDEX i ON users (email);",
+			args: []string{"--schema-file", "schema.sql"}, wantOut: "No SQL lint findings.\n",
+		},
+		{
+			name: "a partition, whose columns its parent declares", sql: "CREATE INDEX i ON events_1 (at);",
+			args: []string{"--schema-file", "schema.sql"}, wantOut: "No SQL lint findings.\n",
+		},
+		{
+			name: "a column the entities do not declare", sql: "CREATE INDEX i ON posts (title);",
+			args: []string{"--root-dir", "models"}, wantStatus: 1,
+			wantOut: `(?s).*i indexes title on posts.*`,
+		},
+		{
+			name: "a column an embedded struct declares", sql: "CREATE INDEX i ON posts (created_at);",
+			args: []string{"--root-dir", "models"}, wantOut: "No SQL lint findings.\n",
+		},
+		{
+			name: "a schema file with a variable", sql: "CREATE INDEX i ON notes (text);",
+			args:       []string{"--schema-file", "schema.hcl", "--var", "column=body"},
+			wantStatus: 1, wantOut: `(?s).*i indexes text on notes.*`,
+		},
+		{name: "no schema", sql: "CREATE INDEX i ON users (emial);", wantOut: "No SQL lint findings.\n"},
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	setup := qt.New(t)
+	writeSQLFile(setup, dir, "schema.sql", `CREATE TABLE users (id int PRIMARY KEY, email text);
+CREATE TABLE events (id int, at date) PARTITION BY RANGE (at);
+CREATE TABLE events_1 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');`)
+	writeSQLFile(setup, dir, "schema.hcl", `variable "column" {
+  type = string
+}
+schema "public" {
+}
+table "notes" {
+  schema = schema.public
+  column "id" {
+    type = int
+  }
+  column "body" {
+    type    = text
+    comment = var.column
+  }
+}`)
+	setup.Assert(os.Mkdir("models", 0o755), qt.IsNil)
+	writeSQLFile(setup, filepath.Join(dir, "models"), "models.go", `package models
+
+type Times struct {
+	//ptah:schema:field name="created_at" type="TIMESTAMP"
+	CreatedAt string
+}
+
+//ptah:schema:table name="posts"
+type Post struct {
+	//ptah:schema:field name="id" type="INTEGER" primary="true"
+	ID int
+	//ptah:embedded mode="inline"
+	Times
+}`)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			stdout, stderr, err := executeWithStdin(test.sql, append([]string{"lint", "--dialect", "postgres", "--stdin"}, test.args...)...)
+
+			c.Assert(exitcode.Code(err, 0), qt.Equals, test.wantStatus, qt.Commentf("stdout=%s stderr=%s", stdout, stderr))
+			c.Assert(stdout, qt.Matches, test.wantOut)
+		})
+	}
+}
+
+func TestSQLLint_ReadsTheSuppliedSchema_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+
+	stdout, stderr, err := executeWithStdin("SELECT 1;", "lint", "--dialect", "postgres", "--stdin", "--schema-file", "missing.sql")
+
+	c.Assert(exitcode.Code(err, 1), qt.Equals, 2)
+	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Matches, `(?s)error: .*missing\.sql.*`)
+}
+
 func TestSQLLint_DisableByName(t *testing.T) {
 	c := qt.New(t)
 	path := writeSQLFile(c, t.TempDir(), "schema.sql", "CREATE TABLE users (email TEXT NOT NULL);")

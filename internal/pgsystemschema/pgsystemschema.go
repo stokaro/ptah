@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
@@ -101,25 +100,14 @@ func added(dialect string) descriptor.SystemSchemas {
 // document like that is not merely noisy — replayed against another database
 // it asks for the extension's own catalog, table by table.
 //
-// The arm is gated on [capability.CatalogDependencies] because pg_depend is
-// what it reads, and that key already records where the relation is absent:
-// the Cloud Spanner emulator through PGAdapter answers
-// `relation "pg_depend" does not exist`, which was measured again here rather
-// than assumed. Omitting the arm there costs nothing, because that target has
-// no CREATE EXTENSION to own a schema with.
-//
 // The gate that decides whether a realm is clean enough for a first
 // `migrate apply` reads the realm through this predicate too. Its question is
 // whether anything the user made is here, and the pinned binary answers it
 // from the same inspection: measured on PostgreSQL 18, v1.3.0 applies against
 // a database whose only schemas besides `public` are TimescaleDB's, or one an
 // ALTER EXTENSION ... ADD SCHEMA handed to an extension.
-func PostgresDescribedSchemasPredicate(dialect string, caps capability.Capabilities) string {
-	predicate := PostgresNonSystemSchemasPredicate(dialect)
-	if !caps.Has(capability.CatalogDependencies) {
-		return predicate
-	}
-	return predicate + `
+func PostgresDescribedSchemasPredicate(dialect string) string {
+	return PostgresNonSystemSchemasPredicate(dialect) + `
 			  AND NOT EXISTS (
 			        SELECT 1
 			        FROM pg_depend d

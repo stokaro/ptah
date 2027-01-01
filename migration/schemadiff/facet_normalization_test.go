@@ -17,8 +17,8 @@ import (
 	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -64,7 +64,7 @@ func TestLiveComparisonNormalizesFacetsBeforeValidation(t *testing.T) {
 	current := &catalog.Database{Tables: []catalog.Table{{Name: "items", Schema: "app"}}}
 	var captured schemaext.FacetNormalizationRequest
 	stop := errors.New("stop at validation")
-	runtime := &facetProbeRuntime{SchemaRuntime: must.Must(builtin.New()), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
+	runtime := &facetProbeRuntime{SchemaRuntime: builtintest.Runtime(), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
 		captured = request
 		request.Desired.Records[0].Values = must.Must(schemaext.NewFacets(&pgpolicy.DesiredTableState{Enabled: true}))
 		return schemaext.FacetNormalizationResult{Complete: true, Desired: request.Desired}, nil
@@ -102,7 +102,7 @@ func TestLiveComparisonNormalizesTheViewsOfACopy(t *testing.T) {
 		MaterializedViews: []schemamodel.MaterializedView{{Name: "mv", Body: "SELECT 1", Facets: stated(chschema.SecurityDefiner)}},
 	}
 	stop := errors.New("stop at validation")
-	runtime := &facetProbeRuntime{SchemaRuntime: must.Must(builtin.New()), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
+	runtime := &facetProbeRuntime{SchemaRuntime: builtintest.Runtime(), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
 		for i := range request.Desired.Records {
 			request.Desired.Records[i].Values = stated(chschema.SecurityNone)
 		}
@@ -135,7 +135,7 @@ func TestLiveComparisonKeepsFeatureObjectsUnbound(t *testing.T) {
 	desired.FeatureCoverage = must.Must(limited.Combine(must.Must(pgpolicy.Coverage(pgpolicy.TableStateKind, schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))))
 	current := &catalog.Database{Tables: []catalog.Table{{Name: "items", Schema: "app"}}}
 	stop := errors.New("stop at validation")
-	runtime := &facetProbeRuntime{SchemaRuntime: must.Must(builtin.New()), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
+	runtime := &facetProbeRuntime{SchemaRuntime: builtintest.Runtime(), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
 		return schemaext.FacetNormalizationResult{Complete: true, Desired: request.Desired}, nil
 	}}
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), facetProbeConnection{schema: "app"}, desired, current, nil, runtime)
@@ -148,7 +148,7 @@ func TestLiveComparisonKeepsFeatureObjectsUnbound(t *testing.T) {
 
 func TestLiveComparisonRejectsIncompleteFacetNormalization(t *testing.T) {
 	c := qt.New(t)
-	runtime := &facetProbeRuntime{SchemaRuntime: must.Must(builtin.New()), normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
+	runtime := &facetProbeRuntime{SchemaRuntime: builtintest.Runtime(), normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
 		return schemaext.FacetNormalizationResult{Desired: request.Desired}, nil
 	}}
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), facetProbeConnection{schema: "public"}, facetProbeSchema(), &catalog.Database{}, nil, runtime)
@@ -160,7 +160,7 @@ func TestLiveComparisonRejectsIncompleteFacetNormalization(t *testing.T) {
 func TestLiveComparisonPreservesFacetNormalizationFailure(t *testing.T) {
 	c := qt.New(t)
 	failure := errors.New("facet probe failed")
-	runtime := &facetProbeRuntime{SchemaRuntime: must.Must(builtin.New()), normalize: func(context.Context, schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
+	runtime := &facetProbeRuntime{SchemaRuntime: builtintest.Runtime(), normalize: func(context.Context, schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
 		return schemaext.FacetNormalizationResult{}, failure
 	}}
 	diff, err := schemadiff.CompareWithDatabase(t.Context(), facetProbeConnection{schema: "public"}, facetProbeSchema(), &catalog.Database{}, nil, runtime)

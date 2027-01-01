@@ -360,7 +360,7 @@ Naming both `--root-dir` and `--schema-file` merges them into one
 ## Failure modes
 
 - A `--to` value the command does not recognize is refused before anything is
-  read: `error: unsupported --to "pdf": expected hcl, openapi-v3, graphql,
+  read: `error: invalid --to value "pdf": expected hcl, openapi-v3, graphql,
   protobuf, markdown, html, or dbml`.
 - `--from db` is refused: `error: --from db is not supported: an export reads a
   schema definition, not a live database; run "ptah schema inspect --db-url

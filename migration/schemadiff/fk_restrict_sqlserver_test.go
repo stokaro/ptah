@@ -4,10 +4,9 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -30,7 +29,7 @@ func TestCompare_ForeignKeyRestrictIsNoActionOnSQLServer(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDialect(t.Context(), exportsSchema(test.declared), exportsDBSchema(test.held),
-				platform.SQLServer, must.Must(builtin.New()))
+				platform.SQLServer, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, test.want)

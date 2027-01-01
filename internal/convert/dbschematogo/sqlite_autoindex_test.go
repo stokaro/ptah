@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -32,7 +33,7 @@ func describeSQLite(c *qt.C, ddl string) []string {
 	live, err := conn.Reader().ReadSchema()
 	c.Assert(err, qt.IsNil)
 
-	model := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live, conn.Info().Dialect, must.Must(builtin.New())))
+	model := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live, conn.Info().Dialect, builtintest.Runtime()))
 	names := make([]string, 0, len(model.Indexes))
 	for _, index := range model.Indexes {
 		names = append(names, index.Name)
@@ -94,7 +95,7 @@ func TestConvert_SQLiteDescriptionReplaysIntoAFreshDatabase(t *testing.T) {
 	live, err := source.Reader().ReadSchema()
 	c.Assert(err, qt.IsNil)
 
-	model := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, source.Info().Dialect, must.Must(builtin.New())))
+	model := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, source.Info().Dialect, builtintest.Runtime()))
 	statements, err := builtin.GetOrderedCreateStatements(model, source.Info().Dialect)
 	c.Assert(err, qt.IsNil)
 	c.Assert(len(statements) > 0, qt.IsTrue)

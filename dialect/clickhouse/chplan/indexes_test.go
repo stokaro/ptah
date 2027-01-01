@@ -19,7 +19,7 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
 
 func indexFacets(value schemaext.Value) schemaext.Facets {
@@ -28,7 +28,7 @@ func indexFacets(value schemaext.Value) schemaext.Facets {
 
 func observedCoverage(subjects ...schemaext.SubjectCoverage) schemaext.Coverage {
 	var kinds []schemaext.KindCoverage
-	for _, model := range must.Must(builtin.New()).Codecs().Definitions() {
+	for _, model := range builtintest.Runtime().Codecs().Definitions() {
 		if (model.Kind == chschema.TableKind || model.Kind == chschema.IndexKind) && model.Representation == schemaext.Observed {
 			kinds = append(kinds, schemaext.KindCoverage{Model: model, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})})
 		}
@@ -77,7 +77,7 @@ func indexRequest(c *qt.C) featureplan.Request {
 func TestIndexSettingsPlanReplacesTheIndexAroundColumnChanges(t *testing.T) {
 	c := qt.New(t)
 	request := indexRequest(c)
-	result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+	result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)
 	// Registered owners account for storage, indexes, column clauses, policies, and omitted PostgreSQL table settings.
@@ -116,7 +116,7 @@ func TestIndexSettingsPlanDefersToACommonReplacement(t *testing.T) {
 		{ID: plangraph.StepID{Owner: "example.org/common", Name: "drop"}, Parent: table, Effects: []plangraph.Effect{{Subject: table, Action: plangraph.Read}, {Subject: index, Action: plangraph.Drop}}},
 		{ID: plangraph.StepID{Owner: "example.org/common", Name: "add"}, Parent: table, Effects: []plangraph.Effect{{Subject: table, Action: plangraph.Read}, {Subject: index, Action: plangraph.Create}}},
 	}
-	result, err := must.Must(builtin.New()).PlanFeatures(t.Context(), request)
+	result, err := builtintest.Runtime().PlanFeatures(t.Context(), request)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Err(request), qt.IsNil)
 	c.Assert(result.Contributions, qt.HasLen, 0)
@@ -270,7 +270,7 @@ func TestIndexSettingsPlanCancellationHasNoOutput(t *testing.T) {
 
 func TestIndexSettingsRegistrationOwnsBothOperations(t *testing.T) {
 	c := qt.New(t)
-	kinds := must.Must(builtin.New()).Codecs().Definitions()
+	kinds := builtintest.Runtime().Codecs().Definitions()
 	for _, kind := range []schemaext.Kind{chast.AddSkippingIndexKind, chast.DropSkippingIndexKind, chdiff.IndexKind} {
 		c.Assert(slices.ContainsFunc(kinds, func(model schemaext.CodecIdentity) bool { return model.Kind == kind }), qt.IsTrue, qt.Commentf("%s", kind))
 	}

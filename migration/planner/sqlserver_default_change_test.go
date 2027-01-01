@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 )
 
@@ -139,7 +138,7 @@ func TestGenerateSchemaDiffASTWithOptions_SQLServerDefaultChange(t *testing.T) {
 			c := qt.New(t)
 
 			nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				sqlServerColumnDiff(test.desired, test.changes), platform.SQLServer, planext.Options{},
 			)
 
@@ -157,7 +156,7 @@ func TestGenerateSchemaDiffASTWithOptions_SQLServerSetsTheDeclaredDefault(t *tes
 	desired := schemamodel.Field{Name: "status", Type: "NVARCHAR(20)", Nullable: true, Default: "active", StructName: "User"}
 
 	nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		sqlServerColumnDiff(desired, map[string]string{"default": "('inactive') -> active"}), platform.SQLServer, planext.Options{},
 	)
 
@@ -177,7 +176,7 @@ func TestGenerateSchemaDiffASTWithOptions_MySQLDefaultChangeStaysOneModify(t *te
 	desired := schemamodel.Field{Name: "status", Type: "VARCHAR(20)", Nullable: true, Default: "active", StructName: "User"}
 
 	nodes, err := planner.GenerateSchemaDiffASTWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		sqlServerColumnDiff(desired, map[string]string{"type": "varchar(10) -> VARCHAR(20)", "default": "inactive -> active"}), platform.MySQL, planext.Options{},
 	)
 

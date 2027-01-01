@@ -363,24 +363,27 @@ func MeasureEmissions(ctx context.Context, service renderer.SchemaService) (Corp
 	for _, fixture := range Fixtures() {
 		byFixture[fixture.Name] = 0
 	}
+	groups := groupCells(capabilityprobe.Cells)
 	for _, fixture := range Fixtures() {
 		render := newFinalizedRender(ctx, service, fixture.Schema)
-		for _, cell := range capabilityprobe.Cells {
-			statements, err := render.statements(cell)
+		for _, group := range groups {
+			statements, err := render.statements(group[0])
 			if err != nil {
 				if !completedSchemaRefusal(err) {
 					return CorpusEmissions{}, err
 				}
-				byFixture[fixture.Name]++
+				byFixture[fixture.Name] += len(group)
 				continue
 			}
 			emitted := EmissionsOf(statements)
-			measured.Objects += len(emitted.Objects)
-			byCell[CellName(cell)] += len(emitted.Objects)
-			byFixture[fixture.Name] += len(emitted.Objects)
-			for _, duplicate := range emitted.Duplicates() {
-				measured.Duplicates = append(measured.Duplicates,
-					fixture.Name+" / "+CellName(cell)+": "+duplicate)
+			for _, cell := range group {
+				measured.Objects += len(emitted.Objects)
+				byCell[CellName(cell)] += len(emitted.Objects)
+				byFixture[fixture.Name] += len(emitted.Objects)
+				for _, duplicate := range emitted.Duplicates() {
+					measured.Duplicates = append(measured.Duplicates,
+						fixture.Name+" / "+CellName(cell)+": "+duplicate)
+				}
 			}
 			for _, shape := range emitted.Unclassified {
 				shapes[shape] = true

@@ -59,7 +59,8 @@ func (o Operations) Queries() bool {
 // ParseOperations resolves a selector list such as ["list", "create-input"]
 // into the set of shapes to emit. An empty list is the types-only default.
 //
-// Repetition is accepted because a set has no multiplicity, but an unrecognized
+// A value is read without regard to letter case, as every flag with a fixed set
+// of values is. Repetition is accepted because a set has no multiplicity, but an unrecognized
 // value is refused rather than ignored: silently dropping a misspelled shape
 // would produce a schema missing exactly the part the caller asked for.
 func ParseOperations(values []string) (Operations, error) {
@@ -68,7 +69,7 @@ func ParseOperations(values []string) (Operations, error) {
 	var named []string
 
 	for _, raw := range values {
-		value := strings.TrimSpace(raw)
+		value := strings.ToLower(strings.TrimSpace(raw))
 		switch Operation(value) {
 		case OperationNone:
 			explicitNone = true
@@ -86,7 +87,7 @@ func ParseOperations(values []string) (Operations, error) {
 			named = append(named, value)
 		default:
 			return Operations{}, fmt.Errorf("unknown GraphQL operation %q: expected %s",
-				value, spellingList())
+				strings.TrimSpace(raw), spellingList())
 		}
 	}
 

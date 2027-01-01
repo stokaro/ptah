@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -73,7 +72,7 @@ func TestCompareWithDatabaseInfo_AutoIncrement_ReportsAChange(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), autoIncrementColumn(test.declared), builtAutoIncrementColumn(test.dataType, test.built),
-				catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -122,7 +121,7 @@ func TestCompareWithDatabaseInfo_AutoIncrement_AgreesWhenEqual(t *testing.T) {
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), autoIncrementColumn(test.declared), current,
-				catalog.ServerInfo{Dialect: test.dialect}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: test.dialect}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)

@@ -6,8 +6,6 @@ import (
 	"errors"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -45,7 +43,7 @@ func metadataServerCall[Q proto.Message, R proto.Message](ctx context.Context, s
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CallTimeout)
 		defer cancel()
 		if cleanupErr := cleanup(cleanupCtx); cleanupErr != nil {
-			return zero, status.Error(codes.Internal, "metadata operation and snapshot cleanup could not be confirmed")
+			return zero, uncleanedFailure(err, "the metadata snapshot cleanup could not be confirmed")
 		}
 	}
 	return result, err

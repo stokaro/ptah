@@ -159,9 +159,6 @@ type RevisionTable struct {
 	// asynchronous mutation and runs no transaction around revision writes,
 	// so a revision row cannot be rewritten atomically.
 	Mutations bool `json:"mutations,omitempty"`
-	// Upserts reports that the engine has an UPSERT statement, which writes a
-	// row whether or not its key exists.
-	Upserts bool `json:"upserts,omitempty"`
 	// Conflict is the clause that turns the INSERT of a forced revision in
 	// Ptah's layout into a write that replaces the row its version has.
 	// Empty means the engine has none.
@@ -203,9 +200,6 @@ type RevisionTable struct {
 	// DerivedTableAs is the keyword before a derived table's alias, " AS",
 	// or empty where the engine refuses one.
 	DerivedTableAs string `json:"derived_table_as,omitempty"`
-	// UnionByName reports that UNION ALL pairs columns by name rather than
-	// by position, so every branch names its column.
-	UnionByName bool `json:"union_by_name,omitempty"`
 	// JSONAsText reports that the revision table keeps a JSON document in a
 	// text column, so the migrator binds it as a string rather than as
 	// bytes.
@@ -213,17 +207,10 @@ type RevisionTable struct {
 	// TimeAsText reports that the migrator binds a revision timestamp as
 	// RFC 3339 text rather than as a time value.
 	TimeAsText bool `json:"time_as_text,omitempty"`
-	// TypedNulls reports that the engine refuses an untyped NULL argument,
-	// so an absent text value is bound as a typed nil.
-	TypedNulls bool `json:"typed_nulls,omitempty"`
 	// SerializableInSQL reports that the driver refuses a serializable
 	// isolation level by name, so the migrator asks for it in SQL, as the
 	// first statement of the transaction.
 	SerializableInSQL bool `json:"serializable_in_sql,omitempty"`
-	// DeleteCountsKeys reports that a DELETE by key reports a row affected
-	// whether or not a row held the key, so the migrator counts the row and
-	// deletes it in one serializable transaction to learn whether it existed.
-	DeleteCountsKeys bool `json:"delete_counts_keys,omitempty"`
 	// AtlasSchema is when Atlas keeps its revision table in a schema of its
 	// own, atlas_schema_revisions: "database" when the URL names no
 	// database, "search-path" when the URL pins no search_path, or empty for

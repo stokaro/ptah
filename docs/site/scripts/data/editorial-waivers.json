@@ -102,6 +102,12 @@
     "reason": "The generated reference is exhaustive by design and provides a keyboard-accessible filter across all command and flag rows."
   },
   {
+    "route": "/reference/exit-codes/",
+    "check": "page-length",
+    "target": "page",
+    "reason": "The command table holds one row for every native command, and a test refuses a command without one; splitting it would make a script author guess which page holds a command."
+  },
+  {
     "route": "/reference/go-annotations/",
     "check": "page-length",
     "target": "page",

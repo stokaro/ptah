@@ -14,7 +14,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematogo"
 )
@@ -49,8 +48,8 @@ func TestRender_TimescaleStateSurvivesItsOwnAnnotations(t *testing.T) {
 		name    string
 		options goschematogo.Options
 	}{
-		{name: "one file", options: goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: must.Must(builtin.New())}},
-		{name: "a file per table", options: goschematogo.Options{Annotations: builtintest.Annotations(), PerTable: true, Dialect: "postgres", Runtime: must.Must(builtin.New())}},
+		{name: "one file", options: goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: builtintest.Runtime()}},
+		{name: "a file per table", options: goschematogo.Options{Annotations: builtintest.Annotations(), PerTable: true, Dialect: "postgres", Runtime: builtintest.Runtime()}},
 	}
 
 	for _, test := range tests {
@@ -86,7 +85,7 @@ func TestRender_RefusesATimescaleLimitItCannotWrite(t *testing.T) {
 		Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "the catalog reported no dimension for this hypertable"},
 	}}))
 
-	files, err := goschematogo.Render(t.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: must.Must(builtin.New())})
+	files, err := goschematogo.Render(t.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true, Dialect: "postgres", Runtime: builtintest.Runtime()})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*devices.*cannot be exported without losing its coverage record.*the catalog reported no dimension.*`)

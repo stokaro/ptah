@@ -351,7 +351,7 @@ func TestRenderSelect_Errors(t *testing.T) {
 			name:        "nil statement",
 			stmt:        nil,
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: nil select statement",
+			wantErrLike: "query: nil select statement",
 		},
 		{
 			name: "unsupported dialect",
@@ -360,25 +360,25 @@ func TestRenderSelect_Errors(t *testing.T) {
 			// outside platform's set entirely, deliberately: an example the
 			// builder supports asserts nothing.
 			dialect:     "db2",
-			wantErrLike: `renderer: SELECT rendering is not supported for dialect "db2"`,
+			wantErrLike: `query: SELECT rendering is not supported for dialect "db2"`,
 		},
 		{
 			name:        "missing from",
 			stmt:        &query.SelectStatement{Columns: []query.ResultColumn{{Name: "a"}}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: select statement requires a FROM table",
+			wantErrLike: "query: select statement requires a FROM table",
 		},
 		{
 			name:        "empty in list",
 			stmt:        &query.SelectStatement{From: "t", Where: &query.InExpr{Operand: &query.ColumnRef{Name: "a"}}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: IN requires at least one value or a subquery",
+			wantErrLike: "query: IN requires at least one value or a subquery",
 		},
 		{
 			name:        "empty column name",
 			stmt:        &query.SelectStatement{Columns: []query.ResultColumn{{Name: "  "}}, From: "t"},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: result column has an empty name",
+			wantErrLike: "query: result column has an empty name",
 		},
 		{
 			name: "unknown comparison operator",
@@ -388,7 +388,7 @@ func TestRenderSelect_Errors(t *testing.T) {
 				Right:    &query.BoundValue{Value: 1},
 			}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: unknown comparison operator 99",
+			wantErrLike: "query: unknown comparison operator 99",
 		},
 		{
 			name: "unknown sort direction",
@@ -396,7 +396,7 @@ func TestRenderSelect_Errors(t *testing.T) {
 				{Column: "a", Direction: query.SortDirection(99)},
 			}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: unknown sort direction 99",
+			wantErrLike: "query: unknown sort direction 99",
 		},
 		{
 			name: "typed-nil column reference leaf does not panic",
@@ -406,7 +406,7 @@ func TestRenderSelect_Errors(t *testing.T) {
 				Right:    &query.BoundValue{Value: 1},
 			}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: nil column reference",
+			wantErrLike: "query: nil column reference",
 		},
 		{
 			name: "typed-nil bound value leaf does not panic",
@@ -416,7 +416,7 @@ func TestRenderSelect_Errors(t *testing.T) {
 				Right:    (*query.BoundValue)(nil),
 			}},
 			dialect:     platform.Postgres,
-			wantErrLike: "renderer: nil bound value",
+			wantErrLike: "query: nil bound value",
 		},
 	}
 

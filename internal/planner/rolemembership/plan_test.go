@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -46,7 +46,7 @@ func renderMembershipPlan(
 	live []catalog.RoleMembership,
 ) (string, error) {
 	t.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	liveRoles := make([]catalog.Role, 0, len(roles))
 	for _, role := range roles {
 		liveRoles = append(liveRoles, catalog.Role{Name: role.Name, Inherit: role.Inherit, PasswordState: catalog.RolePasswordAbsent})
@@ -307,7 +307,7 @@ func TestPlan_AMembershipIsRefusedWhereTheTargetPlansNone(t *testing.T) {
 // a plan that leaves out descriptive comments: it states a risk, not a label.
 func TestPlan_MySQL84_TheWindowWarningSurvivesTheExactStyle(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.MySQL84()
 	diff, err := schemadiff.CompareWithDatabaseInfo(
 		t.Context(), &schemamodel.Database{Roles: plainRoles()},

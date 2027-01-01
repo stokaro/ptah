@@ -135,8 +135,32 @@ func TestMySQLDump_CarriesTheTLSOfTheAddress(t *testing.T) {
 			want: []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", "/ca.pem", "--ssl-cert", "/c.pem", "--ssl-key", "/k.pem"},
 		},
 		{
+			name: "a CA bundle without the host name, MySQL", version: mysqlVersion, query: "?ssl-ca=/ca.pem&ssl-mode=VERIFY_CA",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=VERIFY_CA", "--ssl-ca", "/ca.pem"},
+		},
+		{
+			name: "client certificate without the host name, MySQL", version: mysqlVersion, query: "?ssl-ca=/ca.pem&ssl-cert=/c.pem&ssl-key=/k.pem&ssl-mode=verify-ca",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=VERIFY_CA", "--ssl-ca", "/ca.pem", "--ssl-cert", "/c.pem", "--ssl-key", "/k.pem"},
+		},
+		{
+			name: "every check spelled out, MySQL", version: mysqlVersion, query: "?ssl-ca=/ca.pem&ssl-mode=VERIFY_IDENTITY",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", "/ca.pem"},
+		},
+		{
+			name: "every check spelled out, MariaDB", version: mariadbVersion, query: "?ssl-ca=/ca.pem&ssl-mode=VERIFY_IDENTITY",
+			want: []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", "/ca.pem"},
+		},
+		{
 			name: "encryption alone, MySQL", version: mysqlVersion, query: "?tls=skip-verify",
 			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED"},
+		},
+		{
+			name: "encryption alone by ssl-mode, MySQL", version: mysqlVersion, query: "?ssl-mode=REQUIRED",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED"},
+		},
+		{
+			name: "encryption alone with a client certificate, MySQL", version: mysqlVersion, query: "?ssl-mode=REQUIRED&ssl-cert=/c.pem&ssl-key=/k.pem",
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED", "--ssl-cert", "/c.pem", "--ssl-key", "/k.pem"},
 		},
 		{name: "no demand, MariaDB", version: mariadbVersion},
 		{name: "no demand", version: mysqlVersion, query: "", want: []string{"--set-gtid-purged=OFF"}},
@@ -182,8 +206,20 @@ func TestMySQLDump_RefusesATLSDemandItCannotCarry(t *testing.T) {
 			wantErr: "the database URL verifies the server against the certificate authorities of the system, .*name the PEM file of the authorities with ssl-ca.*",
 		},
 		{
+			name: "the system's authorities by ssl-mode", version: mysqlVersion, query: "?ssl-mode=VERIFY_IDENTITY",
+			wantErr: "the database URL verifies the server against the certificate authorities of the system, .*name the PEM file of the authorities with ssl-ca.*",
+		},
+		{
+			name: "a CA bundle without the host name, MariaDB", version: mariadbVersion, query: "?ssl-ca=/ca.pem&ssl-mode=VERIFY_CA",
+			wantErr: "the database URL leaves out the host name with ssl-mode=VERIFY_CA, and the mysqldump on PATH is MariaDB's, .*remove ssl-mode where the server's certificate names the host.*",
+		},
+		{
 			name: "encryption alone, MariaDB", version: mariadbVersion, query: "?tls=skip-verify",
-			wantErr: "the database URL refuses an unencrypted connection with tls=skip-verify, and the mysqldump on PATH is MariaDB's, .*",
+			wantErr: "the database URL refuses an unencrypted connection with tls=skip-verify or ssl-mode=REQUIRED, and the mysqldump on PATH is MariaDB's, .*",
+		},
+		{
+			name: "encryption alone with a client certificate, MariaDB", version: mariadbVersion, query: "?ssl-mode=REQUIRED&ssl-cert=/c.pem&ssl-key=/k.pem",
+			wantErr: "the database URL refuses an unencrypted connection with tls=skip-verify or ssl-mode=REQUIRED, and the mysqldump on PATH is MariaDB's, .*",
 		},
 	}
 	for _, test := range tests {

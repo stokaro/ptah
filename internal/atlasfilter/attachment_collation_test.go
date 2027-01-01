@@ -12,8 +12,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featureselect"
 )
 
@@ -38,7 +38,7 @@ func attachmentCollation(collation, tableKey string) identifier.Semantics {
 // stays and the comparison plans it, as a run without a selection does, and
 // --include b.t does not select it.
 func TestScope_KeepsAPropertyWithTheTableTheCollationNames(t *testing.T) {
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	declaredProperty := mssqlproperty.Property{Schema: "b", Table: "T", Name: "flag", Value: "on"}
 	heldProperty := mssqlproperty.Property{Schema: "b", Table: "t", Name: "flag", Value: "on"}
 	current := &catalog.Database{

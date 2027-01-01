@@ -36,12 +36,9 @@ func ListedObjects(schema *catalog.Database, dialect string) []lintext.BaselineO
 
 // typesDescribed reports a read that described every user-defined type a DROP
 // TYPE can name. The enums come from the core catalog, which every read
-// describes. The type owner's models are read where a read that cannot reach
-// them records it. The PostgreSQL reader does so on a server without
-// pg_depend, which the user-type read joins. A domain or a composite type the
-// read misses is a common not-described record, since Oracle's types read the
-// same records. A range type it misses is on the owner's own coverage, since
-// range is no common kind.
+// describes. A domain or a composite type the read misses is a common
+// not-described record, which Oracle's types share. A range type it misses is
+// on the type owner's own coverage, since range is no common kind.
 func typesDescribed(schema *catalog.Database) bool {
 	for _, kind := range []coverage.Kind{coverage.Domain, coverage.Composite} {
 		if !schema.NotDescribed.Describes(kind) {

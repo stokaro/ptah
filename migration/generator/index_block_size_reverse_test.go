@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
@@ -39,7 +40,7 @@ func TestPlanBidirectionalSchemaDiff_IndexBlockSize(t *testing.T) {
 	c.Assert(reverse, qt.Contains, "ALTER TABLE `t` DROP INDEX `k`, ADD INDEX `k` (`a`) KEY_BLOCK_SIZE=8, ALGORITHM=COPY;")
 	c.Assert(reverse, qt.Contains, "ALTER TABLE `t` DROP INDEX `u`, ADD UNIQUE INDEX `u` (`b`) KEY_BLOCK_SIZE=8, ALGORITHM=COPY;")
 	online, err := planner.GenerateSchemaDiffSQLWithOptions(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff, "mysql", planext.Options{OnlineAlter: true},
 	)
 	c.Assert(err, qt.IsNil)
@@ -75,7 +76,7 @@ func TestPlanBidirectionalSchemaDiff_RefusesAnIncompleteUniqueKey(t *testing.T) 
 	current.Indexes[0].KeyPartsIncomplete = true
 	diff := &difftypes.SchemaDiff{IndexesRemoved: []difftypes.IndexRef{{Name: "u", TableName: "t"}}}
 	_, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-		Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql",
+		Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql",
 	})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err.Error(), qt.Contains, `cannot restore unique index "u" on table "t"`)
@@ -136,9 +137,9 @@ func TestPlanBidirectionalSchemaDiff_IndexBlockSizeBesideAKeyChange(t *testing.T
 func blockSizePlan(c *qt.C, before, after string) (*generator.BidirectionalSchemaPlan, *difftypes.SchemaDiff) {
 	c.Helper()
 	desired, current := blockSizeSchemas(c, before, after)
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, current, "mysql", must.Must(builtin.New())))
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, current, "mysql", builtintest.Runtime()))
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql", Capabilities: capability.MySQL84()})
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql", Capabilities: capability.MySQL84()})
 	c.Assert(err, qt.IsNil)
 	return plan, diff
 }
@@ -147,13 +148,13 @@ func blockSizePlan(c *qt.C, before, after string) (*generator.BidirectionalSchem
 // database, with the constraint row MySQL reports for a unique index.
 func blockSizeSchemas(c *qt.C, before, after string) (schemamodel.Database, *catalog.Database) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	owners := sqlschema.Options{Owners: runtime.SQL(), Vocabulary: runtime.CoverageVocabulary()}
 	prior, _, err := sqlschema.ReadWith(c.Context(), []byte(before), "mysql", nil, owners)
 	c.Assert(err, qt.IsNil)
 	desired, _, err := sqlschema.ReadWith(c.Context(), []byte(after), "mysql", nil, owners)
 	c.Assert(err, qt.IsNil)
-	current := must.Must(goschematodb.ToDBSchema(c.Context(), &prior, "mysql", must.Must(builtin.New())))
+	current := must.Must(goschematodb.ToDBSchema(c.Context(), &prior, "mysql", builtintest.Runtime()))
 	current.Constraints = append(current.Constraints, catalog.Constraint{TableName: "t", Name: "u", Type: "UNIQUE", ColumnNames: []string{"b"}})
 	return desired, current
 }
@@ -161,20 +162,20 @@ func blockSizeSchemas(c *qt.C, before, after string) (schemamodel.Database, *cat
 // Rebuilding a primary key for its comment must preserve its access method.
 func TestPlanBidirectionalSchemaDiff_PrimaryKeyMethodAndComment(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	owners := sqlschema.Options{Owners: runtime.SQL(), Vocabulary: runtime.CoverageVocabulary()}
 	before, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE t (id int NOT NULL, PRIMARY KEY USING HASH(id) COMMENT 'old') ENGINE=MEMORY"), "mysql", nil, owners)
 	c.Assert(err, qt.IsNil)
 	after, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE t (id int NOT NULL, PRIMARY KEY USING HASH(id) COMMENT 'new') ENGINE=MEMORY"), "mysql", nil, owners)
 	c.Assert(err, qt.IsNil)
 	current := must.Must(goschematodb.ToDBSchema(t.Context(),
-		&before, "mysql", must.Must(builtin.New()),
+		&before, "mysql", builtintest.Runtime(),
 	))
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(),
-		&after, current, "mysql", must.Must(builtin.New()),
+		&after, current, "mysql", builtintest.Runtime(),
 	))
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(),
-		generator.BidirectionalSchemaPlanOptions{Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: &after, CurrentSchema: current, Dialect: "mysql", Capabilities: capability.MySQL84()})
+		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff, DesiredSchema: &after, CurrentSchema: current, Dialect: "mysql", Capabilities: capability.MySQL84()})
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQLWithCapabilities("mysql", capability.MySQL84(), plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
@@ -184,7 +185,7 @@ func TestPlanBidirectionalSchemaDiff_PrimaryKeyMethodAndComment(t *testing.T) {
 func TestPlanBidirectionalSchemaDiff_OnlineRollback(t *testing.T) {
 	c := qt.New(t)
 	desired, current := blockSizeSchemas(c, "CREATE TABLE t (id int PRIMARY KEY,v varchar(20))", "CREATE TABLE t (id int PRIMARY KEY,v varchar(40))")
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, current, "mysql", runtime))
 	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
 		Runtime: runtime, Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql",

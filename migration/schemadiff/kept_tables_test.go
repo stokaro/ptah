@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -39,7 +38,7 @@ func TestCompareKeptTables_AnUndeclaredOneStays(t *testing.T) {
 		Grants: []schemamodel.Grant{{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "queue"}},
 	}
 
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, keptTable(), "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, keptTable(), "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesRemoved.Names(), qt.DeepEquals, []string{"old"})
@@ -61,7 +60,7 @@ func TestCompareKeptTables_ADeclaredOneIsCompared(t *testing.T) {
 		},
 	}
 
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, keptTable(), "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, keptTable(), "postgres", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)

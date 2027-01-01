@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	oracleplanner "ptah.run/internal/planner/dialects/oracle"
 )
 
@@ -43,7 +43,7 @@ func heldIndexes(keys map[string][]catalog.IndexPart) schemacapture.TableObserva
 
 func plannedStatements(c *qt.C, diff *difftypes.SchemaDiff) []string {
 	c.Helper()
-	nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	nodes, err := oracleplanner.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL("oracle", nodes...)
 	c.Assert(err, qt.IsNil)

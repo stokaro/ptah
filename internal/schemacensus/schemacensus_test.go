@@ -12,7 +12,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemacensus"
 )
 
@@ -248,7 +248,7 @@ func TestFixtures_AreNamedOnce(t *testing.T) {
 // same answer, and the run renders every fixture against every declared release
 // line twice per field.
 var measured = sync.OnceValue(func() []schemacensus.Observation {
-	return must.Must(schemacensus.Measure(context.Background(), must.Must(builtin.New())))
+	return must.Must(schemacensus.Measure(context.Background(), builtintest.Runtime()))
 })
 
 // The helpers below hold the selection each assertion is about, so the test
@@ -496,7 +496,7 @@ func recordedDifferencesWithNoReason() []string {
 
 // measuredPlan runs the plan-side census once for the whole file.
 var measuredPlan = sync.OnceValue(func() []schemacensus.Observation {
-	return must.Must(schemacensus.MeasurePlan(context.Background(), must.Must(builtin.New())))
+	return must.Must(schemacensus.MeasurePlan(context.Background(), builtintest.Runtime()))
 })
 
 // surfaceDisagreements is every field exactly one surface reads, as

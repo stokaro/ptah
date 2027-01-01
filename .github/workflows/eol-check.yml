@@ -288,3 +288,20 @@ jobs:
               --label 'database-release-line' \
               --body-file "$RUNNER_TEMP/body-$id.md"
           done
+
+  report-failure:
+    name: Report a failed scheduled run
+    # A canceled run is someone's decision and reports nothing. A job that ran
+    # out of time also reads as cancelled, and without canceling the run.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    needs: [check]
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      summary: >-
+        It compares the declared release lines with the vendor calendars, so a line past its end of life keeps its support level until a run succeeds.
+      needs: ${{ toJSON(needs) }}

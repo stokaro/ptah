@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -50,7 +49,7 @@ func TestCompareWithDialect_SequenceStartAndCounter(t *testing.T) {
 			desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "s", Start: &test.declared}}}
 			held := &catalog.Database{Sequences: []catalog.Sequence{{Name: "s", Start: &test.start, Increment: &test.increment, LastValue: test.counter}}}
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sequenceChangesOf(diff.SequencesModified), qt.DeepEquals, test.want)
@@ -77,7 +76,7 @@ func TestCompareWithDialect_SequenceTypeNames(t *testing.T) {
 			desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "s", AsType: test.declared}}}
 			held := &catalog.Database{Sequences: []catalog.Sequence{{Name: "s", DataType: test.held}}}
 
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, test.dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, test.dialect, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sequenceChangesOf(diff.SequencesModified), qt.DeepEquals, test.want)
@@ -93,7 +92,7 @@ func TestCompareWithDialect_AReversedSequence(t *testing.T) {
 	desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "s", Start: new(int64(120)), Increment: new(int64(-1))}}}
 	held := &catalog.Database{Sequences: []catalog.Sequence{{Name: "s", Start: new(int64(100)), Increment: new(int64(1)), LastValue: new(int64(149))}}}
 
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.SQLServer, must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.SQLServer, builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(sequenceChangesOf(diff.SequencesModified), qt.DeepEquals, map[string]string{"start": "100 -> 120", "increment": "1 -> -1"})

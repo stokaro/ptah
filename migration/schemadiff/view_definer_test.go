@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -38,7 +37,7 @@ func TestCompareWithDatabaseInfo_RecordsAViewsDefinerFacts(t *testing.T) {
 			c := qt.New(t)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), viewDefinerDesired("SELECT 2"),
-				viewDefinerCurrent("owner_a@%", "migrator_a@%"), mysqlDefinerInfo(dialect), nil, must.Must(builtin.New()))
+				viewDefinerCurrent("owner_a@%", "migrator_a@%"), mysqlDefinerInfo(dialect), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -55,7 +54,7 @@ func TestCompareWithDialect_RecordsNoConnectedAccount(t *testing.T) {
 	c := qt.New(t)
 
 	diff, err := schemadiff.CompareWithDialect(t.Context(), viewDefinerDesired("SELECT 2"),
-		viewDefinerCurrent("owner_a@%", "migrator_a@%"), "mysql", must.Must(builtin.New()))
+		viewDefinerCurrent("owner_a@%", "migrator_a@%"), "mysql", builtintest.Runtime())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
@@ -71,7 +70,7 @@ func TestCompareWithDatabaseInfo_ReplayedCurrentRecordsNoDefinerFacts(t *testing
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			opts := config.DefaultCompareOptions()
 			opts.ReplayedCurrent = true
 
@@ -97,7 +96,7 @@ func TestCompareWithDatabaseInfo_PlansAViewOfTheConnectedAccount_HappyPath(t *te
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), viewDefinerDesired("SELECT 2"),
 				viewDefinerCurrent("migrator_a@%", "migrator_a@%"), mysqlDefinerInfo(dialect), nil, runtime)
 			c.Assert(err, qt.IsNil)
@@ -132,7 +131,7 @@ func TestCompareWithDatabaseInfo_PlansAViewOfAnotherDefiner_FailurePath(t *testi
 		for _, test := range tests {
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
-				runtime := must.Must(builtin.New())
+				runtime := builtintest.Runtime()
 				diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), viewDefinerDesired("SELECT 2"),
 					viewDefinerCurrent(test.definer, test.currentAccount), mysqlDefinerInfo(dialect), nil, runtime)
 				c.Assert(err, qt.IsNil)

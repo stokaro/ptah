@@ -9,8 +9,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 )
 
@@ -38,7 +38,7 @@ func TestConvert_CarriesEveryRangeAttribute(t *testing.T) {
 			c := qt.New(t)
 			ref := pgtype.Ref(pgtype.RangeKind, "public", "fancy")
 			source := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: ref, Value: &test.observed}))}
-			converted, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), source, "postgres", must.Must(builtin.New()))
+			converted, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), source, "postgres", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(onlyRange(c, converted), qt.DeepEquals, &test.want)
 			c.Assert(must.Must(converted.FeatureObjects.All())[0].Ref, qt.DeepEquals, ref)

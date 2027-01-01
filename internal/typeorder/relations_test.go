@@ -1,6 +1,7 @@
 package typeorder_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -149,4 +150,29 @@ func TestDroppedBeforeTables_KeepsTypesADropStillUses(t *testing.T) {
 			c.Assert(relationSteps(placed), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestCreatedAfterRelations_CostGrowsWithTheSchema places a number of types
+// among as many relations, and four times as many of both. Each type names
+// one relation's row type. Trying every relation for every reference asks for
+// sixteen times the allocations.
+func TestCreatedAfterRelations_CostGrowsWithTheSchema(t *testing.T) {
+	c := qt.New(t)
+	place := func(count int) (allocations float64, placed int) {
+		types := make([]deporder.UserType, count)
+		steps := make([]featureplan.CommonStep, count)
+		for i := range count {
+			table := fmt.Sprintf("t%04d", i)
+			types[i] = deporder.UserType{Name: fmt.Sprintf("c%04d", i), References: []string{table + "[]", "integer", "text"}}
+			steps[i] = common("common/"+table, on(builder.Table(table), plangraph.Create))
+		}
+		allocations = testing.AllocsPerRun(1, func() { placed = len(typeorder.CreatedAfterRelations(types, steps, semantics)) })
+		return allocations, placed
+	}
+
+	short, few := place(100)
+	long, many := place(400)
+
+	c.Assert([]int{few, many}, qt.DeepEquals, []int{100, 400})
+	c.Assert(long < 8*short, qt.IsTrue, qt.Commentf("%v allocations for 100 types and tables, %v for 400", short, long))
 }

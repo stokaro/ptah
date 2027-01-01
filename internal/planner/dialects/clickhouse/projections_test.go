@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
@@ -17,7 +17,7 @@ import (
 
 func TestRollbackProjectionReplacement(t *testing.T) {
 	c := qt.New(t)
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	source, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE events (id UInt64, payload String, PROJECTION p (SELECT payload ORDER BY payload)) ENGINE = MergeTree ORDER BY id;"), "clickhouse", nil, sqlschema.Options{Owners: runtime.SQL()})
 	c.Assert(err, qt.IsNil)
 	current := indexedCatalog(&chschema.ObservedIndex{IndexType: "minmax", Granularity: 1})
@@ -50,7 +50,7 @@ func TestTableProjectionChanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+			runtime := builtintest.Runtime()
 			sql := "CREATE TABLE events (id UInt64, payload String" + tc.declaration + ") ENGINE = MergeTree ORDER BY id;"
 			source, _, err := sqlschema.ReadWith(t.Context(), []byte(sql), "clickhouse", nil, sqlschema.Options{Owners: runtime.SQL()})
 			c.Assert(err, qt.IsNil)

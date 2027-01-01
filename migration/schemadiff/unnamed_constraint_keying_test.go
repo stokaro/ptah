@@ -11,7 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -85,11 +85,11 @@ func TestCompare_EveryUnnamedCheckIsPlanned(t *testing.T) {
 			diff := must.Must(schemadiff.CompareWithDialect(
 				t.Context(), unnamedChecksDesired("lo < hi", "hi > 0"),
 				namedChecksCurrent(test.names, test.clauses),
-				test.dialect, must.Must(builtin.New()),
+				test.dialect, builtintest.Runtime(),
 			))
 
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
+				context.Background(), builtintest.Runtime(),
 				diff, test.dialect,
 			)
 
@@ -117,7 +117,7 @@ func TestCompareSchemas_AnUnnamedCheckPairsWithItself(t *testing.T) {
 			diff := must.Must(schemadiff.CompareSchemas(
 				t.Context(), unnamedChecksDesired("lo < hi", "hi > 0"),
 				unnamedChecksDesired("lo < hi", "hi > 0"),
-				dialect, must.Must(builtin.New()),
+				dialect, builtintest.Runtime(),
 			))
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
@@ -134,7 +134,7 @@ func TestCompareSchemas_AnUnnamedCheckThatChangedIsPlanned(t *testing.T) {
 	diff := must.Must(schemadiff.CompareSchemas(
 		t.Context(), unnamedChecksDesired("lo < hi", "hi > 0"),
 		unnamedChecksDesired("lo <= hi", "hi > 0"),
-		platform.Postgres, must.Must(builtin.New()),
+		platform.Postgres, builtintest.Runtime(),
 	))
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
@@ -152,7 +152,7 @@ func TestCompare_UnnamedChecksAreOrderedByCondition(t *testing.T) {
 	desired := unnamedChecksDesired("lo < hi", "hi > 0", "lo > 0")
 
 	for i := range 100 {
-		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, namedChecksCurrent(nil, nil), platform.Postgres, must.Must(builtin.New())))
+		diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, namedChecksCurrent(nil, nil), platform.Postgres, builtintest.Runtime()))
 
 		conditions := make([]string, 0, len(diff.ConstraintsAdded))
 		for _, added := range diff.ConstraintsAdded {

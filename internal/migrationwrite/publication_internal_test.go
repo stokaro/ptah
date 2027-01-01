@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -61,7 +60,7 @@ func TestWriteMigrationFiles_FailedWriteRollsBackEarlierFiles(t *testing.T) {
 	oversizedSuffix := "_" + strings.Repeat("x", 512)
 	writer := openTestWriter(c, dir)
 
-	batch, err := stageMigrationBatch(writer, "add_email", []MigrationFileContent{
+	batch, err := stageMigrationBatchAt(writer, "add_email", 1, []MigrationFileContent{
 		{NameSuffix: "_transactional", SQL: "SELECT 1;"},
 		{NameSuffix: oversizedSuffix, SQL: "SELECT 2;", NoTransaction: true},
 	})
@@ -121,13 +120,7 @@ func TestWritePublicationJournal_FallsBackWithoutHardLinks(t *testing.T) {
 		Sum: []byte("sum"),
 	}
 
-	err := writePublicationJournalWithLink(
-		writer,
-		journal,
-		func(string, string) error {
-			return syscall.ENOTSUP
-		},
-	)
+	err := writePublicationJournalWithModeDetector(writer, journal, detectModeWithoutHardLinks)
 
 	c.Assert(err, qt.IsNil)
 	journalPath := testJournalPath(writer)
@@ -137,6 +130,12 @@ func TestWritePublicationJournal_FallsBackWithoutHardLinks(t *testing.T) {
 	backups, err := filepath.Glob(journalPath + ".*.tmp")
 	c.Assert(err, qt.IsNil)
 	c.Assert(backups, qt.HasLen, 1)
+	// The journal is a copy. A hard link would be the staged file itself.
+	backupInfo, err := os.Stat(backups[0])
+	c.Assert(err, qt.IsNil)
+	journalInfo, err := os.Stat(journalPath)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.SameFile(backupInfo, journalInfo), qt.IsFalse)
 	c.Assert(os.WriteFile(journalPath, []byte("{"), 0o600), qt.IsNil)
 	got, err = readPublicationJournal(writer)
 	c.Assert(err, qt.IsNil)
@@ -222,15 +221,7 @@ func TestStageMigrationBatch_FallsBackToExclusiveCopy(t *testing.T) {
 		[]string{"1"},
 		[]MigrationFileContent{{SQL: "SELECT 1;"}},
 		atlasmigrateimport.FormatAtlas,
-		func(d *pathguard.OpenedDirectory, stagedName string) (publicationMode, error) {
-			return detectPublicationModeWithLink(
-				d,
-				stagedName,
-				func(string, string) error {
-					return syscall.ENOTSUP
-				},
-			)
-		},
+		detectModeWithoutHardLinks,
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -860,17 +851,6 @@ func TestRecoverPendingPublication_RemovesOrphanTemps(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	_, err = os.Stat(journalTempPath)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
-}
-
-func TestWriteMigrationFiles_EmptySQLIsRejected(t *testing.T) {
-	c := qt.New(t)
-	dir := c.TempDir()
-	writer := openTestWriter(c, dir)
-
-	batch, err := stageMigrationBatch(writer, "noop", []MigrationFileContent{{SQL: "   \n"}})
-
-	c.Assert(err, qt.ErrorMatches, `migration SQL is empty`)
-	c.Assert(batch.paths, qt.HasLen, 0)
 }
 
 // openTestWriter binds dir the way the writer does in production: one rooted

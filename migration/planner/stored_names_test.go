@@ -10,7 +10,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -145,9 +145,9 @@ func TestGenerateSchemaDiffSQLStatements_DropsTheStoredName(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), namesakeDesired(), test.current, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), namesakeDesired(), test.current, test.dialect, builtintest.Runtime()))
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, test.dialect)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
@@ -174,9 +174,9 @@ func TestGenerateSchemaDiffSQLStatements_DropsTheStoredViewName(t *testing.T) {
 			desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM users"}}
 			current := namesakeCurrent()
 			current.Views = []catalog.View{{Name: "v", Body: "SELECT id FROM users"}, {Name: `"v"`, Body: "SELECT id FROM users"}}
-			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, test.dialect, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, test.dialect, builtintest.Runtime()))
 
-			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, test.dialect)
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), builtintest.Runtime(), diff, test.dialect)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)

@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -29,7 +29,7 @@ func invalidIndexDiff(c *qt.C, dialect string, held catalog.Index) *difftypes.Sc
 			Tables:  []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "a", DataType: "integer", IsNullable: "YES"}}}},
 			Indexes: []catalog.Index{held},
 		},
-		dialect, must.Must(builtin.New()),
+		dialect, builtintest.Runtime(),
 	))
 }
 

@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/cli/atlas"
+	"ptah.run/internal/cli/atlas/internal/atlastest"
 )
 
 func TestCompatCommand_SchemaTestForwardsExplicitHCLVariable(t *testing.T) {
@@ -84,6 +85,82 @@ env "local" {
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `PASS  case "HCL variable reaches desired schema"`)
+}
+
+// The variables of a data source reach the schema file with their types, as they
+// do on schema apply.
+func TestCompatCommand_SchemaTestReadsCollectionVariables_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		typ      string
+		value    string
+		selected string
+	}{
+		{name: "a list", typ: "list(string)", value: `["scoped,inc", "other"]`, selected: "var.v[0]"},
+		{name: "a list of one", typ: "list(string)", value: `["scoped,inc"]`, selected: "var.v[0]"},
+		{name: "an empty list", typ: "list(string)", value: `[]`, selected: `"scoped,inc${join("", var.v)}"`},
+		{name: "a map", typ: "map(string)", value: `{ first = "scoped,inc" }`, selected: "var.v.first"},
+		{name: "a nested list", typ: "list(list(string))", value: `[["scoped,inc"]]`, selected: "var.v[0][0]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			writeAtlasCollectionVarProject(c, test.typ, test.value, test.selected)
+			testsDir := writeCompatSchemaTestHCLVariableCase(c, dir, "scoped,inc")
+
+			out, err := runCompatSchemaTestWithArgs("schema", "test", testsDir, "--env", "local")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, `PASS  case "HCL variable reaches desired schema"`)
+		})
+	}
+}
+
+// A list is no value for a scalar variable, whatever it holds. Spelled as a
+// --var flag, a list of one element would read as its element.
+func TestCompatCommand_SchemaTestReadsCollectionVariables_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		typ     string
+		value   string
+		wantErr string
+	}{
+		{name: "a list for a string", typ: "string", value: `["a"]`, wantErr: `.*variable "v".*string required.*`},
+		{name: "a list for a number", typ: "number", value: `[7]`, wantErr: `.*variable "v".*number required.*`},
+		{name: "a map for a list", typ: "list(string)", value: `{ first = "a" }`, wantErr: `.*variable "v".*list of string required.*`},
+		{name: "null", typ: "string", value: `null`, wantErr: `atlas\.hcl "vars\.v" at atlas\.hcl:3 must be .*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			writeAtlasCollectionVarProject(c, test.typ, test.value, "var.v")
+			testsDir := writeCompatSchemaTestHCLVariableCase(c, dir, "a")
+
+			_, testErr := runCompatSchemaTestWithArgs("schema", "test", testsDir, "--env", "local")
+			_, applyErr := atlastest.RunCompatOutput("schema", "apply", "--env", "local", "--dry-run")
+
+			c.Assert(testErr, qt.ErrorMatches, test.wantErr)
+			c.Assert(applyErr, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// --url names a source of its own, also when it is the file of the env's data
+// source, so the variables of the block do not reach it.
+func TestCompatCommand_SchemaTestExplicitSourceTakesNoDataSourceVariable(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeAtlasCollectionVarProject(c, "list(string)", `["a"]`, "var.v[0]")
+	testsDir := writeCompatSchemaTestHCLVariableCase(c, dir, "a")
+
+	_, err := runCompatSchemaTestWithArgs("schema", "test", testsDir, "--env", "local", "--url", "file://s.hcl")
+
+	c.Assert(err, qt.ErrorMatches, `.*missing value for required variable "v".*`)
 }
 
 func TestCompatCommand_SchemaTestEmptyDataSourceScopeRejectsRunVariable(t *testing.T) {

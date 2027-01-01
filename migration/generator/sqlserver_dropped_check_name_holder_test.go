@@ -4,14 +4,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -125,7 +124,7 @@ func TestSQLServerNamedCheckBesideAnObjectThePlanDrops_HappyPath(t *testing.T) {
 // change and its rollback, answering the planner's refusal.
 func planSQLServer(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (*generator.BidirectionalSchemaPlan, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
+	runtime := builtintest.Runtime()
 	caps := capability.ForDialect(platform.SQLServer)
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
 		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)

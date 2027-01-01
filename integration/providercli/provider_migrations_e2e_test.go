@@ -160,7 +160,11 @@ func TestProviderMigrationsReadWithoutCreatingMetadata(t *testing.T) {
 	c.Assert(json.Unmarshal([]byte(runProviderMigration(c, f, "status", "--migrations-dir", dir, "--json")), &status), qt.IsNil)
 	c.Assert(status.CurrentVersion, qt.Equals, int64(0))
 	c.Assert(status.PendingMigrations, qt.DeepEquals, []int64{1})
-	c.Assert(strings.TrimSpace(runProviderMigration(c, f, "log", "--json")), qt.Equals, "[]")
+	c.Assert(runProviderMigration(c, f, "log", "--json"), qt.JSONEquals, map[string]any{
+		"contract_version": 1,
+		"command":          "migrations log",
+		"attempts":         make([]any, 0),
+	})
 	runProviderMigration(c, f, "tag")
 	sql, err := dbschema.ConnectToDatabase(c.Context(), atlasurl.SQLiteURLFromPath(f.databasePath))
 	c.Assert(err, qt.IsNil)

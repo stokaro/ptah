@@ -99,8 +99,12 @@ func (c *planningCapture) validation(source *schemamodel.Database) (*protocol.Va
 		}
 		remote.Tables = append(remote.Tables, &protocol.ValidationTable{Subject: comparisonIdentity(subject), Declaration: declaration})
 	}
+	namespaces, err := c.target.distinctSchemas(source.Schemas)
+	if err != nil {
+		return nil, err
+	}
 	var facets []schemaext.FacetRecord
-	for _, namespace := range source.Schemas {
+	for _, namespace := range namespaces {
 		if err := onlyFields(namespace, "Name", "Comment", "Charset", "Collate", "Facets"); err != nil {
 			return nil, err
 		}

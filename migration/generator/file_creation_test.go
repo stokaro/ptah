@@ -8,9 +8,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
 )
 
@@ -184,7 +183,7 @@ func TestGenerateMigrationRejectsOutputOutsideAllowedRoot(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(root, "..", "outside")
 
-	_, err := generator.GenerateMigration(context.Background(), generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: root,
+	_, err := generator.GenerateMigration(context.Background(), generator.GenerateMigrationOptions{Runtime: builtintest.Runtime(), GoEntitiesDir: root,
 		OutputDir:         outside,
 		AllowedOutputRoot: root,
 	})

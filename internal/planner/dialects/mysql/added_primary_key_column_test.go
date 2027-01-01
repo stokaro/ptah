@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/planner/dialects/mssql"
 	"ptah.run/internal/planner/dialects/mysql"
@@ -67,7 +67,7 @@ func TestAnAddedColumnThatIsThePrimaryKey_HappyPath(t *testing.T) {
 				ConstraintsAdded: difftypes.ConstraintAdditions{key},
 			}
 
-			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+			nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL(test.dialect, nodes...)
 
@@ -246,7 +246,7 @@ func TestAnAddedPrimaryKeyColumnInPlaceOfTheOldOne_HappyPath(t *testing.T) {
 				ConstraintsRemoved: difftypes.ConstraintRemovals{{Name: test.key, TableName: "t", Type: "PRIMARY KEY", Columns: []string{"a"}, Identity: key}},
 			}
 
-			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+			nodes, err := test.planner.GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL(test.dialect, nodes...)
 

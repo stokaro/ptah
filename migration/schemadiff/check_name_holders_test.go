@@ -4,11 +4,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -72,7 +71,7 @@ func TestCompareWithDatabase_CheckNameHolders_HappyPath(t *testing.T) {
 			desired, current := checkNameHolderSchemas(test.schema)
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current,
-				serverInfo(test.dialect, test.schema), nil, must.Must(builtin.New()))
+				serverInfo(test.dialect, test.schema), nil, builtintest.Runtime())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)

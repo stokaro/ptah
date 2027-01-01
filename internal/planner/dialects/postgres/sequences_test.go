@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
 )
 
@@ -40,7 +40,7 @@ func TestPlanner_SequencesAdded_OrderedBeforeTablesWithOwnershipAfter(t *testing
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "orders")
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		withDeclaredObjects(diff, desired),
 	)
 	c.Assert(err, qt.IsNil)
@@ -78,7 +78,7 @@ func TestPlanner_SequencesModified_EmitsAlterForChangedOptionsOnly(t *testing.T)
 	}
 
 	nodes, err := postgres.New().GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()),
+		context.Background(), builtintest.Runtime(),
 		diff,
 	)
 	c.Assert(err, qt.IsNil)
@@ -108,7 +108,7 @@ func TestPlanner_SequencesModified_AltersTheCacheInItsScope(t *testing.T) {
 	}
 
 	nodes, err := postgres.NewForDialect(platform.CockroachDB, capability.CockroachDB26()).GenerateMigrationAST(
-		context.Background(), must.Must(builtin.New()), diff,
+		context.Background(), builtintest.Runtime(), diff,
 	)
 	c.Assert(err, qt.IsNil)
 	sql, err := builtin.RenderSQL(platform.CockroachDB, nodes...)
@@ -153,7 +153,7 @@ func TestPlanner_SequencesAdded_OrderedBeforeRoutines(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := postgres.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), test.diff)
+			nodes, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), test.diff)
 			c.Assert(err, qt.IsNil)
 			sql, err := builtin.RenderSQL("postgres", nodes...)
 			c.Assert(err, qt.IsNil)

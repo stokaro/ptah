@@ -11,8 +11,8 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -54,7 +54,7 @@ func currentDefaults(objects ...schemaext.Object) *catalog.Database {
 func TestCompare_ADeclaredDefaultPrivilegeReachesTheDiff(t *testing.T) {
 	c := qt.New(t)
 	desired := desiredDefaults(declaredDefaultPrivilege("app_reader"))
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, currentDefaults(), "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, currentDefaults(), "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.HasLen, 1)
 	c.Assert(diff.FeatureChanges[0].Subject, qt.Equals, defaultPrivilegeRef("app_reader"))
@@ -70,7 +70,7 @@ func TestCompare_ADefaultPrivilegeMatchingItsRowIsNoChange(t *testing.T) {
 	desired.Roles = []schemamodel.Role{{Name: "app_owner"}}
 	current := currentDefaults(observedDefaultPrivilege())
 	current.Roles = []catalog.Role{{Name: "app_owner"}}
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.HasLen, 0)
 	c.Assert(diff.HasChanges(), qt.IsFalse)
@@ -84,7 +84,7 @@ func TestCompare_AScopedAwayDefaultPrivilegeIsNotPlannedForRemoval(t *testing.T)
 			desired.Roles = []schemamodel.Role{{Name: "app_owner"}}
 			current := currentDefaults(observedDefaultPrivilege())
 			current.Roles = []catalog.Role{{Name: "app_owner"}}
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, dialect, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, dialect, builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FeatureChanges, qt.HasLen, 0)
 		})
@@ -98,7 +98,7 @@ func TestCompare_AnUndeclaredDefaultPrivilegeIsStillRemovedOnAScopedTarget(t *te
 	desired.Roles = []schemamodel.Role{{Name: "app_owner"}}
 	current := currentDefaults(observedDefaultPrivilege())
 	current.Roles = []catalog.Role{{Name: "app_owner"}}
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.FeatureChanges, qt.HasLen, 1)
 	c.Assert(diff.FeatureChanges[0].Subject, qt.Equals, defaultPrivilegeRef("app_reader"))

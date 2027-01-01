@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -43,7 +42,7 @@ func TestCompareWithDatabaseInfo_QualifiesARoutineCallOfAWholeServerView(t *test
 
 			diff, err := schemadiff.CompareWithDatabaseInfo(
 				t.Context(), routineCallingViews(), &catalog.Database{},
-				catalog.ServerInfo{Dialect: dialect, WholeServer: true}, nil, must.Must(builtin.New()),
+				catalog.ServerInfo{Dialect: dialect, WholeServer: true}, nil, builtintest.Runtime(),
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -66,7 +65,7 @@ func TestCompareWithDatabaseInfo_QualifiesARoutineCallOfAReplacedWholeServerView
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(
 		t.Context(), routineCallingViews(), current,
-		catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, must.Must(builtin.New()),
+		catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -87,7 +86,7 @@ func TestCompareWithDatabaseInfo_KeepsARoutineCallOfAOneDatabaseView(t *testing.
 	}
 
 	diff, err := schemadiff.CompareWithDatabaseInfo(
-		t.Context(), desired, &catalog.Database{}, catalog.ServerInfo{Dialect: platform.MySQL, Schema: "app"}, nil, must.Must(builtin.New()),
+		t.Context(), desired, &catalog.Database{}, catalog.ServerInfo{Dialect: platform.MySQL, Schema: "app"}, nil, builtintest.Runtime(),
 	)
 
 	c.Assert(err, qt.IsNil)

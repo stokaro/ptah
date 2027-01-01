@@ -27,7 +27,7 @@ func selectionsDescription() *protocol.Description {
 	}
 	return &protocol.Description{
 		Revision: provider.Revision, ProviderId: "example.org/selections", Version: "1", SemanticIdentity: "selections-1",
-		Features: []string{provider.ScopeSelectionsFeature},
+		Features: []string{provider.NormalizeValuesFeature, provider.ScopeSelectionsFeature},
 		Engines: []*protocol.Engine{{
 			Id: "selections", Features: []string{provider.ScopeSelectionsFeature},
 			Identifiers: &protocol.IdentifierRules{TableNames: protocol.IdentifierRules_EXACT, ColumnNames: protocol.IdentifierRules_EXACT,
@@ -47,7 +47,7 @@ func selectionsDescription() *protocol.Description {
 // without them.
 func TestScopeSelectionsAreTwoWayAcrossDescribe(t *testing.T) {
 	c := qt.New(t)
-	server := Server{Description: selectionsDescription(), Sessions: &sessionOwner{}}
+	server := Server{Description: selectionsDescription(), Sessions: &sessionOwner{}, ValueNormalizer: &mutatingNormalizer{}}
 	c.Assert(server.Validate(), qt.IsNil)
 	listed, err := newServerAdapter(server).Describe(c.Context(), &protocol.DescribeRequest{Revision: provider.Revision,
 		HostContract: provider.Contract(), HostFeatures: []string{provider.ScopeSelectionsFeature}})
@@ -75,7 +75,7 @@ func TestScopeSelectionsNegotiateOnTheHost(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(dropped.Engines[0].ScopeSelections, qt.HasLen, 0)
 	without := selectionsDescription()
-	without.Features, without.Engines[0].Features, without.Engines[0].ScopeSelections = nil, nil, nil
+	without.Features, without.Engines[0].Features, without.Engines[0].ScopeSelections = []string{provider.NormalizeValuesFeature}, nil, nil
 	_, err = negotiate(without, Options{HostFeatures: []string{provider.ScopeSelectionsFeature}})
 	c.Assert(err, qt.IsNil)
 	broken := selectionsDescription()
