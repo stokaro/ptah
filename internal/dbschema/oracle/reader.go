@@ -973,8 +973,11 @@ func (r *Reader) readReferencedKeys(ctx context.Context) (map[keyName]referenced
 // of a materialized view that aggregates, to refresh it by, and marks it as
 // nothing of its own: GENERATED is N and CONSTRAINT_INDEX is NO. Read as a
 // declared index, it is one the schema does not declare, and the plan after the
-// creation drops it. So an index of that name on the storage table of a
-// materialized view is left out. Measured on 23.26.
+// creation drops it. So the unique index of that name on the storage table of
+// the view is left out, and no other: I_SNAP$_MINE on the same table is an index
+// somebody declared. Measured on 23.26, <view> is at most the first 116 bytes of
+// the view's name, in whole characters, and a number follows where another index
+// of the schema has the name already.
 const indexQuery = `
 SELECT i.index_name, i.table_name, i.uniqueness, i.index_type
 FROM all_indexes i
@@ -983,9 +986,13 @@ WHERE i.owner = :1
   AND i.index_name NOT LIKE 'BIN$%'
   AND i.constraint_index = 'NO'
   AND i.index_type <> 'LOB'
-  AND NOT (i.index_name LIKE 'I\_SNAP$\_%' ESCAPE '\' AND EXISTS (
-        SELECT 1 FROM all_mviews mv
-        WHERE mv.owner = i.table_owner AND mv.container_name = i.table_name))
+  AND NOT (i.uniqueness = 'UNIQUE' AND EXISTS (
+        SELECT 1 FROM (
+          SELECT owner, container_name, 'I_SNAP$_' || RTRIM(SUBSTRB(mview_name, 1, 116)) AS refresh_index
+          FROM all_mviews) mv
+        WHERE mv.owner = i.table_owner AND mv.container_name = i.table_name
+          AND INSTR(i.index_name, mv.refresh_index) = 1
+          AND RTRIM(SUBSTR(i.index_name, LENGTH(mv.refresh_index) + 1), '0123456789') IS NULL))
 ORDER BY i.table_name, i.index_name`
 
 // indexColumnQuery reads the key parts of every index, with the expression

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -74,9 +75,17 @@ func runUntilItsLockIsLost(c *qt.C, lock lostLock, conn, watcher, taker *dbschem
 	c.Assert(err, qt.IsNil)
 	m = m.WithMigrationsTable("", lostLockRevisions).WithMigrationLockName(lostLockName)
 
-	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(c.Context())
+	var runErr error
+	var running sync.WaitGroup
 	started := time.Now()
-	go func() { done <- m.MigrateUp(context.Background()) }()
+	running.Go(func() { runErr = m.MigrateUp(ctx) })
+	// A test that fails on the way ends its run too: the sleep and the lock
+	// would outlive it and hold up the next test.
+	c.Cleanup(func() {
+		cancel()
+		running.Wait()
+	})
 	holder := lockHolder(c, watcher, lock.holder, lock.holderArg)
 	// The session is ended once the statement runs, after the lock was taken
 	// and checked.
@@ -84,7 +93,8 @@ func runUntilItsLockIsLost(c *qt.C, lock lostLock, conn, watcher, taker *dbschem
 	_, err = watcher.ExecContext(c.Context(), fmt.Sprintf(lock.kill, holder))
 	c.Assert(err, qt.IsNil)
 	run := lostLockRun{taken: takeLock(c, taker, lock.tryLock, lock.lockArg)}
-	run.err = <-done
+	running.Wait()
+	run.err = runErr
 	run.lasted = time.Since(started)
 	run.after = scalarInt(c, taker, lock.exists, lostLockAfter)
 	return run
@@ -135,12 +145,12 @@ func TestMigrator_StopsWhenItsLockSessionEnds(t *testing.T) {
 		tryLock: "SELECT GET_LOCK(?, 0)", lockArg: lostLockName,
 		exists: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
 	}
-	// YugabyteDB lists an advisory lock without the process that holds it. The
-	// watch over the lock pings its session, and no other idle session's last
-	// statement is a ping: each of them ran a query after it connected.
+	// YugabyteDB lists an advisory lock without the process that holds it, and
+	// names the transaction the session holds it in. pg_stat_activity has the
+	// same transaction beside the process.
 	yugabytedb := postgres
-	yugabytedb.holder = "SELECT pid::text FROM pg_stat_activity WHERE state = 'idle' AND starts_with(query, '-- ping') " +
-		"AND EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND objid::bigint = $1)"
+	yugabytedb.holder = "SELECT a.pid::text FROM pg_locks l JOIN pg_stat_activity a ON a.yb_backend_xid::text = l.ybdetails->>'transactionid' " +
+		"WHERE l.locktype = 'advisory' AND l.granted AND l.objid::bigint = $1"
 	sqlserver := lostLock{
 		sleep: "WAITFOR DELAY '00:00:20';",
 		holder: "SELECT CAST(request_session_id AS VARCHAR(20)) FROM sys.dm_tran_locks " +

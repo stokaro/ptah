@@ -721,63 +721,6 @@ func versionColumnsOf(spec embedgen.Spec) []string {
 	return nil
 }
 
-// CountGenerationRows counts the vectors a generation holds.
-//
-// A generation whose storage is gone holds none. A relation or its vector
-// columns can be dropped outside Ptah, and a retirement still has to end such a
-// generation: the registry and the change capture on the source outlive the
-// storage.
-func CountGenerationRows(
-	ctx context.Context, db queryRower, generation embedstore.Generation,
-) (int, error) {
-	gone, err := generationStorageGone(ctx, db, generation)
-	if err != nil || gone {
-		return 0, err
-	}
-	// #nosec G201 -- relation and column names from the registry, through
-	// qualify and quoteIdentifier.
-	query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = $1",
-		qualify(generation.TargetSchema, generation.TargetTable),
-		quoteIdentifier(generation.TargetColumn+GenerationSuffix))
-	var count int
-	if err := db.QueryRowContext(ctx, query, generation.Identity).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count the rows of generation %s: %w", generation.Identity, err)
-	}
-	return count, nil
-}
-
-// generationStorageGone reports whether neither the vector column nor the
-// column that names each row's generation is there, in a relation that may be
-// gone itself. One of the two left behind is storage nobody can count, and the
-// count then fails and names the missing column.
-//
-// A relation Ptah created for the generation says so in its comment, whatever
-// name and schema it has now. One that was renamed or moved is not gone, and
-// neither is one the registry recorded without a schema when the search_path
-// of this connection does not reach it, so finding it elsewhere is an error.
-func generationStorageGone(ctx context.Context, db queryRower, generation embedstore.Generation) (bool, error) {
-	const query = `SELECT
-		EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
-			WHERE a.attrelid = to_regclass($1) AND a.attname IN ($2, $3) AND NOT a.attisdropped),
-		COALESCE((SELECT min(c.oid::regclass::text) FROM pg_catalog.pg_description d
-			JOIN pg_catalog.pg_class c ON c.oid = d.objoid AND c.relkind IN ('r', 'p')
-			WHERE d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid = 0 AND d.description = $4
-				AND c.oid IS DISTINCT FROM to_regclass($1)), '')`
-	table := qualify(generation.TargetSchema, generation.TargetTable)
-	var present bool
-	var elsewhere string
-	if err := db.QueryRowContext(ctx, query, table, generation.TargetColumn, generation.TargetColumn+GenerationSuffix,
-		embedgen.TableComment(generation.Identity)).Scan(&present, &elsewhere); err != nil {
-		return false, fmt.Errorf("read the storage of generation %s: %w", generation.Identity, err)
-	}
-	if !present && elsewhere != "" {
-		return false, fmt.Errorf("%w: generation %s is recorded in %s, and the table Ptah created for it is %s; "+
-			"give the table its recorded name and schema back, or connect with a search_path that reaches it",
-			embedstore.ErrConflict, generation.Identity, table, elsewhere)
-	}
-	return !present, nil
-}
-
 // GenerationIndexName is the name of the index the registry row's generation
 // built, if it built one.
 //

@@ -417,7 +417,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		// to move is what the forward plan wrote.
 		reverseNodes = alignRollbackWithRenames(dialect, forwardNodes, reverseNodes, reverseDiff)
 	}
-	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, warningNotes(notRestored), reverseNodes)
+	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, enumDropLimits(opts.Diff, forwardNodes), warningNotes(notRestored), reverseNodes)
 
 	return &BidirectionalSchemaPlan{
 		notRestored:   notRestored,

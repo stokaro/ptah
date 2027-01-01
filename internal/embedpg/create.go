@@ -65,8 +65,8 @@ func EnsureTarget(ctx context.Context, db targetDatabase, spec embedgen.Spec) er
 // commentTargetColumn names the generation, the model and the metric on the
 // vector column. It is the one place a person reading the table in psql learns
 // what the column holds -- a `vector(384)` called `embedding` says nothing about
-// which corpus it is. A comment somebody else wrote on an empty column stays:
-// it is theirs, and nothing reads ours back.
+// which corpus it is, and where a retirement finds a column somebody renamed. A
+// comment somebody else wrote on an empty column stays: it is theirs.
 func commentTargetColumn(
 	ctx context.Context, db indexDatabase, table string,
 	spec embedgen.Spec, objects embedgen.TargetObjects,

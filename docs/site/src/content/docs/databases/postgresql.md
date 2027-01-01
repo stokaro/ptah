@@ -263,8 +263,12 @@ declared password is refused at exit 2 for any other role; see
 
 ## Version-dependent behavior
 
-PostgreSQL 13 is the oldest release line Ptah measures. On an older server, or with
-an older `--server-version`, a command warns that the line is not a measured one.
+PostgreSQL 13 is the oldest release line Ptah measures. A command that takes
+`--server-version` warns when the version names an older line. A command that is
+connected to an older server works without a notice. To see what Ptah knows about a
+server, run `ptah db capabilities --db-url <url>`: for an older line it notes that
+the line is not a measured one.
+
 PostgreSQL 11 is the oldest version whose schema Ptah reads. A read of an older
 server stops with an error that names both versions.
 

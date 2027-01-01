@@ -676,8 +676,9 @@ lines matches exact major/minor lines: an unmeasured sibling such as MySQL 26.6,
 MariaDB 12.2, or CockroachDB 26.1 is not reported as a line-specific match. The
 resolver uses a conservative preset between measured lines.
 A PostgreSQL major from 13 through the newest measured one is a line-specific
-match. An older one is not: it receives the preset its step names, and the commands
-say that the line is not a measured one.
+match. An older one is not: it receives the preset its step names. `ptah db
+capabilities` says so for a live server, and a command that takes
+`--server-version` says so for the version it was given.
 
 Raising one of those numbers is the deliberate act of claiming a newer server
 line behaves like the preset it lands on. Do it in the change that measures

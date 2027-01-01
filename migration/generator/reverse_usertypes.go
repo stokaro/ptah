@@ -6,6 +6,7 @@ package generator
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -72,4 +73,27 @@ func withRollbackConversions(diff *difftypes.SchemaDiff, target enumrebuild.Targ
 		forward: &marked, notes: notes,
 		reversible: enumrebuild.WithConversions(&result, func(enum difftypes.EnumDiff) bool { return enum.Reverse().Rebuilds() }, target.Semantics),
 	}, nil
+}
+
+// enumDropLimits says what the rollback does not bring back of each enum the
+// forward plan drops with CASCADE. The plan changes or removes every column it
+// knows of before the drop, so CASCADE takes only what the comparison did not
+// see, such as a column of a table it leaves out, and nobody else would name the
+// loss. The sentence is the one the owner of the other user types writes.
+func enumDropLimits(diff *difftypes.SchemaDiff, forward []ast.Node) []ast.Node {
+	cascading := make(map[string]bool)
+	for _, node := range forward {
+		if drop, ok := node.(*ast.DropTypeNode); ok && drop.Cascade {
+			cascading[drop.Name] = true
+		}
+	}
+	var notes []ast.Node
+	for _, enum := range diff.EnumsRemoved {
+		if cascading[enum.QualifiedName()] {
+			notes = append(notes, ast.NewComment("Recovery limit: "+strconv.Quote(fmt.Sprintf(
+				"The columns and other objects that the drop of enum %s removed with CASCADE are not created again, "+
+					"and the values of those columns are not restored.", enum.QualifiedName()))))
+		}
+	}
+	return notes
 }

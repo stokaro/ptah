@@ -846,6 +846,11 @@ returns the same rows. `date_time_input_format` says how text becomes a
 session's `DateTime` values a time zone; the server takes only a name its time
 zone data holds, and a table created under it keeps a plain `DateTime` column.
 
+An overflow mode, such as `read_overflow_mode`, replays when it is set to
+`'throw'`: the statement then fails at a limit instead of returning a part of its
+result. The scans of [a plan that adds a `CHECK`](#check-constraints) set three of
+them.
+
 Every other setting is refused: a string, a map, a character, an enumeration,
 and a name the server does not list. That includes a name in
 another letter case, which the server does not know either (code 115), and a
@@ -861,7 +866,7 @@ schema it returns under `format_schemas`. On both lines,
 a file under `user_files`.
 
 ```text
-clickhouse migration replay rejects format_schema_source setting because its type on the server is String, and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: a setting of text can make the server run SQL or write a file that no clause of the statement names; leave the setting out of the migration; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+clickhouse migration replay rejects format_schema_source setting because its type on the server is String, and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, an overflow mode set to throw, or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: a setting of text can make the server run SQL or write a file that no clause of the statement names; leave the setting out of the migration; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
 ```
 
 A table's settings follow their own rule. In the settings that end an engine
@@ -2346,10 +2351,10 @@ so in a comment above the `ADD`. The plan begins with a check of what the user r
 described below and left out here:
 
 ```sql
-SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 1), 0);
+SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 1), 0) SETTINGS read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw';
 -- CLICKHOUSE: ADD CONSTRAINT t_check checks only the rows written after it; a SELECT ahead of it and one after it scan t for held rows the CHECK refuses
 ALTER TABLE `t` ADD CONSTRAINT `t_check` CHECK (v > 1);
-SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 1), 0);
+SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 1), 0) SETTINGS read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw';
 ```
 
 A row the condition answers NULL for is counted, since an `INSERT` of it is refused
@@ -2369,11 +2374,11 @@ values the new condition reads. A held row the new condition refuses stops the a
 with the old `CHECK` still on the table, refusing the rows written after it:
 
 ```sql
-SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 5), 0);
+SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 5), 0) SETTINGS read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw';
 ALTER TABLE `t` DROP CONSTRAINT `t_check`;
 -- CLICKHOUSE: ADD CONSTRAINT t_check checks only the rows written after it; a SELECT ahead of it and one after it scan t for held rows the CHECK refuses
 ALTER TABLE `t` ADD CONSTRAINT `t_check` CHECK (v > 5);
-SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 5), 0);
+SELECT throwIf(count() > 0, 't_check is broken by rows t holds') FROM `t` WHERE NOT ifNull((v > 5), 0) SETTINGS read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw';
 ```
 
 When the plan adds a column or changes a column's type, nullability, default or
@@ -2383,14 +2388,29 @@ The old `CHECK` is dropped before those column changes, so a held row the new
 condition refuses then leaves the table with neither condition until the rows are
 corrected.
 
-The counts read the table as the user running the plan. A row policy, or a filter or
-a limit in the user's settings, can hide a row from that user, and the counts would
-miss it. So the first statement of such a plan compares the rows the user reads with
-`total_rows` of `system.tables`, which nothing filters. When the user reads fewer
-rows, the apply stops with code 395 before it changes the table. Run it as a user
-that reads every row. Rows written to the table during the comparison do not stop
-the plan. Only tables of the `MergeTree` family have this check, since other engines
-do not report an exact `total_rows`.
+The counts read the table as the user running the plan. A limit in the user's
+settings, such as `max_rows_to_read` with `read_overflow_mode = 'break'`, can end a
+read early without an error. So each count sets the overflow modes to `throw`, and
+the apply stops with the error of the limit, such as code 158, before it adds the
+`CHECK`.
+
+A row policy, or a table filter in the user's settings, can hide a row from that
+user, and the counts would miss it. So the first statement of such a plan compares
+the rows the user reads with `total_rows` of `system.tables`, which nothing filters.
+When the user reads fewer rows, the apply stops with code 395 before it changes the
+table. Run it as a user that reads every row. Only tables of the `MergeTree` family
+have this check, since other engines do not report an exact `total_rows`.
+
+The statement takes the two counts several times in turn, so the plan does not stop
+because other sessions write to the table or a merge removes rows. `OPTIMIZE TABLE
+... FINAL` can stop it when it runs beside those writes; apply the plan again then.
+Writes can also cover a small number of hidden rows, and the plan then goes on. Run
+it while nobody writes to the table, or as a user that reads every row.
+
+The statement sets `apply_deleted_mask`, `final` and the overflow modes. A settings
+profile that pins one of them to another value refuses it with code 452. Apply as a
+user without that constraint, or plan without the counts, as the end of this section
+describes.
 
 The counts read the whole table twice for each `CHECK` the plan adds, so on a large
 table they cost what two of those `SELECT` statements cost. To find the rows before

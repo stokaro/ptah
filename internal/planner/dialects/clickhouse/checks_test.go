@@ -78,21 +78,26 @@ func checkStatementsWith(c *qt.C, opts planext.Options, desired *schemamodel.Dat
 	return statements
 }
 
+// wholeRead are the settings that turn a read a limit cuts short into an error.
+const wholeRead = "read_overflow_mode = 'throw', read_overflow_mode_leaf = 'throw', timeout_overflow_mode = 'throw'"
+
 // hiddenRowGuard is the SELECT that stops the plan when the user running it
 // does not read every row table t stores.
-const hiddenRowGuard = "SELECT throwIf(ifNull((SELECT count() FROM `t`) < " +
-	"((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
-	"AND stored1 > ((SELECT count() + 0 FROM `t`) AS read2) AND read2 < " +
+const hiddenRowGuard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored1) " +
+	"> ((SELECT count() FROM `t`) AS read1) AND read1 < " +
 	"((SELECT sum(total_rows) + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored2) " +
-	"AND stored2 > (SELECT count() + 0 + 0 FROM `t`), 0), " +
+	"AND stored2 > ((SELECT count() + 0 FROM `t`) AS read2) AND read2 < " +
+	"((SELECT sum(total_rows) + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored3) " +
+	"AND stored3 > ((SELECT count() + 0 + 0 FROM `t`) AS read3) AND read3 < " +
+	"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
-	"A row policy, or a filter or a limit in the user''s settings, hides them. " +
-	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0"
+	"A row policy, or a table filter in the user''s settings, hides them. " +
+	"Run the plan as a user that reads every row, or plan without the scan, with --skip-check-scan or PTAH_SKIP_CHECK_SCAN=1') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead
 
 // heldRowScan is the SELECT that stops the plan when table t holds a row the
 // CHECK name with condition refuses.
 func heldRowScan(name, condition string) string {
-	return fmt.Sprintf("SELECT throwIf(count() > 0, '%s is broken by rows t holds') FROM `t` WHERE NOT ifNull((%s), 0)", name, condition)
+	return fmt.Sprintf("SELECT throwIf(count() > 0, '%s is broken by rows t holds') FROM `t` WHERE NOT ifNull((%s), 0) SETTINGS "+wholeRead, name, condition)
 }
 
 // scannedAdd is the ADD CONSTRAINT of a CHECK the plan scans for, with the
@@ -176,7 +181,7 @@ func TestGenerateMigrationAST_GuardsEachScannedTableOnce(t *testing.T) {
 
 	c.Assert(strings.Count(got, hiddenRowGuard), qt.Equals, 1)
 	c.Assert(strings.Count(got, "(SELECT count() FROM `shop`.`u`)"), qt.Equals, 1)
-	c.Assert(strings.Count(got, "database = 'shop' AND name = 'u'"), qt.Equals, 2)
+	c.Assert(strings.Count(got, "database = 'shop' AND name = 'u'"), qt.Equals, 4)
 	c.Assert(strings.Count(got, "AS stored1"), qt.Equals, 2)
 	c.Assert(strings.Index(got, "AS stored1") < strings.Index(got, "is broken by rows"), qt.IsTrue)
 }
