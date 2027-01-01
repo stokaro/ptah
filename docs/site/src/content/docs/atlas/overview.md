@@ -90,6 +90,28 @@ If an executable must literally be named `atlas`, build or link `ptah-compat`
 under that name. The binary adopts its invoked name, so help and diagnostics use
 `atlas ...` without changing the behavior being run.
 
+## Use the Atlas Go client
+
+A program that runs Atlas through the Go package `atlasexec` can run
+`ptah-compat`: pass its path to `atlasexec.NewClient`. These results come from
+the package in `ariga.io/atlas` v1.4.0 on SQLite. A call that the table does not
+name was not run.
+
+| Call | Result with `ptah-compat` |
+| --- | --- |
+| `MigrateApply`, `MigrateApplySlice`, `MigrateStatus`, `MigrateLint`, `MigrateLintError`, `MigrateLs`, `MigrateHash`, `MigrateSet`, `MigrateRebase`, `MigrateTest` | Work. A failed migration returns the typed `MigrateApplyError`. |
+| `SchemaInspect`, `SchemaApply`, `SchemaPlan`, `SchemaClean`, `SchemaTest` | Work. |
+| `SchemaPush`, `MigratePush` | Work when `PTAH_ATLAS_REGISTRY` names the storage. |
+| `MigrateDrift` | Works when `PTAH_ATLAS_MIGRATE_DRIFT=1` is set. |
+| `MigrateDiff` | Returns an empty result and no error when there are changes. Set `Format` to `{{ json . }}`. |
+| `MigrateDown` | Runs the rollback and then returns an error, because the client cannot read the `URL` of the report. Read the state with `MigrateStatus`. |
+| `Version` | Fails with `unexpected output format`. |
+| `SchemaLint`, `SchemaStatsInspect` | Fail. The commands have no JSON report. |
+| `WhoAmI`, `SecurityScan` | Fail. `ptah-compat` has no such command. |
+
+A new Go program needs no child process: it can call
+[the Ptah packages](../../extend/public-api/) directly.
+
 ## Evaluate the claim
 
 - [Strict Community Edition mode](../strict-ce-mode/) explains what the selector
