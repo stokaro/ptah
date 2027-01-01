@@ -3551,10 +3551,7 @@ type constraintPlanState struct {
 	// semantics is the rule the COMPARATOR resolved this diff's names under,
 	// carried so every key built here answers the same question it did.
 	semantics          identifier.Semantics
-	removedNames       map[string]struct{}
 	removalByTableName map[constraintHostKey]difftypes.ConstraintRemovalInfo
-	removalsByName     map[string][]difftypes.ConstraintRemovalInfo
-	addedHostsByName   map[string]map[constraintHostKey]struct{}
 	handled            map[string]struct{}
 	droppedForModify   map[constraintHostKey]struct{}
 	// replacedPrimaryKeys are the primary keys the diff removes from a table
@@ -3572,90 +3569,24 @@ type constraintPlanState struct {
 type constraintHostKey = difftypes.ConstraintIdentity
 
 func newConstraintPlanState(diff *difftypes.SchemaDiff, semantics identifier.Semantics) constraintPlanState {
-	// A constraint name present in BOTH ConstraintsAdded and ConstraintsRemoved
-	// is a modification (the comparator expresses a changed constraint as
-	// remove + add of the same name — e.g. an on_delete change on a field-level
-	// FK, issue #189). For those we must DROP the old definition before adding
-	// the new one, otherwise the ADD CONSTRAINT collides with the still-present
-	// constraint of the same name. removeConstraints runs later in the pipeline
-	// and deliberately skips these names, so the drop+add is owned here and
-	// ordered correctly.
-	removedNames := make(map[string]struct{}, len(diff.ConstraintsRemoved))
-	for _, name := range constraintscope.RemovalNames(diff) {
-		removedNames[name] = struct{}{}
-	}
-
-	// Prefer the table-qualified additions when the comparator supplied them.
-	// A field-level FK contributed by an embedded inline-relation mixin shares
-	// one constraint name across every host table, so the bare ConstraintsAdded
-	// name list (and a field scan keyed on the Go struct name) cannot target the
-	// right table — it would emit ALTER TABLE <MixinStruct> once per host
-	// (issue #197). ConstraintsAdded carries the concrete table and
-	// the full FK definition, so each host gets its own correct ALTER. Names
-	// handled here are recorded so the legacy name loop below skips them.
+	// The comparator expresses a changed constraint as a removal and an addition
+	// of the same (table, name). Its old definition is dropped before the new
+	// one is added, or the ADD CONSTRAINT collides with the constraint that is
+	// still there. removeConstraints runs later in the pipeline and skips these
+	// pairs, so the drop and the addition are owned by the addition step.
 	//
-	// A modified FK (dropped + re-added) must be dropped before its re-add. The
-	// authoritative "is this host a modification" signal is whether the exact
-	// (table, name) pair appears in the removal set — NOT whether the name alone
-	// was removed somewhere. In the MIXED case a shared FK name can be a modify
-	// on host A and a pure ADD on host B (B has no removal entry); keying the
-	// modify decision on the name alone would emit a phantom
-	// `ALTER TABLE B DROP CONSTRAINT IF EXISTS <name>` for the pure-add host.
-	// Keying the drop decision on (table, name) — mirroring MySQL's
-	// removalByTableName — gives the pure-add host no drop.
+	// The key is the pair, not the name: a name shared by several tables, such
+	// as the foreign key of an embedded mixin, can be a modification on one of
+	// them and a plain addition on another, and a plain addition has nothing to
+	// drop.
 	removalByTableName := make(map[constraintHostKey]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
 		removalByTableName[info.Identity] = info
 	}
 
-	// Index removals by bare name as well, so the legacy ConstraintsAdded loop
-	// below can scope a modified non-FK constraint's DROP to its concrete host
-	// table(s). The comparator records every removal in
-	// ConstraintsRemoved in lockstep with the bare ConstraintsRemoved
-	// list, so a modified constraint's host is normally known here even though
-	// the bare loop iterates names alone.
-	removalsByName := make(map[string][]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
-	for _, info := range diff.ConstraintsRemoved {
-		removalsByName[info.Name] = append(removalsByName[info.Name], info)
-	}
-
-	// Index the hosts that are actually being re-ADDED under each name. A modified
-	// constraint's pre-drop must hit only the hosts whose constraint is being
-	// re-added — NOT every host that merely has a removal entry for the name. In
-	// the MIXED case (issue #206) a shared name is a modify on host A (re-added)
-	// and a PURE removal on host B (not re-added): B's drop is owned by
-	// removeConstraints, so the add-side modify-drop must leave B alone or it
-	// would be dropped twice.
-	// Keyed by the WHOLE identity, not by its table half: the outer map already
-	// scopes by the constraint's name, so inside one bucket the name is a
-	// constant and carrying it costs nothing.
-	addedHostsByName := make(map[string]map[constraintHostKey]struct{}, len(diff.ConstraintsAdded))
-	for _, add := range diff.ConstraintsAdded {
-		if add.TableName == "" {
-			// An addition entry with no recorded host is hostless: a "" host
-			// would match no removal entry, so keeping it here would make
-			// emitModifyDropForName filter out every REAL removal host and
-			// skip a required pre-drop — the re-ADD then collides with the
-			// still-present constraint (42710; IF EXISTS on the drop cannot
-			// help because the drop was never emitted). Treat the name as if
-			// it had no recorded addition hosts at all (issue #229, mirroring
-			// the MySQL planner).
-			continue
-		}
-		hosts := addedHostsByName[add.Name]
-		if hosts == nil {
-			hosts = make(map[constraintHostKey]struct{})
-			addedHostsByName[add.Name] = hosts
-		}
-		hosts[add.Identity] = struct{}{}
-	}
-
 	return constraintPlanState{
 		semantics:           semantics,
-		removedNames:        removedNames,
 		removalByTableName:  removalByTableName,
-		removalsByName:      removalsByName,
-		addedHostsByName:    addedHostsByName,
 		handled:             make(map[string]struct{}),
 		droppedForModify:    make(map[constraintHostKey]struct{}),
 		replacedPrimaryKeys: replacedPrimaryKeys(diff, semantics),
@@ -3993,12 +3924,8 @@ func writtenPrimaryKeyName(add difftypes.ConstraintAdditionInfo) string {
 //     drop a same-named constraint on the WRONG table (issue #199). Emitting the
 //     direct table-qualified drop eliminates the ambiguity.
 //
-// The name-only DO block (dropConstraintNode) is not used for a modify
-// whose host the comparator recorded: the legacy ConstraintsAdded modify path
-// scopes its DROP via emitModifyDropForName too, and removeConstraints scopes
-// pure removals table-qualified as well. It remains in use only as a defensive
-// fallback for a synthetic diff that carries no ConstraintsRemoved
-// entry.
+// The name-only DO block (dropConstraintNode) is not used for a modification,
+// whose host the addition names. It serves only a removal that names no table.
 func (p *Planner) emitModifyDrop(
 	result []ast.Node,
 	add difftypes.ConstraintAdditionInfo,
@@ -4034,8 +3961,7 @@ func (p *Planner) appendScopedDrop(
 // table-qualified field-level FK addition (ConstraintsAdded). The
 // table comes straight from the comparator's synthesized constraint, so this
 // path is correct for FK names that repeat across the many tables embedding an
-// inline-relation mixin (issue #197), unlike the legacy field-scan fallback
-// that re-derived the table from a Go struct name.
+// inline-relation mixin (issue #197).
 func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *ast.AlterTableNode {
 	fkRef := &ast.ForeignKeyRef{
 		Table:       add.ForeignTable,
@@ -4143,31 +4069,8 @@ func (p *Planner) removeConstraints(
 	// ConstraintsAdded in lockstep with the bare list, so the modify
 	// owner is always known per host.
 	modifySet := make(map[constraintHostKey]struct{}, len(diff.ConstraintsAdded))
-	addedHostCounts := make(map[string]int, len(diff.ConstraintsAdded))
 	for _, add := range diff.ConstraintsAdded {
-		if add.TableName == "" {
-			// Hostless addition entries do not count as recorded hosts —
-			// mirroring addedHostsByName in addNewConstraints — so the
-			// hostless-re-add rule below still engages (issue #229).
-			continue
-		}
 		modifySet[add.Identity] = struct{}{}
-		addedHostCounts[add.Name]++
-	}
-
-	// Bare added names, for re-adds whose hosts were NOT recorded
-	// (ConstraintsAdded carries the name but ConstraintsAdded has no
-	// entry for it — reverse/down diffs of non-FK modifies, legacy callers
-	// without an introspected schema, and hand-built diffs). For those,
-	// emitModifyDropForName cannot restrict its pre-drop to the re-added
-	// hosts, so it drops EVERY recorded removal host BEFORE the re-add;
-	// dropping any of them again here would land AFTER the re-add and delete
-	// the freshly restored constraint — IF EXISTS is no protection against
-	// dropping a constraint that now exists again. This silently destroyed
-	// the constraint on every non-FK down migration (issue #229).
-	addedBareNamesHosted := make(map[string]struct{}, len(diff.ConstraintsAdded))
-	for _, name := range constraintscope.AdditionNames(diff) {
-		addedBareNamesHosted[name] = struct{}{}
 	}
 
 	// When the comparator supplied the owning table (ConstraintsRemoved),
@@ -4195,7 +4098,7 @@ func (p *Planner) removeConstraints(
 			continue
 		}
 		if skipConstraintRemoval(info, state.semantics, replacedKeys, droppedTables,
-			modifySet, released, addedBareNamesHosted, addedHostCounts) {
+			modifySet, released) {
 			continue
 		}
 		if p.targetDialect() == platform.CockroachDB && strings.EqualFold(info.Type, "PRIMARY KEY") && !tableRemoved {
@@ -4210,8 +4113,8 @@ func (p *Planner) removeConstraints(
 	// names have genuinely no table to scope by, so the runtime information_schema
 	// DO block (dropConstraintNode) remains the only option. Real comparator
 	// output always carries the host, so it is fully handled above and skipped
-	// here. A bare modify (name in ConstraintsAdded with no recorded host) is
-	// owned by addNewConstraints and skipped.
+	// here. A name the plan adds is skipped too: the block would run after the
+	// addition and could drop what was just added.
 	addedBareNames := make(map[string]struct{}, len(diff.ConstraintsAdded))
 	for _, name := range constraintscope.AdditionNames(diff) {
 		addedBareNames[name] = struct{}{}
@@ -4239,8 +4142,6 @@ func skipConstraintRemoval(
 	replacedKeys map[string]difftypes.ConstraintRemovalInfo,
 	droppedTables map[string]struct{},
 	modifySet, released map[constraintHostKey]struct{},
-	addedBareNamesHosted map[string]struct{},
-	addedHostCounts map[string]int,
 ) bool {
 	key := info.Identity
 	if _, modified := modifySet[key]; modified {
@@ -4254,15 +4155,8 @@ func skipConstraintRemoval(
 		// isolated primary key drop (stokaro/ptah#4277).
 		return true
 	}
-	if _, dropped := released[key]; dropped {
-		return true
-	}
-	if _, added := addedBareNamesHosted[info.Name]; added && addedHostCounts[info.Name] == 0 {
-		// addNewConstraints already dropped every recorded host before the
-		// hostless re-add; repeating it would delete the new constraint.
-		return true
-	}
-	return false
+	_, dropped := released[key]
+	return dropped
 }
 
 // dropConstraintNode builds a self-contained DROP CONSTRAINT statement for a

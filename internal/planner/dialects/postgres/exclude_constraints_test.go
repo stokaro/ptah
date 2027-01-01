@@ -415,12 +415,11 @@ func TestPlanner_GenerateMigrationAST_SharedConstraintName_ModifiedOnOneTablePur
 	t.Run("check constraint", func(t *testing.T) {
 		c := qt.New(t)
 
-		// Same mixed shape with a CHECK. The non-FK modify routes through the bare
-		// ConstraintsAdded loop / emitModifyDropForName, which now drops ONLY the
-		// re-added host (articles); pages is left to removeConstraints. The
-		// discriminating assertion is the ORDER: the fix emits the pages-drop AFTER
-		// the articles re-add (removeConstraints runs later), whereas the pre-fix
-		// add-side phantom pre-drop emitted pages BEFORE the re-add.
+		// Same mixed shape with a CHECK. The addition step drops only the table
+		// whose constraint it adds back (articles); pages is left to
+		// removeConstraints. The discriminating assertion is the ORDER: the drop
+		// on pages comes AFTER the re-add on articles, because removeConstraints
+		// runs later.
 		diff := &difftypes.SchemaDiff{
 			ConstraintsAdded: []difftypes.ConstraintAdditionInfo{
 				// The body a comparison carries. The assertions below are about the

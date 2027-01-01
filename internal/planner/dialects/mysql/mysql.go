@@ -3524,15 +3524,6 @@ func (p *Planner) removeMaterializedViews(result []ast.Node, diff *difftypes.Sch
 //   - PRIMARY KEY: Composite primary key constraints
 //   - FOREIGN KEY: Table-level foreign key constraints
 //
-// # Field-Level Fallbacks
-//
-// The schemadiff comparator synthesizes field-level check= and foreign= drift
-// into diff.ConstraintsAdded by name only — those constraints never reach
-// generated.Constraints. addNewConstraints therefore falls back to resolving
-// the constraint from the field annotations (mirroring the PostgreSQL planner)
-// so an existing-column CHECK/FK drift is actually re-emitted instead of being
-// silently dropped.
-//
 // # Modifications (DROP-before-ADD)
 //
 // A constraint name present in BOTH ConstraintsAdded and ConstraintsRemoved is
@@ -3654,10 +3645,7 @@ type constraintPlanState struct {
 	// autoIncrement is the keys and the column changes that share a statement.
 	autoIncrement      autoIncrementKeys
 	semantics          identifier.Semantics
-	removedNames       map[string]struct{}
 	removalByTableName map[constraintHostKey]difftypes.ConstraintRemovalInfo
-	removalsByName     map[string][]difftypes.ConstraintRemovalInfo
-	addedHostsByName   map[string]map[string]struct{}
 	handled            map[string]struct{}
 	droppedForModify   map[constraintHostKey]struct{}
 }
@@ -3666,17 +3654,6 @@ func newConstraintPlanState(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
 ) constraintPlanState {
-	// A constraint name present in BOTH ConstraintsAdded and ConstraintsRemoved
-	// is a modification (the comparator expresses a changed constraint as
-	// remove + add of the same name — e.g. an on_delete change on a field-level
-	// FK, issue #189). Its old definition must be dropped before the re-add or
-	// the ADD CONSTRAINT collides with the still-present constraint of the same
-	// name (errno 1826 for FKs / 3822 for CHECKs).
-	removedNames := make(map[string]struct{}, len(diff.ConstraintsRemoved))
-	for _, name := range constraintscope.RemovalNames(diff) {
-		removedNames[semantics.IndexIdentityKey(name)] = struct{}{}
-	}
-
 	// Removal info keyed by (table, name) so a same-name modification can be
 	// dropped from each owning table with the correct FK-aware syntax before
 	// being re-added. A mixin-shared FK name with on_delete/on_update drift on
@@ -3693,50 +3670,9 @@ func newConstraintPlanState(
 		removalByTableName[info.Identity] = info
 	}
 
-	// Removal info grouped by bare name, so the name-only ConstraintsAdded loop
-	// below can scope a modified non-FK constraint's DROP to its concrete host
-	// table(s). The comparator records every removal in
-	// ConstraintsRemoved in lockstep with the bare ConstraintsRemoved
-	// list, so a modified constraint's host is normally known here even though
-	// the bare loop iterates names alone.
-	removalsByName := make(map[string][]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
-	for _, info := range diff.ConstraintsRemoved {
-		name := semantics.IndexIdentityKey(info.Name)
-		removalsByName[name] = append(removalsByName[name], info)
-	}
-
-	// Hosts actually being re-ADDED under each name. A modified constraint's
-	// pre-drop must hit only those hosts — NOT every host that merely has a
-	// removal entry for the name. In the MIXED case (issue #207; postgres
-	// sibling #206) a shared name is a modify on host A (re-added) and a PURE
-	// removal on host B (not re-added): B's drop is owned by removeConstraints,
-	// and MySQL has no IF EXISTS on constraint drops to absorb a duplicate, so
-	// dropping B here as well would abort the migration on the second drop.
-	addedHostsByName := make(map[string]map[string]struct{}, len(diff.ConstraintsAdded))
-	for _, add := range diff.ConstraintsAdded {
-		if add.TableName == "" {
-			// An addition entry with no recorded host is hostless: a "" host
-			// would match no removal entry, so keeping it here would make
-			// emitModifyDropForName filter out every REAL removal host and
-			// skip a required pre-drop. Treat the name as if it had no
-			// recorded addition hosts at all.
-			continue
-		}
-		name := semantics.IndexIdentityKey(add.Name)
-		hosts := addedHostsByName[name]
-		if hosts == nil {
-			hosts = make(map[string]struct{})
-			addedHostsByName[name] = hosts
-		}
-		hosts[semantics.QualifiedTableIdentityKey(add.TableName)] = struct{}{}
-	}
-
 	return constraintPlanState{
 		semantics:          semantics,
-		removedNames:       removedNames,
 		removalByTableName: removalByTableName,
-		removalsByName:     removalsByName,
-		addedHostsByName:   addedHostsByName,
 		handled:            make(map[string]struct{}),
 		droppedForModify:   make(map[constraintHostKey]struct{}),
 	}
@@ -4137,7 +4073,7 @@ func (p *Planner) appendScopedDrop(
 // table-qualified field-level FK addition (ConstraintsAdded). The
 // concrete table comes from the comparator, so this is correct for FK names
 // that repeat across the many tables embedding an inline-relation mixin
-// (issue #197), unlike the legacy field scan keyed on a Go struct name.
+// (issue #197).
 func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *ast.AlterTableNode {
 	fkRef := &ast.ForeignKeyRef{
 		Table:    add.ForeignTable,
@@ -4206,14 +4142,10 @@ func (p *Planner) checkNotEnforcedMessage() string {
 // removal as a modify owned by addNewConstraints and skips it, leaving B's
 // stale constraint in place forever (issue #207; postgres sibling #206).
 //
-// A name that is re-added with NO recorded host (ConstraintsAdded carries the
-// name but ConstraintsAdded has no entry — reverse/down and
-// hand-built diffs) is skipped entirely: addNewConstraints already dropped
-// every recorded removal host for it (see emitModifyDropForName), and MySQL
-// accepts no DROP ... IF EXISTS to absorb a duplicate drop, so a second drop
-// here would abort the migration. Exactly-once emission per (table, name) —
-// split between the two functions and deduped inside each — is what stands in
-// for postgres's IF EXISTS idempotency guard.
+// MySQL accepts no DROP ... IF EXISTS to absorb a duplicate drop, so a second
+// drop would abort the migration. Exactly-once emission per (table, name),
+// split between the two functions and deduped inside each, is what stands in
+// for the IF EXISTS guard PostgreSQL has.
 //
 // FK removals are still emitted when the owning table is also being dropped.
 // MySQL/MariaDB do not support PostgreSQL-style DROP TABLE CASCADE, and mutual
@@ -4226,24 +4158,10 @@ func (p *Planner) removeConstraints(
 	bracketDropped map[constraintHostKey]struct{},
 ) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	// (table, name) pairs being re-added — modifications owned by
-	// addNewConstraints — plus, per name, how many hosts were recorded at all.
+	// (table, name) pairs being re-added: modifications addNewConstraints owns.
 	modifyHosts := make(map[constraintHostKey]struct{}, len(diff.ConstraintsAdded))
-	addedHostCounts := make(map[string]int, len(diff.ConstraintsAdded))
 	for _, add := range diff.ConstraintsAdded {
-		if add.TableName == "" {
-			// Hostless addition entries do not count as recorded hosts —
-			// mirroring addedHostsByName in addNewConstraints — so the
-			// hostless-re-add rule below still engages and this side keeps
-			// skipping the hosts the add side already dropped.
-			continue
-		}
 		modifyHosts[add.Identity] = struct{}{}
-		addedHostCounts[semantics.IndexIdentityKey(add.Name)]++
-	}
-	addedBareNames := make(map[string]struct{}, len(diff.ConstraintsAdded))
-	for _, name := range constraintscope.AdditionNames(diff) {
-		addedBareNames[semantics.IndexIdentityKey(name)] = struct{}{}
 	}
 
 	droppedTables := make(map[string]struct{}, len(diff.TablesRemoved))
@@ -4273,12 +4191,6 @@ func (p *Planner) removeConstraints(
 			// An earlier step dropped it: a foreign key ahead of a column-type
 			// change (issue #694), or a CHECK a stopped replacement left, ahead
 			// of the additions. Do not drop it a second time.
-			continue
-		}
-		nameIdentity := semantics.IndexIdentityKey(info.Name)
-		if _, added := addedBareNames[nameIdentity]; added && addedHostCounts[nameIdentity] == 0 {
-			// Hostless re-add: addNewConstraints already dropped every
-			// recorded removal host for this name.
 			continue
 		}
 		if _, droppedTable := droppedTables[semantics.QualifiedTableIdentityKey(info.TableName)]; droppedTable &&
