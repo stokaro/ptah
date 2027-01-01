@@ -97,7 +97,7 @@ func TestTargetURL_RefusesAnotherDatabase(t *testing.T) {
 			address, err := target.URL()
 
 			c.Assert(err, qt.ErrorIs, agenttarget.ErrMoved)
-			c.Assert(err, qt.ErrorMatches, `database target "app": the address no longer names the database .*`)
+			c.Assert(err, qt.ErrorMatches, `database target "app": the address no longer names the database .*; restart it to use another one`)
 			c.Assert(address, qt.Equals, "")
 		})
 	}
@@ -122,7 +122,6 @@ func TestTargetURL_RefusesAnAddressHiddenBehindALogin(t *testing.T) {
 		{name: "a database parameter", next: secretLogin + "@db.internal:5432/shop?database=billing"},
 		{name: "a dbname parameter", next: secretLogin + "@db.internal:5432/shop?dbname=billing"},
 		{name: "a host parameter", next: secretLogin + "@db.internal:5432/shop?host=prod.internal"},
-		{name: "a keyspace parameter", next: secretLogin + "@db.internal:5432/shop?keyspace=billing"},
 	}
 	for _, scheme := range []string{
 		"postgres", "cockroachdb", "yugabytedb", "mysql", "mariadb", "sqlserver", "clickhouse", "oracle", "libsql", "ydb",
@@ -178,6 +177,16 @@ func TestTargetURL_RefusesAnotherDatabaseOfTheStartupAddress(t *testing.T) {
 			next:    "mysql://" + secretLogin + "@tcp(prod.internal:3306)/billing?a=%40tcp(db.internal:3306)%2Fshop",
 		},
 		{
+			name:    "the keyspace of an engine a provider serves",
+			startup: "fixture://" + secretLogin + "@db.internal:5432/shop?keyspace=a",
+			next:    "fixture://" + secretLogin + "@db.internal:5432/shop?keyspace=billing",
+		},
+		{
+			name:    "the file of a client key",
+			startup: "postgres://" + secretLogin + "@db.internal/shop?sslkey=/run/a.key",
+			next:    "postgres://" + secretLogin + "@db.internal/shop?sslkey=/run/b.key",
+		},
+		{
 			name:    "a space written in two ways PostgreSQL tells apart",
 			startup: "postgres://" + secretLogin + "@db.internal?dbname=a%20b",
 			next:    "postgres://" + secretLogin + "@db.internal?dbname=a+b",
@@ -191,6 +200,44 @@ func TestTargetURL_RefusesAnotherDatabaseOfTheStartupAddress(t *testing.T) {
 			_, err := target.URL()
 
 			c.Assert(err, qt.ErrorIs, agenttarget.ErrMoved)
+		})
+	}
+}
+
+// A new password in an address with a raw "@" or "#" is refused like another
+// database, so the refusal names the character. The address at startup can be the
+// one that holds it, in a parameter as well as in the login.
+func TestTargetURL_NamesARawCharacterThatHidesTheLogin(t *testing.T) {
+	const hint = `database target "app": the address no longer names the database .*; a raw @ or # in the address can be the cause too, .* write it as %40 or %23`
+	for _, test := range []struct {
+		name          string
+		startup, next string
+	}{
+		{
+			name:    "a parameter of both addresses",
+			startup: "postgres://" + oldLogin + "@db.internal/shop?application_name=me@host",
+			next:    "postgres://" + newLogin + "@db.internal/shop?application_name=me@host",
+		},
+		{
+			name:    "the new password",
+			startup: "sqlserver://" + oldLogin + "@db.internal?database=shop",
+			next:    "sqlserver://" + newLogin + "@1@db.internal?database=shop",
+		},
+		{
+			name:    "a number sign in the new password",
+			startup: "postgres://" + oldLogin + "@db.internal/shop",
+			next:    "postgres://" + newLogin + "#1@db.internal/shop",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, change := referenced(c, test.startup)
+			change(test.next)
+
+			_, err := target.URL()
+
+			c.Assert(err, qt.ErrorIs, agenttarget.ErrMoved)
+			c.Assert(err, qt.ErrorMatches, hint)
 		})
 	}
 }

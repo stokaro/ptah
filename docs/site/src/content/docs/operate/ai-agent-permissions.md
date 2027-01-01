@@ -156,9 +156,10 @@ If the URL names another server, database or connection option than at startup,
 the call is refused, because the class and the approvals belong to the database
 you started with.
 
-Percent-encode a reserved character in the password, such as `@`, `#` or `/`.
-Ptah cannot tell where the login ends when one is written as it is, so a later
-change of such a URL is refused.
+Percent-encode a reserved character in the password and in the parameters: write
+`@` as `%40`, `#` as `%23` and `/` as `%2F`. With a raw `@` or `#` anywhere beside
+the login, as in `?application_name=me@host`, Ptah cannot tell where the login
+ends. It then refuses a later change of the URL, and the error says so.
 
 ## Serve a database through a provider
 
