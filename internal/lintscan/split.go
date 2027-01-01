@@ -354,9 +354,8 @@ func (b *bodies) inline(sql string, tok lintToken) (int, bool) {
 // observeCompoundToken feeds one token to the compound-body tracker the way
 // core/sqlutil feeds it the same text, so the linter and the migrator cut a
 // statement at the same semicolon. Words and punctuation are fed on every
-// dialect: YQL reads the braces around a lambda's body, PL/SQL reads the
-// parentheses inside a unit, and a routine's header is read by its parameter
-// list.
+// dialect: PL/SQL reads the parentheses inside a unit, and a routine's header is
+// read by its parameter list.
 //
 // The shared lexer reads a backticked or bracketed name as an identifier and
 // a double-quoted one as a string, on every dialect, so core/sqlutil feeds the

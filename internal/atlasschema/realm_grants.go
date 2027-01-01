@@ -1,12 +1,9 @@
 package atlasschema
 
 import (
-	"net/url"
-
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/devclean"
-	"ptah.run/internal/schemafile"
 )
 
 // omitRealmRootGrants leaves the permissions on the database root out of a
@@ -21,12 +18,9 @@ import (
 // permission an earlier run left on the root plans no REVOKE either. Every
 // other target is left as it is.
 //
-// A database root is what an engine has whose root reader
-// [schemafile.RootReader] returns, and the dev realm is the one that reader
-// reads from the dev connection's URL. On an engine an executable provider
-// serves, the dev connection names a realm when the database its session
-// works in is not the root its authored references are read against
-// (schemaext.DatabaseContext). A URL whose realm cannot be read omits nothing.
+// Only an engine that an executable provider serves has such a root. Its dev
+// connection names a realm when the database its session works in is not the
+// root its authored references are read against (schemaext.DatabaseContext).
 func omitRealmRootGrants(info catalog.ServerInfo, target *schemamodel.Database, dev *catalog.Database) {
 	if !namesDevRealm(info) {
 		return
@@ -40,21 +34,10 @@ func omitRealmRootGrants(info catalog.ServerInfo, target *schemamodel.Database, 
 	}
 }
 
-// namesDevRealm reports whether the URL of info names a dev realm under its
-// database root, as the dialect's root reader reads it. A dialect with no
-// root names no realm.
+// namesDevRealm reports whether the connection info describes works in a dev
+// realm under its database root. A connection without a database context has no
+// root and names no realm.
 func namesDevRealm(info catalog.ServerInfo) bool {
-	if bound := info.DatabaseContext; !bound.IsZero() {
-		return bound.Database != bound.SourceDatabase
-	}
-	reader, err := schemafile.RootReader(info.Dialect)
-	if err != nil || reader == nil {
-		return false
-	}
-	parsed, err := url.Parse(info.URL)
-	if err != nil {
-		return false
-	}
-	root, err := reader.Root(parsed)
-	return err == nil && root.Realm != ""
+	bound := info.DatabaseContext
+	return !bound.IsZero() && bound.Database != bound.SourceDatabase
 }

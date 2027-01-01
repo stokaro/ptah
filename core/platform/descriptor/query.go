@@ -112,7 +112,7 @@ type Scripts struct {
 	// Bodies is the grammar of the constructs whose body holds statements of
 	// its own, so a semicolon inside one ends no statement of the script:
 	// [BodiesSQLStandard], [BodiesTriggerBlock], [BodiesTransactSQL],
-	// [BodiesPLSQL], [BodiesYQL] or [BodiesNone]. Empty reads the
+	// [BodiesPLSQL] or [BodiesNone]. Empty reads the
 	// dialect-blind CREATE FUNCTION, PROCEDURE or TRIGGER whose body runs
 	// from BEGIN to the matching END.
 	Bodies Bodies `json:"bodies,omitempty"`
@@ -149,14 +149,11 @@ const (
 	// The semicolon after that END belongs to the block rather than to the
 	// client.
 	BodiesPLSQL Bodies = "plsql"
-	// BodiesYQL is YQL: DEFINE ACTION and DEFINE SUBQUERY run to END DEFINE,
-	// DO BEGIN to END DO, and a lambda's body is written between braces.
-	BodiesYQL Bodies = "yql"
 )
 
 // BodyGrammars returns every declared [Bodies] value.
 func BodyGrammars() []Bodies {
-	return []Bodies{BodiesSQLStandard, BodiesTriggerBlock, BodiesNone, BodiesTransactSQL, BodiesPLSQL, BodiesYQL}
+	return []Bodies{BodiesSQLStandard, BodiesTriggerBlock, BodiesNone, BodiesTransactSQL, BodiesPLSQL}
 }
 
 // validateScripts checks the [Scripts] values this package declares.

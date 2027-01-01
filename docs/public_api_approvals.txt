@@ -1250,8 +1250,10 @@ v0.47.2 ptah.run/core/difftypes 8c65694827e34fb78d256c72ae8e1dd51ffc31047c04748a
 # Remove InlineEnum.Type, Check and the constants that described those
 # fields. A dialect that cleans revision tables must provide RevisionProbe.
 # No engine implements RevisionTablesEverywhere (stokaro/ptah#9410 and
-# stokaro/ptah#9393).
-v0.47.2 ptah.run/core/platform/descriptor 49791957c4b7994cd5efe42a2b694b4d7c209b3bed7be504dd9eb25bf926805a
+# stokaro/ptah#9393). No built-in engine sets DatabaseRootPaths, BodiesYQL or
+# the revision table's Upserts, UnionByName, TypedNulls and DeleteCountsKeys,
+# and a provider's engine reaches none of them (stokaro/ptah#9381).
+v0.47.2 ptah.run/core/platform/descriptor 8d7826df583f235ed660739e5496827ff2c8cfef28ad060fc76c2023194ba886
 
 # Callers can still call or pass Registry. Making it a function prevents
 # one caller from replacing the MySQL renderer for the process

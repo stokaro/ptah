@@ -19,9 +19,8 @@
 // safely, and one that strips them must not.
 //
 // Punctuation matters too, so a scanner feeds [State.Symbol] every operator
-// token. A YQL lambda's body sits between braces. Parentheses hold a routine's
-// parameters, where the AS of a PL/SQL default's CAST(x AS t) and a PostgreSQL
-// parameter named begin open nothing. The word after a dot is a name: a SQLite
+// token. Parentheses hold a routine's parameters, where the AS of a PL/SQL
+// default's CAST(x AS t) and a PostgreSQL parameter named begin open nothing. The word after a dot is a name: a SQLite
 // trigger that reads NEW.end does not end there.
 //
 // Which grammar a dialect's bodies are written in is the dialect
@@ -41,9 +40,8 @@ import (
 //
 // The zero value is a state for no dialect, which recognizes the dialect-blind
 // forms -- `CREATE FUNCTION … BEGIN … END` -- and none of the ones that need a
-// grammar to read: T-SQL's `AS`-opened body, PL/SQL's `IS`/`AS`, the PL/SQL
-// terminator that belongs to the block rather than to the client, and YQL's
-// actions and lambdas.
+// grammar to read: T-SQL's `AS`-opened body, PL/SQL's `IS`/`AS`, and the PL/SQL
+// terminator that belongs to the block rather than to the client.
 type State struct {
 	bodies descriptor.Bodies
 	// terminator is the line that ends a statement in the dialect's scripts,
@@ -103,9 +101,6 @@ type State struct {
 	// blockEnded that one of its blocks has closed.
 	transactSQLBody transactSQLBody
 	blockEnded      bool
-	// yql is the YQL position, which shares nothing with the routine bodies
-	// above.
-	yql yqlBodies
 	// trigger follows a CREATE TRIGGER's header in a grammar whose bodies
 	// BEGIN opens, to the first word of the body.
 	trigger triggerHeader
@@ -152,81 +147,6 @@ type State struct {
 	triggerTable bool
 	// last is the last token read, and before the one before it.
 	before, last token
-}
-
-// yqlBodies tracks the YQL constructs whose body holds statements:
-//
-//   - DEFINE ACTION and DEFINE SUBQUERY, closed by END DEFINE;
-//   - DO BEGIN, the inline action that EVALUATE FOR, EVALUATE IF, a plain DO
-//     and CREATE VIEW ... AS DO all write, closed by END DO;
-//   - a lambda body, ($x) -> { ...; RETURN ...; }, between braces.
-//
-// The grammar is SQLv1Antlr4.g.in: define_action_or_subquery_stmt,
-// inline_action and lambda. Each keyword pair has to be adjacent words:
-// DEFINE alone opens MATCH_RECOGNIZE's pattern definitions, and BEGIN and DO
-// are ordinary names elsewhere. END alone closes a CASE, and a CASE may end
-// right before the DO of an IF, as in EVALUATE IF CASE ... END DO BEGIN, so
-// CASE expressions are counted and their END pairs with nothing. Measured on
-// YDB 26.2.1.14, CASE and END are also names after AS and after a dot
-// (SELECT 1 AS case; SELECT t.case FROM ...), where they count for nothing.
-type yqlBodies struct {
-	blocks   int
-	braces   int
-	cases    int
-	previous string
-	// named records that the last token was AS or a dot, after which a word
-	// is a name.
-	named bool
-}
-
-func (b *yqlBodies) word(word string) {
-	previous, named := b.previous, b.named
-	b.previous, b.named = word, word == "AS"
-	if named && (word == "CASE" || word == "END") {
-		b.previous = ""
-		return
-	}
-	switch {
-	case word == "CASE":
-		b.cases++
-	case word == "END" && b.cases > 0:
-		b.cases--
-		b.previous = ""
-	case previous == "DEFINE" && (word == "ACTION" || word == "SUBQUERY"):
-		b.blocks++
-	case previous == "DO" && word == "BEGIN":
-		b.blocks++
-	case previous == "END" && (word == "DEFINE" || word == "DO") && b.blocks > 0:
-		b.blocks--
-	}
-}
-
-// separate records a semicolon, which ends a statement inside a body, so the
-// words on either side of it pair with nothing.
-func (b *yqlBodies) separate() {
-	b.previous = ""
-	b.named = false
-}
-
-// symbol records punctuation. It separates the words on either side of it as
-// a semicolon does: measured on YDB 26.2.1.14, SELECT do, begin FROM ... is
-// two columns, and SELECT end, define FROM ... inside an action closes
-// nothing.
-func (b *yqlBodies) symbol(value string) {
-	b.previous = ""
-	b.named = value == "."
-	switch value {
-	case "{":
-		b.braces++
-	case "}":
-		if b.braces > 0 {
-			b.braces--
-		}
-	}
-}
-
-func (b *yqlBodies) inside() bool {
-	return b.blocks > 0 || b.braces > 0
 }
 
 // transactSQLBody is what a T-SQL body an AS opened starts with.
@@ -298,10 +218,6 @@ func (s *State) Reset() {
 // Word feeds one identifier-like word, in the spelling it was written.
 func (s *State) Word(value string) {
 	value = strings.ToUpper(value)
-	if s.bodies == descriptor.BodiesYQL {
-		s.yql.word(value)
-		return
-	}
 	if s.label > 0 {
 		return
 	}
@@ -504,11 +420,10 @@ func (s State) RunsPastBlocks() bool {
 	return s.inCompoundCreate && s.transactSQLBody == bodyStatements && s.blockEnded
 }
 
-// Symbol feeds one punctuation token, such as `{` or `)`. YQL reads the
-// braces around a lambda's body. PL/SQL reads parentheses, in a unit's header
-// and inside its body, and an IS or an AS inside them opens nothing: a
-// parameter's default may be CAST(1 AS NUMBER), and an IS NULL may stand in
-// a condition. Every other grammar reads a header's parentheses, and the
+// Symbol feeds one punctuation token, such as `)`. PL/SQL reads parentheses, in
+// a unit's header and inside its body, and an IS or an AS inside them opens
+// nothing: a parameter's default may be CAST(1 AS NUMBER), and an IS NULL may
+// stand in a condition. Every other grammar reads a header's parentheses, and the
 // punctuation that makes the word after it a name.
 func (s *State) Symbol(value string) {
 	if s.plsql() && !s.begun && s.readsLabel(value) {
@@ -523,8 +438,6 @@ func (s *State) Symbol(value string) {
 		s.headerParens = parenDepth(s.headerParens, value)
 	}
 	switch {
-	case s.bodies == descriptor.BodiesYQL:
-		s.yql.symbol(value)
 	case s.plsqlBody:
 		s.blocks.symbol(value)
 	case s.compoundStatement:
@@ -1471,9 +1384,6 @@ func (s State) Unterminated() bool {
 // still inside its body. A reader that stops at the end of its input without
 // the semicolon after the END asks it to tell a complete body from a cut one.
 func (s State) InsideBody() bool {
-	if s.bodies == descriptor.BodiesYQL {
-		return s.yql.inside()
-	}
 	if s.Unterminated() {
 		return true
 	}
@@ -1516,12 +1426,6 @@ func (s State) TerminatorBelongsToStatement() bool {
 // body text rather than a statement terminator. It advances the state, so it is
 // called once per semicolon.
 func (s *State) KeepSemicolonInsideStatement() bool {
-	if s.bodies == descriptor.BodiesYQL {
-		// A semicolon separates the words on either side of it as well, so
-		// END; DO is not END DO.
-		s.yql.separate()
-		return s.yql.inside()
-	}
 	s.before, s.last = token{}, token{}
 	s.pendingBlock = false
 	if !s.inCompoundCreate {

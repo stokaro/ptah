@@ -30,9 +30,6 @@ import (
 	"ptah.run/core/yamlschema"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/dbmlparse"
-	"ptah.run/internal/dburlext"
-	urlservices "ptah.run/internal/dburlext/builtin"
-	"ptah.run/internal/devdocker"
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/pathguard"
@@ -1229,28 +1226,19 @@ func sqlFileRefusal(path string, err error) error {
 }
 
 // sourceDatabasePath returns the database root a document's absolute paths
-// are read against: the one opts.DatabaseURL names, or empty without one or
-// for a dialect whose documents name no root; see [RootReader]. A URL that
-// names no root is refused in the words of the dialect's root reader.
+// are read against. An executable provider interprets the address that
+// opts.DatabaseURL holds (schemaext.DatabaseContext), and the root is the one
+// authored references are read against, SourceDatabase. It is empty without an
+// address, and for an engine whose documents name no root.
 func sourceDatabasePath(ctx context.Context, opts Options) (string, error) {
-	if opts.Contexts != nil && opts.DatabaseURL != "" {
-		bound, err := opts.Contexts.ResolveDatabaseContext(ctx, schemaext.DatabaseContextRequest{Target: opts.Dialect, Address: opts.DatabaseURL})
-		if err != nil {
-			return "", err
-		}
-		if !bound.IsZero() {
-			return bound.SourceDatabase, nil
-		}
+	if opts.Contexts == nil || opts.DatabaseURL == "" {
+		return "", nil
 	}
-	reader, err := RootReader(opts.Dialect)
-	if err != nil || reader == nil || opts.DatabaseURL == "" {
+	bound, err := opts.Contexts.ResolveDatabaseContext(ctx, schemaext.DatabaseContextRequest{Target: opts.Dialect, Address: opts.DatabaseURL})
+	if err != nil {
 		return "", err
 	}
-	root, err := SourceRoot(opts.Dialect, opts.DatabaseURL)
-	if err != nil {
-		return "", reader.SourceRefusal()
-	}
-	return root, nil
+	return bound.SourceDatabase, nil
 }
 
 // ignoredNameReporter turns the writer into the callback the HCL parser takes,
@@ -1293,63 +1281,6 @@ func ignoredScopeClause(scope string) string {
 		return ""
 	}
 	return " in " + scope
-}
-
-// RootReader returns the reader of the database root a URL of dialect names
-// (dburlext.Services.Roots), for a dialect whose descriptor states that its
-// schema documents name objects by absolute paths under that root
-// (descriptor.Conversion.DatabaseRootPaths). Any other dialect has no root
-// and answers nil. A dialect that states it and that no service reads a root
-// for is refused, rather than having its URLs read as another engine's.
-func RootReader(dialect string) (dburlext.RootReader, error) {
-	if described, _ := platform.Lookup(dialect); !described.Conversion.DatabaseRootPaths {
-		return nil, nil
-	}
-	reader := urlservices.Lookup(dialect).Roots
-	if reader == nil {
-		return nil, fmt.Errorf("dialect %q names objects under a database root, and no service reads the root its URLs name", dialect)
-	}
-	return reader, nil
-}
-
-// SourceRoot returns the database root raw names, excluding a dev realm: a
-// connection URL of dialect, or a Docker dev URL, whose engine reads the root
-// it names. Source validation precedes provisioning: parsing the declaration
-// starts no container. An error does not repeat raw.
-func SourceRoot(dialect, raw string) (string, error) {
-	if devdocker.IsURL(raw) {
-		spec, err := devdocker.Parse(raw)
-		if err != nil {
-			return "", err
-		}
-		reader, err := rootReaderOf(spec.Dialect)
-		if err != nil {
-			return "", err
-		}
-		return reader.DatabaseRoot(spec.Database), nil
-	}
-	reader, err := rootReaderOf(dialect)
-	if err != nil {
-		return "", err
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		// url.Parse repeats the URL in its error, and the URL may carry a
-		// password.
-		return "", errors.New("the URL does not parse")
-	}
-	root, err := reader.Root(parsed)
-	return root.Path, err
-}
-
-// rootReaderOf is [RootReader] for a URL that has to name a root: a dialect
-// with none is refused.
-func rootReaderOf(dialect string) (dburlext.RootReader, error) {
-	reader, err := RootReader(dialect)
-	if err == nil && reader == nil {
-		return nil, fmt.Errorf("dialect %q names no database root a schema document can be read against", dialect)
-	}
-	return reader, err
 }
 
 // warningsTo is where a reader's warnings go: out when the caller names a
