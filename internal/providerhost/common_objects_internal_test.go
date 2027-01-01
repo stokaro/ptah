@@ -439,7 +439,7 @@ func TestSchemaValidationCarriesCommonObjects(t *testing.T) {
 	}{
 		{name: "an engine with the wire", target: commonObjectTarget(everyCommonKind...), roles: []schemamodel.Role{{Name: "reader", Login: true}},
 			want: &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "reader", Login: true}}}},
-		{name: "an engine without it", target: &target{host: &Host{}, engine: &protocol.Engine{Id: "fixture"}}, roles: nil, want: nil},
+		{name: "an engine without it", target: &target{host: &Host{}, engine: &protocol.Engine{Id: "fixture", Identifiers: exactIdentifierRules()}}, roles: nil, want: nil},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

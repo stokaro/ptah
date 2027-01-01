@@ -12,7 +12,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/annotation"
 	"ptah.run/core/goschema"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlschema"
@@ -124,25 +126,41 @@ func TestProviderIndexTypesReceiveTheHeader(t *testing.T) {
 }
 
 // introspect writes the Go source of a database whose engine claims only
-// index types, and of one whose provider has such an engine beside its own:
-// the connection says which of the two writes the source.
+// index types.
 func TestProviderIntrospectOfIndexTypesWithoutADirective(t *testing.T) {
-	for _, test := range []struct {
-		name, environment string
-		engines           []providerconfig.Engine
-	}{
-		{name: "the only engine", environment: typesOnly, engines: []providerconfig.Engine{{ID: "fixture"}}},
-		{name: "an engine beside the connection's", environment: "FIXTURE_TREE_SECOND_ENGINE=types",
-			engines: []providerconfig.Engine{{ID: "fixture"}, {ID: "other-fixture"}}},
-	} {
-		t.Run(test.name, func(t *testing.T) { introspectsTheItemsTable(t, test.environment, test.engines) })
+	introspectsTheItemsTable(t, "fixture", []providerconfig.Engine{{ID: "fixture"}}, typesOnly)
+}
+
+// introspect writes the Go source of either engine of a provider with two,
+// whatever the second one claims of a Go source. The connected engine writes
+// its own source. One that claims nothing of a Go source leaves it to the one
+// that does, as its provider does for a source without a target.
+func TestProviderIntrospectBesideASecondEngine(t *testing.T) {
+	engines := []providerconfig.Engine{{ID: "fixture"}, {ID: "other-fixture"}}
+	for _, claims := range []string{"nothing", "types", "directive"} {
+		for _, connected := range []string{"fixture", "other-fixture"} {
+			t.Run("the second claims "+claims+" and "+connected+" is connected", func(t *testing.T) {
+				introspectsTheItemsTable(t, connected, engines, "FIXTURE_TREE_SECOND_ENGINE="+claims, "FIXTURE_TREE_SESSIONS="+connected)
+			})
+		}
 	}
 }
 
-func introspectsTheItemsTable(t *testing.T, environment string, engines []providerconfig.Engine) {
+// A provider writes no source for an engine it does not serve.
+func TestProviderEncodesNoGoSourceOfAnotherEngine(t *testing.T) {
+	c := qt.New(t)
+	runtime := indexKindsProvider(c)
+
+	_, err := runtime.Annotations().Encode(c.Context(), annotation.EncodeRequest{Target: "postgres"})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `.*the source is written for "postgres", which names none of them`)
+}
+
+func introspectsTheItemsTable(t *testing.T, connected string, engines []providerconfig.Engine, environment ...string) {
 	t.Helper()
 	c := qt.New(t)
-	spec := fixtureSpec(c, "index-kinds", environment)
+	spec := fixtureSpec(c, "index-kinds", environment...)
 	f := newProviderCLI(c, spec)
 	manifest, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion,
 		Providers: []providerconfig.Installation{{Spec: spec, Engines: engines}}})
@@ -155,8 +173,8 @@ func introspectsTheItemsTable(t *testing.T, environment string, engines []provid
 	c.Assert(database.Close(), qt.IsNil)
 	out := c.TempDir()
 
-	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--out", out, "--single-file"})
+	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", connected,
+		"--db-url", strings.Replace(f.address, "fixture:", connected+":", 1), "--out", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))

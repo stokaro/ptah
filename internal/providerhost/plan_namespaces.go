@@ -185,26 +185,38 @@ func (t *target) refuseUncarriedSchemas(desired *schemamodel.Database, current *
 	return nil
 }
 
-// refuseConflictingSchemas refuses two spellings of one schema that are not
-// declared alike. A schema is created once, as the first of them declares it,
-// so a plan or a render would leave out what the other one states, such as its
-// comment, without a word. A comparison validates the declaration it plans from
-// through declaredNamespaceCreations as well, so the two refuse alike.
-func (t *target) refuseConflictingSchemas(declared []schemamodel.Schema, semantics identifier.Semantics) error {
-	first := make(map[string]schemamodel.Schema, len(declared))
+// distinctSchemas are the declared schemas, each once under its first
+// spelling, in the order of their declarations. The engine's own rules decide
+// which names are one schema, as they do for the schemas a read lists, and a
+// caller has no say in it: a render without a session is handed the exact rules
+// of a dialect nobody knows. Two spellings that are not declared alike are
+// refused, since a render or a plan would leave out what one of them states,
+// such as its comment, without a word.
+func (t *target) distinctSchemas(declared []schemamodel.Schema) ([]schemamodel.Schema, error) {
+	if len(declared) == 0 {
+		return nil, nil
+	}
+	rules, err := identifierRules(t.engine.GetIdentifiers(), t.engine.GetDefaultSchema())
+	if err != nil {
+		return nil, err
+	}
+	distinct := make([]schemamodel.Schema, 0, len(declared))
+	positions := make(map[string]int, len(declared))
 	for _, schema := range declared {
-		key := semantics.TableIdentityKey(schema.Name)
-		known, seen := first[key]
+		key := rules.TableIdentityKey(schema.Name)
+		position, seen := positions[key]
 		if !seen {
-			first[key] = schema
+			positions[key] = len(distinct)
+			distinct = append(distinct, schema)
 			continue
 		}
+		known := distinct[position]
 		if known.Comment != schema.Comment || known.Charset != schema.Charset || known.Collate != schema.Collate || !known.Facets.Equal(schema.Facets) {
-			return fmt.Errorf("%w: schemas %q and %q are one schema on the %s engine, and their declarations differ", schemaext.ErrDuplicate,
+			return nil, fmt.Errorf("%w: schemas %q and %q are one schema on the %s engine, and their declarations differ", schemaext.ErrDuplicate,
 				known.Name, schema.Name, t.engine.GetId())
 		}
 	}
-	return nil
+	return distinct, nil
 }
 
 // heldSchemas are the schemas that hold an object, keyed as the engine
@@ -285,21 +297,26 @@ func (h heldSchemas) read(current *catalog.Database) {
 // declaredNamespaceCreations creates the schemas a whole declaration needs,
 // for a render from nothing: each schema it declares other than the engine's
 // default one and, where the engine carries namespaces, each schema one of its
-// tables, views or sequences is in. semantics decides which names are one
-// schema, as it does for a plan, so each schema is created once. The default
-// schema in semantics may be one a session resolved. That one exists in the
-// session's database and not in the one a render starts from, so it is created
-// as well. A declared schema other than the engine's default on an engine
-// without namespaces is refused, since nothing could create it.
-func (t *target) declaredNamespaceCreations(source *schemamodel.Database, semantics identifier.Semantics) ([]ast.Node, error) {
-	if err := t.refuseConflictingSchemas(source.Schemas, semantics); err != nil {
+// tables, views or sequences is in. The engine's own rules decide which names
+// are one schema, so each schema is created once; see distinctSchemas. A schema
+// a session resolved as its default exists in that session's database and not in
+// the one a render starts from, so it is created as well. A declared schema
+// other than the engine's default on an engine without namespaces is refused,
+// since nothing could create it.
+func (t *target) declaredNamespaceCreations(source *schemamodel.Database) ([]ast.Node, error) {
+	rules, err := identifierRules(t.engine.GetIdentifiers(), t.engine.GetDefaultSchema())
+	if err != nil {
 		return nil, err
 	}
-	existing := heldSchemas{keys: make(map[string]bool), semantics: semantics}
+	schemas, err := t.distinctSchemas(source.Schemas)
+	if err != nil {
+		return nil, err
+	}
+	existing := heldSchemas{keys: make(map[string]bool), semantics: rules}
 	existing.hold(t.engine.GetDefaultSchema())
-	created := heldSchemas{keys: maps.Clone(existing.keys), semantics: semantics}
+	created := heldSchemas{keys: maps.Clone(existing.keys), semantics: rules}
 	var nodes []ast.Node
-	for _, namespace := range source.Schemas {
+	for _, namespace := range schemas {
 		if existing.holds(namespace.Name) {
 			if err := onlyFields(namespace, "Name"); err != nil {
 				return nil, err

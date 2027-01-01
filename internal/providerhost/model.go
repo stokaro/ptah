@@ -123,11 +123,7 @@ func (t *target) commonSchema(schema *schemamodel.Database) ([]ast.Node, error) 
 	if err := validateFieldOwners(schema); err != nil {
 		return nil, err
 	}
-	semantics, err := identifierRules(t.engine.GetIdentifiers(), t.engine.GetDefaultSchema())
-	if err != nil {
-		return nil, err
-	}
-	namespaces, err := t.declaredNamespaceCreations(schema, semantics)
+	namespaces, err := t.declaredNamespaceCreations(schema)
 	if err != nil {
 		return nil, err
 	}

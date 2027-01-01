@@ -17,7 +17,8 @@ import (
 
 func validationCapture() planningCapture {
 	rules := identifier.Semantics{TableNames: identifier.ComparisonExact, ColumnNames: identifier.ComparisonExact, IndexNames: identifier.ComparisonExact, IndexNamespace: identifier.IndexNamespaceTable}
-	return planningCapture{comparisonCapture: comparisonCapture{target: &target{host: &Host{}, engine: &protocol.Engine{Id: "fixture"}}, request: &protocol.CompareModelsRequest{Engine: "fixture"}}, identifiers: rules}
+	return planningCapture{comparisonCapture: comparisonCapture{target: &target{host: &Host{}, engine: &protocol.Engine{Id: "fixture", Identifiers: exactIdentifierRules()}},
+		request: &protocol.CompareModelsRequest{Engine: "fixture"}}, identifiers: rules}
 }
 func validationSchema() *schemamodel.Database {
 	return &schemamodel.Database{Tables: []schemamodel.Table{{Name: "records", StructName: "Record", Schema: "app", PrimaryKey: []string{"id"}}}, Fields: []schemamodel.Field{{StructName: "Record", Name: "id", Type: "INTEGER", Comment: "retained"}}, Schemas: []schemamodel.Schema{{Name: "app", Comment: "namespace comment"}}, NotDescribed: coverage.Set{}.WithKind(coverage.Role), Dependencies: map[string][]string{"app.records": {"app.parent"}}}
