@@ -49,15 +49,21 @@ const savepoint = "ptah_policy_probe"
 // name of its own in the declared policy's schema, and reads
 // sys.security_predicates back. A probe the server refuses, such as one whose
 // function the plan has not created yet, leaves its declaration without an
-// answer, and a comparison then stays undecided. Only declarations whose
-// comparison is undecided are probed: one being created carries its arguments
-// into the statement unchanged, and one that agrees or differs needs no
-// server.
+// answer, and a comparison then stays undecided.
+//
+// Only the predicates [mssqlschema.UndecidedPredicates] names are put in the
+// probe, whatever else in the policy changes: a predicate that stays as it is
+// has to be recognized beside one that is added, and the added one can bind a
+// table or a function the plan has not created yet. A policy being created
+// carries its arguments into the statement unchanged, and one with no such
+// predicate needs no server.
 type Service struct{}
 
 type probe struct {
 	object schemaext.Object
 	value  *mssqlschema.DesiredSecurityPolicy
+	// undecided are the positions of the predicates the probe asks about.
+	undecided []int
 }
 
 // NormalizeObjects returns every declared policy, with
@@ -126,8 +132,8 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 }
 
 // undecidedProbes selects the declarations the database holds a policy for
-// that [mssqlschema.ComparePolicy] cannot decide offline, paired under the
-// request's identifier rules.
+// with a predicate no offline comparison decides, paired under the request's
+// identifier rules.
 func undecidedProbes(request schemaext.NormalizationRequest) ([]probe, error) {
 	held := make(map[objectidentity.Key]*mssqlschema.ObservedSecurityPolicy)
 	current, err := request.Current.Objects.All()
@@ -153,8 +159,8 @@ func undecidedProbes(request schemaext.NormalizationRequest) ([]probe, error) {
 		if !found {
 			continue
 		}
-		if agreement, _ := mssqlschema.ComparePolicy(request.Identifiers, value.ResolvedIn(request.Identifiers.DefaultSchema), observed); agreement == mssqlschema.Undecided {
-			probes = append(probes, probe{object: object, value: value})
+		if undecided := mssqlschema.UndecidedPredicates(request.Identifiers, value.ResolvedIn(request.Identifiers.DefaultSchema), observed); len(undecided) > 0 {
+			probes = append(probes, probe{object: object, value: value, undecided: undecided})
 		}
 	}
 	return probes, nil
@@ -165,18 +171,20 @@ func identity(request schemaext.NormalizationRequest, ref objectidentity.ID) obj
 	return mssqlschema.SecurityPolicyRefWith(request.Identifiers, ref.Schema.Authored(), ref.Name.Source)
 }
 
-// spell creates the declaration turned off under a probe name, reads its
-// predicates back and rolls the creation back to a savepoint. It answers
-// false, with a nil error, for a statement the server refuses or a predicate
-// it reports in a shape the owner does not read; it errs only when the
-// transaction cannot be returned to the savepoint.
+// spell creates the undecided predicates of the declaration in a policy that
+// is turned off, under a probe name, reads them back and rolls the creation
+// back to a savepoint. It answers with every predicate of the declaration, the
+// undecided ones in the server's spelling. It answers false, with a nil error,
+// for a statement the server refuses or a predicate it reports in a shape the
+// owner does not read; it errs only when the transaction cannot be returned to
+// the savepoint.
 //
 // An argument is written between the parentheses of the call as declared, so
 // one that could reach past them is not run, and the declaration is compared
 // as written; see [probetext.Fragment].
 func spell(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationRequest, probe probe) ([]mssqlschema.Predicate, bool, error) {
-	for _, predicate := range probe.value.Predicates {
-		for _, argument := range predicate.Arguments {
+	for _, position := range probe.undecided {
+		for _, argument := range probe.value.Predicates[position].Arguments {
 			if refusal := probetext.Fragment(request.Target, argument); refusal != nil {
 				probetext.Warn(ctx, probe.object.Ref.String(), "security policy "+probe.object.Ref.Path(), refusal)
 				return nil, false, nil
@@ -191,6 +199,11 @@ func spell(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationReque
 	off := false
 	declared := probe.value.ResolvedIn(request.Identifiers.DefaultSchema).Copy()
 	declared.Enabled, declared.Normalized = &off, nil
+	asked := make([]mssqlschema.Predicate, 0, len(probe.undecided))
+	for _, position := range probe.undecided {
+		asked = append(asked, declared.Predicates[position])
+	}
+	declared.Predicates = asked
 	// An argument the check accepts may end in a line comment, which a line
 	// break ends before the call's parenthesis. SQL Server stores the
 	// predicate in its own spelling, so the break is not read back.
@@ -206,11 +219,15 @@ func spell(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationReque
 	if _, err := tx.ExecContext(ctx, "ROLLBACK TRANSACTION "+savepoint); err != nil {
 		return nil, false, fmt.Errorf("security policy probe: return to the savepoint: %w", err)
 	}
-	// The answer joins the declaration, which names the table its own way.
-	for i := range answer {
-		answer[i].Table = probe.value.Predicates[i].Table
+	if !ok {
+		return nil, false, nil
 	}
-	return answer, ok, nil
+	// The answer joins the declaration, which names the table its own way.
+	spelled := probe.value.Copy().Predicates
+	for i, position := range probe.undecided {
+		spelled[position].Function, spelled[position].Arguments = answer[i].Function, answer[i].Arguments
+	}
+	return spelled, true, nil
 }
 
 // create runs the probe statement and reads the predicates the server stored,

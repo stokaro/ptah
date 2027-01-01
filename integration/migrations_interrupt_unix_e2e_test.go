@@ -170,6 +170,31 @@ func TestMigrationsDownInterruptedDuringARollbackE2E(t *testing.T) {
 	})
 }
 
+// TestMigrationsLintInterruptedDuringAReplayE2E sends SIGINT to `ptah migrations
+// lint` while the dev database replays the second migration. The cancellation
+// makes the replay, the rollback and the cleanup of the dev database fail, and
+// those failures describe a dev database that has nothing wrong with it.
+func TestMigrationsLintInterruptedDuringAReplayE2E(t *testing.T) {
+	c := qt.New(t)
+	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	clirun.Build(c, clirun.Ptah)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	fixture := newInterruptFixture(c, ctx, dbURL, "lint", interruptMigrationBodies{
+		up:   fmt.Sprintf("SELECT pg_sleep(%d);\n", interruptSleepSeconds),
+		down: "SELECT 1;\n",
+	})
+
+	run := runInterruptedDuringSleep(c, ctx, fixture,
+		"migrations", "lint", "--migrations-dir", fixture.migrationsDir, "--dev-url", fixture.url)
+
+	c.Assert(run.exitCode, qt.Equals, 130, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.stdout, run.stderr))
+	c.Assert(run.stderr, qt.Equals,
+		"interrupt received, releasing resources; interrupt again to stop immediately\nerror: canceled\n")
+	c.Assert(run.stdout, qt.Equals, "")
+	c.Assert(run.afterSignal < interruptPromptness, qt.IsTrue, qt.Commentf("exited %s after the signal", run.afterSignal))
+}
+
 // interruptMigrationBodies are the up and down bodies of migration 2. Migration
 // 1 is fixed: it creates widgets, which no interrupt in these tests reaches.
 type interruptMigrationBodies struct {

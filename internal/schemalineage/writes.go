@@ -33,10 +33,10 @@ type RoutineWrite struct {
 // recognized is treated the same way, because CALL, MERGE and COPY all write
 // and guessing which is worse than saying so.
 //
-// Reads are deliberately not derived here, and the caller says so on every
-// procedural routine: a body whose writes were resolved and whose reads were
-// not must not read as a body that reads nothing, which is the same rule the
-// view half draws its undecided line on (stokaro/ptah#2394).
+// Reads are not derived here. [deriveProceduralRoutine] adds the ones it can
+// resolve and marks the routine undecided, because a body with unresolved reads
+// must not read as a body that reads nothing. The view half draws its undecided
+// line on the same rule (stokaro/ptah#2394).
 func readingWrites(statements []routineext.Statement, routine, kind string, columns columnIndex) (writes []RoutineWrite, unresolved []string) {
 	for _, statement := range statements {
 		var stmtWrites []RoutineWrite

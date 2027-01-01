@@ -68,6 +68,34 @@ func TestCompatCommand_SchemaTestForwardsToNative(t *testing.T) {
 	c.Assert(out.String(), qt.Contains, "1 cases, 1 passed, 0 failed")
 }
 
+// -u takes a directory of Go annotations, a schema file and a database, and the
+// native command has a flag for each. Two values select the last one, so the
+// first is neither merged in nor reported as a second source.
+func TestCompatCommand_SchemaTestForwardsTheLastSourceOfAnyKind(t *testing.T) {
+	c := qt.New(t)
+	modelsDir, testsDir := c.TempDir(), c.TempDir()
+	writeSchemaTestFixture(c, modelsDir, testsDir)
+	schemaFile := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schemaFile, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n"), 0o600), qt.IsNil)
+	otherFile := filepath.Join(c.TempDir(), "other.sql")
+	c.Assert(os.WriteFile(otherFile, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	database := atlastest.SeedSQLiteDB(c, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+	sources := map[string]string{
+		"directory": "file://" + modelsDir, "file": "file://" + schemaFile, "database": "sqlite://" + database,
+	}
+
+	for name, source := range sources {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+
+			out, err := atlastest.RunCompatArgs([]string{"schema", "test", testsDir, "-u", "file://" + otherFile, "-u", source})
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")
+		})
+	}
+}
+
 func TestCompatCommand_SchemaTestFailingCaseExits1(t *testing.T) {
 	c := qt.New(t)
 	modelsDir, testsDir := t.TempDir(), t.TempDir()
@@ -133,12 +161,12 @@ func TestCompatCommand_SchemaTestUnusableDatabaseSourceFailsLoudly(t *testing.T)
 		{
 			name:   "dialect mismatch is named before anything is contacted",
 			source: func(compatLiveSourceFixture) string { return "postgres://127.0.0.1:1/nope?sslmode=disable" },
-			want:   `--db-url dialect "sqlite" does not match --root-dir database dialect "postgres"`,
+			want:   `--db-url dialect "sqlite" does not match --source-db-url database dialect "postgres"`,
 		},
 		{
 			name:   "an unopenable database of the matching dialect fails on the connection",
 			source: func(fixture compatLiveSourceFixture) string { return "sqlite://" + fixture.modelsDir },
-			want:   "connect to --root-dir database: failed to ping database: unable to open database file (14)",
+			want:   "connect to --source-db-url database: failed to ping database: unable to open database file (14)",
 		},
 	}
 	for _, tt := range tests {

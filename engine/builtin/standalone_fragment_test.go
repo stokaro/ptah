@@ -119,6 +119,84 @@ func TestStandaloneFragment_ReadsWithoutAName(t *testing.T) {
 	}
 }
 
+// TestStandaloneFragment_AColumnOrAConstraintNeedsItsStatement holds the two
+// parts of a statement that carry no marker of their own: a column and a
+// constraint, which a CREATE TABLE or an ALTER TABLE renders. On every target
+// each is refused in the words the marked fragments get, alone and in a list,
+// by every entry point.
+func TestStandaloneFragment_AColumnOrAConstraintNeedsItsStatement(t *testing.T) {
+	tests := []struct {
+		name string
+		node ast.Node
+		want string
+	}{
+		{name: "a column", node: ast.NewColumn("a", "INTEGER"),
+			want: `(?s).*\*ast\.ColumnNode (is rendered by|renders as part of) the statement that carries it, not on its own`},
+		{name: "a CHECK constraint", node: &ast.ConstraintNode{Type: ast.CheckConstraint, Name: "ck_a", Expression: "a > 0"},
+			want: `(?s).*\*ast\.ConstraintNode (is rendered by|renders as part of) the statement that carries it, not on its own`},
+		{name: "a column in a list", node: &ast.StatementList{Statements: []ast.Node{
+			ast.NewComment("columns"), ast.NewColumn("a", "INTEGER"),
+		}}, want: `(?s).*\*ast\.ColumnNode (is rendered by|renders as part of) the statement that carries it, not on its own`},
+	}
+	for _, dialect := range renderedDialects() {
+		for _, test := range tests {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				r, err := builtin.NewRenderer(dialect)
+				c.Assert(err, qt.IsNil)
+
+				rendered, err := builtin.RenderSQL(dialect, test.node)
+				c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+				c.Assert(err, qt.ErrorMatches, test.want)
+				c.Assert(rendered, qt.Equals, "")
+
+				rendered, err = r.Render(test.node)
+				c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+				c.Assert(err, qt.ErrorMatches, test.want)
+				c.Assert(rendered, qt.Equals, "")
+			})
+		}
+	}
+}
+
+// TestStandaloneFragment_ASpecificRefusalComesFirst pins that a column or a
+// constraint the target refuses inside its statement too gets that refusal, so
+// that the caller is not sent to a statement that cannot help.
+func TestStandaloneFragment_ASpecificRefusalComesFirst(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		node    ast.Node
+		want    string
+	}{
+		{
+			name:    "a SET NULL foreign key on a NOT NULL column",
+			dialect: platform.MySQL,
+			node: &ast.ColumnNode{Name: "user_id", Type: "INTEGER", ForeignKey: &ast.ForeignKeyRef{
+				Table: "users", Column: "id", OnDelete: "SET NULL",
+			}},
+			want: `(?s).*column "user_id" uses SET NULL but is NOT NULL.*`,
+		},
+		{
+			name:    "INCLUDE on a UNIQUE constraint of MySQL",
+			dialect: platform.MySQL,
+			node:    uniqueConstraintWithInclude(),
+			want:    `(?s).*mysql does not support INCLUDE columns on UNIQUE constraint "uq_products_sku".*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			rendered, err := builtin.RenderSQL(test.dialect, test.node)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err, qt.Not(qt.ErrorMatches), `(?s).*the statement that carries it.*`)
+			c.Assert(rendered, qt.Equals, "")
+		})
+	}
+}
+
 // TestStandaloneFragmentFixtures_CoverEveryFragment keeps the fixture tables
 // and the derived corpora equal in both directions, and the families equal to
 // the markers core/ast declares. A fragment without a fixture would fail the

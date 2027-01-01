@@ -20,7 +20,7 @@ func TestRun(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "usage", args: nil, want: "Available commands:"},
+		{name: "usage", args: nil, want: "go run ./internal/examples/ast_demo <command>"},
 		{name: "demo", args: []string{"demo"}, want: `CREATE TYPE "order_status" AS ENUM`},
 		{name: "compare", args: []string{"compare"}, want: "BENEFITS OF AST APPROACH:"},
 		{name: "advanced", args: []string{"advanced"}, want: "Analysis result: 2 tables, 4 columns, 1 indexes"},

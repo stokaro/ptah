@@ -40,10 +40,13 @@ const (
 )
 
 // Failure is a classified command failure. Err retains the underlying process
-// or context error and Stderr is the bounded tail captured before failure.
+// or context error. Stderr is the bounded tail captured before failure, and
+// Stdout is what the program wrote to standard output up to the limit, for a
+// caller whose report has to show a program that explains itself there.
 type Failure struct {
 	Kind   FailureKind
 	Err    error
+	Stdout []byte
 	Stderr string
 }
 
@@ -79,7 +82,8 @@ type Command struct {
 	// CombineOutput sends both streams to the bounded stderr tail.
 	// Use it for diagnostics whose order matters even on failure.
 	CombineOutput bool
-	// RequireCompleteOutput refuses a truncated combined stream when a test asserts its contents.
+	// RequireCompleteOutput refuses a truncated stderr tail as well. Standard
+	// output past its limit is refused either way.
 	RequireCompleteOutput bool
 }
 
@@ -150,13 +154,13 @@ func Run(ctx context.Context, cmd Command) (Result, error) {
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
 			kind = FailureTimedOut
 		}
-		return Result{}, &Failure{Kind: kind, Err: errors.Join(ctxErr, err), Stderr: result.Stderr}
+		return Result{}, &Failure{Kind: kind, Err: errors.Join(ctxErr, err), Stdout: result.Stdout, Stderr: result.Stderr}
 	}
 	if err != nil {
-		return Result{}, &Failure{Kind: FailureStartOrExit, Err: err, Stderr: result.Stderr}
+		return Result{}, &Failure{Kind: FailureStartOrExit, Err: err, Stdout: result.Stdout, Stderr: result.Stderr}
 	}
-	if stdout.truncated || cmd.CombineOutput && cmd.RequireCompleteOutput && stderr.truncated {
-		return Result{}, &Failure{Kind: FailureOutputLimit, Stderr: result.Stderr}
+	if stdout.truncated || cmd.RequireCompleteOutput && stderr.truncated {
+		return Result{}, &Failure{Kind: FailureOutputLimit, Stdout: result.Stdout, Stderr: result.Stderr}
 	}
 	return result, nil
 }

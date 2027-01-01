@@ -37,9 +37,6 @@ import (
 )
 
 const (
-	migrationStateApplied        = "applied"
-	migrationStatePending        = "pending"
-	migrationStateFailed         = "failed"
 	ptahOperatorVersion          = revisiontable.PtahOperatorVersion
 	ptahDownOperatorVersion      = revisiontable.DownOperatorVersion
 	atlasNullJSON                = "null"
@@ -60,12 +57,31 @@ const (
 	serverUnknownOutcomePrefix = "the server's error does not say whether the statement took effect: "
 )
 
+// Revision states a [MigrationRevision] reports. They describe one row of the
+// metadata table, and are not the MigrationState constants, which describe a
+// migration of the directory in a [MigrationRecord].
+const (
+	// RevisionStateApplied is a row whose migration ran to its end.
+	RevisionStateApplied = "applied"
+	// RevisionStatePending is a row an attempt wrote and did not finish.
+	// Statements of that attempt may be committed. It does not mean a migration
+	// that waits to run: such a migration has no row.
+	RevisionStatePending = "pending"
+	// RevisionStateFailed is a row whose attempt stopped with an error. Error and
+	// ErrorStatement say which, and Applied counts the statements that stayed. The
+	// Atlas table format stores no state, so there a row with statements left to
+	// run reads as failed too, with an empty Error while its run goes on.
+	RevisionStateFailed = "failed"
+)
+
 // MigrationRevision records one row from the migration metadata table.
 type MigrationRevision struct {
 	Version      int64  `json:"version"`
 	AtlasVersion string `json:"atlas_version,omitempty"`
 	Description  string `json:"description"`
-	State        string `json:"state"`
+	// State is RevisionStateApplied, RevisionStatePending or
+	// RevisionStateFailed. Dirty answers whether the row needs a repair.
+	State string `json:"state"`
 	// Direction is the direction that recorded this row. A row left behind by
 	// a rollback that stopped halfway reads MigrationDirectionDown, which is
 	// what routes `migrations repair --resume-from` to the down body instead of
@@ -159,7 +175,7 @@ func (r MigrationRevision) MayBeRunning() bool {
 	// Atlas has no pending state. A transactional run writes a zero
 	// progress row with no error before it executes the first statement.
 	incompleteAtlas := r.hasAtlasVersion && r.Applied < r.Total
-	return r.Error == unknownStatementOutcomeError || r.Error == "" && (r.State == migrationStatePending || incompleteAtlas)
+	return r.Error == unknownStatementOutcomeError || r.Error == "" && (r.State == RevisionStatePending || incompleteAtlas)
 }
 
 // StatementOutcomeUnknown reports whether the row cannot say how far the
@@ -535,8 +551,8 @@ func migrationExecutionProgress(
 	if observationErr, ok := errors.AsType[*StatementObservationError](err); ok {
 		event := observationErr.Event
 		// The observed statement executed and only the observation that follows
-		// it failed, so no statement of the body is itself the failure: pass 0
-		// as the failing index rather than the statement that succeeded.
+		// it failed. The index is that statement's, so the row says where the body
+		// stopped.
 		applied := rolledBackApplied(dialect, txMode, event.Index)
 		return migrationProgress{
 			Applied: applied, Total: event.Total,
@@ -1460,7 +1476,7 @@ func (m *Migrator) dirtyRevision(ctx context.Context) (*MigrationRevision, error
 	var revision *MigrationRevision
 	err = m.withMigrationMetadataSession(ctx, func(scoped *Migrator) error {
 		query := sqlutil.Rebind(scoped.conn.Info().Dialect, scoped.getDirtyRevisionSQL())
-		args := []any{migrationStateApplied}
+		args := []any{RevisionStateApplied}
 		if scoped.revisionTableFormat.isAtlas() {
 			args = nil
 		}
@@ -1503,7 +1519,7 @@ func (m *Migrator) getRevisionByVersionArg(ctx context.Context, version any) (*M
 		if err != nil {
 			return err
 		}
-		scanned.Dirty = scanned.State != migrationStateApplied
+		scanned.Dirty = scanned.State != RevisionStateApplied
 		revision = &scanned
 		return nil
 	})
@@ -1547,7 +1563,7 @@ func (m *Migrator) scanRevisionRow(row rowScanner) (MigrationRevision, error) {
 	}
 	revision.AppliedAt = parsedAppliedAt
 	revision.ExecutionTime = time.Duration(executionTimeMs) * time.Millisecond
-	revision.Dirty = revision.State != migrationStateApplied
+	revision.Dirty = revision.State != RevisionStateApplied
 	revision.fileSpelling = m.atlasVersionSpelling(revision.Version)
 	return revision, nil
 }
@@ -1595,7 +1611,7 @@ func (m *Migrator) scanAtlasRevisionRow(row rowScanner) (MigrationRevision, erro
 	revision.Direction = atlasRevisionDirection(revision.OperatorVersion)
 	revision.AppliedAt = parsedExecutedAt
 	revision.ExecutionTime = time.Duration(executionTime)
-	revision.Dirty = revision.State != migrationStateApplied
+	revision.Dirty = revision.State != RevisionStateApplied
 	// Legacy ClickHouse revisions can contain {} because old Atlas-compatible
 	// DDL coerced JSON null into an empty object. Clean rows never resume, so
 	// their partial_hashes are irrelevant and must not make status/list fail.
@@ -1694,13 +1710,13 @@ func atlasRevisionState(revision MigrationRevision) string {
 	down := revision.OperatorVersion == ptahDownOperatorVersion
 	switch {
 	case !down && revision.AtlasType&AtlasRevisionTypeManuallySet != 0:
-		return migrationStateApplied
+		return RevisionStateApplied
 	case revision.Error != "" || revision.Applied != revision.Total:
-		return migrationStateFailed
+		return RevisionStateFailed
 	case down:
-		return migrationStatePending
+		return RevisionStatePending
 	default:
-		return migrationStateApplied
+		return RevisionStateApplied
 	}
 }
 
@@ -1986,11 +2002,11 @@ func validateRevisionProgress(revision MigrationRevision, operation string) erro
 
 func validateNativeRevisionState(revision MigrationRevision, storedState, operation string) error {
 	switch storedState {
-	case migrationStateApplied,
-		migrationStatePending,
-		migrationStateFailed,
-		migrationStatePending + revisionDirectionSeparator + string(MigrationDirectionDown),
-		migrationStateFailed + revisionDirectionSeparator + string(MigrationDirectionDown):
+	case RevisionStateApplied,
+		RevisionStatePending,
+		RevisionStateFailed,
+		RevisionStatePending + revisionDirectionSeparator + string(MigrationDirectionDown),
+		RevisionStateFailed + revisionDirectionSeparator + string(MigrationDirectionDown):
 	default:
 		return fmt.Errorf(
 			"migration %d cannot %s: revision metadata records non-canonical state=%q; inspect the database before choosing a repair point",
@@ -1999,7 +2015,7 @@ func validateNativeRevisionState(revision MigrationRevision, storedState, operat
 			storedState,
 		)
 	}
-	if revision.State != migrationStateApplied {
+	if revision.State != RevisionStateApplied {
 		return nil
 	}
 	if revision.Applied == revision.Total {
@@ -2233,7 +2249,7 @@ func (m *Migrator) restartMigrationRevisionOn(
 	args := []any{
 		migration.Description,
 		nativeRevisionTimestamp(startedAt),
-		migrationStatePending,
+		RevisionStatePending,
 		alreadyApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		0,
@@ -2492,7 +2508,7 @@ func (m *Migrator) beginNativeMigrationRevisionOn(
 		migration.Version,
 		migration.Description,
 		nativeRevisionTimestamp(startedAt),
-		migrationStatePending,
+		RevisionStatePending,
 		alreadyApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.nullableText(""),
@@ -2554,7 +2570,7 @@ func (m *Migrator) completeMigrationRevisionOn(
 		ctx,
 		conn,
 		query,
-		migrationStateApplied,
+		RevisionStateApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		time.Since(startedAt).Milliseconds(),
@@ -2679,7 +2695,7 @@ func (m *Migrator) checkpointMigrationRevisionStatement(
 		}
 	}
 	return query, []any{
-		encodeRevisionState(migrationStatePending, direction),
+		encodeRevisionState(RevisionStatePending, direction),
 		event.Index,
 		event.Total,
 		time.Since(startedAt).Milliseconds(),
@@ -2729,7 +2745,7 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 		})
 	}
 	return m.writeRevisionProgress(ctx, conn, migration, query, []any{
-		encodeRevisionState(migrationStatePending, direction),
+		encodeRevisionState(RevisionStatePending, direction),
 		statement.index - 1,
 		statement.total,
 		unknownStatementOutcomeError,
@@ -2786,7 +2802,7 @@ func (m *Migrator) beginRollbackRevision(
 		ctx,
 		m.conn,
 		query,
-		encodeRevisionState(migrationStatePending, MigrationDirectionDown),
+		encodeRevisionState(RevisionStatePending, MigrationDirectionDown),
 		0,
 		m.migrationStatementCount(migration.body(MigrationDirectionDown)),
 		0,
@@ -2934,7 +2950,7 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 		}
 	}
 	return query, []any{
-		encodeRevisionState(migrationStateFailed, failed.direction),
+		encodeRevisionState(RevisionStateFailed, failed.direction),
 		applied,
 		failed.total,
 		failed.errorText(func(failure error) string { return recordedText(failureText(failure)) }),
@@ -3311,7 +3327,7 @@ func (m *Migrator) writeBaselineMigrationRows(ctx context.Context, conn *dbschem
 			migration.Version,
 			migration.Description,
 			nativeRevisionTimestamp(time.Now()),
-			migrationStateApplied,
+			RevisionStateApplied,
 			m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 			m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 			0,
@@ -3614,7 +3630,7 @@ func (m *Migrator) atlasRevisionSetChanges(
 	}
 	for _, migration := range migrations {
 		revision, exists := m.findSetRevision(revisions, migration)
-		if exists && revision.State == migrationStateApplied {
+		if exists && revision.State == RevisionStateApplied {
 			continue
 		}
 		result.Set = append(result.Set, AtlasRevisionChange{
@@ -3954,7 +3970,7 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 	setAppliedSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.setAtlasRevisionAppliedSQL())
 	for _, migration := range migrations {
 		revision, exists := revisions.find(migration)
-		if exists && revision.State == migrationStateApplied {
+		if exists && revision.State == RevisionStateApplied {
 			continue
 		}
 		if exists {
@@ -4017,14 +4033,14 @@ func (m *Migrator) writePtahSetRevisionRows(
 	updateSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.setPtahRevisionAppliedSQL())
 	for _, migration := range migrations {
 		revision, exists := revisionsByVersion[migration.Version]
-		if exists && revision.State == migrationStateApplied {
+		if exists && revision.State == RevisionStateApplied {
 			continue
 		}
 		if exists {
 			if _, err := tx.ExecContext(
 				ctx,
 				updateSQL,
-				migrationStateApplied,
+				RevisionStateApplied,
 				migrationRevisionHash(migration),
 				revision.Version,
 			); err != nil {
@@ -4039,7 +4055,7 @@ func (m *Migrator) writePtahSetRevisionRows(
 			migration.Version,
 			migration.Description,
 			nativeRevisionTimestamp(time.Now()),
-			migrationStateApplied,
+			RevisionStateApplied,
 			total,
 			total,
 			m.nullableText(""),
@@ -4646,7 +4662,7 @@ func (m *Migrator) forceAppliedMigration(ctx context.Context, migration *Migrati
 		migration.Version,
 		migration.Description,
 		nativeRevisionTimestamp(time.Now()),
-		migrationStateApplied,
+		RevisionStateApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		0,
@@ -4749,7 +4765,7 @@ func (m *Migrator) forceAppliedExistingRow(ctx context.Context, migration *Migra
 		query,
 		migration.Description,
 		nativeRevisionTimestamp(time.Now()),
-		migrationStateApplied,
+		RevisionStateApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		0,

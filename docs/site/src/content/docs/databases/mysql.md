@@ -426,6 +426,14 @@ SQL:
   identifies a named constraint by its type as well as its table and name, so
   both survive the read, the desired model, and the comparison. MySQL also lets
   a `CHECK` share a name with a `UNIQUE`, where MariaDB answers `ERROR 1826`.
+- MySQL before 8.0.16 and MariaDB before 10.2 parse a `CHECK` and discard it.
+  A plan for such a MySQL server writes a `WARNING: CHECK constraint ...
+  skipped` comment in place of the constraint. `ptah-compat schema diff` plans
+  for the server in `--from`, whatever the dev server is. `ptah-compat migrate
+  diff` plans for the dev server and needs MySQL 8.0.13 or newer: Ptah refuses
+  to clean a dev database without `information_schema.VIEW_TABLE_USAGE`. Ptah
+  does not read a MariaDB 10.1 server, whose `information_schema.COLUMNS` has no
+  `GENERATION_EXPRESSION`.
 - `NOT ENFORCED` after a `CHECK` is kept on MySQL 8.0.16+ and read back from
   `information_schema.TABLE_CONSTRAINTS`; MariaDB has no such clause. A foreign
   key's `MATCH FULL` or `MATCH PARTIAL` is kept on MySQL, which records it in
@@ -3312,7 +3320,9 @@ than the schema states is a change. A plan writes `FOLLOWS` with the trigger
 it runs after, and every trigger after one it creates, or creates again, in
 its group is created again too, in order, because the first trigger of a
 group has none to follow. On MySQL, a changed body of `tr_b`, which runs
-before `tr_c`, plans:
+before `tr_c`, gives this plan. The statements that set and restore `sql_mode`
+around each `CREATE TRIGGER` are left out here; see
+[Stored program SQL modes](#stored-program-sql-modes).
 
 ```sql
 -- Writes to these tables wait until their triggers are replaced

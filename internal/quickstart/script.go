@@ -2,6 +2,7 @@ package quickstart
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -117,13 +118,38 @@ func renderPowerShell(program *Program) (string, error) {
 			}
 			continue
 		}
-		fmt.Fprintf(&out, "\n%s\n", strings.TrimRight(action.Body, "\n"))
+		writePowerShellBody(&out, action)
 		writePowerShellExitCheck(&out, action)
 		fmt.Fprintf(&out, "Write-Output '%s'\n", Sentinel(action.Number))
 		fmt.Fprintf(&out, "[Console]::Error.WriteLine('%s')\n", Sentinel(action.Number))
 	}
 	return out.String(), nil
 }
+
+// ptahCommand matches a line that starts a command of either binary.
+var ptahCommand = regexp.MustCompile(`^ptah(?:-compat)?(?:\s|$)`)
+
+// writePowerShellBody writes one step's commands with a status check between them.
+//
+// $LASTEXITCODE holds the last native command alone, so a check after the step would
+// miss a command that failed before one that succeeded. Bash stops there by set -e.
+// A step with a declared status is compared as a whole, as it is in Bash.
+func writePowerShellBody(out *strings.Builder, action Action) {
+	out.WriteString("\n")
+	started := false
+	for line := range strings.SplitSeq(strings.TrimRight(action.Body, "\n"), "\n") {
+		if ptahCommand.MatchString(line) {
+			if started && action.ExitCode == 0 {
+				out.WriteString(powerShellZeroCheck)
+			}
+			started = true
+		}
+		out.WriteString(line + "\n")
+	}
+}
+
+// powerShellZeroCheck ends the script with the status of a native command that failed.
+const powerShellZeroCheck = "if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
 
 // writePowerShellExitCheck emits the status comparison that follows one step.
 //
@@ -133,7 +159,7 @@ func renderPowerShell(program *Program) (string, error) {
 // command returned would end a wrong run successfully.
 func writePowerShellExitCheck(out *strings.Builder, action Action) {
 	if action.ExitCode == 0 {
-		out.WriteString("if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n")
+		out.WriteString(powerShellZeroCheck)
 		return
 	}
 	fmt.Fprintf(out, "if ($LASTEXITCODE -ne %d) { exit 1 }\n", action.ExitCode)

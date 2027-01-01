@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -97,10 +96,10 @@ func ParseLocation(value string) (*url.URL, error) {
 	if err := httpguard.CheckDownloadScheme(location); err != nil {
 		return nil, fmt.Errorf("advisory source %s: %w", location, err)
 	}
-	if !strings.HasSuffix(location.Path, "/") {
-		location.Path += "/"
-	}
-	return location, nil
+	// JoinPath keeps the escapes of the path. An append to Path alone leaves
+	// RawPath behind, and the URL is then encoded again from the decoded path,
+	// which turns an escaped slash into a separator.
+	return location.JoinPath("/"), nil
 }
 
 // redacted returns location without the parts that may carry a secret.

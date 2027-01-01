@@ -66,7 +66,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			indexNaming:      pgFamily,
 			constraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
 			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true, AlterTypeResetsCollation: true},
-			statements:       descriptor.Statements{ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: "plpgsql", RelationsShareNames: true},
+			statements:       descriptor.Statements{ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: "plpgsql", RelationsShareNames: true, PrimaryKeyDropRunsFirst: true, DefaultDropRunsFirst: true},
 		},
 		{
 			dialect: platform.MySQL,
@@ -76,7 +76,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			},
 			checkNaming: descriptor.CheckNamingTableNumbered,
 			columns:     descriptor.Columns{NationalCharAsChar: true, NationalCharCharset: "utf8mb3", CheckOwnColumnOnly: true},
-			statements:  descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
+			statements:  descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true, ForeignKeyBlocksDropColumn: true, PrimaryKeyDropRunsFirst: true},
 		},
 		{
 			dialect:     platform.MariaDB,
@@ -84,7 +84,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			indexNaming: descriptor.IndexNaming{MaxBytes: 64, DescendingCovers: true, UniqueIsIndex: true},
 			checkNaming: descriptor.CheckNamingColumnOrConstraint,
 			columns:     descriptor.Columns{NationalCharAsChar: true, NationalCharCharset: "utf8mb3", GeneratedNullabilityImplicit: true},
-			statements:  descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
+			statements:  descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true, ForeignKeyBlocksDropColumn: true, PrimaryKeyDropRunsFirst: true},
 		},
 		{
 			dialect:     platform.ClickHouse,
@@ -104,7 +104,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			constraintNaming: descriptor.ConstraintNamingServerHash,
 			names:            descriptor.Names{Lookup: "unicode_case_insensitive", TrailingSpacesIgnored: true},
 			columns:          descriptor.Columns{AlterColumnKeepsRest: true, NamedDefaults: true},
-			statements:       descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
+			statements:       descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING", ForeignKeyBlocksDropColumn: true},
 		},
 		{
 			dialect: platform.CockroachDB,
@@ -122,7 +122,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			indexNaming:      pgFamily,
 			constraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
 			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true},
-			statements:       descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true},
+			statements:       descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true, PrimaryKeyDropRunsFirst: true, DefaultDropRunsFirst: true},
 		},
 		{
 			dialect: platform.Oracle,

@@ -190,6 +190,55 @@ func TestCompareService_Changes(t *testing.T) {
 	}
 }
 
+// TestValidateChange_HappyPath accepts a change whose two sides the comparison
+// paired. Which spellings are one name is the collation's answer: one that
+// ignores accents has `Café` and `Cafe` as one table.
+func TestValidateChange_HappyPath(t *testing.T) {
+	tests := []struct{ name, held, declared string }{
+		{name: "one spelling", held: "docs", declared: "docs"},
+		{name: "another letter case", held: "Docs", declared: "docs"},
+		{name: "an accent", held: "Café", declared: "Cafe"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := mssqlproperty.ValidateChange(&mssqlproperty.Change{
+				Before: &mssqlproperty.ObservedProperty{Property: property("app", test.held, "", "owner", "a")},
+				After:  &mssqlproperty.DesiredProperty{Property: property("app", test.declared, "", "owner", "b")},
+			})
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestValidateChange_FailurePath refuses a change whose sides are on objects of
+// different kinds, which no collation makes one property.
+func TestValidateChange_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared mssqlproperty.Property
+	}{
+		{name: "a table and its column", declared: property("app", "docs", "title", "owner", "b")},
+		{name: "a table and its schema", declared: property("app", "", "", "owner", "b")},
+		{name: "a table and the database", declared: property("", "", "", "owner", "b")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := mssqlproperty.ValidateChange(&mssqlproperty.Change{
+				Before: &mssqlproperty.ObservedProperty{Property: property("app", "docs", "", "owner", "a")},
+				After:  &mssqlproperty.DesiredProperty{Property: test.declared},
+			})
+
+			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+			c.Assert(err, qt.ErrorMatches, `.*operands name properties of different kinds of object`)
+		})
+	}
+}
+
 // TestCompareService_LeavesAnUnwritableValueAlone declines a property the read
 // found under a value type Ptah cannot write back, in both directions: no add
 // for a declaration of it, and no drop where the declaration leaves it out.

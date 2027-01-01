@@ -29,11 +29,11 @@ func TestRevisionStateDirectionRoundTrip(t *testing.T) {
 		direction MigrationDirection
 		stored    string
 	}{
-		{name: "applied up is unsuffixed", state: migrationStateApplied, direction: MigrationDirectionUp, stored: "applied"},
-		{name: "pending up is unsuffixed", state: migrationStatePending, direction: MigrationDirectionUp, stored: "pending"},
-		{name: "failed up is unsuffixed", state: migrationStateFailed, direction: MigrationDirectionUp, stored: "failed"},
-		{name: "pending down is suffixed", state: migrationStatePending, direction: MigrationDirectionDown, stored: "pending:down"},
-		{name: "failed down is suffixed", state: migrationStateFailed, direction: MigrationDirectionDown, stored: "failed:down"},
+		{name: "applied up is unsuffixed", state: RevisionStateApplied, direction: MigrationDirectionUp, stored: "applied"},
+		{name: "pending up is unsuffixed", state: RevisionStatePending, direction: MigrationDirectionUp, stored: "pending"},
+		{name: "failed up is unsuffixed", state: RevisionStateFailed, direction: MigrationDirectionUp, stored: "failed"},
+		{name: "pending down is suffixed", state: RevisionStatePending, direction: MigrationDirectionDown, stored: "pending:down"},
+		{name: "failed down is suffixed", state: RevisionStateFailed, direction: MigrationDirectionDown, stored: "failed:down"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -81,37 +81,37 @@ func TestAtlasRevisionState(t *testing.T) {
 		{
 			name:     "completed up is applied",
 			revision: MigrationRevision{Applied: 2, Total: 2, OperatorVersion: ptahOperatorVersion},
-			state:    migrationStateApplied,
+			state:    RevisionStateApplied,
 		},
 		{
 			name:     "failed up declared applied is applied",
 			revision: MigrationRevision{AtlasType: 6, Applied: 1, Total: 2, Error: "failed", OperatorVersion: ptahOperatorVersion},
-			state:    migrationStateApplied,
+			state:    RevisionStateApplied,
 		},
 		{
 			name:     "failed down of a declared migration is failed",
 			revision: MigrationRevision{AtlasType: 6, Applied: 1, Total: 2, Error: "failed", OperatorVersion: ptahDownOperatorVersion},
-			state:    migrationStateFailed,
+			state:    RevisionStateFailed,
 		},
 		{
 			name:     "completed down of a declared migration stays pending",
 			revision: MigrationRevision{AtlasType: 6, Applied: 2, Total: 2, OperatorVersion: ptahDownOperatorVersion},
-			state:    migrationStatePending,
+			state:    RevisionStatePending,
 		},
 		{
 			name:     "completed down stays pending until deletion",
 			revision: MigrationRevision{Applied: 2, Total: 2, OperatorVersion: ptahDownOperatorVersion},
-			state:    migrationStatePending,
+			state:    RevisionStatePending,
 		},
 		{
 			name:     "partial down is failed",
 			revision: MigrationRevision{Applied: 1, Total: 2, OperatorVersion: ptahDownOperatorVersion},
-			state:    migrationStateFailed,
+			state:    RevisionStateFailed,
 		},
 		{
 			name:     "errored down is failed",
 			revision: MigrationRevision{Applied: 2, Total: 2, Error: "failed", OperatorVersion: ptahDownOperatorVersion},
-			state:    migrationStateFailed,
+			state:    RevisionStateFailed,
 		},
 	}
 

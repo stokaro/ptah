@@ -150,7 +150,11 @@ func yugabyteDB() descriptor.Dialect {
 		//
 		// Measured on 2026.1.2 as on PostgreSQL: a guarded CREATE TABLE or
 		// CREATE SEQUENCE after a relation of its name of any kind is skipped.
-		Statements: descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true},
+		//
+		// Measured on 2024.2.11 and 2026.1.2: ADD PRIMARY KEY (b), DROP
+		// CONSTRAINT a_pkey leaves the key over b, and ALTER COLUMN x SET
+		// DEFAULT 3, ALTER COLUMN x DROP DEFAULT the default 3, as on PostgreSQL.
+		Statements: descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true, PrimaryKeyDropRunsFirst: true, DefaultDropRunsFirst: true},
 
 		// Dev databases.
 		DevRealm: descriptor.DevRealm{

@@ -87,7 +87,9 @@ func (p *Planner) keyHolderDrops(
 // removals, and Oracle answers the drop of a key a foreign key references with
 // ORA-02273. A foreign key the comparison rebuilds over a replaced key comes
 // back with the other additions, once the new key is there. Each of these
-// foreign keys leaves in this plan anyway, so the earlier drop costs nothing.
+// foreign keys leaves in this plan anyway, so the earlier drop costs nothing. A
+// key the server named is no removal of the diff; the table's columns lose it
+// ([Planner.losesUnnamedPrimaryKey]).
 func (p *Planner) releaseForeignKeysOverHeldKeys(diff *difftypes.SchemaDiff, plan *columnTypeForeignKeyPlan) {
 	if diff == nil || !holdsOneKeyPerColumnList(p.targetDialect()) {
 		return
@@ -102,6 +104,11 @@ func (p *Planner) releaseForeignKeysOverHeldKeys(diff *difftypes.SchemaDiff, pla
 	for _, removal := range diff.ConstraintsRemoved {
 		if isKeyType(removal.Type) {
 			keyed[semantics.QualifiedTableIdentityKey(removal.TableName)] = true
+		}
+	}
+	for i := range diff.TablesModified {
+		if table := &diff.TablesModified[i]; p.losesUnnamedPrimaryKey(diff, table, semantics) {
+			keyed[semantics.QualifiedTableIdentityKey(table.TableName)] = true
 		}
 	}
 	for _, info := range diff.ForeignKeysRemovedWithTables {

@@ -3,19 +3,37 @@ package mysqlgrants
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"ptah.run/internal/dbreset"
 )
 
+// Server is what the caller knows of the server a session is on.
+type Server struct {
+	// MariaDB is [Options.MariaDB].
+	MariaDB bool
+	// Version is what VERSION() answers.
+	Version string
+}
+
+// HasRoles reports whether a MySQL server of version has roles, and so
+// CURRENT_ROLE(): they arrived in 8.0, and 5.7.44 answers ERROR 1305 to the
+// function. A version that does not parse is asked.
+func HasRoles(version string) bool {
+	major, _, _ := strings.Cut(version, ".")
+	number, err := strconv.Atoi(major)
+	return err != nil || number >= 8
+}
+
 // Read asks the server what the session on q holds, with the settings that decide
-// how each row of the answer applies. mariaDB is [Options.MariaDB].
+// how each row of the answer applies.
 //
 // It is the one way into [Parse] for a live session, so every question about what
 // a session may see reads the same rows under the same settings. SHOW GRANTS and
 // CURRENT_ROLE() about oneself need no privilege, so a failure here means the
 // question could not be asked, and the caller decides what that costs.
-func Read(ctx context.Context, q dbreset.Querier, mariaDB bool) (Grants, error) {
+func Read(ctx context.Context, q dbreset.Querier, server Server) (Grants, error) {
 	lines, err := dbreset.QueryNames(ctx, q, "SHOW GRANTS")
 	if err != nil {
 		return Grants{}, fmt.Errorf("failed to read the connecting account's grants: %w", err)
@@ -24,8 +42,8 @@ func Read(ctx context.Context, q dbreset.Querier, mariaDB bool) (Grants, error) 
 	if err != nil {
 		return Grants{}, fmt.Errorf("failed to read the settings grants depend on: %w", err)
 	}
-	options.MariaDB = mariaDB
-	if options.ActiveRole, err = options.readActiveRole(ctx, q); err != nil {
+	options.MariaDB = server.MariaDB
+	if options.ActiveRole, err = server.readActiveRole(ctx, q); err != nil {
 		return Grants{}, fmt.Errorf("failed to read the session's active roles: %w", err)
 	}
 	return Parse(lines, options), nil
@@ -36,9 +54,9 @@ func Read(ctx context.Context, q dbreset.Querier, mariaDB bool) (Grants, error) 
 // sessions that activated the account's default roles and nothing else, since
 // Ptah runs no SET ROLE, so every session of one pool answers the same.
 // MariaDB is asked nothing: it has one lookup, so [Options.ActiveRole]
-// changes nothing there.
-func (o Options) readActiveRole(ctx context.Context, q dbreset.Querier) (bool, error) {
-	if o.MariaDB {
+// changes nothing there. Neither is a MySQL server without roles.
+func (s Server) readActiveRole(ctx context.Context, q dbreset.Querier) (bool, error) {
+	if s.MariaDB || !HasRoles(s.Version) {
 		return false, nil
 	}
 	names, err := dbreset.QueryNames(ctx, q, "SELECT CURRENT_ROLE()")

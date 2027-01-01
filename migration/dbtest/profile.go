@@ -32,9 +32,9 @@ var ErrProfileRefused = errors.New("cannot profile this run")
 // DBURL names and drops afterwards, one case at a time, and the collector
 // installs its instrumentation only there; the database DBURL names is never
 // instrumented. The run is refused with [ErrProfileRefused] when DBURL is
-// empty, names an engine without a collector (PostgreSQL is the only one), or
-// names a server older than PostgreSQL 13 or one where the run's role cannot
-// create a database, and when no case marks a step. When a case's database
+// empty, names an engine without a collector (PostgreSQL, MySQL, MariaDB and SQL
+// Server have one), or names a server older than PostgreSQL 13 or one where the
+// run's role cannot create a database, and when no case marks a step. When a case's database
 // cannot be dropped, the case keeps its result and [CaseResult.Warnings]
 // names the database.
 type ProfileOptions struct {

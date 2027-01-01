@@ -53,36 +53,9 @@ const (
 // AST nodes that can be rendered into executable SQL statements. It handles MySQL-specific
 // features like inline ENUM types, AUTO_INCREMENT columns, and proper dependency ordering.
 //
-// # Usage Example
-//
-//	planner := &mysql.Planner{}
-//
-//	// Schema differences from comparison
-//	diff := &differtypes.SchemaDiff{
-//		TablesAdded: []string{"users"},
-//	}
-//
-//	// Target schema from Go struct parsing
-//	generated := &schemamodel.Database{
-//		Tables: []schemamodel.Table{
-//			{Name: "users", StructName: "User"},
-//		},
-//		Fields: []schemamodel.Field{
-//			{Name: "id", Type: "AUTO_INCREMENT", StructName: "User", Primary: true},
-//		},
-//	}
-//
-//	// Generate migration AST nodes
-//	nodes, err := planner.GenerateMigrationAST(ctx, runtime, diff)
-//	if err != nil {
-//		return err
-//	}
-//
-// # Thread Safety
-//
 // The Planner carries only an immutable capability set and is safe for
 // concurrent use across multiple goroutines. Each call to
-// GenerateMigrationSQL operates independently without shared state.
+// GenerateMigrationAST operates independently without shared state.
 type Planner struct {
 	// caps describes what the concrete target accepts (issue #225/#226). The
 	// MySQL planner serves both MySQL and MariaDB (GetPlanner maps both here);
@@ -2989,84 +2962,21 @@ func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
 	return p.validateSequenceChanges(diff)
 }
 
-// GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.
+// GenerateMigrationAST returns the statements that bring the database to the
+// desired schema that diff was computed against, in execution order. The
+// numbered steps in the body give the order and the reason for it.
 //
-// This method transforms the schema differences captured in the SchemaDiff into executable
-// MySQL AST statements that can be applied to bring the database schema in line with the target
-// schema. The generated AST follows MySQL-specific syntax and best practices.
+// Revokes come first on MySQL, MariaDB and SQL Server. MySQL and MariaDB keep a
+// table or column privilege across DROP TABLE and DROP COLUMN, and it applies
+// again to an object created under the same name. On all three a revoke or a
+// grant on a whole table reaches the column privileges of the same name.
 //
-// # Migration Order
+// Removed objects are dropped by ordinary statements, tables included. MySQL
+// and MariaDB declare an enum inside its column, so an enum change is a column
+// change.
 //
-// The SQL statements are generated in a specific order to avoid dependency conflicts:
-//  0. On MySQL, MariaDB and SQL Server, revoke every privilege the plan takes
-//     away: MySQL and MariaDB keep a table or column privilege across DROP
-//     TABLE and DROP COLUMN, and it applies again to an object created under
-//     the same name; on all three a revoke or a grant on a whole table reaches
-//     the column privileges of the same name
-//  1. Create new tables (MySQL handles enums inline, no separate enum creation needed)
-//  2. Modify existing tables (add/modify/remove columns)
-//  3. Add new indexes
-//  4. Remove constraints
-//  5. Remove indexes (safe operations)
-//  6. Remove tables (dangerous - commented out by default)
-//
-// # MySQL-Specific Features
-//
-//   - Inline ENUM types in column definitions (no separate CREATE TYPE statements)
-//   - AUTO_INCREMENT columns for auto-increment functionality
-//   - MySQL-specific syntax for ALTER statements
-//   - Engine specifications (InnoDB, MyISAM, etc.)
-//
-// # Parameters
-//
-//   - diff: The schema differences to be applied
-//   - generated: The target schema parsed from Go struct annotations
-//
-// # Examples
-//
-// Basic table creation with inline enum:
-//
-//	diff := &differtypes.SchemaDiff{
-//		TablesAdded: []string{"users"},
-//	}
-//
-//	generated := &schemamodel.Database{
-//		Tables: []schemamodel.Table{
-//			{Name: "users", StructName: "User"},
-//		},
-//		Fields: []schemamodel.Field{
-//			{Name: "id", Type: "INT AUTO_INCREMENT", StructName: "User", Primary: true},
-//			{Name: "status", Type: "ENUM('active','inactive')", StructName: "User"},
-//		},
-//	}
-//
-//	nodes, err := planner.GenerateMigrationAST(ctx, runtime, diff)
-//	if err != nil {
-//		return err
-//	}
-//	// Results in:
-//	// CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, status ENUM('active','inactive'));
-//
-// Table modification with column changes:
-//
-//	diff := &differtypes.SchemaDiff{
-//		TablesModified: []differtypes.TableDiff{
-//			{
-//				TableName:    "users",
-//				ColumnsAdded: []string{"email"},
-//				ColumnsModified: []differtypes.ColumnDiff{
-//					{ColumnName: "name", Changes: map[string]string{"type": "VARCHAR(255)"}},
-//		},
-//		},
-//		},
-//	}
-//	// Results in ALTER TABLE statements for adding and modifying columns
-//
-// # Return Value
-//
-// Returns a slice of AST nodes representing SQL statements or an error when
-// the diff cannot be planned safely. Each node can be rendered to SQL using a
-// MySQL-specific visitor.
+// It returns an error, and no statements, when the diff cannot be planned
+// safely.
 func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.Runtime, diff *difftypes.SchemaDiff) (plannedNodes []ast.Node, planErr error) {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return nil, err

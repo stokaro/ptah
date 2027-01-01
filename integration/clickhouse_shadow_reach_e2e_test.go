@@ -1253,7 +1253,7 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		unreadableValue = `the server cannot read a setting value in the URL's query string: check the values of `
 		timeLimit       = `a time limit in the URL's settings `
 		limitInURL      = `a limit in the URL's settings `
-		orProfile       = ` or in the settings profile of the connection's user stopped the read`
+		orProfile       = `, in the settings of the connection's user, its roles or its profile or in the server's default stopped the read`
 	)
 	tests := []struct {
 		name       string
@@ -1711,8 +1711,9 @@ func TestCheckpointShadowRefusesAProfileSettingE2E(t *testing.T) {
 }
 
 // A limit in the settings profile of the dev connection's user that stops the
-// first read is reported as the profile's, where the URL sets no limit: a
-// setting the URL sends that is no limit is not named.
+// first read is reported with the places it can come from. The server does not
+// say which one it is, so the error names the profile and the server's default
+// where the URL sets no limit, and no setting the URL sends that is no limit.
 func TestCheckpointShadowReportsAProfileLimitE2E(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1724,25 +1725,25 @@ func TestCheckpointShadowReportsAProfileLimitE2E(t *testing.T) {
 			name:     "26.11/a time limit",
 			engine:   dbtarget.ClickHouse,
 			settings: "max_execution_time = 0.000001",
-			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the read\n.*`,
+			wantErr:  `(?s).*code: 159, .*; a time limit in the settings of the connection's user, its roles or its profile or in the server's default stopped the read\n.*`,
 		},
 		{
 			name:     "24.10/a time limit",
 			engine:   dbtarget.ClickHouse2410,
 			settings: "max_execution_time = 0.000001",
-			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the read\n.*`,
+			wantErr:  `(?s).*code: 159, .*; a time limit in the settings of the connection's user, its roles or its profile or in the server's default stopped the read\n.*`,
 		},
 		{
 			name:     "26.11/a limit on the query",
 			engine:   dbtarget.ClickHouse,
 			settings: "max_ast_elements = 1",
-			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the read\n.*`,
+			wantErr:  `(?s).*code: 168, .*; a limit in the settings of the connection's user, its roles or its profile or in the server's default stopped the read\n.*`,
 		},
 		{
 			name:     "24.10/a limit on the query",
 			engine:   dbtarget.ClickHouse2410,
 			settings: "max_ast_elements = 1",
-			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the read\n.*`,
+			wantErr:  `(?s).*code: 168, .*; a limit in the settings of the connection's user, its roles or its profile or in the server's default stopped the read\n.*`,
 		},
 	}
 
@@ -2853,7 +2854,7 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, `(?s).*read the settings the dev session changes: code: 161, .*; a limit in the `+
-				`URL's settings max_columns_to_read or in the settings profile of the connection's user stopped the read\n.*`)
+				`URL's settings max_columns_to_read, in the settings of the connection's user, its roles or its profile or in the server's default stopped the read\n.*`)
 		})
 	}
 }
@@ -2876,7 +2877,7 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 		beforeRead = `read the shadow database before the replay: clickhouse: read tables: `
 		revision   = `replay migrations: failed to record pending migration 1: clickhouse: SQL execution failed: `
 		inURL      = `; a limit in the URL's settings `
-		orProfile  = ` or in the settings profile of the connection's user stopped `
+		orProfile  = `, in the settings of the connection's user, its roles or its profile or in the server's default stopped `
 	)
 	tests := []struct {
 		name       string

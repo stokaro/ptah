@@ -42,6 +42,11 @@ const (
 	MaxManifestBytes int64 = 1 << 20
 	// MaxFileBytes is the largest CSV file read.
 	MaxFileBytes int64 = 64 << 20
+	// MaxManifestFileBytes is the most bytes the tables of one manifest may
+	// read from their files together. A file two tables name counts twice,
+	// because each table holds its own rows, and a file of a snapshot counts
+	// uncompressed.
+	MaxManifestFileBytes int64 = 128 << 20
 	// MaxTableRows is the most rows one table may read from its file or
 	// generate.
 	MaxTableRows = 1_000_000
@@ -260,11 +265,13 @@ type Engine interface {
 	// value per column in the order columns names them, with NULL for an
 	// invalid value. Ranging over batches again starts from the first row and
 	// yields the same rows, so an engine that rolled the table back can write
-	// them again; a batch stays valid until the next one is asked for. An
+	// them again; a batch stays valid until the next one is asked for. It
+	// returns how many of the rows the server reports as stored: a trigger can
+	// discard a row, or store it in another table. An
 	// error batches yields is returned as it is. A statement the engine
 	// refuses is reported as a [*RowError] counted from the table's first
 	// row, naming the row it refused or the rows the statement carried.
-	Insert(ctx context.Context, tx *sql.Tx, table Table, columns []string, batches iter.Seq2[[][]sql.NullString, error]) error
+	Insert(ctx context.Context, tx *sql.Tx, table Table, columns []string, batches iter.Seq2[[][]sql.NullString, error]) (int, error)
 	// Finish checks every deferred constraint and trigger against the rows
 	// written, so a failure is reported by the engine rather than by the
 	// commit.
@@ -320,7 +327,7 @@ func (e *RowError) Error() string {
 func (e *RowError) Unwrap() error { return e.Err }
 
 // Record is what a load did, with no value in it: where the rows came from,
-// how they were chosen and masked, and how many were written.
+// how they were chosen and masked, and how many the server stored.
 type Record struct {
 	// Manifest is the manifest path as the step named it.
 	Manifest string
@@ -347,8 +354,11 @@ type TableRecord struct {
 	// RowsWithoutParent counts the file rows left out because a foreign key
 	// named a parent row the selection did not keep.
 	RowsWithoutParent int
-	// RowsLoaded counts the rows written.
+	// RowsLoaded counts the rows the server reported as stored.
 	RowsLoaded int
+	// RowsNotStored counts the rows sent to the server that it did not report
+	// as stored.
+	RowsNotStored int
 	// Sample is the selection rule, "rows N" or "fraction F", and empty when
 	// every row is kept.
 	Sample string

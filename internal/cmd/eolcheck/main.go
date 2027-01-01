@@ -178,7 +178,7 @@ func newRestatus() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cells, err := capmatrix.ReadResults(results)
+			cells, err := capmatrix.ReadMeasuredResults(results)
 			if err != nil {
 				return err
 			}

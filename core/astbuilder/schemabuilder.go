@@ -97,8 +97,8 @@ func (sb *SchemaBuilder) Comment(text string) *SchemaBuilder {
 //
 // Enums are custom data types that restrict values to a predefined set of options.
 // This feature is primarily supported by PostgreSQL, though some other databases
-// have similar functionality. The enum will be created before any tables that
-// reference it.
+// have similar functionality. Statements keep the order they were added in, so
+// add an enum before the tables that use it.
 //
 // Parameters:
 //   - name: The enum type name

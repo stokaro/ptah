@@ -107,6 +107,70 @@ func TestVerifyRefusesAKeyTheRepositoryDoesNotList(t *testing.T) {
 	c.Assert(err.Error(), qt.Contains, "either the plan changed after it was approved")
 }
 
+// TestVerifyQuotesSSHKeygen_FailurePath keeps the answer of ssh-keygen in the
+// refusal. The two causes are Ptah's guess, and what the program printed is
+// often the one fact that separates them. OpenSSH words its answers itself, so
+// the test pins that there is one.
+func TestVerifyQuotesSSHKeygen_FailurePath(t *testing.T) {
+	const twoCauses = `approval does not verify against .*allowed_signers: either the plan changed after it was approved, ` +
+		`or it was signed by a key that file does not list \(ssh-keygen: .*\w.*\)`
+	tests := []struct {
+		name, listed, signer, want string
+	}{
+		{name: "a key the file does not list", listed: "bob@example.com", want: twoCauses},
+		{name: "a signer the file does not list", listed: "bob@example.com", signer: "alice@example.com",
+			want: `approval does not verify for "alice@example\.com": .*\w.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			planPath, keyPath, _ := approvalFixture(c, "alice@example.com")
+			_, _, others := approvalFixture(c, test.listed)
+			c.Assert(planapproval.Sign(c.Context(), planPath, keyPath), qt.IsNil)
+
+			approval, err := planapproval.Verify(c.Context(), planapproval.VerifyOptions{
+				PlanPath: planPath, Plan: readPlan(c, planPath), AllowedSigners: others, Signer: test.signer,
+			})
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(approval, qt.DeepEquals, planapproval.Approval{})
+		})
+	}
+}
+
+// TestVerifyWithoutAnAnswer_FailurePath covers a run in which ssh-keygen gave
+// no answer about the signature. The refusal stands, and it blames neither the
+// plan nor the key.
+func TestVerifyWithoutAnAnswer_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, signer, operation string
+	}{
+		{name: "any listed signer", operation: "find-principals"},
+		{name: "a named signer", signer: "alice@example.com", operation: "verify"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			planPath, keyPath, allowedSigners := approvalFixture(c, "alice@example.com")
+			c.Assert(planapproval.Sign(c.Context(), planPath, keyPath), qt.IsNil)
+			options := planapproval.VerifyOptions{
+				PlanPath: planPath, Plan: readPlan(c, planPath), AllowedSigners: allowedSigners, Signer: test.signer,
+			}
+
+			canceled, cancel := context.WithCancel(c.Context())
+			cancel()
+			_, err := planapproval.Verify(canceled, options)
+			c.Assert(err, qt.ErrorIs, context.Canceled)
+			c.Assert(err, qt.ErrorMatches, `ssh-keygen `+test.operation+`: context canceled`)
+
+			c.Setenv("PATH", c.TempDir())
+			_, err = planapproval.Verify(c.Context(), options)
+			c.Assert(err, qt.ErrorIs, exec.ErrNotFound)
+			c.Assert(err, qt.ErrorMatches, `ssh-keygen `+test.operation+`: exec: "ssh-keygen": executable file not found .*`)
+		})
+	}
+}
+
 // TestVerifyDistinguishesUnapprovedFromTampered keeps the two apart.
 //
 // "Nobody approved this" and "someone approved it and it does not check out"

@@ -2,6 +2,7 @@
 package atlasfilter
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path"
@@ -170,7 +171,8 @@ func excludeDatabase(
 // scoped and whether or not the read lists the kind.
 //
 // A pattern that may take a column does not count, typed or not: a column
-// holds the table's rows, which the drop would remove with it.
+// holds the table's rows, which the drop would remove with it. Nor does a star
+// in quotes, whose objects block the drop.
 func (p resourcePattern) leavesKindOut() bool {
 	if len(p.types) == 0 || len(p.fields) > 0 {
 		return false
@@ -187,7 +189,8 @@ func (p resourcePattern) leavesKindOut() bool {
 // is in one. An untyped `*` names each object itself.
 func (p resourcePattern) leavesEverySchemaOut() bool {
 	_, schemas := p.types["schema"]
-	return schemas && p.leavesKindOut() && strings.Trim(p.glob, "*") == ""
+	_, column := p.types["column"]
+	return schemas && !column && len(p.fields) == 0 && p.unquoted != "" && strings.Trim(p.unquoted, "*") == ""
 }
 
 // newDatabaseExclusion is the state that applies filters to a database read
@@ -272,7 +275,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	removedConstraints = append(removedConstraints, s.removedHiddenKeys(schema)...)
 	filtered.Indexes = s.filterIndexes(filtered.Indexes, removedConstraints, excludedObjects(schema.FeatureObjects, filtered.FeatureObjects))
 	filtered.Indexes = s.withoutForeignKeyBackingIndexes(filtered.Indexes, schema, removedConstraints, target)
-	clearRemovedKeyColumns(filtered.Tables, filtered.Constraints, removedConstraints)
+	clearRemovedKeyColumns(filtered.Tables, filtered.Constraints, append(removedConstraints, s.removedFlaggedKeys(schema)...))
 	filtered.FeatureObjects, filtered.FeatureCoverage, err = s.filterExtensionFeatures(filtered.FeatureObjects, filtered.FeatureCoverage)
 	if err != nil {
 		return nil, err
@@ -670,9 +673,13 @@ type resourcePattern struct {
 	// raw is the selector exactly as the user wrote it, trimmed and already
 	// split on commas. Diagnostics quote it, so a report names the spelling
 	// the user typed rather than the glob left after the selector was cut off.
-	raw   string
-	glob  string
-	types map[string]struct{}
+	raw string
+	// glob is the selector without its type and fields, and with the quotes it
+	// was written with. unquoted is glob as [unquoteParts] reads it, and empty
+	// on an inclusion, which meets a name as the text spells it; see
+	// [resourcePattern.matchesUnquoted].
+	glob, unquoted string
+	types          map[string]struct{}
 	// fields names the object fields this pattern subtracts. Empty means the
 	// pattern names the object itself.
 	fields map[string]struct{}
@@ -681,6 +688,10 @@ type resourcePattern struct {
 	// by construction, so [checkPatternDepth] must not prefix the connection's
 	// schema onto it a second time.
 	schemaSegment bool
+	// quotedOnly records that the pattern has too many parts unless its quotes
+	// are read. As text such a pattern names nothing, and `*.*."*.*"`, which
+	// names columns, would meet the text of a table name, "s.t"."u.v".
+	quotedOnly bool
 	// folded records that glob is in lower case and meets a name in lower
 	// case too; see [foldPatterns].
 	folded bool
@@ -731,6 +742,14 @@ type depthScope struct {
 	resolved bool
 }
 
+// effective is pattern as its parts are counted, behind the schema of the scope.
+func (s depthScope) effective(pattern string) string {
+	if s.schema == "" {
+		return pattern
+	}
+	return s.schema + "." + pattern
+}
+
 func resolvedDepthScope(schema string) depthScope {
 	return depthScope{schema: schema, resolved: true}
 }
@@ -760,9 +779,11 @@ func parsePatterns(values []string, scope depthScope, words vocabulary) ([]resou
 			// instead would accept that spelling, and Ptah applies one depth
 			// rule to every scope, so it would exit 0 on the schema-bound URL
 			// where that binary exits 1.
-			if err := checkPatternDepth(strings.TrimSpace(part), counted); err != nil {
+			written := strings.TrimSpace(part)
+			if err := checkPatternDepth(written, counted); err != nil {
 				return nil, err
 			}
+			pattern.quotedOnly = strings.Count(counted.effective(written), ".")+1 > maxPatternParts
 			patterns = append(patterns, pattern)
 		}
 	}
@@ -803,11 +824,7 @@ const maxPatternParts = 3
 // this is not looser. See the retained-divergence entry there
 // (stokaro/ptah#1703).
 func checkPatternDepth(raw string, scope depthScope) error {
-	effective := raw
-	if scope.schema != "" {
-		effective = scope.schema + "." + raw
-	}
-	if strings.Count(effective, ".")+1 <= maxPatternParts {
+	if patternParts(scope.effective(raw)) <= maxPatternParts {
 		return nil
 	}
 	return fmt.Errorf("too many parts in pattern %q: %s", raw, patternDepthGuidance(raw, scope))
@@ -835,7 +852,7 @@ func patternDepthGuidance(raw string, scope depthScope) string {
 		"this connection is bound to schema %q, so a pattern names object or object.child", scope.schema)
 	prefix := scope.schema + "."
 	if remainder, bound := strings.CutPrefix(raw, prefix); bound &&
-		remainder != "" && strings.Count(remainder, ".")+1 <= maxPatternParts-1 {
+		remainder != "" && patternParts(remainder) <= maxPatternParts-1 {
 		return guidance + fmt.Sprintf("; write %q", remainder)
 	}
 	return guidance
@@ -920,7 +937,11 @@ func parsePattern(value, kind string, words vocabulary) (resourcePattern, error)
 	if _, err := path.Match(glob, "ptah_match_probe"); err != nil {
 		return resourcePattern{}, fmt.Errorf("invalid Atlas %s glob %q: %w", kind, raw, err)
 	}
-	return resourcePattern{raw: raw, glob: glob, types: types, fields: fields, schemaSegment: schemaSegment}, nil
+	pattern := resourcePattern{raw: raw, glob: glob, types: types, fields: fields, schemaSegment: schemaSegment}
+	if kind == filterKindExclude {
+		pattern.unquoted = unquoteParts(glob)
+	}
+	return pattern, nil
 }
 
 // stripSchemaTypeSegment rewrites a leading `<glob>[type=schema].` segment into
@@ -1102,23 +1123,33 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 			return false
 		}
 	}
-	for _, name := range names {
-		if p.folded {
-			name = mysqlname.Lowered(name)
-		}
-		if p.globMatch(resourceType, name) {
-			return true
+	if p.folded {
+		names = slices.Clone(names)
+		for i, name := range names {
+			names[i] = mysqlname.Lowered(name)
 		}
 	}
-	return false
+	return !p.quotedOnly && slices.ContainsFunc(names, func(name string) bool { return p.globMatch(resourceType, name) }) ||
+		p.matchesUnquoted(resourceType, names)
+}
+
+// respelled is the pattern with its glob in the letters respell gives them.
+func (p resourcePattern) respelled(respell func(string) string) resourcePattern {
+	p.glob, p.unquoted = respell(p.glob), respell(p.unquoted)
+	return p
 }
 
 // A typed selector such as public.*[type=policy] reaches every table.
 // An untyped wildcard cannot cross from a table to a child. A table
 // itself can have dots in its stored name, as ClickHouse storage tables do.
+func (p resourcePattern) comparesWholeName(resourceType, glob string) bool {
+	return resourceType == "table" || len(p.types) > 0 || glob == "*" || !strings.ContainsAny(glob, "*?[")
+}
+
+// globMatch compares the glob with name as both are written, quotes included.
 func (p resourcePattern) globMatch(resourceType, name string) bool {
 	pattern := p.glob
-	if resourceType == "table" || len(p.types) > 0 || pattern == "*" || !strings.ContainsAny(pattern, "*?[") {
+	if p.comparesWholeName(resourceType, pattern) {
 		ok, _ := path.Match(pattern, name)
 		return ok
 	}
@@ -1177,12 +1208,12 @@ type exclusionState struct {
 	// perfectly well formed and still name nothing -- so it cannot be decided
 	// by reading the selector text, only by watching the match.
 	matched []bool
-	// storedGlobs[i] is the glob of patterns[i] with its letters in the case
-	// of the target's UnquotedFold, or empty where that is the glob itself
-	// or the target states no fold. storedMatched[i] records that it named
-	// an object, which [ExcludeReport.Stored] reports for a selector that
-	// named nothing as written.
-	storedGlobs          []string
+	// storedPatterns[i] is patterns[i] with its letters in the case of the
+	// target's UnquotedFold, or without a glob where that is the pattern
+	// itself. It is nil where the target states no fold. storedMatched[i]
+	// records that it named an object, which [ExcludeReport.Stored] reports
+	// for a selector that named nothing as written.
+	storedPatterns       []resourcePattern
 	storedMatched        []bool
 	excludedTables       map[tableIdentity]struct{}
 	excludedColumns      map[columnIdentity]struct{}
@@ -1311,11 +1342,13 @@ func (s *exclusionState) nameCandidates(schema, name string) []string {
 }
 
 // qualifiedNameCandidatesFor is [exclusionState.nameCandidates] for objects
-// whose only schema qualification is an optional "schema." prefix on the name,
-// mirroring how the include projection reads generated views.
+// whose only schema qualification is an optional "schema." prefix on the name.
+// The quotes of a name written without a schema are not a part of it: the read
+// of the view "v.w" offers v.w, and the declared view has to answer to the same
+// names.
 func (s *exclusionState) qualifiedNameCandidatesFor(name string) []string {
-	schema, bare := splitQualified(name)
-	return s.nameCandidates(schema, bare)
+	written := s.names.relation(name)
+	return s.nameCandidates(written.Schema, written.Name)
 }
 
 // childNameCandidates returns the names an exclude pattern can match for a
@@ -1662,6 +1695,37 @@ func (s *exclusionState) removedHiddenKeys(schema *catalog.Database) []catalog.C
 	return removed
 }
 
+// removedFlaggedKeys returns the primary keys that lose a column to the
+// exclusion among those a read reports through the flags of their columns alone,
+// as it reports a key Oracle named itself. The columns that stay make no shorter
+// key: a plan would drop the server's key to reach a declaration without the
+// column, and a description would build another key. The desired side has the
+// same rule; see [exclusionState.excludeGeneratedPrimaryKeys].
+//
+// It returns none on a target whose flags say something else beside such a key
+// ([keyNaming.flagged]): ClickHouse flags the columns of a table's sorting key.
+func (s *exclusionState) removedFlaggedKeys(schema *catalog.Database) []catalog.Constraint {
+	if !keyNamings.Get(s.dialect).flagged {
+		return nil
+	}
+	described := make(map[string]bool)
+	for _, constraint := range schema.Constraints {
+		if indexbacking.KindOf(constraint.Type) == indexbacking.PrimaryKey {
+			described[constraint.QualifiedTableName()] = true
+		}
+	}
+	var removed []catalog.Constraint
+	for _, table := range schema.Tables {
+		columns := table.FlaggedPrimaryKey()
+		if !described[table.QualifiedName()] && s.anyColumnExcluded(table.Schema, table.Name, columns) {
+			removed = append(removed, catalog.Constraint{
+				Type: "PRIMARY KEY", Schema: table.Schema, TableName: table.Name, ColumnNames: columns,
+			})
+		}
+	}
+	return removed
+}
+
 // clearRemovedKeyColumns clears the flags a reader derives from a key on each
 // column whose key the exclusion removed, unless a key it kept marks the column
 // too: IsUnique from a UNIQUE constraint on one column, and IsPrimaryKey from
@@ -1805,9 +1869,9 @@ func (s *exclusionState) filterTriggers(triggers []catalog.Trigger) []catalog.Tr
 
 func (s *exclusionState) filterRLSPolicies(policies []catalog.RLSPolicy) []catalog.RLSPolicy {
 	return keep(policies, func(policy catalog.RLSPolicy) bool {
-		schema, table := splitQualified(policy.Table)
-		named := s.matches("policy", s.childNameCandidates(schema, table, policy.Name)...)
-		if s.tableExcluded(schema, table) {
+		table := s.names.relation(policy.Table)
+		named := s.matches("policy", s.childNameCandidates(table.Schema, table.Name, policy.Name)...)
+		if s.tableExcluded(table.Schema, table.Name) {
 			return false
 		}
 		return !named
@@ -1966,7 +2030,7 @@ func (v vocabulary) objectGrantExcluded(excluded func(objectidentity.ID) bool, o
 
 func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool) []catalog.Grant {
 	return keep(grants, func(grant catalog.Grant) bool {
-		named := s.matches("grant", grant.QualifiedTarget(), grant.Role+"."+grant.QualifiedTarget())
+		named := s.matches("grant", s.observedGrantNames(grant)...)
 		if strings.EqualFold(grant.ObjectType, "TABLE") && s.tableExcluded(grant.Schema, grant.ObjectName) {
 			return false
 		}
@@ -2198,7 +2262,7 @@ func (s *exclusionState) excludeGeneratedPrimaryKeys(
 			addKeyColumn(table.StructName, part.Name)
 		}
 		for _, column := range s.liveKeys.primaryColumns(s, table) {
-			addKeyColumn(table.StructName, column)
+			addKeyColumn(table.StructName, s.declaredColumn(fields, table, column))
 		}
 	}
 	kept = slices.Clone(tables)
@@ -2224,6 +2288,18 @@ func (s *exclusionState) excludeGeneratedPrimaryKeys(
 		kept[i] = withoutPrimaryKey(table)
 	}
 	return kept, removedKeys
+}
+
+// declaredColumn is column as fields spell it on table, where the target reads
+// both spellings as one name, and column where table declares none.
+func (s *exclusionState) declaredColumn(fields []schemamodel.Field, table schemamodel.Table, column string) string {
+	at := slices.IndexFunc(fields, func(field schemamodel.Field) bool {
+		return field.StructName == table.StructName && s.names.column(field.Name) == s.names.column(column)
+	})
+	if at < 0 {
+		return column
+	}
+	return fields[at].Name
 }
 
 // leaveKey returns field as a column of a primary key the exclusion left
@@ -2258,6 +2334,9 @@ type keyNaming struct {
 	// primaryKeyNullable is Comparison.PrimaryKeyNullable: a key column holds
 	// no NOT NULL the declaration did not write.
 	primaryKeyNullable bool
+	// flagged is Comparison.GeneratedKeyIsColumnFlag: a read leaves a key the
+	// server named to the flags of its columns.
+	flagged bool
 }
 
 // keyNamings derives each dialect's key naming once per registry. An unknown
@@ -2269,6 +2348,7 @@ var keyNamings = descriptortable.New(func(described descriptor.Dialect) keyNamin
 		primaryKeyName:         described.Comparison.PrimaryKeyName,
 		primaryKeySuffix:       described.IndexNaming.PrimaryKeySuffix,
 		primaryKeyNullable:     described.Comparison.PrimaryKeyNullable,
+		flagged:                described.Comparison.GeneratedKeyIsColumnFlag,
 	}
 })
 
@@ -2425,15 +2505,30 @@ func (s *exclusionState) filterGeneratedEmbeddedFields(
 }
 
 // filterGeneratedEnums mirrors the database-side enum exclusion, so excluding
-// an enum removes it from both sides of a comparison. Current enum models keep
-// schema and name separately; SQL-source legacy values may still carry the
-// qualifier in Name when Schema is empty.
+// an enum removes it from both sides of a comparison.
 func (s *exclusionState) filterGeneratedEnums(enums []schemamodel.Enum) []schemamodel.Enum {
 	return keep(enums, func(enum schemamodel.Enum) bool {
-		schema, name := enumIdentity(enum.Schema, enum.Name)
+		schema, name := s.declaredEnum(enum)
 		named := s.matches("enum", s.nameCandidates(schema, name)...)
 		return !s.schemaExcluded(schema) && !named
 	})
+}
+
+// declaredEnum returns the schema and the name of a declared enum. A source can
+// write both in Name, and a SQL file writes a quoted name there without its
+// quotes: app.mood is the type mood of the schema app, or the type "app.mood"
+// of the default schema. The database says which one it is. Read as a type that
+// it does not hold, the declaration would stay where a selector leaves the type
+// out of the database side, and the plan would create the type again.
+func (s *exclusionState) declaredEnum(enum schemamodel.Enum) (schema, name string) {
+	if enum.Schema != "" {
+		return enum.Schema, enum.Name
+	}
+	if held, ok := s.liveKeys.enumWrittenAs(s, enum.Name); ok {
+		return held.schema, held.name
+	}
+	written := s.names.relation(enum.Name)
+	return written.Schema, written.Name
 }
 
 // filterGeneratedSequences is the desired-side mirror of filterSequences.
@@ -2557,7 +2652,7 @@ func (s *exclusionState) filterGeneratedGrants(
 	excluded func(objectidentity.ID) bool,
 ) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
-		named := s.matches("grant", generatedGrantTargets(grant)...)
+		named := s.matches("grant", s.declaredGrantNames(grant)...)
 		if grant.OnTable != "" && s.relationExcluded(relations.named(grant.OnTable)) {
 			return false
 		}
@@ -2612,8 +2707,7 @@ func (s *exclusionState) matchesAnyField(resourceTypes []string, field string, n
 			}
 		}
 		if !s.matched[i] && s.storedSpelling(i) {
-			stored := pattern
-			stored.glob = s.storedGlobs[i]
+			stored := s.storedPatterns[i]
 			s.storedMatched[i] = slices.ContainsFunc(resourceTypes, func(resourceType string) bool {
 				return stored.matchesField(resourceType, field, names...)
 			})
@@ -2629,11 +2723,11 @@ func (s *exclusionState) foldSelectors(fold identifier.Fold) {
 	if fold == "" {
 		return
 	}
-	s.storedGlobs = make([]string, len(s.patterns))
+	s.storedPatterns = make([]resourcePattern, len(s.patterns))
 	s.storedMatched = make([]bool, len(s.patterns))
 	for i, pattern := range s.patterns {
-		if folded := fold.Apply(pattern.glob); folded != pattern.glob {
-			s.storedGlobs[i] = folded
+		if folded := pattern.respelled(fold.Apply); folded.glob != pattern.glob {
+			s.storedPatterns[i] = folded
 		}
 	}
 }
@@ -2641,7 +2735,7 @@ func (s *exclusionState) foldSelectors(fold identifier.Fold) {
 // storedSpelling reports whether patterns[i] has a stored spelling that has
 // not named an object yet.
 func (s *exclusionState) storedSpelling(i int) bool {
-	return s.storedGlobs != nil && s.storedGlobs[i] != "" && !s.storedMatched[i]
+	return s.storedPatterns != nil && s.storedPatterns[i].glob != "" && !s.storedMatched[i]
 }
 
 // storedSelectors maps each unmatched selector whose stored spelling named an
@@ -2711,8 +2805,7 @@ func (s *exclusionState) matchesWhere(counts func(resourcePattern) bool, resourc
 			}
 		}
 		if !s.matched[i] && s.storedSpelling(i) {
-			stored := pattern
-			stored.glob = s.storedGlobs[i]
+			stored := s.storedPatterns[i]
 			s.storedMatched[i] = slices.ContainsFunc(resourceTypes, func(resourceType string) bool {
 				return stored.matches(resourceType, names...)
 			})
@@ -2849,20 +2942,14 @@ func (s *exclusionState) filterGeneratedColumnNames(table schemamodel.Table, col
 
 func (s *exclusionState) generatedForeignTableExcluded(localSchema, reference string) bool {
 	table, _, _ := strings.Cut(strings.TrimSpace(reference), "(")
-	schema, name := splitQualified(table)
-	if schema == "" {
-		schema = localSchema
-	}
-	return s.tableExcluded(schema, name)
+	written := s.names.relation(table)
+	return s.tableExcluded(cmp.Or(written.Schema, localSchema), written.Name)
 }
 
 func (s *exclusionState) generatedForeignColumnsExcluded(localSchema, reference string, columns []string) bool {
 	table, _, _ := strings.Cut(strings.TrimSpace(reference), "(")
-	schema, name := splitQualified(table)
-	if schema == "" {
-		schema = localSchema
-	}
-	return s.anyColumnExcluded(schema, name, columns)
+	written := s.names.relation(table)
+	return s.anyColumnExcluded(cmp.Or(written.Schema, localSchema), written.Name, columns)
 }
 
 func stripGeneratedFieldForeignKey(field schemamodel.Field) schemamodel.Field {
@@ -3076,29 +3163,41 @@ func keep[T any](values []T, keepValue func(T) bool) []T {
 	return result
 }
 
+// tableChildNameCandidates returns the spellings a pattern can name a child of a
+// table by: the names as stored, and in double quotes where a name holds a dot
+// or a quote, without and with the schema.
 func tableChildNameCandidates(schema, table, child string) []string {
-	table = strings.TrimSpace(table)
-	child = strings.TrimSpace(child)
+	table, child = strings.TrimSpace(table), strings.TrimSpace(child)
 	if table == "" || child == "" {
 		return nil
 	}
-	qualifiedTable := catalog.QualifyTableName(schema, table)
-	if qualifiedTable == table {
-		return []string{table + "." + child}
-	}
-	return []string{table + "." + child, qualifiedTable + "." + child}
+	quoted, qualified := catalog.QualifyTableName("", child), catalog.QualifyTableName(schema, table)
+	return distinctNames(
+		table+"."+child, catalog.QualifyTableName("", table)+"."+quoted,
+		qualified+"."+child, qualified+"."+quoted,
+	)
 }
 
+// qualifiedNameCandidates returns the spellings a pattern can name an object
+// by: the bare name, the name in double quotes when it holds a dot or a quote,
+// and the schema-qualified name.
 func qualifiedNameCandidates(schema, name string) []string {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil
 	}
-	qualified := catalog.QualifyTableName(schema, name)
-	if qualified == name {
-		return []string{name}
+	return distinctNames(name, catalog.QualifyTableName("", name), catalog.QualifyTableName(schema, name))
+}
+
+// distinctNames is names without the repeated ones, in order.
+func distinctNames(names ...string) []string {
+	distinct := names[:0]
+	for _, name := range names {
+		if !slices.Contains(distinct, name) {
+			distinct = append(distinct, name)
+		}
 	}
-	return []string{name, qualified}
+	return distinct
 }
 
 // storedSpelling is the name a catalog stores for a name part a generated
@@ -3112,11 +3211,16 @@ func qualifiedNameCandidates(schema, name string) []string {
 // creates the table the selector meant to leave alone. Only the generated
 // side of such an engine is respelled: a read reports stored names, and on
 // another engine a stored name may hold quote characters of its own. An empty
-// part, which leaves the default schema in force, is returned as it is.
+// part, which leaves the default schema in force, is returned as it is. So is a
+// part that holds a dot: a statement can only write it in quotes, which a SQL
+// file does not keep around it.
 func storedSpelling(part string, fold identifier.Fold) string {
 	part = strings.TrimSpace(part)
 	if len(part) >= 2 && part[0] == '"' && part[len(part)-1] == '"' {
 		return sqlident.UnquoteDoubleQuoted(part)
+	}
+	if strings.Contains(part, ".") {
+		return part
 	}
 	return fold.Apply(part)
 }
@@ -3213,21 +3317,34 @@ func foreignReferenceColumns(reference string) []string {
 	return result
 }
 
-func generatedGrantTargets(grant schemamodel.Grant) []string {
-	switch {
-	case grant.OnSchema != "":
-		return []string{grant.OnSchema, grant.Role + "." + grant.OnSchema}
-	case grant.OnTable != "":
-		return []string{grant.OnTable, grant.Role + "." + grant.OnTable}
-	case grant.OnSequence != "":
-		return []string{grant.OnSequence, grant.Role + "." + grant.OnSequence}
-	case grant.OnRoutine != "":
-		return []string{grant.OnRoutine, grant.Role + "." + grant.OnRoutine}
-	case grant.OnObject != "":
-		return []string{grant.OnObject, grant.Role + "." + grant.OnObject}
-	default:
-		return nil
+// declaredGrantNames returns the names a selector can name a declared grant by,
+// as [exclusionState.observedGrantNames] does for a grant of a read.
+func (s *exclusionState) declaredGrantNames(grant schemamodel.Grant) []string {
+	if grant.OnSchema != "" || grant.OnDatabase {
+		return grantNames(grant.Role, []string{grant.OnSchema})
 	}
+	object := cmp.Or(grant.OnTable, grant.OnSequence, grant.OnRoutine, grant.OnObject)
+	return grantNames(grant.Role, s.qualifiedNameCandidatesFor(object))
+}
+
+// observedGrantNames returns the names a selector can name a grant of a read by:
+// the names of the object it is on, and each of them behind the role that holds
+// the grant. A schema and a database are in no schema, and a read gives no name
+// to the database it reads.
+func (s *exclusionState) observedGrantNames(grant catalog.Grant) []string {
+	switch strings.ToUpper(grant.ObjectType) {
+	case "SCHEMA", "DATABASE":
+		return grantNames(grant.Role, []string{grant.ObjectName})
+	}
+	return grantNames(grant.Role, s.nameCandidates(grant.Schema, grant.ObjectName))
+}
+
+func grantNames(role string, objects []string) []string {
+	names := make([]string, 0, 3*len(objects))
+	for _, object := range objects {
+		names = append(names, object, role+"."+object, catalog.QualifyTableName("", role)+"."+object)
+	}
+	return distinctNames(names...)
 }
 
 // tableIdentityKey reports the identity of a table, or that the caller did not

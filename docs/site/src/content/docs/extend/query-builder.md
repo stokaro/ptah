@@ -1,11 +1,11 @@
 ---
 title: Query builder
-description: Build parameterized, dialect-aware SELECT statements with the core/query package.
+description: Build parameterized, dialect-aware SELECT, INSERT, UPDATE, DELETE and UPSERT statements with the core/query package.
 type: reference
 audience:
   - "go-developer"
-readerQuestion: "How do I build parameterized, dialect-aware SELECT statements in Go?"
-goal: "Build parameterized, dialect-aware SELECT statements in Go."
+readerQuestion: "How do I build parameterized, dialect-aware queries and writes in Go?"
+goal: "Build parameterized, dialect-aware queries and writes in Go."
 sourceOfTruth:
   - "core/query"
 generated: false
@@ -15,9 +15,10 @@ owns:
   - gopkg-core-query
 ---
 
-Ptah's `core/query` package is a fluent builder for parameterized `SELECT`
-statements. It is the DML counterpart to the DDL AST: a builder produces an
-`*query.SelectStatement`, and `query.RenderSelect` turns that into a SQL string
+Ptah's `core/query` package is a fluent builder for parameterized `SELECT`,
+`INSERT`, `UPDATE`, `DELETE` and `UPSERT` statements. It is the DML counterpart
+to the DDL AST: a builder produces a statement such as `*query.SelectStatement`,
+and a render function such as `query.RenderSelect` turns that into a SQL string
 plus its arguments for every dialect Ptah renders, and for an engine whose
 executable provider declares a query dialect, such as YDB. See
 [Dialect coverage](#dialect-coverage) for how each dialect is written and for
@@ -441,9 +442,8 @@ sql, args, err := query.RenderInsert(stmt, "ydb")
 // args: sql.Named("p1", int64(1)), sql.Named("p2", "alice"), ...
 ```
 
-The other dialects refuse it. Each of them names the key an upsert watches in
-the statement, which the builder does not know for a table, so use
-`OnConflictDoUpdate` there.
+The built-in dialects refuse it. Use `OnConflictDoUpdate` on the ones that have an
+upsert; see [Upsert support by dialect](#upsert-support-by-dialect).
 
 On a table with a unique index, name every column. YDB 26.2 fails an `UPSERT`
 that names no column a synchronous index is keyed on with `INTERNAL_ERROR`, and
@@ -529,6 +529,20 @@ query.DeleteFrom("sessions").Build()
 query.DeleteFrom("sessions").Unconditional().Build()
 ```
 
+### Upsert support by dialect
+
+`OnConflictDoUpdate(key, columns...)` writes the row over the one it collides with,
+and `OnConflictDoNothing(key...)` keeps the row that is there. Dialects differ in
+whether the statement names the key, so each refuses the form it cannot express:
+
+| Dialect | `OnConflictDoUpdate` with a key | `OnConflictDoUpdate(nil, ...)` |
+| --- | --- | --- |
+| `postgres`, `cockroachdb`, `yugabytedb`, `sqlite` | `ON CONFLICT (...) DO UPDATE` | refused: name the key |
+| `mysql`, `mariadb` | refused: the clause fires for every unique key | `ON DUPLICATE KEY UPDATE` |
+| `sqlserver` | refused: it spells an upsert as `MERGE` | refused |
+| `oracle` | refused: the builder emits no upsert for it | refused |
+| `clickhouse` | refused: it has no upsert statement | refused |
+
 ### RETURNING support by dialect
 
 `Returning` adds a `RETURNING` projection to any of the three statements.
@@ -603,6 +617,8 @@ Write builders:
 | `.InSchema(schema)` | Set the target schema for any write builder. |
 | `.Columns(cols ...string)` | Declare the inserted column list. |
 | `.Values(vals ...any)` | Append one row of bound values; call once per row. |
+| `.OnConflictDoNothing(key ...string)` | Keep the existing row on a collision, where the dialect can. |
+| `.OnConflictDoUpdate(key []string, columns ...string)` | Overwrite the named columns on a collision, where the dialect can. |
 | `Update(table)` | Start an `UPDATE`. |
 | `.Set(col, value)` | Append a bound `column = value` assignment. |
 | `DeleteFrom(table)` | Start a `DELETE`. |

@@ -89,9 +89,8 @@ func creationNameReads(body, dialect string) (relations, calls relationReads) {
 		if creationLocalOperand(body, masks, span) {
 			continue
 		}
-		use := codeNameUse(body, masks, span)
 		write := creationWriteOperand(body, masks, span)
-		if (use.Call || bareCalls) && !write {
+		if !write && (bareCalls || namesCall(body, masks, span)) {
 			addCreationRead(&calls, span)
 		}
 		if write && !reader.hidden(span) {

@@ -226,7 +226,8 @@ func listTests(ctx context.Context, config Config) ([]shard.Test, error) {
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("list tests of %s: %w: %s", config.Package, err, strings.TrimSpace(stderr.String()))
+		reason := strings.TrimSpace(buildOutput(output) + stderr.String())
+		return nil, fmt.Errorf("list tests of %s: %w: %s", config.Package, err, reason)
 	}
 
 	var listed []shard.Test
@@ -256,6 +257,23 @@ func listTests(ctx context.Context, config Config) ([]shard.Test, error) {
 		return nil, fmt.Errorf("test contour %s runs tests only, and lists %s", config.Package, strings.Join(refused, ", "))
 	}
 	return listed, nil
+}
+
+// buildOutput is what the compiler said in an event stream. `go test -json` writes it
+// to standard output as events, so a listing that does not compile leaves standard
+// error empty. It reads as far as the stream decodes, because the command failed.
+func buildOutput(stream []byte) string {
+	var said strings.Builder
+	decoder := json.NewDecoder(bytes.NewReader(stream))
+	for {
+		var event testEvent
+		if err := decoder.Decode(&event); err != nil {
+			return said.String()
+		}
+		if event.Action == "build-output" {
+			said.WriteString(event.Output)
+		}
+	}
 }
 
 func compareListing(listed []shard.Test, declared []testID) error {
@@ -836,18 +854,37 @@ func invoke(
 		return fmt.Errorf("start test contour %s: %w", label, err)
 	}
 	var events io.Reader = stdout
+	report := &reportCopy{writer: config.Report}
 	if config.Report != nil {
-		events = io.TeeReader(stdout, config.Report)
+		events = io.TeeReader(stdout, report)
 	}
 	decodeErr := decodeEvents(events, config.Stdout, states, skips)
 	waitErr := cmd.Wait()
-	if decodeErr != nil {
-		return decodeErr
+	if err := errors.Join(report.err, decodeErr); err != nil {
+		return err
 	}
 	if waitErr != nil {
 		return fmt.Errorf("test contour %s failed: %w", label, waitErr)
 	}
 	return nil
+}
+
+// reportCopy writes the event stream to a report until a write fails, and then drops
+// the rest. The child blocks on a pipe nobody reads, so a report that cannot be
+// written must not stop the reading.
+type reportCopy struct {
+	writer io.Writer
+	err    error
+}
+
+func (r *reportCopy) Write(p []byte) (int, error) {
+	if r.err != nil {
+		return len(p), nil
+	}
+	if _, err := r.writer.Write(p); err != nil {
+		r.err = fmt.Errorf("write test contour report: %w", err)
+	}
+	return len(p), nil
 }
 
 func decodeEvents(

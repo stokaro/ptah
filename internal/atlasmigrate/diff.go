@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/schemastate"
+	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/tablelookup"
@@ -86,8 +87,10 @@ type DiffOptions struct {
 	Root                 *pathguard.OpenedDirectory
 	Desired              atlassource.Set
 	SourceConnectTimeout time.Duration
-	Name                 string
-	Format               string
+	// Name goes into the names of the new files; see
+	// [migrationwrite.ComposeMigrationArtifacts], also for an empty one.
+	Name   string
+	Format string
 	// DirFormat names the directory convention this run reads the existing
 	// migrations in and writes the new ones in. The empty value is the native
 	// Atlas layout, which is what every caller outside the Atlas-compatible
@@ -707,7 +710,6 @@ func prepareDiff(
 	if err := sqlitevirtual.ValidateToggle(conn.Info().Dialect); err != nil {
 		return preparedDiff{}, err
 	}
-	opts = normalizeDiffOptions(opts)
 	schemas := schemascope.UniqueNames(opts.Schemas)
 	format := atlasreport.NormalizeMigrateDiffFormat(opts.Format)
 	if err := atlasreport.ValidateMigrateDiffTemplate(format); err != nil {
@@ -808,6 +810,12 @@ func resolveDesiredState(
 	state, err = atlasschema.PlaceInCurrentScope(conn.Info(), state)
 	if err != nil {
 		return atlassource.State{}, sharedSchema{}, fmt.Errorf("load --to schema: %w", err)
+	}
+	// A database, and a source replayed on one, was checked by its server.
+	if state.DB == nil {
+		if err := schemavalidate.RefuseColumnReferences(opts.Runtime, state.Schema, conn.Info().Dialect); err != nil {
+			return atlassource.State{}, sharedSchema{}, fmt.Errorf("load --to schema: %w", err)
+		}
 	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above
@@ -972,13 +980,6 @@ func joinFileContentSQL(contents []migrationwrite.MigrationFileContent) string {
 		sqls = append(sqls, content.SQL)
 	}
 	return strings.Join(sqls, "\n")
-}
-
-func normalizeDiffOptions(opts DiffOptions) DiffOptions {
-	if strings.TrimSpace(opts.Name) == "" {
-		opts.Name = "migration"
-	}
-	return opts
 }
 
 // replayedComparison is the answer of [compareReplayedState]: the replayed

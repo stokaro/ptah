@@ -170,6 +170,9 @@ jobs:
       - name: Check the nightly failure report
         run: scripts/report-nightly-failure-selftest.sh
 
+      - name: Check the advisory refresh script
+        run: scripts/refresh-security-snapshots.sh --selftest
+
       # The Windows jobs patch the Go runtime until the toolchain carries the
       # fix, and a nightly watch reports when upstream moves. The skip happens
       # on one pull request and the report on one night, so both rules are
@@ -225,6 +228,9 @@ jobs:
 
       - name: Check the Renovate custom-manager patterns
         run: scripts/check-renovate-regex.sh
+
+      - name: Check the VS Code extension
+        run: node --test editors/vscode/extension.test.js
 
       - name: Check goreleaser artifact names
         run: |

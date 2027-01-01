@@ -217,7 +217,7 @@ func Fetch(ctx context.Context, o Options) (Result, error) {
 		if body.digest != o.ExpectDownloadDigest {
 			return nil, fmt.Errorf("%w: %s served %s, not %s", ErrDownloadDigest, o.Reference.Raw, body.digest, o.ExpectDownloadDigest)
 		}
-		return sourcearchive.Read(body.file, body.size, o.Archive)
+		return sourcearchive.Read(ctx, body.file, body.size, o.Archive)
 	}()
 	if err != nil {
 		return Result{}, err

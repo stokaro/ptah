@@ -121,8 +121,8 @@ func run(w io.Writer) error {
 				if col.ForeignKey != nil {
 					features = append(features, fmt.Sprintf("REFERENCES %s(%s)", col.ForeignKey.Table, col.ForeignKey.Column))
 				}
-				if col.Comment != "" {
-					features = append(features, fmt.Sprintf("COLLATE %s", col.Comment))
+				if col.Collate != "" {
+					features = append(features, fmt.Sprintf("COLLATE %s", col.Collate))
 				}
 
 				if len(features) > 0 {

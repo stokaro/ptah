@@ -703,25 +703,6 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	return r.visitAlterTableWithEnums(node, nil)
 }
 
-// renderColumnNode answers a column reached as a node of its own, which writes
-// nothing: a column reaches the output through the table or the ALTER that
-// carries it. The name carries the Node suffix because renderColumn is the
-// helper that builds the column's text for those two callers.
-func (r *Renderer) renderColumnNode(node *ast.ColumnNode) error {
-	// This is typically called from within other visitors
-	// The actual rendering is done by RenderColumn
-	return nil
-}
-
-// renderConstraintNode answers a constraint reached as a node of its own, which
-// writes nothing, for the reason [Renderer.renderColumnNode] carries.
-// renderConstraint is the helper that builds the constraint's text.
-func (r *Renderer) renderConstraintNode(node *ast.ConstraintNode) error {
-	// This is typically called from within other visitors
-	// The actual rendering is done by RenderConstraint
-	return nil
-}
-
 // renderIndex renders a CREATE INDEX statement for MySQL
 func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	r.recordLostIndexProperties(node)

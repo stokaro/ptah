@@ -22,6 +22,8 @@ func TestDatabaseGrantsFollowPrincipalScope(t *testing.T) {
 		{"principal", atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"app[type=role]"}}, 1},
 		{"table", atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"shop.orders[type=table]"}}, 0},
 		{"excluded default schema", atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"other[type=schema]"}, DefaultSchema: "other"}, 1},
+		{"excluded objects of the default schema", atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"other.*"}, DefaultSchema: "other"}, 1},
+		{"excluded with every object", atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"*"}, DefaultSchema: "other"}, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

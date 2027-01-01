@@ -114,6 +114,16 @@ func TestValidateSQLServerReplayStatement_HappyPath(t *testing.T) {
 				"@level1type = N'TABLE', @level1name = N't';",
 		},
 		{
+			name: "a property on a table, with the level below it left out by name",
+			statement: "EXEC sp_addextendedproperty @name = N'owner', @value = NULL, @level0type = N'SCHEMA', @level0name = N'dbo', " +
+				"@level1type = [TABLE], @level1name = N'NULL', @level2type = NULL, @level2name = DEFAULT;",
+		},
+		{
+			name: "a schema's comment, with the level below it left out by name",
+			statement: "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'x', @level0type = N'SCHEMA', @level0name = N'app', " +
+				"@level1type = NULL, @level1name = NULL;",
+		},
+		{
 			name:      "local schema with authorization",
 			statement: "CREATE SCHEMA app AUTHORIZATION dbo;",
 		},
@@ -160,6 +170,23 @@ func TestValidateSQLServerReplayStatement_FailurePath(t *testing.T) {
 		{
 			name:          "another property on a schema, which outlives the cleanup",
 			statement:     "EXEC sp_addextendedproperty @name = N'owner', @value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo';",
+			wantOperation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "another property on a schema, with NULL for the level below it",
+			statement: "EXEC sp_addextendedproperty @name = N'owner', @value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+				"@level1type = NULL, @level1name = NULL;",
+			wantOperation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "another property on a schema, with DEFAULT for the level below it",
+			statement: "EXEC sys.sp_updateextendedproperty @name = N'owner', @value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+				"@level1type = default;",
+			wantOperation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name:          "a property on the database, with every level as NULL",
+			statement:     "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'x', @level0type = NULL, @level0name = NULL;",
 			wantOperation: "EXEC/EXECUTE sublanguage",
 		},
 		{

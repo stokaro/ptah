@@ -172,6 +172,7 @@ Inside the selection:
 - a symbolic link, a hard link, a device, a FIFO or a sparse file, each named
   in the message;
 - a duplicate path, or a path that is both a file and a directory;
+- a path longer than 4,096 bytes;
 - a path with an empty, `.` or `..` element, a control character or invalid
   UTF-8;
 - an encrypted zip entry, a zip method other than store or deflate, and a CRC

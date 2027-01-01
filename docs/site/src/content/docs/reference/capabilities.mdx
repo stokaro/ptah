@@ -1,11 +1,11 @@
 ---
 title: Capabilities
-description: The per-dialect capability gates Ptah tracks, plus cross-cutting testing and OCI capabilities.
+description: What a capability key decides, how to print every key for a database, and the testing and OCI capabilities that apply to all dialects.
 type: reference
 audience:
   - "all-users"
-readerQuestion: "Which capability keys does Ptah use for each dialect?"
-goal: "Look up Ptah capability keys by dialect."
+readerQuestion: "What do Ptah's capability keys decide, and how do I read them for my database?"
+goal: "Learn what a capability key decides and print the keys of a database."
 sourceOfTruth:
   - "core/platform/capability"
   - "docs/capabilities.md"
@@ -20,19 +20,20 @@ behavior. What a capability is and how gating works is explained in
 per-engine status and operational notes are on the
 [Database support matrix](../../databases/support-matrix/).
 
-## How to read a row
+## Read the keys of a database
 
-A cell in the matrices below is one glyph, and two different claims can wear
-the same one. [The glossary](../glossary/) defines each word, from
-`docs/site/src/glossary.ts` rather than from this page, so the meanings cannot
-drift from the ones used elsewhere.
+This page is an overview and names only some of the keys. `ptah db capabilities`
+prints every key with its value for the server it connects to, the preset Ptah
+plans with, and the support level of the release line:
 
-- A value can be measured or carried. The distinction is pinned by
-  `core/platform/capability/capability_measured_lines_test.go`, which requires
-  every registered key on a recorded line to be one or the other, with a
-  reason attached to the second.
-- A release line is certified, legacy-tested or best-effort. The level says who
-  re-measures the preset, not how well the engine works.
+```bash
+ptah db capabilities --db-url "$DATABASE_URL"
+ptah db capabilities --db-url "$DATABASE_URL" --format json
+```
+
+[The glossary](../glossary/) defines the words the report uses. A release line is
+certified, legacy-tested or best-effort. The level says who measures the preset
+again, not how well the engine works.
 
 ## What capabilities decide
 
@@ -175,8 +176,8 @@ workflow that applies across supported database targets:
 - **Authentication** — the [`PTAH_OCI_*` variables](../oci-variables/), the store `ptah oci login` writes, and the Docker configuration with `DOCKER_CONFIG`, `credsStore` and `credHelpers`.
 - **Integrity, and its limit** — `--verify-sum` requires the directory to carry a sum and to match it. On `migrations push` the directory is the *local* one being published, checked before the upload. On `migrations up`, `down` and `status` it is the *pulled* one, and there the limit bites: a sum checks a directory against the sum stored beside it, and for an artifact that sum travels *inside* the artifact — so over a movable tag it proves the pulled files are internally consistent, not that they are the reviewed ones. Anyone who can push to the repository can rewrite the migrations, re-hash them and repoint the tag, and the check still passes. Those three verbs therefore print the resolved digest and the `@sha256:` reference that pins it. Pinning it fixes which bytes a later pull gets, which is reproducibility rather than proof of a publisher: whoever repointed the tag chose the digest you are about to pin. Ptah verifies no signatures, so publisher authenticity comes from registry access controls, a digest allowlist promoted through your deployment system, or a registry-native signature policy.
 - **Deployment reports** — best-effort redacted referrer after an OCI-backed migration run adds committed revisions, with `--skip-report` opt-out. No-op runs do not publish a report.
-- **Referrer publication and listing** — deployment, lint, and plan reports attach to exact source digests. Native Referrers API discovery is preferred; Ptah merges the standard tag-schema fallback with per-attachment durable tags for concurrent Ptah writers. `ptah oci referrers` lists direct descriptor metadata with type and output-format filters; payload download and consumption are not implemented.
-- **Atlas compatibility** — native Ptah only; no Atlas Cloud API, `atlas://`, or implemented Atlas-compatible push command.
+- **Referrer publication and listing** — deployment, lint, and plan reports attach to exact source digests. Native Referrers API discovery is preferred; Ptah merges the standard tag-schema fallback with per-attachment durable tags for concurrent Ptah writers. `ptah oci referrers` lists direct descriptor metadata with type and output-format filters, and `ptah oci fetch` downloads the payload of one report.
+- **Atlas compatibility** — `ptah-compat migrate push` and `ptah-compat schema push` publish to the repository you configure, and `atlas://` references resolve against `PTAH_ATLAS_REGISTRY` or the `repo` block of `atlas.hcl`. Ptah does not implement the Atlas Cloud API.
 
 See [OCI registry artifacts](../../operate/oci-registry/) for the complete
 workflow and security boundaries.

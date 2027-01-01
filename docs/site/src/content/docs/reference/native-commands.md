@@ -818,9 +818,10 @@ every key and status.
 
 ## Column lineage
 
-`ptah schema lineage` derives column-to-column dependencies from the view and
-materialized-view bodies a schema declares. It can read a local source or
-connect to a database with `--db-url`.
+`ptah schema lineage` derives column-to-column dependencies from the view,
+materialized-view and routine bodies a schema declares, and the tables and
+columns a routine writes. Without `--db-url` it reads a declared schema and
+contacts nothing.
 
 A body it cannot fully resolve is reported under `undecided` with a reason
 rather than omitted, because "nothing reads this column" and "I could not tell"
@@ -831,9 +832,10 @@ call for different decisions.
 | `--schema-file` | none | Schema file to read. Repeatable. |
 | `--root-dir` | working directory | Go annotation tree to read instead. Repeatable. |
 | `--dialect` | `postgres` | How the source is parsed. Not a render target. |
-| `--db-url` | none | Read the database instead of a local source. |
+| `--db-url` | none | Read the database instead of a local source. `PTAH_DB_URL` sets it too, and then the run connects even when `--schema-file` is given. |
+| `--schemas` | connection default | Comma-separated schemas to read from the database. |
 | `--connect-timeout` | `10s` | Limit the initial connection. Set `0` to disable it or set `PTAH_CONNECT_TIMEOUT`. |
-| `--format` | `table` | `table` or `json`. |
+| `--format` | `table` | `table`, `json`, or `dot` for a Graphviz digraph. |
 
 The run exits `0` whether or not any view landed in `undecided`, so a gate reads
 the `undecided` key of the JSON output.
@@ -1104,7 +1106,9 @@ is how Ptah reads back the lint, plan, and deployment reports Ptah published.
 Selection never guesses: one candidate is fetched, several are refused with the
 digests printed. Narrow with `--type`, or name one with `--digest`. The same
 rule governs the files inside the chosen referrer — one is written, several
-require `--file`. `--output` writes to a path instead of standard output.
+require `--file`. `--output` writes to a path instead of standard output. The
+reference can name an `oci-layout://` directory, as it can for
+`ptah oci referrers`.
 
 `ptah oci tags <oci-reference>` lists the aliases a repository carries, which
 is the view that says which of them exist before a promotion moves one.

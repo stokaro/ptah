@@ -55,7 +55,10 @@ type Diagnostic struct {
 // facts. Schema and its nested values are read-only. No service may mutate the
 // declaration, inspect a server, or load missing facts from a source document.
 type Request struct {
-	Target       string
+	Target string
+	// Capabilities describes the concrete target server. Built-in targets use
+	// the dialect preset when it is empty. External providers receive the set
+	// unchanged, so missing facts never select a built-in preset.
 	Capabilities capability.Capabilities
 	Identifiers  identifier.Semantics
 	Schema       *schemamodel.Database

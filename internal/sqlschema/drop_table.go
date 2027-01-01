@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/featureselect"
+	"ptah.run/sqlsyntax/pgsyntax"
 )
 
 // applyDropTable removes each table a DROP TABLE names, with what the server
@@ -220,19 +221,65 @@ func tableReference(target alterTarget, dropped func(structName string) bool) st
 	if !viewsBlockDrop(target.sourcePlatform) {
 		return ""
 	}
+	return viewReference(target)
+}
+
+// viewReference names the first view that reads the target table, or returns "".
+//
+// A body that writes the name with another schema reads a namesake of the table.
+// A name without a schema may be in any schema of the session's search path,
+// which a file does not state, so it blocks the drop.
+func viewReference(target alterTarget) string {
+	semantics := identifier.ForDialect(target.sourcePlatform)
+	reads := func(body string) bool {
+		if named, ok := plainlyQuoted(body); ok {
+			return deporder.ReferencesRelation(named, target.qualified, semantics)
+		}
+		return deporder.ReferencesIdentifier(body, target.table.Name)
+	}
 	for _, database := range target.databases {
 		for _, view := range database.Views {
-			if deporder.ReferencesIdentifier(view.Body, target.table.Name) {
+			if reads(view.Body) {
 				return fmt.Sprintf("view %s", view.Name)
 			}
 		}
 		for _, view := range database.MaterializedViews {
-			if deporder.ReferencesIdentifier(view.Body, target.table.Name) {
+			if reads(view.Body) {
 				return fmt.Sprintf("materialized view %s", view.Name)
 			}
 		}
 	}
 	return ""
+}
+
+// plainlyQuoted returns body with each name written with Unicode escapes, such
+// as U&"\0061" and U&"!0061" UESCAPE '!', as the quoted name it spells. It
+// reports false for a body that holds one it cannot read, whose name could be
+// any.
+func plainlyQuoted(body string) (string, bool) {
+	if !strings.Contains(strings.ToUpper(body), `U&"`) {
+		return body, true
+	}
+	tokens, err := pgsyntax.Scan(body, pgsyntax.Options{})
+	if err != nil {
+		return "", false
+	}
+	var plain strings.Builder
+	copied := 0
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i].Kind != pgsyntax.QuotedIdentifier || strings.HasPrefix(tokens[i].Text(body), `"`) {
+			continue
+		}
+		name, next, ok := pgsyntax.Value(body, tokens, i, pgsyntax.Options{})
+		if !ok {
+			return "", false
+		}
+		plain.WriteString(body[copied:tokens[i].Start])
+		plain.WriteString(pgsyntax.QuoteIdentifier(name))
+		copied, i = tokens[next-1].End, next-1
+	}
+	plain.WriteString(body[copied:])
+	return plain.String(), true
 }
 
 // removeTable takes the table and everything that belongs to it out of every

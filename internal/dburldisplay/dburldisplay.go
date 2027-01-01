@@ -193,6 +193,27 @@ func ParseURL(rawURL string) (*url.URL, error) {
 	return nil, &url.Error{Op: "parse", URL: display, Err: reason}
 }
 
+// RefuseRawAt refuses a URL whose user name or password holds an "@" written as it
+// is, with the reason [ParseURL] gives for the other reserved characters.
+//
+// net/url ends the credentials at the last "@" of the authority, so it reads such a
+// URL. A driver that ends them at the first one, as pgx does, takes the rest of the
+// password for a host, and its error is about a host name.
+func RefuseRawAt(rawURL string) error {
+	_, rest, found := strings.Cut(rawURL, "://")
+	if !found {
+		return nil
+	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	credentials := rest[:max(strings.LastIndex(rest, "@"), 0)]
+	if !strings.Contains(credentials, "@") {
+		return nil
+	}
+	return &url.Error{Op: "parse", URL: Format(rawURL), Err: errUnreadableCredentials}
+}
+
 // RedactError returns err with what [Format] hides in dbURL taken out of its
 // text, for an error from something that was handed the address: a driver, or a
 // server asked for what the driver read.

@@ -36,8 +36,8 @@ func checkTarget(ctx context.Context, target, stage string) error {
 // connection's default schema included. A synonym both sides hold whose target
 // differs is retargeted, which is one change rather than a drop and an add,
 // so a plan and a reader both see that the two statements belong together.
-// Targets are compared without their quoting and without case, see
-// [SameTarget]. A synonym the database holds and a source that cannot declare
+// Targets are compared without their quoting and under the connection's
+// identifier rules, see [SameTarget]. A synonym the database holds and a source that cannot declare
 // one leaves out is adopted into the declaration rather than dropped.
 type CompareService struct{}
 

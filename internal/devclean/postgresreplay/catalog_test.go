@@ -148,6 +148,59 @@ func TestGuard_UnqualifiedCatalogName_FailurePath(t *testing.T) {
 	}
 }
 
+// A lock on a relation of a namespace the server owns is refused in every mode,
+// whichever way the relation is named.
+func TestGuard_LockOfACatalogTable_FailurePath(t *testing.T) {
+	names := []string{
+		`pg_catalog.pg_description`,
+		`ptah_dev.pg_catalog.pg_description`,
+		`PTAH_DEV.PG_CATALOG.PG_DESCRIPTION`,
+		`"ptah_dev" . "pg_catalog" . "pg_description"`,
+		`U&"ptah\005fdev".U&"pg\005fcatalog".pg_description`,
+		`ONLY ptah_dev.pg_catalog.pg_description`,
+		`ONLY (ptah_dev.pg_catalog.pg_description)`,
+		`ptah_dev.pg_catalog.pg_description *`,
+		`app.events, ptah_dev.public.users, ptah_dev.pg_catalog.pg_description`,
+	}
+	modes := []string{
+		``, ` IN ACCESS SHARE MODE`, ` IN ROW SHARE MODE`, ` IN ROW EXCLUSIVE MODE`, ` IN SHARE UPDATE EXCLUSIVE MODE`,
+		` IN SHARE MODE`, ` IN SHARE ROW EXCLUSIVE MODE`, ` IN EXCLUSIVE MODE`, ` IN ACCESS EXCLUSIVE MODE`, ` IN ACCESS EXCLUSIVE MODE NOWAIT`,
+	}
+	for _, name := range names {
+		for _, mode := range modes {
+			statement := `LOCK TABLE ` + name + mode
+			t.Run(statement, func(t *testing.T) {
+				c := qt.New(t)
+				c.Assert(sessionBoundGuard(c, "postgres").Validate(statement, replay.Scope{Database: "ptah_dev"}), qt.ErrorMatches,
+					`postgres migration replay rejects LOCK of protected namespace "(?i:pg_catalog)"`+refusalEnd)
+			})
+		}
+	}
+}
+
+// A lock on a table of the dev database's own schemas is accepted in every
+// spelling, the name of a catalog table included, and so is one on a table of
+// the session where the replay may create one.
+func TestGuard_LockOfAUserTable_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, statement string
+		scope           replay.Scope
+	}{
+		{"a bare name", `LOCK TABLE users`, replay.Scope{Database: "ptah_dev"}},
+		{"a schema", `LOCK TABLE app.pg_description IN SHARE MODE`, replay.Scope{Database: "ptah_dev"}},
+		{"the database and a schema", `LOCK TABLE ptah_dev.app.pg_description IN ACCESS EXCLUSIVE MODE`, replay.Scope{Database: "ptah_dev"}},
+		{"the same, quoted", `LOCK "ptah_dev"."app"."events" NOWAIT`, replay.Scope{Database: "ptah_dev"}},
+		{"a list", `LOCK TABLE ONLY (ptah_dev.app.events), ONLY public.users, app.events * IN ROW EXCLUSIVE MODE`, replay.Scope{Database: "ptah_dev"}},
+		{"a table of the session", `LOCK TABLE pg_temp.staged IN SHARE MODE`, replay.Scope{Database: "ptah_dev", Session: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sessionBoundGuard(c, "postgres").Validate(test.statement, test.scope), qt.IsNil)
+		})
+	}
+}
+
 // The refusal holds in every scope: a server the run owns and a run that
 // trusts its SQL keep the mutation of a protected namespace refused, written
 // with the namespace or without it.

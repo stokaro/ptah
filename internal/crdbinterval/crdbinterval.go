@@ -52,6 +52,7 @@ package crdbinterval
 
 import (
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -132,6 +133,9 @@ func isISO(text string) bool {
 func parseVerbose(text string) (Value, error) {
 	var value Value
 	fields := strings.Fields(text)
+	if len(fields) == 1 {
+		fields[0] = withoutPointAtEnd(fields[0])
+	}
 	for i := 0; i < len(fields); i++ {
 		field := fields[i]
 		if strings.Contains(field, ":") {
@@ -155,8 +159,8 @@ func parseVerbose(text string) (Value, error) {
 
 // addQuantity applies one `N unit` pair.
 func addQuantity(value *Value, quantity, unit, text string) error {
-	amount, err := strconv.ParseFloat(quantity, 64)
-	if err != nil {
+	amount, ok := parseAmount(quantity)
+	if !ok {
 		return unreadable(text, fmt.Sprintf("%q is not a number", quantity))
 	}
 	scale, known := unitScale(unit)
@@ -166,8 +170,22 @@ func addQuantity(value *Value, quantity, unit, text string) error {
 	return scale(value, amount, unit, text)
 }
 
+// parseAmount reads a quantity: digits, a fraction after a point, or both, with
+// a sign in front. The value is exact, since the decimal text is what the
+// server computes with; see [toMicros]. An exponent is no quantity, as on the
+// server, which reads the e of `1e3 seconds` as a unit.
+func parseAmount(quantity string) (*big.Rat, bool) {
+	digits := strings.TrimLeft(quantity, "+-")
+	whole, fraction, pointed := strings.Cut(digits, ".")
+	if len(quantity)-len(digits) > 1 || whole == "" && fraction == "" || pointed && fraction == "" ||
+		strings.Trim(whole+fraction, "0123456789") != "" {
+		return nil, false
+	}
+	return new(big.Rat).SetString(quantity)
+}
+
 // scaler applies a quantity in one unit to a value.
-type scaler func(*Value, float64, string, string) error
+type scaler func(*Value, *big.Rat, string, string) error
 
 // unitScale resolves a unit word to the field it contributes to.
 //
@@ -205,29 +223,81 @@ func unitScale(unit string) (scaler, bool) {
 // of units this package would then have to predict, and predicting the stored
 // spelling is exactly what this package exists to avoid.
 func whole(apply func(*Value, int64)) scaler {
-	return func(value *Value, amount float64, unit, text string) error {
-		if amount != float64(int64(amount)) {
+	return func(value *Value, amount *big.Rat, unit, text string) error {
+		if !amount.IsInt() {
 			return unreadable(text, fmt.Sprintf(
 				"a fractional %s is resolved by the server into units Ptah would have to predict", unit))
 		}
-		apply(value, int64(amount))
+		if !amount.Num().IsInt64() {
+			return unreadable(text, fmt.Sprintf("%s %s is out of range", amount.RatString(), unit))
+		}
+		apply(value, amount.Num().Int64())
 		return nil
 	}
 }
 
 // fractional applies a unit that spills cleanly into microseconds.
 func fractional(micros int64) scaler {
-	return func(value *Value, amount float64, _, _ string) error {
-		value.Micros += int64(amount * float64(micros))
+	return func(value *Value, amount *big.Rat, unit, text string) error {
+		count, ok := toMicros(amount, micros)
+		if !ok {
+			return unreadable(text, fmt.Sprintf("%s %s is out of range", amount.RatString(), unit))
+		}
+		value.Micros += count
 		return nil
 	}
+}
+
+// toMicros is amount units of micros microseconds each, rounded to the nearest
+// whole microsecond, and a half away from zero. It reports false for a count
+// that does not fit.
+//
+// Measured on CockroachDB v26.4.3, which stores '4.1 hours' as '04:06:00',
+// '1.0000025 seconds' as '00:00:01.000003' and '0.4999 microseconds' as
+// '00:00:00'. The arithmetic is exact because a product of two floating-point
+// numbers can fall just short: 4.1 hours is 14759999999.999998 microseconds
+// there, and a declaration that lost a microsecond differs from the stored form
+// after every apply.
+func toMicros(amount *big.Rat, micros int64) (int64, bool) {
+	exact := new(big.Rat).Mul(amount, new(big.Rat).SetInt64(micros))
+	half := big.NewRat(int64(exact.Sign()), 2)
+	exact.Add(exact, half)
+	// Quo cuts toward zero, so the half added away from zero rounds.
+	count := new(big.Int).Quo(exact.Num(), exact.Denom())
+	return count.Int64(), count.IsInt64()
+}
+
+// withoutPointAtEnd drops the point behind the seconds of a clock time that is
+// the whole literal. Measured on CockroachDB v26.4.3, `01:00:01.` is stored as
+// `01:00:01`, and `1 day 01:00:01.` and `01:00:01.5.` are refused.
+func withoutPointAtEnd(clock string) string {
+	if strings.Count(clock, ":") != 2 || strings.Count(clock, ".") != 1 || strings.HasSuffix(clock, ":.") {
+		return clock
+	}
+	return strings.TrimSuffix(clock, ".")
 }
 
 // parseClock reads `HH:MM:SS[.f]`, and the two-part `HH:MM` the server also
 // accepts. The hour field is not bounded by 24: the catalog stores `72:00:00`
 // for three days' worth of hours rather than folding them into days.
+//
+// A sign in front counts for the whole time, and no part has a minus of its
+// own: measured on CockroachDB v26.4.3, `-01:30` is stored as `-01:30:00`, and
+// `01:30:-5` is refused.
 func parseClock(field string) (int64, error) {
-	parts := strings.Split(field, ":")
+	clock, negative := strings.CutPrefix(field, "-")
+	if strings.Contains(clock, "-") {
+		return 0, unreadable(field, "a minus stands in front of a clock time")
+	}
+	micros, err := parseClockParts(field, strings.Split(clock, ":"))
+	if negative {
+		micros = -micros
+	}
+	return micros, err
+}
+
+// parseClockParts reads the parts of a clock time that field writes.
+func parseClockParts(field string, parts []string) (int64, error) {
 	if len(parts) < 2 || len(parts) > 3 {
 		return 0, unreadable(field, "a clock time is HH:MM or HH:MM:SS")
 	}
@@ -243,11 +313,15 @@ func parseClock(field string) (int64, error) {
 	if len(parts) == 2 {
 		return micros, nil
 	}
-	seconds, err := strconv.ParseFloat(parts[2], 64)
-	if err != nil {
+	seconds, ok := parseAmount(parts[2])
+	if !ok {
 		return 0, unreadable(field, fmt.Sprintf("%q is not a second count", parts[2]))
 	}
-	return micros + int64(seconds*float64(microsPerSecond)), nil
+	count, ok := toMicros(seconds, microsPerSecond)
+	if !ok {
+		return 0, unreadable(field, fmt.Sprintf("%q seconds are out of range", parts[2]))
+	}
+	return micros + count, nil
 }
 
 // parseISO reads the ISO-8601 duration form, which the server accepts and
@@ -296,8 +370,8 @@ func scanISO(part, text string, units map[byte]scaler, value *Value) error {
 		if !known {
 			return unreadable(text, fmt.Sprintf("unknown designator %q", string(char)))
 		}
-		amount, err := strconv.ParseFloat(digits.String(), 64)
-		if err != nil {
+		amount, ok := parseAmount(digits.String())
+		if !ok {
 			return unreadable(text, fmt.Sprintf("%q is not a number", digits.String()))
 		}
 		digits.Reset()

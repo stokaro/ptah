@@ -237,6 +237,12 @@ func TestExcludeDeclared_NamesTheBoundSchema_FailurePath(t *testing.T) {
 			want: `the exclude selector "users" from --exclude names the schema of the connection and a view in it: write "users[type=schema]" or "users[type=view]"`,
 		},
 		{
+			name: "a view with a dot in its name", dialect: "postgres", schema: "shop.a", selector: `"shop.a"`,
+			declared: &schemamodel.Database{Views: []schemamodel.View{{Name: `"shop.a"`, Body: "SELECT 1"}}},
+			want: `the exclude selector "\"shop.a\"" from --exclude names the schema of the connection and a view in it: ` +
+				`write "\"shop.a\"[type=schema]" or "\"shop.a\"[type=view]"`,
+		},
+		{
 			name: "a materialized view", dialect: "postgres", schema: "users", selector: "users", declared: &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "users", Body: "SELECT 1"}}},
 			want: `the exclude selector "users" from --exclude names the schema of the connection and a materialized view in it: ` +
 				`write "users[type=schema]" or "users[type=materialized_view]"`,

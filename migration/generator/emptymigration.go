@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationversion"
 	"ptah.run/internal/pathguard"
@@ -73,7 +74,7 @@ func GenerateEmptyMigration(opts EmptyMigrationOptions) (*MigrationFiles, error)
 		if err := migrationname.ValidatePairedDescription(name); err != nil {
 			return nil, err
 		}
-	} else if err := checkAtlasEmptyMigrationNameReadable(name); err != nil {
+	} else if err := atlasmigrateimport.ValidateAtlasName(name); err != nil {
 		return nil, err
 	}
 
@@ -239,10 +240,7 @@ func latestAtlasVersionIn(names []string) int64 {
 // verb has no measured counterpart on the pinned binary, so there is nothing to
 // move towards; both writers open the file through a rooted handle.
 func atlasEmptyMigrationFileName(version int64, name string) string {
-	if name == "" {
-		return fmt.Sprintf("%d.sql", version)
-	}
-	return fmt.Sprintf("%d_%s.sql", version, name)
+	return atlasmigrateimport.AtlasFileName(strconv.FormatInt(version, 10), name)
 }
 
 // atlasCheckpointNameStem maps a checkpoint description onto a conservative file
@@ -276,45 +274,6 @@ func isAtlasMigrationNameChar(r rune) bool {
 		('0' <= r && r <= '9') ||
 		('A' <= r && r <= 'Z') ||
 		('a' <= r && r <= 'z')
-}
-
-// checkAtlasEmptyMigrationNameReadable refuses a migration name whose composed
-// file name this tool would read back as something other than the new up
-// migration it just wrote.
-//
-// Writing the name verbatim means it can now reach the Atlas file-name grammar,
-// and one suffix collides with it: [migrationfile.ParseAtlasFileName]
-// classifies `<version>_x.down.sql` as the down half of a pair, because Atlas
-// importers emit that spelling for golang-migrate directories. So `migrate new
-// "x.down"` would write a file `migrate status` then refuses with `Atlas
-// migration version <version> has down migration but no up migration`, exit 1 --
-// one verb producing a directory another verb cannot read.
-//
-// The check is a round trip rather than a list of banned suffixes, so a later
-// change to that grammar cannot reopen the hole silently.
-//
-// This refusal is stricter than the pinned community binary which
-// writes `<version>_x.down.sql` at exit 0 and reads it back as a pending
-// migration at exit 0. Ptah refusing to WRITE it does not fix Ptah's reader:
-// that binary can still hand us such a directory, and `migrate status` still
-// exits 1 on it. That reader gap is a separate divergence and is reported, not
-// closed, by the change that introduced this guard.
-func checkAtlasEmptyMigrationNameReadable(name string) error {
-	// The version is a stand-in: the grammar this probes keys on the name's
-	// suffix, not on the digits in front of it, and the message quotes the shape
-	// rather than a version no caller asked for.
-	const probeVersion = 1
-	fileName := atlasEmptyMigrationFileName(probeVersion, name)
-	parsed, err := migrationfile.ParseAtlasFileName(fileName)
-	if err == nil && parsed.Version == probeVersion && parsed.Direction == "up" {
-		return nil
-	}
-	shape := "<version>" + strings.TrimPrefix(fileName, strconv.FormatInt(probeVersion, 10))
-	return fmt.Errorf(
-		"migration name %q composes the file name %s, which this tool does not read back as a new migration",
-		name,
-		shape,
-	)
 }
 
 func emptyMigrationSQL(name, generatedAt, direction string) string {

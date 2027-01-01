@@ -1307,18 +1307,44 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	// The --dev-url database is a dev database here, so the run claims it and
 	// empties it again, as every verb of this surface that takes --dev-url
 	// does.
-	// -u/--url takes a schema file and a database as well as a directory of Go
-	// annotations, so the native note that --root-dir named a file would name
-	// flags this surface does not have.
 	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
-		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true, TestPaths: testpaths.Paths,
+		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, TestPaths: testpaths.Paths,
 	})
 	for _, name := range []string{atlasVarFlagName, "schema-file", "source-db-url"} {
 		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {
 			panic(err)
 		}
 	}
+	run := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := selectAtlasSchemaTestSource(cmd.Flags()); err != nil {
+			return err
+		}
+		return run(cmd, args)
+	}
 	return cmd
+}
+
+// selectAtlasSchemaTestSource moves the value of -u/--url, which arrives in the
+// native --root-dir, to the native flag that takes its kind. This surface has
+// one flag for a directory of Go annotations, a schema file and a database, and
+// the native command has one flag for each. It runs on the parsed flags, so the
+// last of several -u values is the one that is moved.
+func selectAtlasSchemaTestSource(flags *pflag.FlagSet) error {
+	const rootDir = "root-dir"
+	source := flags.Lookup(rootDir)
+	if source == nil || !source.Changed {
+		return nil
+	}
+	name, value := schema.TestSourceFlag(source.Value.String()), source.Value.String()
+	if name == rootDir {
+		return nil
+	}
+	if err := source.Value.Set(source.DefValue); err != nil {
+		return err
+	}
+	source.Changed = false
+	return flags.Set(name, value)
 }
 
 func atlasSchemaTestVerb() atlasVerb {

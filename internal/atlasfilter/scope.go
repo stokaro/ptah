@@ -86,7 +86,8 @@ type Scope struct {
 	// both. A read reports stored names as they are, on every target, so its
 	// names meet a selector as written. Empty, and on every other target, a
 	// generated name meets a selector as written too: a PostgreSQL table
-	// stored as "q", with its quotes, is excluded by the selector "q" alone.
+	// stored as "q", with its quotes, is excluded by the selector """q""", and
+	// by "q", which also excludes the table q.
 	Dialect string
 	// ForeignKeyIndexes is the target's rule for the index its server built
 	// for a foreign key, which the database side leaves out with a foreign
@@ -1039,10 +1040,14 @@ func (s *scopeSelection) extensionMatches(schema, name string) bool {
 
 // selectedQualifiedName applies the schema universe and include selectors to
 // an object whose only schema qualification is an optional "schema." prefix
-// on its name (generated views, materialized views, functions, and enums).
+// on its name (generated views, materialized views and functions). It reads the
+// name as [exclusionState.qualifiedNameCandidatesFor] does: with the quotes of
+// "v.w" taken for a part of the name, --include v.w would keep the live view
+// alone, and the plan would drop it.
 func (s *scopeSelection) selectedQualifiedName(resourceTypes []string, name string) bool {
-	schema, bare := splitQualified(name)
-	return s.schemaAllowed(schema) && s.selectedNames(resourceTypes, s.nameCandidates(schema, bare)...)
+	schema, _ := splitQualified(name)
+	written := s.names.relation(name)
+	return s.schemaAllowed(schema) && s.selectedNames(resourceTypes, s.nameCandidates(written.Schema, written.Name)...)
 }
 
 func typeList(resourceType string) []string {

@@ -86,7 +86,10 @@ type Options struct {
 // environment second-guessed. Then the environments that cannot: a continuous
 // integration run, a Unix session with no display, a platform this package has
 // no opener for, and an opener that is not installed. Only then is a program
-// started.
+// started, unless the command has been canceled by that time.
+//
+// Canceling ctx after Open returned does not reach the opener. Every command
+// cancels its context as it ends, and the opener outlives the command.
 func Open(ctx context.Context, path string, opts Options) Result {
 	if opts.Skip {
 		return Result{Reason: SkipEnvVar + " is set"}
@@ -102,10 +105,17 @@ func Open(ctx context.Context, path string, opts Options) Result {
 	if err != nil {
 		return Result{Reason: name + " is not installed"}
 	}
+	if ctx.Err() != nil {
+		return Result{Reason: "the command was canceled"}
+	}
+	// The opener is started without the cancellation of ctx. os/exec kills the
+	// process of a canceled context, so with ctx itself the end of this command
+	// races with the opener and can end it before the window appears.
+	//
 	// #nosec G204 -- name comes from the table in command() and the only
 	// caller-supplied value is the path, passed as an argument rather than
 	// through a shell.
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), binary, args...)
 	if err := cmd.Start(); err != nil {
 		return Result{Reason: name + " did not start: " + err.Error()}
 	}

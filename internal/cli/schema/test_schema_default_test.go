@@ -38,7 +38,6 @@ var unqualifiedSources = []struct {
 	args []string
 }{
 	{name: "schema file", args: []string{"--schema-file", "schema.sql"}},
-	{name: "schema file through root dir", args: []string{"--root-dir", "schema.sql"}},
 	{name: "Go annotations", args: []string{"--root-dir", "models"}},
 }
 

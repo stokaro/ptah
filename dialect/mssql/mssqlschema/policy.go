@@ -91,9 +91,11 @@ type DesiredSecurityPolicy struct {
 	ResolveSchema bool `json:"resolve_schema,omitempty"`
 	// Normalized is the connected server's spelling of Predicates, one for
 	// each, as sys.security_predicates reports them for a policy created from
-	// this declaration. A normalization probe attaches it and a comparison
-	// reads it in place of the declared arguments; nothing renders it. Nil
-	// means no server answered.
+	// this declaration. A predicate whose comparison needs no server, because
+	// the database holds none in its slot or the offline comparison decides,
+	// stands there as declared. A normalization probe attaches it and a
+	// comparison reads it in place of the declared arguments; nothing renders
+	// it. Nil means no server answered.
 	Normalized []Predicate `json:"normalized,omitempty"`
 }
 
@@ -435,13 +437,18 @@ func validatePredicates(predicates []Predicate) error {
 	return nil
 }
 
-// ConflictKey returns the key under which two spellings of a name may be one
-// object on some SQL Server database: each part with its trailing spaces
-// removed, since SQL Server compares names without them, and its letter case
-// folded, as every case-insensitive collation does. It is deliberately broad.
-// A case-sensitive database holds `Orders` and `orders` as two tables, and a
-// rule keyed by this treats them as one, although that server would not; the
-// narrower key let a case-insensitive server refuse at apply instead.
+// ConflictKey returns the key under which two spellings of a name are one
+// object on a case-insensitive SQL Server database: each part with its trailing
+// spaces removed, since SQL Server compares names without them, and its letter
+// case folded.
+//
+// The database's collation is not known here, so the key can be wrong in both
+// directions. A case-sensitive database holds `Orders` and `orders` as two
+// tables, and a rule keyed by this treats them as one; a key that kept them
+// apart lets a case-insensitive server refuse at apply instead. A collation
+// that also ignores accents, such as Latin1_General_CI_AI, has `Café` and
+// `Cafe` as one table, and this key tells them apart, so equal keys mean "may
+// be one" and different keys do not mean "are two".
 func (n ObjectName) ConflictKey() ObjectName {
 	return ObjectName{Schema: conflictName(n.Schema), Name: conflictName(n.Name)}
 }

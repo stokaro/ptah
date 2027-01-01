@@ -251,7 +251,7 @@ func runFixtureCases(c *qt.C, fixture liveSourceFixture, source string) (string,
 	c.Helper()
 	return runSchemaTestCommand(
 		"--dir", fixture.testsDir,
-		"--root-dir", source,
+		"--source-db-url", source,
 		"--db-url", "sqlite://"+filepath.Join(c.TempDir(), "dev.db"),
 	)
 }
@@ -283,7 +283,7 @@ func TestSchemaTestCommand_GoAnnotationDirectoryIsTheControl(t *testing.T) {
 	c := qt.New(t)
 	fixture := writeLiveSourceFixture(c)
 
-	out, err := runFixtureCases(c, fixture, fixture.modelsDir)
+	out, err := runSchemaTestCommand("--dir", fixture.testsDir, "--root-dir", fixture.modelsDir)
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -302,7 +302,7 @@ func TestSchemaTestCommand_AcceptsTheOtherMySQLFamilySpelling(t *testing.T) {
 
 	out, err := runSchemaTestCommand(
 		"--dir", fixture.testsDir,
-		"--root-dir", "mysql://root@127.0.0.1:1/nope",
+		"--source-db-url", "mysql://root@127.0.0.1:1/nope",
 		"--db-url", "mariadb://root@127.0.0.1:1/nope",
 	)
 
@@ -334,12 +334,12 @@ func TestSchemaTestCommand_RefusesCrossDialectDatabaseSource(t *testing.T) {
 		{
 			name:   "explicit SQLite throwaway database",
 			devURL: sqliteDevURL,
-			want:   `--db-url dialect "sqlite" does not match --root-dir database dialect "postgres"`,
+			want:   `--db-url dialect "sqlite" does not match --source-db-url database dialect "postgres"`,
 		},
 		{
 			name:   "ephemeral SQLite default",
 			devURL: "",
-			want: `--root-dir database dialect "postgres" requires an explicit --db-url throwaway database` +
+			want: `--source-db-url database dialect "postgres" requires an explicit --db-url throwaway database` +
 				` of the same dialect, because the default ephemeral test database is SQLite`,
 		},
 	}
@@ -350,7 +350,7 @@ func TestSchemaTestCommand_RefusesCrossDialectDatabaseSource(t *testing.T) {
 
 			out, err := runSchemaTestCommand(
 				"--dir", fixture.testsDir,
-				"--root-dir", source,
+				"--source-db-url", source,
 				"--db-url", tt.devURL,
 			)
 
@@ -380,7 +380,7 @@ func runScopedFixtureCases(c *qt.C, fixture liveSourceFixture, schemaName string
 	c.Helper()
 	return runSchemaTestCommand(
 		"--dir", fixture.testsDir,
-		"--root-dir", fixture.liveURL,
+		"--source-db-url", fixture.liveURL,
 		"--schema", schemaName,
 		"--db-url", "sqlite://"+filepath.Join(c.TempDir(), "dev.db"),
 	)
@@ -481,7 +481,7 @@ table "users" {
 					"          query: SELECT tenant FROM users\n"+
 					"          scalar: \""+test.wantScalar+"\"\n"), 0o600), qt.IsNil)
 
-			args := append([]string{"--dir", testsDir, "--root-dir", schemaPath}, test.args...)
+			args := append([]string{"--dir", testsDir, "--schema-file", schemaPath}, test.args...)
 			out, err := runSchemaTestCommand(args...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))

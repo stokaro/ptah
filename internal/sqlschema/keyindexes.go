@@ -157,7 +157,8 @@ type keyIndex struct {
 	owner string
 	// declared is whether the model declares the index as an index of the
 	// table: the index a MySQL `FOREIGN KEY name (columns)` clause names, which
-	// the comparison cannot tell is the key's by its name, and an index whose
+	// the comparison cannot tell is the key's by its name, an index over a
+	// renamed column, which the column's name does not give, and an index whose
 	// key was dropped.
 	declared bool
 }

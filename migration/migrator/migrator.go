@@ -2139,7 +2139,7 @@ func (m *Migrator) GetMigrationStatusSnapshot(
 func appliedRevisionVersions(revisions []MigrationRevision) []int64 {
 	versions := make([]int64, 0, len(revisions))
 	for _, revision := range revisions {
-		if revision.State == migrationStateApplied {
+		if revision.State == RevisionStateApplied {
 			versions = append(versions, revision.Version)
 		}
 	}
@@ -2149,7 +2149,7 @@ func appliedRevisionVersions(revisions []MigrationRevision) []int64 {
 func appliedRevisionVersionKeys(revisions []MigrationRevision) []string {
 	keys := make([]string, 0, len(revisions))
 	for _, revision := range revisions {
-		if revision.State == migrationStateApplied {
+		if revision.State == RevisionStateApplied {
 			keys = append(keys, revision.RevisionVersion())
 		}
 	}
@@ -2172,7 +2172,7 @@ func currentRuntimeRevisionVersionKey(revisions []MigrationRevision) (string, bo
 	var currentVersion int64
 	found := false
 	for _, revision := range revisions {
-		if revision.State != migrationStateApplied {
+		if revision.State != RevisionStateApplied {
 			continue
 		}
 		if !found || revision.Version > currentVersion {
@@ -2188,7 +2188,7 @@ func currentExactRevisionVersionKey(revisions []MigrationRevision) (string, bool
 	current := ""
 	found := false
 	for _, revision := range revisions {
-		if revision.State == migrationStateApplied &&
+		if revision.State == RevisionStateApplied &&
 			(!found || revision.RevisionVersion() > current) {
 			current = revision.RevisionVersion()
 			found = true
@@ -2247,7 +2247,7 @@ func newMigrationIdentitySet(versions []int64, revisions []MigrationRevision) mi
 		exactKeys: make(map[string]struct{}, len(revisions)),
 	}
 	for _, revision := range revisions {
-		if revision.State == migrationStateApplied {
+		if revision.State == RevisionStateApplied {
 			set.exactKeys[revision.RevisionVersion()] = struct{}{}
 		}
 	}
@@ -2305,7 +2305,7 @@ func (s migrationIdentitySet) revisionKeys() []string {
 
 func firstDirtyRevision(revisions []MigrationRevision) *MigrationRevision {
 	for _, revision := range revisions {
-		if revision.State != migrationStateApplied {
+		if revision.State != RevisionStateApplied {
 			revision.Dirty = true
 			return &revision
 		}
@@ -2701,7 +2701,7 @@ func (m *Migrator) effectiveAppliedIdentitySetFromRevisions(
 func atlasRevisionBoundary(revisions []MigrationRevision) int64 {
 	var boundary int64
 	for _, revision := range revisions {
-		if revision.State == migrationStateApplied &&
+		if revision.State == RevisionStateApplied &&
 			revision.AtlasType == AtlasRevisionTypeBaseline &&
 			revision.Version > boundary {
 			boundary = revision.Version
@@ -4759,7 +4759,7 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 			return err
 		}
 		if migration.downUnavailable {
-			return &AtlasDownNotImplementedError{
+			return &AtlasDownMissingError{
 				Version:         migration.Version,
 				revisionVersion: migration.versionText().label,
 				Description:     migration.Description,

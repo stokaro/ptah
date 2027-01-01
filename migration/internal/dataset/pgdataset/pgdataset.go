@@ -903,51 +903,69 @@ const (
 // standbys, then reads pg_subtrans until the load commits. A savepoint per
 // statement overflows it after 64 statements; one per table keeps it at the
 // number of tables.
+//
+// The rows stored are the ones the server counts for each statement. It leaves
+// out a row for which a BEFORE trigger returns NULL and one a rule discards. It
+// counts a row a rule stores in another table and one an AFTER trigger deletes.
 func (Engine) Insert(ctx context.Context, tx *sql.Tx, table dataset.Table, columns []string,
 	batches iter.Seq2[[][]sql.NullString, error],
-) error {
+) (int, error) {
 	statement, err := newInsert(table, columns)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, tableSavepoint); err != nil {
-		return withoutValues(err)
+		return 0, withoutValues(err)
 	}
-	var failed *dataset.RowError
-	written := 0
+	written, stored := 0, 0
 	for rows, err := range batches {
 		if err != nil {
-			return err
+			return 0, err
 		}
-		if failed = statement.write(ctx, tx, rows, written); failed != nil {
-			break
+		counted, failed := statement.write(ctx, tx, rows, written)
+		if failed != nil {
+			return 0, statement.locate(ctx, tx, batches, failed)
 		}
 		written += len(rows)
+		stored += counted
 	}
-	if failed != nil {
-		return statement.locate(ctx, tx, batches, failed)
+	if _, err = tx.ExecContext(ctx, tableRelease); err != nil {
+		return 0, withoutValues(err)
 	}
-	_, err = tx.ExecContext(ctx, tableRelease)
-	return withoutValues(err)
+	return stored, nil
 }
 
 // write writes rows, the first of which is the table's row offset, in
-// statements of at most statementRows rows each. It reports the statement
-// the server refused as a [dataset.RowError] naming the rows it carried,
-// with the transaction left failed.
-func (s insert) write(ctx context.Context, tx *sql.Tx, rows [][]sql.NullString, offset int) *dataset.RowError {
+// statements of at most statementRows rows each, and returns how many the
+// server counted as stored. It reports the statement the server refused as a
+// [dataset.RowError] naming the rows it carried, with the transaction left
+// failed.
+func (s insert) write(ctx context.Context, tx *sql.Tx, rows [][]sql.NullString, offset int) (int, *dataset.RowError) {
 	size := s.statementRows()
+	stored := 0
 	for start := 0; start < len(rows); start += size {
 		end := min(start+size, len(rows))
 		query, args := s.of(rows[start:end])
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		counted, err := storedRows(tx.ExecContext(ctx, query, args...))
+		if err != nil {
 			failure := withoutValues(err)
-			return &dataset.RowError{
+			return 0, &dataset.RowError{
 				First: offset + start, Last: offset + end - 1, Statement: !valueFailure(failure), Err: failure,
 			}
 		}
+		// A rule can write several rows elsewhere for each row of the statement,
+		// and the server then counts those.
+		stored += min(int(counted), end-start)
 	}
-	return nil
+	return stored, nil
+}
+
+// storedRows returns the row count the server gave for a statement.
+func storedRows(result sql.Result, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // statementRows is the most rows one INSERT statement carries: maxBatchRows,
@@ -981,7 +999,7 @@ func (s insert) locate(ctx context.Context, tx *sql.Tx, batches iter.Seq2[[][]sq
 			return errors.Join(failed, err)
 		}
 		before := min(len(rows), failed.First-written)
-		if s.write(ctx, tx, rows[:before], written) != nil {
+		if _, refused := s.write(ctx, tx, rows[:before], written); refused != nil {
 			return failed
 		}
 		if before < len(rows) {

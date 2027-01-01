@@ -126,21 +126,13 @@ func TestUnnamedColumn_EveryASTEntryPointRefusesIt(t *testing.T) {
 // TestUnnamedColumn_ANamedColumnStillReachesEveryASTEntryPoint is the control
 // for the test above: a refusal that fired for every column would pass it.
 //
-// It asserts the absence of a refusal rather than the presence of the name in
-// the output, because the four entry points do not all produce a statement. A
-// column node is not a statement -- the renderer is handed the whole table or
-// alter node and decides what the column becomes -- so `RenderSQL` over a bare
-// named column answers "" on PostgreSQL with no error, and asserting text
-// there would be asserting the wrong thing rather than a weaker thing.
+// A column on its own has no row: it is part of a statement, and a named one is
+// refused for that.
 func TestUnnamedColumn_ANamedColumnStillReachesEveryASTEntryPoint(t *testing.T) {
 	tests := []struct {
 		name string
 		node ast.Node
 	}{
-		{
-			name: "a column rendered on its own",
-			node: ast.NewColumn("label", "INTEGER"),
-		},
 		{
 			name: "a column inside CREATE TABLE",
 			node: ast.NewCreateTable("products").AddColumn(ast.NewColumn("label", "INTEGER")),

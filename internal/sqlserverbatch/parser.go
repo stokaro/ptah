@@ -486,7 +486,7 @@ func (p *parser) multiplies(index int) bool {
 
 // continuingWords are the reserved words no statement ends with.
 var continuingWords = []string{
-	"AND", "ANY", "AS", "BETWEEN", "BULK", "BY", "CASE", "COLLATE", "DENY", "DISTINCT", "ESCAPE", "EXCEPT",
+	"ADD", "AND", "ANY", "AS", "BETWEEN", "BULK", "BY", "CASE", "COLLATE", "DENY", "DISTINCT", "DROP", "ESCAPE", "EXCEPT",
 	"EXEC", "EXECUTE", "EXISTS", "FOR", "FROM", "GRANT", "HAVING", "IF", "IN", "INTERSECT", "INTO", "IS", "JOIN",
 	"LIKE", "NOT", "OF", "OR", "PRINT", "REVOKE", "SELECT", "SOME", "THEN", "TO", "TOP", "UNION", "WHEN",
 	"WHERE", "WHILE", "WITH",

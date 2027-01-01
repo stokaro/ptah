@@ -13,12 +13,15 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"ptah.run/internal/sourcecontent"
@@ -34,6 +37,10 @@ const (
 	MaxExpandedBytes = 1 << 30
 	// MaxSelectedBytes bounds the selected files together.
 	MaxSelectedBytes = 64 << 20
+	// MaxPathBytes bounds the path of a selected entry. It is PATH_MAX on
+	// Linux, so a longer path names no file there, and an archive of a few
+	// hundred bytes can hold a path of any depth.
+	MaxPathBytes = 4096
 )
 
 // The refusals, matched with errors.Is. A duplicate selected path, or one that
@@ -133,18 +140,35 @@ func selection(o Options) (string, error) {
 // Read returns the selected files of the object of size bytes that object
 // reads. A file's path is its path relative to the selected directory, or the
 // selected file's own name.
-func Read(object io.ReaderAt, size int64, o Options) ([]sourcecontent.File, error) {
+//
+// The end of ctx ends the read, whatever the archive still holds, and the error
+// is then the one of ctx.
+func Read(ctx context.Context, object io.ReaderAt, size int64, o Options) ([]sourcecontent.File, error) {
 	selected, err := selection(o)
 	if err != nil {
 		return nil, err
 	}
-	s := &selector{selected: selected, kind: o.Kind, paths: make(map[string]bool)}
+	s := &selector{selected: selected, kind: o.Kind, ended: ctx.Err, paths: make(map[string]bool)}
+	files, err := s.read(object, size, o)
+	if err != nil {
+		// A stream that stopped for ctx reads as a corrupt one below.
+		if ended := ctx.Err(); ended != nil {
+			return nil, fmt.Errorf("read the download: %w", ended)
+		}
+		return nil, err
+	}
+	return files, nil
+}
+
+// read selects the files in the way the format carries them.
+func (s *selector) read(object io.ReaderAt, size int64, o Options) ([]sourcecontent.File, error) {
+	var err error
 	switch o.Format {
 	case FormatFile:
 		if size > MaxSelectedBytes {
 			return nil, fmt.Errorf("%w: the file holds more than %d bytes", ErrTooLarge, MaxSelectedBytes)
 		}
-		data, err := io.ReadAll(io.NewSectionReader(object, 0, size))
+		data, err := io.ReadAll(&endingReader{reader: io.NewSectionReader(object, 0, size), ended: s.ended})
 		if err != nil {
 			return nil, fmt.Errorf("read the file: %w", err)
 		}
@@ -160,16 +184,31 @@ func Read(object io.ReaderAt, size int64, o Options) ([]sourcecontent.File, erro
 	return s.result()
 }
 
+// endingReader stops a read once ended answers an error.
+type endingReader struct {
+	reader io.Reader
+	ended  func() error
+}
+
+func (r *endingReader) Read(p []byte) (int, error) {
+	if err := r.ended(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
 // selector collects the selected files of one archive.
 type selector struct {
 	selected string
 	kind     Kind
+	// ended answers an error once the caller no longer waits for the result.
+	ended    func() error
 	entries  int
 	expanded int64
 	bytes    int64
 	files    []sourcecontent.File
-	// paths holds every selected path seen, true for a directory: a path
-	// that is both, or a file seen twice, is refused.
+	// paths holds the path of every selected entry seen, true for a directory:
+	// a path that is both, or a file seen twice, is refused.
 	paths map[string]bool
 	// directory is set once an entry shows the selected path is a directory.
 	directory bool
@@ -187,6 +226,9 @@ type entry struct {
 // visit checks one entry's name and counts it. It reports the entry's path in
 // the result, and whether the entry is selected.
 func (s *selector) visit(e entry) (string, bool, error) {
+	if err := s.ended(); err != nil {
+		return "", false, err
+	}
 	s.entries++
 	if s.entries > MaxEntries {
 		return "", false, fmt.Errorf("%w: more than %d entries", ErrTooLarge, MaxEntries)
@@ -203,6 +245,10 @@ func (s *selector) visit(e entry) (string, bool, error) {
 	relative, selected := s.relative(name)
 	if !selected {
 		return "", false, nil
+	}
+	if len(relative) > MaxPathBytes {
+		return "", false, fmt.Errorf("%w: a selected path of %d bytes, at most %d; it begins with %q",
+			ErrTooLarge, len(relative), MaxPathBytes, relative[:shownPathBytes])
 	}
 	if e.special != "" {
 		return "", false, fmt.Errorf("%w: %q is %s", ErrEntryType, e.name, e.special)
@@ -261,15 +307,10 @@ func (s *selector) relative(name string) (string, bool) {
 	return "", false
 }
 
-// claim records a selected path, refusing a second file at it and a path that
-// is a file and a directory at once, its parents included.
+// claim records the path of a selected entry, refusing a second file at it and
+// a path that is a file and a directory at once. [selector.conflict] compares
+// it with the paths above and below it.
 func (s *selector) claim(relative string, isDir bool) error {
-	for parent := path.Dir(relative); parent != "."; parent = path.Dir(parent) {
-		if dir, seen := s.paths[parent]; seen && !dir {
-			return fmt.Errorf("%w: %q", sourcecontent.ErrPathConflict, parent)
-		}
-		s.paths[parent] = true
-	}
 	dir, seen := s.paths[relative]
 	switch {
 	case !seen:
@@ -278,6 +319,25 @@ func (s *selector) claim(relative string, isDir bool) error {
 		return fmt.Errorf("%w: %q", sourcecontent.ErrPathConflict, relative)
 	case !isDir:
 		return fmt.Errorf("%w: %q", sourcecontent.ErrDuplicate, relative)
+	}
+	return nil
+}
+
+// conflict refuses a file that the path of another entry has for a directory.
+//
+// It looks once every entry is known, at sorted paths. To record each parent of
+// each entry instead costs the square of the depth in time and a map key for
+// every level, which a small archive of deep directories turns into a gigabyte.
+func (s *selector) conflict() error {
+	paths := slices.Sorted(maps.Keys(s.paths))
+	for _, file := range paths {
+		if s.paths[file] {
+			continue
+		}
+		under := file + "/"
+		if i, _ := slices.BinarySearch(paths, under); i < len(paths) && strings.HasPrefix(paths[i], under) {
+			return fmt.Errorf("%w: %q", sourcecontent.ErrPathConflict, file)
+		}
 	}
 	return nil
 }
@@ -311,6 +371,9 @@ func (s *selector) result() ([]sourcecontent.File, error) {
 		}
 		return s.files, nil
 	}
+	if err := s.conflict(); err != nil {
+		return nil, err
+	}
 	if len(s.files) == 0 && !s.directory && len(s.paths) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, shown(s.selected))
 	}
@@ -319,6 +382,9 @@ func (s *selector) result() ([]sourcecontent.File, error) {
 	}
 	return s.files, nil
 }
+
+// shownPathBytes is how much of a path past [MaxPathBytes] a refusal quotes.
+const shownPathBytes = 64
 
 func shown(selected string) string {
 	if selected == "" {
@@ -366,7 +432,7 @@ func (s *selector) tarGzip(compressed io.Reader) error {
 		return fmt.Errorf("%w: gzip: %w", ErrCorrupt, err)
 	}
 	defer func() { _ = decompressed.Close() }()
-	expansion := &expansionReader{reader: decompressed, budget: &s.expanded}
+	expansion := &expansionReader{reader: &endingReader{reader: decompressed, ended: s.ended}, budget: &s.expanded}
 	archive := tar.NewReader(expansion)
 	for {
 		header, err := archive.Next()
@@ -496,7 +562,7 @@ func (s *selector) inflate(file *zip.File, relative string) error {
 		return fmt.Errorf("%w: zip: %q: %w", ErrCorrupt, file.Name, err)
 	}
 	defer func() { _ = reader.Close() }()
-	if err := s.take(relative, reader, declared); err != nil {
+	if err := s.take(relative, &endingReader{reader: reader, ended: s.ended}, declared); err != nil {
 		if errors.Is(err, ErrTooLarge) || errors.Is(err, ErrCorrupt) {
 			return err
 		}

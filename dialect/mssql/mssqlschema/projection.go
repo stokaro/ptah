@@ -127,6 +127,35 @@ func ComparePolicy(semantics identifier.Semantics, declared *DesiredSecurityPoli
 	return result, reason
 }
 
+// ServerPredicates returns the predicates of a declaration as a comparison
+// reads them: in the connected server's spelling where a normalization probe
+// attached it ([DesiredSecurityPolicy.Normalized]), and as declared otherwise.
+// The result is the declaration's own list, which the caller must not change.
+func (v *DesiredSecurityPolicy) ServerPredicates() []Predicate {
+	if v.Normalized != nil {
+		return v.Normalized
+	}
+	return v.Predicates
+}
+
+// UndecidedPredicates returns the positions in declared.Predicates of those
+// the observation holds a predicate for, in the same slot under semantics,
+// whose invocation [CompareInvocation] leaves Undecided. It reads every
+// predicate, whatever else the policies differ in, where [ComparePolicy] stops
+// at the first difference: what an unchanged predicate does to access is a
+// question of its own.
+func UndecidedPredicates(semantics identifier.Semantics, declared *DesiredSecurityPolicy, observed *ObservedSecurityPolicy) []int {
+	var undecided []int
+	for i, want := range declared.Predicates {
+		if slices.ContainsFunc(observed.Predicates, func(got Predicate) bool {
+			return SameSlot(semantics, want, got) && CompareInvocation(semantics, want, got) == Undecided
+		}) {
+			undecided = append(undecided, i)
+		}
+	}
+	return undecided
+}
+
 // SortedPredicates returns an independent copy of predicates in the canonical
 // order the codecs encode: by table, type, operation, function and arguments.
 func SortedPredicates(predicates []Predicate) []Predicate {

@@ -112,7 +112,7 @@ func (b boundSchema) refuse(filters []resourcePattern, objects []objectName) err
 		index := slices.IndexFunc(b.names, func(name string) bool {
 			return b.meets(pattern, name) && pattern.matches("schema", schemaNameCandidates(name)...)
 		})
-		if index < 0 || len(pattern.types) > 0 || strings.HasSuffix(pattern.glob, "*") {
+		if index < 0 || len(pattern.types) > 0 || strings.HasSuffix(pattern.unquoted, "*") {
 			continue
 		}
 		refusal := &AmbiguousExcludeError{Selector: pattern.raw, Schema: b.names[index], Dev: b.names[index] == b.dev}
@@ -149,7 +149,7 @@ func sameName(a, b string, folded bool) bool {
 // the qualified name of every object in a schema it matches, as one that ends in
 // a star does.
 func (p resourcePattern) open() bool {
-	return strings.ContainsAny(p.glob, `*?[\`) && !strings.HasSuffix(p.glob, "*")
+	return strings.ContainsAny(p.unquoted, `*?[\`) && !strings.HasSuffix(p.unquoted, "*")
 }
 
 // readRelations lists the tables and views a read describes, with the kind
@@ -194,8 +194,8 @@ func declaredObjects(db *schemamodel.Database, fold identifier.Fold) []objectNam
 		objects = append(objects, objectName{kind: kind, schema: schema, name: name})
 	}
 	qualified := func(kind, name string) {
-		schema, bare := splitQualified(name)
-		add(kind, schema, bare)
+		written := generatedViewTable(name, fold)
+		add(kind, written.Schema, written.Name)
 	}
 	for _, table := range db.Tables {
 		add("table", table.Schema, table.Name)

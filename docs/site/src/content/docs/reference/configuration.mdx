@@ -65,17 +65,28 @@ a different value on another command.
 
 ## The flags with no environment variable
 
-A few flags do **not** bind to a `PTAH_*` variable. They have to be typed, or
-written into a command line somebody wrote:
+Some flags do **not** bind to a `PTAH_*` variable. They have to be typed, or
+written into a command line somebody wrote. Setting a variable for one has no
+effect and prints no message:
 
-| flag | on |
+| Decision | Flags without a variable |
 | --- | --- |
-| `--auto-approve` | `ptah schema apply`, `ptah db drop-all`, `ptah mcp`, `ptah assist`, `ptah assist explain`, `ptah assist context` |
-| `--confirm` | `ptah migrations down` |
-| `--latest` | `ptah migrations push`, `ptah schema push` |
-| `--allow-database-inspect` | `ptah mcp`, `ptah assist`, `ptah assist explain`, `ptah assist context` |
-| `--db-url` | `ptah schema test`, `ptah migrations test` |
-| `--json` | `ptah schema plan`, `ptah schema apply` |
+| Approve a change | `--auto-approve`, `--confirm` |
+| Permit a request that can lose data, rewrite a table or change a secret | `--allow-table-rebuild`, `--recreate-moved-tables`, `--allow-value-rounding`, `--rotate-secret`, `--retry-failed`, `--repeatable` on `migrations repair`, `--retain-clickhouse-profile-setting` |
+| Give a model access to a database | `--allow-database-inspect`, `--allow-delete` |
+| Trust an executable provider | `--provider-config`, `--provider-engine`, `--provider-exchanges` |
+| Name a disposable database | `--db-url` on `schema test` and `migrations test` |
+| Choose what standard output holds | `--json` on `schema plan`, `schema apply`, `migrations down` and the `providers` commands |
+| Measure a test run | `--profile` and the `--profile-*` flags |
+| Move a registry tag, or select files and versions to install | `--latest` on the push commands, `--exclude` on `migrations checkpoint`, `--version` on `providers install`, the flags of `skill install` |
+
+[Command flags](../command-flags/) is generated from the commands and shows the
+variable of every flag, or none.
+
+`ptah-compat` has no such flags for a provider, a table rebuild, a moved table or
+value rounding. It reads `PTAH_PROVIDER_CONFIG`, `PTAH_ALLOW_TABLE_REBUILD`,
+`PTAH_RECREATE_MOVED_TABLES` and `PTAH_ALLOW_VALUE_ROUNDING` instead, and native
+`ptah` ignores those variables.
 
 Approval applies to one invocation. For example, `PTAH_CONFIRM=1` cannot
 approve a rollback. Pass `--confirm` on the command line to skip the prompt.
@@ -86,7 +97,7 @@ and treat it as disposable. Bound to the environment, an operator with
 omitting a flag. Requiring the flag costs nothing, because a throwaway target is
 a decision rather than a default.
 
-That is deliberate, and it is the reason every other flag can safely have one: a
+That is deliberate, and it is the reason the other flags can safely have one: a
 container, a CI job, or a Kubernetes Job can be configured entirely through the
 environment, and none of that configuration can turn a review step into an
 unattended apply. A variable exported once in a shell profile would otherwise
@@ -900,7 +911,7 @@ Two other things a project file selects are deliberately outside this policy.
 A `docker://` dev URL or an `atlas.hcl` `docker` block starts a container image
 on your Docker daemon, with no host mounts or privileges; review the image
 name as you would in a compose file. A provider manifest is read only from a
-path you pass with `--provider-config` or `PTAH_PROVIDER_CONFIG`, never
-discovered, and each executable in it is checked against the digest the
+path you pass, with `--provider-config` to native `ptah` or with
+`PTAH_PROVIDER_CONFIG` to `ptah-compat`, never discovered, and each executable in it is checked against the digest the
 manifest holds.
 

@@ -171,8 +171,8 @@ const (
 	SourceUnmeasuredLine Source = "unmeasured-line"
 
 	// SourceDialectDefault: the dialect has no version ladder at all, so the
-	// version was parsed and then discarded. ClickHouse, SQLite and SQL Server
-	// resolve this way.
+	// version was parsed and then discarded. Every built-in dialect has a
+	// ladder; an engine a provider serves without one resolves this way.
 	SourceDialectDefault Source = "dialect-default"
 
 	// SourceUnrecognized: the string named no server at all, so the preset was

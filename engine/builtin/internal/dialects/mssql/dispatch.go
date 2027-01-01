@@ -45,10 +45,6 @@ func (r *Renderer) VisitNode(node ast.Node) error { //nolint:gocyclo // one case
 			return err
 		}
 		return r.renderAlterTable(n)
-	case *ast.ColumnNode:
-		return r.renderColumn(n)
-	case *ast.ConstraintNode:
-		return r.renderConstraint(n)
 	case *ast.IndexNode:
 		return r.renderIndex(n)
 	case *ast.DropIndexNode:
@@ -140,12 +136,15 @@ func (r *Renderer) VisitNode(node ast.Node) error { //nolint:gocyclo // one case
 	case *ast.DoBlockNode:
 		return r.renderRawSQL(&ast.RawSQLNode{SQL: n.SQL})
 
-	// An alter operation, a type operation and a type definition are parts of a
-	// statement rather than statements. None carries the object it applies to,
-	// so the renderer that emits one reads the name out of the ALTER TABLE,
-	// ALTER TYPE or CREATE TYPE around it. Reached alone there is nothing to
+	// A column, a constraint, an alter operation, a type operation and a type
+	// definition are parts of a statement rather than statements. None carries
+	// the object it applies to, so the renderer that emits one reads the name
+	// out of the CREATE TABLE, ALTER TABLE, ALTER TYPE or CREATE TYPE around
+	// it. Reached alone there is nothing to
 	// render it against.
-	case *ast.AddColumnOperation,
+	case *ast.ColumnNode,
+		*ast.ConstraintNode,
+		*ast.AddColumnOperation,
 		*ast.AddConstraintOperation,
 		*ast.ValidateConstraintOperation,
 		*ast.DisableConstraintOperation,

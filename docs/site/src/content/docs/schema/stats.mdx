@@ -93,110 +93,19 @@ ptah schema stats --db-url sqlite://shop.db
 Expected output includes:
 
 ```text
-# HELP ptah_schema_schemas Schemas declared or read.
-# TYPE ptah_schema_schemas gauge
-ptah_schema_schemas{dialect="sqlite"} 0
 # HELP ptah_schema_tables Tables.
 # TYPE ptah_schema_tables gauge
-ptah_schema_tables{dialect="sqlite"} 4
+ptah_schema_tables{dialect="sqlite"} 2
 # HELP ptah_schema_columns Columns across tables, excluding external tables.
 # TYPE ptah_schema_columns gauge
-ptah_schema_columns{dialect="sqlite"} 11
+ptah_schema_columns{dialect="sqlite"} 6
 # HELP ptah_schema_indexes Indexes.
 # TYPE ptah_schema_indexes gauge
-ptah_schema_indexes{dialect="sqlite"} 2
-# HELP ptah_schema_constraints Constraints the engine reports as separate table constraints, excluding keys modeled only on columns or indexes.
-# TYPE ptah_schema_constraints gauge
-ptah_schema_constraints{dialect="sqlite"} 0
-# HELP ptah_schema_enums Enum types.
-# TYPE ptah_schema_enums gauge
-ptah_schema_enums{dialect="sqlite"} 0
-# HELP ptah_schema_extensions Extensions.
-# TYPE ptah_schema_extensions gauge
-ptah_schema_extensions{dialect="sqlite"} 0
-# HELP ptah_schema_functions Functions and procedures.
-# TYPE ptah_schema_functions gauge
-ptah_schema_functions{dialect="sqlite"} 0
-# HELP ptah_schema_sequences Standalone sequences.
-# TYPE ptah_schema_sequences gauge
-ptah_schema_sequences{dialect="sqlite"} 0
-# HELP ptah_schema_domains Domain types.
-# TYPE ptah_schema_domains gauge
-ptah_schema_domains{dialect="sqlite"} 0
-# HELP ptah_schema_composite_types Composite types.
-# TYPE ptah_schema_composite_types gauge
-ptah_schema_composite_types{dialect="sqlite"} 0
-# HELP ptah_schema_range_types Range types.
-# TYPE ptah_schema_range_types gauge
-ptah_schema_range_types{dialect="sqlite"} 0
-# HELP ptah_schema_views Views.
-# TYPE ptah_schema_views gauge
-ptah_schema_views{dialect="sqlite"} 0
-# HELP ptah_schema_materialized_views Materialized views.
-# TYPE ptah_schema_materialized_views gauge
-ptah_schema_materialized_views{dialect="sqlite"} 0
-# HELP ptah_schema_triggers Triggers.
-# TYPE ptah_schema_triggers gauge
-ptah_schema_triggers{dialect="sqlite"} 0
-# HELP ptah_schema_roles Roles.
-# TYPE ptah_schema_roles gauge
-ptah_schema_roles{dialect="sqlite"} 0
-# HELP ptah_schema_grants Privilege grants.
-# TYPE ptah_schema_grants gauge
-ptah_schema_grants{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_column_storage Columns with a captured ClickHouse CODEC or TTL clause.
-# TYPE ptah_schema_clickhouse_column_storage gauge
-ptah_schema_clickhouse_column_storage{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_refreshable_materialized_views Materialized views with a captured ClickHouse refresh schedule.
-# TYPE ptah_schema_clickhouse_refreshable_materialized_views gauge
-ptah_schema_clickhouse_refreshable_materialized_views{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_row_policies ClickHouse row policies captured as owned feature objects.
-# TYPE ptah_schema_clickhouse_row_policies gauge
-ptah_schema_clickhouse_row_policies{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_index_settings Indexes with captured ClickHouse data-skipping settings.
-# TYPE ptah_schema_clickhouse_index_settings gauge
-ptah_schema_clickhouse_index_settings{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_table_settings Tables with captured ClickHouse storage settings.
-# TYPE ptah_schema_clickhouse_table_settings gauge
-ptah_schema_clickhouse_table_settings{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_views_with_sql_security Views and materialized views that state DEFINER or SQL SECURITY.
-# TYPE ptah_schema_clickhouse_views_with_sql_security gauge
-ptah_schema_clickhouse_views_with_sql_security{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_materialized_view_engines Materialized views that state an engine for the rows they keep.
-# TYPE ptah_schema_clickhouse_materialized_view_engines gauge
-ptah_schema_clickhouse_materialized_view_engines{dialect="sqlite"} 0
-# HELP ptah_schema_clickhouse_materialized_view_targets Materialized views that send their rows to a table with TO.
-# TYPE ptah_schema_clickhouse_materialized_view_targets gauge
-ptah_schema_clickhouse_materialized_view_targets{dialect="sqlite"} 0
-# HELP ptah_schema_cockroachdb_row_ttl_tables Tables with a captured CockroachDB row-level TTL.
-# TYPE ptah_schema_cockroachdb_row_ttl_tables gauge
-ptah_schema_cockroachdb_row_ttl_tables{dialect="sqlite"} 0
-# HELP ptah_schema_security_policies SQL Server security policies.
-# TYPE ptah_schema_security_policies gauge
-ptah_schema_security_policies{dialect="sqlite"} 0
-# HELP ptah_schema_security_predicates Predicates SQL Server security policies bind to tables.
-# TYPE ptah_schema_security_predicates gauge
-ptah_schema_security_predicates{dialect="sqlite"} 0
-# HELP ptah_schema_mysql_column_character_sets Columns with a captured MySQL-family character set.
-# TYPE ptah_schema_mysql_column_character_sets gauge
-ptah_schema_mysql_column_character_sets{dialect="sqlite"} 0
-# HELP ptah_schema_mysql_column_on_update_clauses Columns with a captured MySQL-family ON UPDATE clause.
-# TYPE ptah_schema_mysql_column_on_update_clauses gauge
-ptah_schema_mysql_column_on_update_clauses{dialect="sqlite"} 0
-# HELP ptah_schema_mysql_index_options MySQL and MariaDB index options an index states.
-# TYPE ptah_schema_mysql_index_options gauge
-ptah_schema_mysql_index_options{dialect="sqlite"} 0
-# HELP ptah_schema_mysql_index_block_sizes Indexes with a MySQL-family KEY_BLOCK_SIZE hint.
-# TYPE ptah_schema_mysql_index_block_sizes gauge
-ptah_schema_mysql_index_block_sizes{dialect="sqlite"} 0
-# HELP ptah_schema_continuous_aggregates TimescaleDB continuous aggregates.
-# TYPE ptah_schema_continuous_aggregates gauge
-ptah_schema_continuous_aggregates{dialect="sqlite"} 0
-# HELP ptah_schema_hypertables Tables partitioned as TimescaleDB hypertables.
-# TYPE ptah_schema_hypertables gauge
-ptah_schema_hypertables{dialect="sqlite"} 0
-# EOF
+ptah_schema_indexes{dialect="sqlite"} 1
 ```
+
+The output has a family for every object kind Ptah counts, with a zero where the
+database has none.
 
 The `HELP` lines describe the metric families. The selected build determines
 their names and order, independently of the target. Every registered family

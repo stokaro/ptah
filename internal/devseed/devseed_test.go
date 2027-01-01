@@ -554,6 +554,20 @@ func TestClosure_UnqualifiedNamesStandWhereTheyName(t *testing.T) {
 			statement: `CREATE VIEW v AS SELECT n.id FROM notes n, (notes m JOIN items i ON true)`,
 			want:      []devseed.Object{{Kind: "table", Schema: "public", Name: "items"}},
 		},
+		{
+			name:      "a table listed after a join condition",
+			statement: `CREATE VIEW v AS SELECT n.id FROM notes n JOIN notes m ON n.id = m.id, items`,
+			want:      []devseed.Object{{Kind: "table", Schema: "public", Name: "items"}},
+		},
+		{
+			name:      "a table in the parentheses of ONLY",
+			statement: `CREATE VIEW v AS SELECT id FROM ONLY (items)`,
+			want:      []devseed.Object{{Kind: "table", Schema: "public", Name: "items"}},
+		},
+		{
+			name:      "a column selected after a condition",
+			statement: `CREATE VIEW v AS SELECT id > 0 AND owner IS NOT NULL AS ok, items FROM notes`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

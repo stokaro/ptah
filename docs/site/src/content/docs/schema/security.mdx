@@ -46,7 +46,7 @@ request once you have decided which of them should never appear again.
 
 The live-database command prints the complete report. When you need to locate
 the same class of findings on an entity diagram, `ptah viz --security` applies
-the rules to Go-annotated models and marks the table nodes it can attach to:
+the rules to a schema source, Go annotations and SQL files alike, and marks the table nodes it can attach to:
 
 <ProductPreview
   id="schema-security-visual"
@@ -196,8 +196,15 @@ Not checked here:
 using. No catalog records that: a role holding `SELECT` on a table it has never
 read looks identical to one that reads it hourly. The observation is therefore
 supplied rather than read. `--role-usage` takes a JSON file of what something
-else saw, such as an audit stream or a proxy log. Save the observations as
-`role-usage.json`:
+else saw, such as an audit stream or a proxy log.
+
+Give the example role a second grant:
+
+```sql
+GRANT SELECT ON customers TO reporting;
+```
+
+Save the observations as `role-usage.json`:
 
 ```json
 [{"role": "reporting", "kind": "table", "name": "orders"}]
@@ -210,14 +217,12 @@ ptah schema security --db-url "$DATABASE_URL" --role-usage role-usage.json
 Expected output includes:
 
 ```text
-ROL01  warning   table customers  role ptah holds privileges on table customers, which it was not observed using
-ROL01  warning   table orders     role ptah holds privileges on table orders, which it was not observed using
+ROL01              warning   table customers  role reporting holds privileges on table customers, which it was not observed using
 ```
 
-The file records `reporting` reading `orders`, so that grant is not reported.
-The owning role `ptah` is reported because nothing recorded it using anything.
-Each of those two lines repeats once per privilege the role holds on the table,
-which is why the run prints 14 of them; see [Limitations](#limitations).
+The file records `reporting` reading `orders`, so that grant is not reported, and the
+grant on `customers` is. An owner's own privileges on its tables are not reported,
+and neither is a grant to `PUBLIC`.
 
 An empty list is a different answer from no file at all. It says the window was
 observed and nothing used anything, so every grant inside it is unused. Without
@@ -389,16 +394,15 @@ across native commands.
   measured, while a superuser under any other name is. A role that can switch
   to `postgres` does not reach what `postgres` reaches either.
 - `ROL01` reports one finding per privilege rather than one per object. A single
-  unused grant on a table carrying seven privileges produces seven identical
-  lines; the run above produces 14 for two tables. Group the JSON output before
-  reading a report.
+  unused `GRANT ALL` on a table produces one identical line for each privilege.
+  Group the JSON output before reading a report.
 - A `--schemas` value naming a schema that does not exist reports
   `No security findings.` and exits `0`. Check the name against
   [`ptah db read`](../../direct/inspect/) before trusting an empty report.
 - An entry in the `--role-usage` file whose `kind` names nothing Ptah models is
-  accepted and matches nothing, so every grant reads as unused. Changing
-  `"kind": "table"` to `"kind": "relation"` in the file above takes the run from
-  14 `ROL01` lines to 15, with nothing reported about the unrecognized value.
+  accepted and matches nothing, so every grant reads as unused. With `"kind":
+  "relation"` in the file above, the run also reports the grant on `orders`, and
+  nothing is said about the unrecognized value.
 - The target is a live database. There is no `--root-dir` and no
   `--schema-file`, so a desired schema cannot be analyzed before it is applied.
 

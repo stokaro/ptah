@@ -255,7 +255,12 @@ func rejectUnsupportedChanges(diff *difftypes.SchemaDiff) error {
 // [difftypes.SchemaDiff.TablesModified] keep that slice's order, and tables reached
 // only through a constraint change follow, sorted by name.
 type tableRebuilds struct {
-	order   []string
+	// order holds the first spelling recorded of each table.
+	order []string
+	// targets is keyed by table identity ([identifier.Semantics.QualifiedTableIdentityKey]).
+	// A column change spells its table as the declaration does and a removed
+	// constraint as the catalog does, so `users` and `Users` are one table and
+	// two strings. Keyed by the string, one plan rebuilds that table twice.
 	targets map[string]rebuildTarget
 	// semantics answers "is this reference the table this rebuild covers". A
 	// trigger's owning table and a TableDiff's name are two different sources
@@ -273,11 +278,11 @@ type rebuildTarget struct {
 }
 
 func (r tableRebuilds) target(tableName string) (rebuildTarget, bool) {
-	key := objectlookup.Find(r.order, tableName, r.semantics, identity)
-	if key == nil {
+	recorded := objectlookup.Find(r.order, tableName, r.semantics, identity)
+	if recorded == nil {
 		return rebuildTarget{}, false
 	}
-	target, ok := r.targets[*key]
+	target, ok := r.targets[r.semantics.QualifiedTableIdentityKey(*recorded)]
 	return target, ok
 }
 
@@ -315,13 +320,14 @@ func planTableRebuilds(
 ) (tableRebuilds, error) {
 	rebuilds := tableRebuilds{targets: make(map[string]rebuildTarget), semantics: semantics}
 	add := func(tableName string, addedColumns []string) {
-		target, seen := rebuilds.targets[tableName]
+		key := semantics.QualifiedTableIdentityKey(tableName)
+		target, seen := rebuilds.targets[key]
 		if !seen {
 			target = rebuildTarget{tableName: tableName}
 			rebuilds.order = append(rebuilds.order, tableName)
 		}
 		target.addedColumns = append(target.addedColumns, addedColumns...)
-		rebuilds.targets[tableName] = target
+		rebuilds.targets[key] = target
 	}
 
 	for _, table := range diff.TablesModified {
@@ -627,7 +633,7 @@ func (p *Planner) modifyTables(
 				return nil, err
 			}
 			result = append(result, nodes...)
-			emitted[tableDiff.TableName] = true
+			emitted[target.tableName] = true
 			continue
 		}
 		for _, field := range tableDiff.ColumnsAdded {
@@ -642,7 +648,8 @@ func (p *Planner) modifyTables(
 	// Tables reached only through a constraint change never appear in
 	// TablesModified, so they are emitted after the column-driven ones.
 	for _, tableName := range rebuilds.order {
-		if emitted[tableName] {
+		target, ok := rebuilds.target(tableName)
+		if !ok || emitted[target.tableName] {
 			continue
 		}
 		// A table reached only through a CONSTRAINT change never appears in
@@ -651,7 +658,7 @@ func (p *Planner) modifyTables(
 		// that is stokaro/ptah#2315's constraint cluster -- so this path
 		// still assembles it from the declaration.
 		declared := declarationForRebuild(diff, tableName)
-		nodes, err := p.rebuildTable(rebuilds.targets[tableName], declared, observationForRebuild(diff, tableName), diff)
+		nodes, err := p.rebuildTable(target, declared, observationForRebuild(diff, tableName), diff)
 		if err != nil {
 			return nil, err
 		}

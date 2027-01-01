@@ -51,6 +51,9 @@ type Request struct {
 	// Target identifies the selected database semantics.
 	Target string
 	// Capabilities describes the target facts used to validate this request.
+	// Built-in targets use the dialect preset when it is empty. External
+	// providers receive the set unchanged, so missing facts never select a
+	// built-in preset.
 	Capabilities capability.Capabilities
 	// Nodes is the complete ordered batch to render.
 	Nodes []ast.Node

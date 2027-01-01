@@ -1174,6 +1174,11 @@ description was read from, such as `/local`. It is where the read was made,
 not part of the schema: a YDB render names a grant on the database itself by
 it and refuses that grant when it is empty, as it is for a declaration.
 
+An empty `Capabilities` means the caller stated no target facts. A built-in
+target then uses the dialect preset, in `SchemaRequest`, in `renderer.Request`
+and in `schemavalidation.Request`, as `planext.Options` does for planning. A
+provider receives the set unchanged.
+
 A schema refusal is a completed reply with validation diagnostics and no SQL
 or omissions. `renderer.RenderSchema` checks the reply and converts a refusal
 into `SchemaRefusalError`, whose diagnostic data and typed schema/capability
@@ -2894,7 +2899,8 @@ A `dbschema.DatabaseConnection` is a probe session.
 `schemadiff.Connection` is what a database-aware comparison takes: a probe
 session that also reports the server's `Info` and resolves identifier
 semantics. A `dbschema.DatabaseConnection` implements it, and the comparison
-does not link the schema readers through it. A nil `Connection` is refused.
+does not link the schema readers through it. A nil `Connection`, one that holds
+a nil pointer included, is refused with `ErrInvalidSchemaDiff`.
 
 `schemadiff.ResolveGeneratedExpressions` asks a `Connection`, usually a dev
 database, how it stores each declared generated column that the current state
@@ -3602,15 +3608,20 @@ unnamed one, so the reversal drops it by that name. `feature/pgtype/typereport` 
 
 `feature/synonym` owns synonyms, the aliases SQL Server and Oracle resolve to
 another object. A synonym is one feature object of `Kind`, identified by its
-schema and name through `Synonym.Ref`, which folds case; the target is not part
-of the identity, so a changed target is one change. `TargetParts` reads a
-target of one to four parts from the right and `DeclaredTarget` writes it back,
-an empty middle part included, and `SameTarget` compares two targets under a
-connection's identifier rules, without their quoting and case and with an
-absent schema read as the default schema. `DeclaredObject` binds a declaration to `Targets`, SQL
+schema and name. `Synonym.Ref` keeps both as written, and `Synonym.RefWith`
+applies a connection's identifier rules, which decide whether two spellings are
+one alias. The target is not part of the identity, so a changed target is one
+change. `TargetParts` reads a target of one to four parts from the right and
+`DeclaredTarget` writes it back, an empty middle part included. `SameTarget`
+compares two targets without their quoting, under the connection's identifier
+rules, with an absent schema read as the default schema.
+
+`DeclaredObject` binds a declaration to `Targets`, SQL
 Server and Oracle. The package holds every stage's service: `CompareService`,
-`PlanService`, which joins the host's dependent window, `ReverseService`,
-`ConvertService`, `ReportService` and the render `Handlers` for both targets.
+`PlanService`, `ReverseService`, `ConvertService`, `ReportService` and the
+render `Handlers` for both targets. On SQL Server a planned change joins the
+host's dependent window. On Oracle it joins the type window, and a separate
+compile step joins the dependent window.
 
 `synonym.Operation.Subject` is the synonym a planned statement creates or
 drops, and the safety report names the statement by it. A retarget uses
@@ -3664,7 +3675,8 @@ struct it was read from. Equality includes whether to resolve the
 table and policy schemas at execution time. A nil `Enabled` or `SchemaBinding` requests SQL
 Server's default, ON. Its `Normalized` predicates are the connected server's
 spelling of the declared ones, attached by a probe before a live comparison
-and never rendered. `ObservedSecurityPolicy` holds what
+and never rendered. `ServerPredicates` reads them where a probe attached them,
+and `UndecidedPredicates` names the predicates a probe has to ask about. `ObservedSecurityPolicy` holds what
 `sys.security_policies` and `sys.security_predicates` report, every value
 definite. Either may hold no predicate, as SQL Server allows.
 
@@ -3725,7 +3737,9 @@ skipped.
 - `mssqldiff.SecurityPolicy.Edit` is the statement plan the renderer writes
   and the planner sizes its transaction by. Schema binding and replication are
   changed by drop and create, a slot is altered where both sides spell it the
-  same, and the state is set around the predicate statements.
+  same, and the state is set around the predicate statements. A dropped and an
+  added predicate of one type and operation go in two statements where some
+  collation of SQL Server has the names of their tables as one.
 - `mssqlconvert`, `mssqlreverse` and `mssqlreport` convert, reverse and count
   policies.
 - `mssqlprobe` attaches the server's spelling of a declared policy whose
@@ -5280,11 +5294,15 @@ to be a single read-only `SELECT` before any query is sent and is evaluated in
 its own read-only session, so one the server refuses cannot decide the outcome
 of the next. The guarantee covers what Ptah sends and the session it sends it
 in: a routine the assertion calls that opens a transaction of its own is not
-undone with that session. A returned error means no session, no answers, or a
-session that could not be undone; an assertion
-that ran and did not hold, or could not run, is a status in the report rather
-than an error. `VerifyReport.Verdict` reduces a run to one word and never
-reports an empty run as verified.
+undone with that session.
+
+A returned error means no session, no answers, or a session that could not be
+undone. An assertion that ran and did not hold, or could not run, is a status in
+the report rather than an error. The report returned beside an error holds the
+assertions that had finished, also one whose session alone could not be undone,
+and `VerifyReport.Incomplete` is set.
+`VerifyReport.Verdict` reduces a run to one word, and never reports an empty or
+an incomplete run as verified.
 
 `migration/generator.PlanMigration` performs loading, diff planning, safety
 checks, and optional shadow verification without publishing files.

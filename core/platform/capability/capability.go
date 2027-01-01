@@ -18,7 +18,9 @@
 // those flags: it never changes once made, so it is passed on and shared
 // without copying, and a change is a new set from With. The zero value is
 // valid and behaves conservatively: Has reports false for everything, so
-// consumers fall back to the most compatible emission.
+// consumers fall back to the most compatible emission. A render, validation or
+// planning request to a built-in target takes the zero value as facts left out,
+// and uses the dialect's preset ([ForDialect]).
 //
 // Some capabilities relate to each other: a capability may require another
 // (IF EXISTS on constraint drops presupposes the generic DROP CONSTRAINT
@@ -4332,10 +4334,9 @@ func buildSQLite324() Capabilities {
 }
 
 // SQLServer2022 is the preset for the portable SQL Server/Azure SQL DDL subset
-// Ptah targets initially: schemas, tables, IDENTITY columns, CHECK/UNIQUE/FK
-// constraints, indexes, views, and triggers are available; standalone sequence
-// objects, native enum, PostgreSQL RLS, extension, and advisory-lock surfaces
-// are not.
+// Ptah targets: schemas, tables, IDENTITY columns, CHECK/UNIQUE/FK constraints,
+// indexes, views, triggers and standalone sequences are available; native enum,
+// PostgreSQL RLS, extension, and advisory-lock surfaces are not.
 //
 // Object kinds, measured live on SQL Server product version 17.0.4065.4 (the
 // image docker-compose.yaml pins): CREATE VIEW, CREATE FUNCTION and

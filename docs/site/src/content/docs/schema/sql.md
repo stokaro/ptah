@@ -548,9 +548,15 @@ refuse:
 Dropping or renaming a column that an index, a constraint, a partition key,
 a view, a policy, a trigger or another table's foreign key still names can
 be refused with the name of the dependent object. Drop the object first or
-declare the column under its final name. Column grants follow the column
+declare the column under its final name. On MySQL, MariaDB and SQL Server a
+foreign key written on the column itself also blocks `DROP COLUMN`; drop the
+key first. Column grants follow the column
 through a rename and end when the column is dropped. A rename also keeps the
 generated name of the column's own unique key on PostgreSQL, MySQL and MariaDB.
+On MySQL and MariaDB the index the server built for a foreign key covers the
+renamed column and keeps its name. The server keeps this index when you drop
+the key, and `DROP COLUMN` takes the column out of it. An index left without a
+column is gone.
 
 Line comments between index key parts, routine parameters and routine header
 clauses are ignored when the statement is rendered. Comments inside a stored
@@ -1359,6 +1365,17 @@ the column list takes a column or a function of one column, as in
 `PRIMARY KEY (toDate(ts), id)`. Write any other expression in the `ORDER BY`
 after the engine.
 
+A table takes one primary key. A file that adds a second one is refused at the
+statement that adds it: a `CREATE TABLE` with two keys, on its columns or beside
+them, and an `ALTER TABLE` that adds a key, or a column with one, to a table that
+has a key. On ClickHouse, the columns that say `PRIMARY KEY` form one key, and a
+`PRIMARY KEY` clause beside them is refused.
+
+One `ALTER TABLE` may replace the key. PostgreSQL, YugabyteDB, MySQL and MariaDB
+drop the old key first, wherever the drop stands in the statement, and so does
+the reader: `ADD COLUMN c int PRIMARY KEY, DROP CONSTRAINT a_pkey` leaves the key
+over `c`. On CockroachDB, write the drop before the new key.
+
 On SQLite, an unnamed `UNIQUE` constraint matches the live key by its columns.
 SQLite's internal `sqlite_autoindex_...` name remains available for selection.
 
@@ -1616,6 +1633,12 @@ Each path is relative to the file that writes it and must stay inside the entry
 point's directory. Symbolic links must also resolve inside that directory.
 An absolute path, a path that climbs out with `..`, a missing
 file, one that is not `.sql`, and a cycle are each refused by name.
+
+A file that several files import runs once for each import, so its statements
+must allow that, as `CREATE TABLE IF NOT EXISTS` does. Import a shared file
+once, before the files that need it. A chain may nest 32 levels. It may read
+files it has already read 20,000 times, up to 16 MiB in all. Ptah refuses a
+chain that goes further.
 
 ## Diff two SQL files locally
 

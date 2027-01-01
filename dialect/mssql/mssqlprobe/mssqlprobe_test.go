@@ -120,6 +120,30 @@ func TestNormalizeObjects_AttachesTheServersSpelling(t *testing.T) {
 	c.Assert(script.execs[2], qt.Equals, "ROLLBACK TRANSACTION ptah_policy_probe")
 }
 
+// A policy that gains a filter on another table is asked about the filter the
+// database holds, and about that one alone: the added filter can bind a table
+// the plan has not created yet, and it keeps its declared arguments.
+func TestNormalizeObjects_AsksAboutAnUnchangedPredicateBesideAChange(t *testing.T) {
+	c := qt.New(t)
+	script := &server{stored: []driver.Value{"app", "orders", "([rls].[fn](CONVERT([int],[tenant])+(0)))", "FILTER", ""}}
+	db := dbtest.OpenWithExec(t, script.query, script.exec)
+	added := mssqlschema.Predicate{Type: mssqlschema.Filter, Function: function, Arguments: []string{"CAST(n AS int)"},
+		Table: mssqlschema.ObjectName{Schema: "app", Name: "invoices"}}
+	asked := request(c, session{db: db.SQL}, "tenant")
+	policy := must.Must(mssqlschema.DesiredSecurityPolicyObject(ref, mssqlschema.DesiredSecurityPolicy{
+		Predicates: []mssqlschema.Predicate{added, filter("CAST(tenant AS int) + 0")}}))
+	policy.Targets = []string{"sqlserver"}
+	asked.Desired.Objects = must.Must(schemaext.NewObjects(policy))
+
+	result, err := mssqlprobe.Service{}.NormalizeObjects(t.Context(), asked)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(declared(c, result).Normalized, qt.DeepEquals, []mssqlschema.Predicate{added, filter("CONVERT([int],[tenant])+(0)")})
+	c.Assert(script.execs, qt.HasLen, 3)
+	c.Assert(script.execs[1], qt.Contains, "ON [app].[orders]")
+	c.Assert(script.execs[1], qt.Not(qt.Contains), "invoices")
+}
+
 // What the probe cannot answer leaves the declaration as it was: a
 // declaration that agrees offline is not probed, a statement the server
 // refuses and a session that declines a transaction answer nothing.

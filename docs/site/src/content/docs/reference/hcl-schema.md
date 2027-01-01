@@ -197,7 +197,7 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `range` | PostgreSQL `subtype`, `subtype_opclass`, `collation`, `canonical`, `subtype_diff`, and `multirange_type_name`. Writing one of the optional attributes as `""` says the range has none; omitting it says nothing about it, so a range that already carries one keeps it. |
 | `hypertable` | TimescaleDB partitioning of the table the label names: `column`, and optionally `chunk_interval`, `if_not_exists` and the `schema` holding the table. The table may sit in another file of the schema directory; without a schema, the label names the one table of that name. |
 | `continuous_aggregate` | TimescaleDB continuous aggregate: `as` for the `SELECT` it materializes, and optionally `materialized_only`, a comment and the `schema` holding it. |
-| `synonym` | SQL Server alias: `target`, plus the `schema` the alias lives in and a comment. |
+| `synonym` | SQL Server or Oracle alias: `target`, plus the `schema` the alias lives in and a comment. |
 | `extended_property` | SQL Server named value: `value`, and the object it is attached to as `schema`, `table` and `column`. |
 | `coordination_node` | A block the [YDB provider](../../extend/providers/ydb/) claims: a YDB coordination node, with `schema` and the settings of the [`//ptah:schema:coordinationnode`](../../extend/providers/ydb/declarations/#ptahschemacoordinationnode) annotation as strings. Ptah reads it only when a command selects the provider. |
 | `data` | A table reference with inline `rows` or a YAML `file` relative to the HCL file. Omit `keys` to use the table's primary key. See [row comparison modes](../../versioned/reference-data/#row-comparison-modes). |
@@ -462,11 +462,35 @@ the index or key and `each.value` for the item. For example, a `permission`
 block with `for_each = [table.t, table.u]` and `for = each.value` grants the
 same privileges on both tables.
 
+A `dynamic "<type>"` block repeats a nested block once per element of `for_each`:
+
+```hcl
+table "orders" {
+  schema = schema.main
+  column "price" { type = int }
+  column "quantity" { type = int }
+  dynamic "check" {
+    for_each = { price = 0, quantity = 1 }
+    iterator = limit
+    labels   = ["${limit.key}_minimum"]
+    content {
+      expr = "${limit.key} >= ${limit.value}"
+    }
+  }
+}
+```
+
+This declares the checks `price_minimum` and `quantity_minimum`. `labels` names the
+generated block and `content` holds its body. Read the element as
+`<iterator>.value` and its key or index as `<iterator>.key`. Without `iterator`, the
+name is the block type, here `check`. The Atlas community CLI accepts a `dynamic`
+block in a schema file and generates nothing from it.
+
 Ptah limits nesting to 256 levels and evaluated locals to 4 MiB, including
 collection entries. The diagnostic identifies the file and position.
 
-Attribute values are evaluated. A function call resolves against the function
-set, a `var.` or `local.` reference resolves against the blocks above, and
+Attribute values are evaluated. A function call resolves against
+[the function set](#functions), a `var.` or `local.` reference resolves against the blocks above, and
 an unresolved expression in a text attribute reports an error at its source
 position. Boolean attributes treat `null` as omitted, including when a variable
 or local supplies it. A conditional column reference such as
@@ -481,6 +505,14 @@ PostgreSQL accepts aliases such as
 `double_precision` and `varying_character(255)`. ClickHouse type constructors
 take HCL strings such as `DateTime64(3, "UTC")`, which render as SQL string
 literals. Use `sql("...")` for verbatim SQL type text.
+
+### Functions
+
+An expression in a schema file can call these functions:
+
+<!-- BEGIN GENERATED HCL FUNCTIONS -->
+`abs`, `alltrue`, `can`, `ceil`, `chomp`, `chunklist`, `coalescelist`, `compact`, `concat`, `contains`, `csvdecode`, `distinct`, `element`, `empty`, `endswith`, `flatten`, `floor`, `format`, `formatdate`, `formatlist`, `indent`, `index`, `join`, `jsondecode`, `jsonencode`, `keys`, `length`, `log`, `lower`, `max`, `merge`, `min`, `parseint`, `pow`, `print`, `range`, `regex`, `regexall`, `regexpescape`, `regexreplace`, `replace`, `reverse`, `setintersection`, `setproduct`, `setsubtract`, `setunion`, `signum`, `slice`, `sort`, `split`, `startswith`, `strrev`, `substr`, `timeadd`, `title`, `tobool`, `tolist`, `tonumber`, `toset`, `tostring`, `trim`, `trimprefix`, `trimspace`, `trimsuffix`, `try`, `upper`, `urlescape`, `urlqueryset`, `urlsetpath`, `urluserinfo`, `values`, `yamldecode`, `yamlencode`, `yamlmerge`, `zipmap`
+<!-- END GENERATED HCL FUNCTIONS -->
 
 ## Go annotation parity
 

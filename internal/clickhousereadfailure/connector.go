@@ -141,14 +141,18 @@ func (c *connector) Driver() driver.Driver { return c.driver }
 type explainingConn struct {
 	driverConn
 	origin Origin
+	// prepared is the text of the last statement the connection prepared, whose
+	// rows the commit of its transaction sends.
+	prepared string
 }
 
 // QueryContext runs the read and explains its failure, and returns rows
 // whose failures are explained too.
 func (c *explainingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	rows, err := c.driverConn.QueryContext(ctx, query, args)
+	origin := c.origin.running(query)
 	if err != nil {
-		return nil, Explain(err, c.origin)
+		return nil, Explain(err, origin)
 	}
 	full, ok := rows.(driverRows)
 	if !ok {
@@ -156,14 +160,14 @@ func (c *explainingConn) QueryContext(ctx context.Context, query string, args []
 		// database/sql and change how a row scans, so they pass as they are.
 		return rows, nil
 	}
-	return &explainingRows{driverRows: full, origin: c.origin}, nil
+	return &explainingRows{driverRows: full, origin: origin}, nil
 }
 
 // ExecContext runs the statement and names the limit that stops it.
 func (c *explainingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	result, err := c.driverConn.ExecContext(ctx, query, args)
 	if err != nil {
-		return nil, explain(err, c.origin, "the statement")
+		return nil, explain(err, c.origin.running(query), "the statement")
 	}
 	return result, nil
 }
@@ -171,9 +175,11 @@ func (c *explainingConn) ExecContext(ctx context.Context, query string, args []d
 // PrepareContext prepares the statement, which clickhouse-go sends to the
 // server, and names the limit that stops it.
 func (c *explainingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	c.prepared = query
 	stmt, err := c.driverConn.PrepareContext(ctx, query)
+	origin := c.origin.running(query)
 	if err != nil {
-		return nil, explain(err, c.origin, "the statement")
+		return nil, explain(err, origin, "the statement")
 	}
 	full, ok := stmt.(driverStmt)
 	if !ok {
@@ -181,7 +187,7 @@ func (c *explainingConn) PrepareContext(ctx context.Context, query string) (driv
 		// statement lacks.
 		return stmt, nil
 	}
-	return &explainingStmt{driverStmt: full, origin: c.origin}, nil
+	return &explainingStmt{driverStmt: full, origin: origin}, nil
 }
 
 // Prepare is [explainingConn.PrepareContext] without a context. database/sql
@@ -196,7 +202,8 @@ func (c *explainingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (dr
 	if err != nil {
 		return nil, explain(err, c.origin, "the statement")
 	}
-	return &explainingTx{Tx: tx, origin: c.origin}, nil
+	c.prepared = ""
+	return &explainingTx{Tx: tx, conn: c}, nil
 }
 
 // Begin is [explainingConn.BeginTx] with default options, for a caller of the
@@ -210,13 +217,13 @@ func (c *explainingConn) Begin() (driver.Tx, error) {
 // database/sql looks for no optional interface on a transaction.
 type explainingTx struct {
 	driver.Tx
-	origin Origin
+	conn *explainingConn
 }
 
 // Commit commits the transaction. clickhouse-go sends the rows of the
 // statement the transaction prepared here, so a limit can stop it.
 func (t *explainingTx) Commit() error {
-	return explain(t.Tx.Commit(), t.origin, "the statement")
+	return explain(t.Tx.Commit(), t.conn.origin.running(t.conn.prepared), "the statement")
 }
 
 // explainingStmt is a prepared statement whose failures name the limit that

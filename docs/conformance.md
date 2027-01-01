@@ -634,25 +634,17 @@ This closes
 [`stokaro/ptah#1241`](https://github.com/stokaro/ptah/issues/1241) item 5
 without weakening the retained edited-file refusal in item 6.
 
-### `migrate lint` does not require `--dev-url`
+### `migrate lint` requires `--dev-url`
 
-Found while measuring the scope selector, and left open rather than widened into
-that change. Atlas CE marks `--dev-url` required on `migrate lint`;
-`ptah-compat` registers it as an ordinary flag and lints without it.
-
-Measured 2026-08-08 in a directory holding a hashed `./migrations`, exit status
-read on its own line after a redirect:
+Atlas CE marks `--dev-url` required on `migrate lint`, and so does `ptah-compat`:
 
 | | Atlas CE v1.3.0 | Ptah |
 | --- | --- | --- |
-| `migrate lint --dir file://migrations --latest 1`, no `--dev-url` | 1, `required flag(s) "dev-url" not set` | **0**, lints and reports |
+| `migrate lint --dir file://migrations --latest 1`, no `--dev-url` | 1, `required flag(s) "dev-url" not set` | 1, the same text |
 
-This is a `ptah-compat exits 0 where Atlas CE exits 1` cell, and it predates the
-scope selector: the same two answers come back on the commit before it. It is
-recorded here rather than fixed in the same change, because the flag's
-requiredness is a separate decision from what a run's scope is — Ptah's linter
-can analyze SQL text with no dev database, so making the flag required deletes a
-capability and needs the `PTAH_*` treatment of its own.
+Ptah's linter can analyze SQL text with no dev database.
+`PTAH_ATLAS_LINT_WITHOUT_DEV_URL=1` keeps that capability reachable; see
+[the migrate commands](site/src/content/docs/atlas/migrate-commands.md).
 
 ### A relative `--to file://../schema.sql` is refused, the same file absolutely is not — closed
 
@@ -1102,12 +1094,10 @@ names in the dev database's current schema when the dev URL pins no
 and asked for its current schema. A dev URL that pins `search_path` leaves the
 names bare on both binaries.
 
-Not yet wired, and named so the gap is not mistaken for coverage:
-`migrate checkpoint`, `migrate down`, `migrate test`, `schema test`,
-`schema plan new` and `schema plan validate` register `--dev-url` and still hand
-a `docker://` value to the database connector. Atlas CE v1.3.0 answers
-`unknown flag: --dev-url` on all six — measured — so no parity cell is open on
-them and there is no wording to copy.
+`migrate checkpoint`, `migrate down`, `migrate test`, `schema test` and `schema plan
+validate` start the container of a `docker://` dev URL too. Atlas CE v1.3.0 answers
+`unknown flag: --dev-url` on them, so no parity cell is open and there is no wording
+to copy. `schema plan new` saves its plan without starting a container, and says so.
 
 ### `docker://postgis` and `docker://pgvector` start their projects' images
 
@@ -1999,9 +1989,7 @@ A declaration that leaves an attribute out is not read as asking for the
 attribute to be removed. That is the comparator's rule for every attribute a
 declaration may omit, and it is chosen rather than incidental: inverting it
 would make adopting Ptah over an existing database drop things nobody named.
-The rule is stated where it is applied, in `domainChanges`
-(`migration/schemadiff/internal/compare/usertypes.go`), and `rangeChanges`
-follows it.
+The rule is applied to domains and ranges in `feature/pgtype/typecompare`.
 
 The rule has a cost, and where it is still paid is worth stating rather than
 leaving to be discovered. For an attribute the model carries as a bare string,
@@ -2411,7 +2399,7 @@ empty-value validation. Shared format normalization is unchanged. Native
 `ptah schema inspect --format hcl|sql|json` still renders the named format,
 with exact process tests guarding SQL and JSON over empty and populated SQLite.
 
-### `migrate new` writes the name it was given
+### `migrate new` and `migrate diff` write the name they were given
 
 Findings 8.6 and 8.7 of the same register: the Atlas-layout file name is
 `<version>_<name>.sql` composed from the name verbatim on that binary, and Ptah
@@ -2424,10 +2412,14 @@ checksum for the same command. Measured, each binary in its own directory:
 | `"add users table"` | `<version>_add users table.sql` | `<version>_add-users-table.sql` | matches |
 | `"add_users.sql"` | `<version>_add_users.sql.sql` | `<version>_add_userssql.sql` | matches |
 
+`migrate diff` composes its file names with the same code, in the Atlas layout
+and in each external one, so one name gives one spelling on both verbs. A plan
+split into several files adds the suffix of each part to that name.
+
 That binary reads a directory Ptah writes this way at exit 0, and Ptah reads its
 own back at exit 0.
 
-Two rules survive, and both are deliberate:
+These rules survive, and each is deliberate:
 
 - Leading and trailing whitespace is still trimmed. That binary keeps it —
   `migrate new "  padded  "` writes `<version>_  padded  .sql` — but a file name
@@ -2438,8 +2430,18 @@ Two rules survive, and both are deliberate:
   one suffix does that today: `migrationfile.ParseAtlasFileName` reads
   `<version>_x.down.sql` as the down half of a pair, because Atlas importers emit
   that spelling for golang-migrate directories.
+- A control character is refused, as in an external layout. A listing of the
+  directory does not show the character as it is, so a reader cannot tell the
+  name from another one. A line break also breaks the directory: `atlas.sum`
+  holds one file on each line, and `migrate validate` then reports a checksum
+  mismatch.
 
-That second rule is stricter than the pinned binary, which writes
+An omitted name leaves the version alone in the Atlas layout, `<version>.sql`,
+as on that binary. In an external layout `migrate new` refuses an omitted name,
+and `migrate diff` writes `migration` in its place, because golang-migrate and
+Goose read a version only in front of an underscore.
+
+The rule about `.down` is stricter than the pinned binary, which writes
 `<version>_x.down.sql` at exit 0 and reads it back as a pending migration at exit
 0. Refusing to write it does **not** close the reader gap: measured on
 2026-08-08, a directory that binary wrote that way makes `ptah-compat migrate

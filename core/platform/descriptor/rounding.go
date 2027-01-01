@@ -65,8 +65,8 @@ type Rounding struct {
 	Arrays string `json:"arrays,omitempty"`
 	// CodePage is the condition for a national character type under one that
 	// holds the characters of a code page ([Comparison.CodePageText]), with
-	// the placeholders RoundTrip has and {collation}. It compares bytes rather than text: a
-	// collation that ignores case or accents reads a replaced character as
+	// the placeholders {column}, {type} and {collation}, and {held} where the
+	// condition needs it. It compares bytes rather than text: a collation that ignores case or accents reads a replaced character as
 	// the one it replaced. The conversion has to run in the collation the
 	// column takes after the change, not the one it holds: on SQL Server an
 	// ALTER COLUMN without COLLATE takes the database's default. Such as
@@ -234,6 +234,7 @@ func (r Rounding) conditionsProblem() error {
 		{"a round trip", r.RoundTrip, []string{RoundingColumn, RoundingType, RoundingHeld}},
 		{"a conversion between a time and a number", r.TimeAndNumber, []string{RoundingColumn, RoundingType, RoundingHeld}},
 		{"an array", r.Arrays, []string{RoundingColumn}},
+		{"a code page", r.CodePage, []string{RoundingColumn, RoundingType, RoundingCollation}},
 	}
 	for _, stated := range conditions {
 		if stated.condition == "" {

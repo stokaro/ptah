@@ -81,8 +81,14 @@ step, install Graphviz, and then run the single recursive contour:
 ```bash
 go run ./internal/cmd/testcontour \
   --tags integration \
-  --timeout 75m
+  --timeout 8h
 ```
+
+`--timeout` limits each package's test binary. The root package,
+`ptah.run/integration`, holds most of the tests, and the shards of one CI run
+take about seven hours together. A shorter limit stops an undivided run before
+its last tests start. To run a part, use `--shard` and `--shards` with the limit
+that [the workflow](../.github/workflows/go-integration-tests.yml) passes.
 
 A push or a pull request runs the same contour split across parallel shards,
 each started as `--shard I --shards N`. Each shard lists every test with `go
@@ -313,18 +319,18 @@ docker compose --profile test run --rm ptah-tester --report=json --databases=pos
 
 ### Main Test Command
 
-- `--report` - Report format: `txt`, `json`, or `html` (default: `txt`)
+- `--report` - Report format: `stdout`, `txt`, `json`, or `html`, or several separated by commas (default: `stdout`, which prints the report and writes no file)
+- `--output` - Directory for report files (default: `/app/reports`, a path of the container image). Set it when you run the binary on a workstation with a format that writes a file
 - `--databases` - Comma-separated list of databases to test (default: `postgres,mysql,mariadb,cockroachdb,yugabytedb`; SQL Server is opt-in via `sqlserver` or `mssql`)
 - `--scenarios` - Comma-separated list of specific scenarios to run (default: all)
 - `--verbose` - Enable verbose output
 
 ### List Command
 
-The `list` subcommand helps you discover available test scenarios:
+The `list` subcommand shows every scenario. Two flags narrow it:
 
 - `--static` - Show only static scenarios (traditional migration tests)
 - `--dynamic` - Show only dynamic scenarios (versioned entity evolution tests)
-- `--all` - Show all scenarios (default)
 
 The runner prints the scenario and database before each run. Each scenario
 has a five-minute deadline by default, including database setup and cleanup.
@@ -333,7 +339,7 @@ worker still holds the database, the runner marks the remaining scenarios on
 that database as failed and continues with the next database. A recovered
 panic lets the next scenario run on the same database.
 
-Reports are automatically saved to `/app/reports` inside the container and mapped to `./integration/reports` on the host.
+The `txt`, `json` and `html` formats write a file to `/app/reports` inside the container, which is mapped to `./integration/reports` on the host.
 
 ## Report Formats
 

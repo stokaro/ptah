@@ -281,11 +281,11 @@ func part(value string) objectidentity.Part {
 	return objectidentity.Part{Source: value, Normalized: value}
 }
 
-// loose is a name without its case and its trailing spaces. SQL Server keeps
-// two names apart that differ in more than that under every collation, so two
-// properties whose loose names differ are never one. It orders properties and
-// checks that the two operands of a change can be one property; it keys
-// nothing, since under a case-sensitive collation [B] and [b] are two schemas.
+// loose is a name without its case and its trailing spaces, and it orders
+// properties. It says nothing about which names are one: under a
+// case-sensitive collation [B] and [b] are two schemas, and under an
+// accent-insensitive one, such as Latin1_General_CI_AI, [Café] and [Cafe] are
+// one table.
 func loose(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
 
 // DesiredObject records one declared property.

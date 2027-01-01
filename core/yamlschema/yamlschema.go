@@ -17,7 +17,7 @@
 //	if err != nil {
 //		return err
 //	}
-//	statements, err := renderer.GetOrderedCreateStatements(db, "postgres")
+//	statements, err := builtin.GetOrderedCreateStatements(db, "postgres")
 //
 // ptah/core/schemasource covers the other direction, running an external
 // program that writes YAML, HCL, or SQL to its standard output. It parses that
@@ -237,7 +237,7 @@ type tableSpec struct {
 	ProtoName   stringScalar `yaml:"proto_name"`
 	Engine      stringScalar `yaml:"engine"`
 	Comment     stringScalar `yaml:"comment"`
-	PrimaryKey  stringList   `yaml:"primary_key"`
+	PrimaryKey  columnList   `yaml:"primary_key"`
 	// PrimaryKeyWithoutOverlaps applies WITHOUT OVERLAPS to the last column of
 	// primary_key, a range or multirange (PostgreSQL 18). It is read by
 	// temporalFlag, which refuses a key written with no value.
@@ -314,9 +314,9 @@ func indexScalar(s *stringScalar) string {
 
 type indexSpec struct {
 	Name      stringScalar  `yaml:"name"`
-	Fields    stringList    `yaml:"fields"`
-	Columns   stringList    `yaml:"columns"`
-	Include   stringList    `yaml:"include"`
+	Fields    columnList    `yaml:"fields"`
+	Columns   columnList    `yaml:"columns"`
+	Include   columnList    `yaml:"include"`
 	Unique    bool          `yaml:"unique"`
 	Comment   stringScalar  `yaml:"comment"`
 	Type      *stringScalar `yaml:"type"`
@@ -338,10 +338,10 @@ type constraintSpec struct {
 	Table           stringScalar `yaml:"table"`
 	UsingMethod     stringScalar `yaml:"using"`
 	CheckExpression stringScalar `yaml:"check"`
-	Columns         stringList   `yaml:"columns"`
+	Columns         columnList   `yaml:"columns"`
 	ForeignTable    stringScalar `yaml:"foreign_table"`
 	ForeignColumn   stringScalar `yaml:"foreign_column"`
-	ForeignColumns  stringList   `yaml:"foreign_columns"`
+	ForeignColumns  columnList   `yaml:"foreign_columns"`
 	// WithoutOverlaps applies WITHOUT OVERLAPS to the last column of a PRIMARY
 	// KEY or UNIQUE, and Period applies PERIOD to the last columns of a
 	// FOREIGN KEY (PostgreSQL 18). Both are read by temporalFlag.
@@ -628,6 +628,8 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 	if err := d.addOwnerDocuments(ctx, db, owners, data, filename); err != nil {
 		return nil, err
 	}
+	// Once every owner has said which tables take their columns from another.
+	nameKeyColumnsAsDeclared(db)
 	// Once every owner has declared what it reads, each narrows the claim
 	// by what the document declares of its models.
 	ownerCoverage, err := owners.Cover(db.FeatureCoverage, db.FeatureObjects)
@@ -717,7 +719,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 			},
 			Engine:     string(table.Engine),
 			Comment:    string(table.Comment),
-			PrimaryKey: cleanStrings(table.PrimaryKey),
+			PrimaryKey: table.PrimaryKey.named(),
 
 			Checks:    cleanStrings(stringList(table.Checks)),
 			CustomSQL: string(table.CustomSQL),
@@ -964,13 +966,13 @@ func ownedIndex(owners yamlext.Set, key, structName string, spec indexSpec) (boo
 	if !owned {
 		return false, nil
 	}
-	if len(cleanStrings(spec.Fields)) == 0 && len(cleanStrings(spec.Columns)) == 0 {
+	if len(spec.Fields.named()) == 0 && len(spec.Columns.named()) == 0 {
 		return true, fmt.Errorf("index %q requires fields", key)
 	}
 	if structName == "" && string(spec.TableName) == "" {
 		return true, fmt.Errorf("top-level index %q requires table", key)
 	}
-	if len(cleanStrings(spec.Include)) != len(spec.Include) {
+	if len(spec.Include.named()) != len(spec.Include) {
 		return true, fmt.Errorf("index %q names an empty include column", key)
 	}
 	var uncarried []string
@@ -1000,9 +1002,9 @@ func ownedIndex(owners yamlext.Set, key, structName string, spec indexSpec) (boo
 }
 
 func buildIndex(owners yamlext.Set, key, structName string, spec indexSpec) (schemamodel.Index, error) {
-	fields := cleanStrings(spec.Fields)
+	fields := spec.Fields.named()
 	if len(fields) == 0 {
-		fields = cleanStrings(spec.Columns)
+		fields = spec.Columns.named()
 	}
 	if len(fields) == 0 {
 		return schemamodel.Index{}, fmt.Errorf("index %q requires fields", key)
@@ -1012,7 +1014,7 @@ func buildIndex(owners yamlext.Set, key, structName string, spec indexSpec) (sch
 	}
 	var include []string
 	if len(spec.Include) > 0 {
-		include = cleanStrings(spec.Include)
+		include = spec.Include.named()
 		if len(include) != len(spec.Include) {
 			return schemamodel.Index{}, fmt.Errorf("index %q names an empty include column", key)
 		}
@@ -1085,7 +1087,7 @@ func buildConstraint(key, structName, tableName string, spec constraintSpec) (sc
 		constraintTable = tableName
 	}
 	constraintType := strings.ToUpper(string(spec.Type))
-	columns := cleanStrings(spec.Columns)
+	columns := spec.Columns.named()
 	if err := validateConstraint(key, structName, constraintTable, constraintType, columns, spec); err != nil {
 		return schemamodel.Constraint{}, err
 	}
@@ -1100,7 +1102,7 @@ func buildConstraint(key, structName, tableName string, spec constraintSpec) (sc
 		Columns:         columns,
 		ForeignTable:    string(spec.ForeignTable),
 		ForeignColumn:   string(spec.ForeignColumn),
-		ForeignColumns:  cleanStrings(spec.ForeignColumns),
+		ForeignColumns:  spec.ForeignColumns.named(),
 		OnDelete:        string(spec.OnDelete),
 		OnUpdate:        string(spec.OnUpdate),
 		Comment:         string(spec.Comment),
@@ -1191,7 +1193,7 @@ func validateConstraint(key, structName, tableName, constraintType string, colum
 // foreign_column and foreign_columns, one would be dropped without a word, and
 // a list of another length names a key the server refuses.
 func validateForeignKeyColumns(key string, columns []string, spec constraintSpec) error {
-	foreignColumns := cleanStrings(spec.ForeignColumns)
+	foreignColumns := spec.ForeignColumns.named()
 	switch {
 	case spec.ForeignTable == "" || (spec.ForeignColumn == "" && len(foreignColumns) == 0):
 		return fmt.Errorf("constraint %q requires foreign_table and foreign_column or foreign_columns", key)

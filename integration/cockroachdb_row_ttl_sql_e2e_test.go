@@ -44,6 +44,37 @@ func TestSchemaApplySetsARowLevelTTLWrittenInSQLE2E(t *testing.T) {
 	c.Assert(rowTTLParametersHeld(c, target, "events"), qt.Equals, "")
 }
 
+// TestSchemaApplyOfAFractionalRowLevelTTLConverges_HappyPathE2E declares
+// expiry intervals with a point, reads what the server stored, and plans
+// once more. The server rounds each to the microsecond, and a comparison that
+// loses one plans the same policy after every apply.
+func TestSchemaApplyOfAFractionalRowLevelTTLConverges_HappyPathE2E(t *testing.T) {
+	tests := []struct{ declared, held string }{
+		{declared: "4.1 hours", held: "04:06:00"},
+		{declared: "2.3 hours", held: "02:18:00"},
+		{declared: "1001 milliseconds", held: "00:00:01.001"},
+		{declared: "1.0000025 seconds", held: "00:00:01.000003"},
+		{declared: "PT8.7M", held: "00:08:42"},
+		{declared: "01:00:01.", held: "01:00:01"},
+	}
+	for _, test := range tests {
+		t.Run(test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			target := declaredSchemaTarget(c, dbtarget.CockroachDB)
+			file := writeDeclaredSchemaFile(c, "schema.sql",
+				"CREATE TABLE events (id INT8 PRIMARY KEY) WITH (ttl_expire_after = '"+test.declared+"');\n")
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+			settled := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(rowTTLParametersHeld(c, target, "events"), qt.Contains, "ttl_expire_after='"+test.held+"':::INTERVAL")
+			c.Assert(settled.ExitCode, qt.Equals, 0, historyComment(settled))
+			c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+		})
+	}
+}
+
 // rowTTLParametersHeld is the table's ttl storage parameters, in name order,
 // as pg_class.reloptions holds them on CockroachDB.
 func rowTTLParametersHeld(c *qt.C, database, table string) string {

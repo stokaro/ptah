@@ -82,7 +82,16 @@ func LoadWithRoots(path string, roots *x509.CertPool) (*x509.CertPool, error) {
 }
 
 // readPEM reads at most MaxSize bytes of a regular file.
+//
+// The path is checked before it is opened, because opening a pipe for reading
+// waits on Unix until something opens it for writing, and no deadline reaches
+// that wait. The opened file is checked again, so a path that changes between
+// the two steps is still judged by what is read. A path that cannot be
+// examined goes on to the open, which reports the reason.
 func readPEM(path, kind string) ([]byte, error) {
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s %s %w", kind, path, ErrNotRegularFile)
+	}
 	// #nosec G304 -- the path is the operator's own CA bundle; reading it is the purpose.
 	file, err := os.Open(path)
 	if err != nil {

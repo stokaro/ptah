@@ -17,6 +17,7 @@ var (
 	tenant   = mssqlschema.ObjectName{Schema: "rls", Name: "fn_tenant"}
 	orders   = mssqlschema.ObjectName{Schema: "app", Name: "orders"}
 	invoices = mssqlschema.ObjectName{Schema: "app", Name: "invoices"}
+	cafe     = mssqlschema.ObjectName{Schema: "app", Name: "Cafe"}
 	off      = false
 )
 
@@ -36,12 +37,18 @@ func declared(predicates ...mssqlschema.Predicate) *mssqlschema.DesiredSecurityP
 	return &mssqlschema.DesiredSecurityPolicy{Predicates: predicates}
 }
 
+// serverSpelled is a declaration that carries the server's spelling of its
+// predicates.
+func serverSpelled(predicates, normalized []mssqlschema.Predicate) *mssqlschema.DesiredSecurityPolicy {
+	return &mssqlschema.DesiredSecurityPolicy{Predicates: predicates, Normalized: normalized}
+}
+
 // TestEdit pins the statements a change needs, measured on SQL Server 2025:
 // schema binding and replication are changed by dropping and creating the
-// policy, a slot spelled the same on both sides is altered, a drop that frees
-// a slot an addition takes under another spelling goes first in a statement
-// of its own, and the state is set before the predicates when the policy is
-// disabled and after them when it is enabled.
+// policy, a slot spelled the same on both sides is altered, a drop that may free
+// a slot an addition takes goes first in a statement of its own, and the state
+// is set before the predicates when the policy is disabled and after them when
+// it is enabled.
 func TestEdit(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -74,6 +81,32 @@ func TestEdit(t *testing.T) {
 			Before: observed(true, filter(orders, "[tenant_id]")), After: declared(filter(mssqlschema.ObjectName{Schema: "APP", Name: "Orders"}, "tenant_id"))},
 			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(orders, "[tenant_id]")},
 				Adds: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "APP", Name: "Orders"}, "tenant_id")}, SeparateDrops: true}},
+		// One table under a collation that ignores accents.
+		{name: "a table spelled without its accent", wantStatements: 2, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(mssqlschema.ObjectName{Schema: "app", Name: "Café"}, "[tenant_id]")), After: declared(filter(cafe, "owner_id"))},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "app", Name: "Café"}, "[tenant_id]")},
+				Adds: []mssqlschema.Predicate{filter(cafe, "owner_id")}, SeparateDrops: true}},
+		{name: "a filter moved to another table", wantStatements: 1, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(orders)), After: declared(filter(invoices))},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(orders)}, Adds: []mssqlschema.Predicate{filter(invoices)}}},
+		{name: "a filter moved to a table of another schema", wantStatements: 1, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(cafe)), After: declared(filter(mssqlschema.ObjectName{Schema: "sales", Name: "Café"}))},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(cafe)},
+				Adds: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "sales", Name: "Café"})}}},
+		// One table under Finnish_Swedish_CI_AI.
+		{name: "a table spelled with w for v", wantStatements: 2, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(invoices)), After: declared(filter(mssqlschema.ObjectName{Schema: "app", Name: "inwoices"}))},
+			want: mssqldiff.Edit{Drops: []mssqlschema.Predicate{filter(invoices)},
+				Adds: []mssqlschema.Predicate{filter(mssqlschema.ObjectName{Schema: "app", Name: "inwoices"})}, SeparateDrops: true}},
+		{name: "a rewritten argument the server spelled", wantStatements: 1, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(orders, "CONVERT([int],[tenant])+(0)")), After: serverSpelled(
+				[]mssqlschema.Predicate{filter(orders, "CAST(tenant AS int) + 0"), filter(invoices)},
+				[]mssqlschema.Predicate{filter(orders, "CONVERT([int],[tenant])+(0)"), filter(invoices)})},
+			want: mssqldiff.Edit{Adds: []mssqlschema.Predicate{filter(invoices)}}},
+		{name: "a changed argument the server spelled", wantStatements: 1, change: mssqldiff.SecurityPolicy{
+			Before: observed(true, filter(orders, "CONVERT([int],[tenant])+(0)")), After: serverSpelled(
+				[]mssqlschema.Predicate{filter(orders, "CAST(tenant AS int) + 1")}, []mssqlschema.Predicate{filter(orders, "CONVERT([int],[tenant])+(1)")})},
+			want: mssqldiff.Edit{Alters: []mssqlschema.Predicate{filter(orders, "CAST(tenant AS int) + 1")}}},
 		{name: "a rewritten argument re-sent with another change", wantStatements: 1, change: mssqldiff.SecurityPolicy{
 			Before: observed(true, filter(orders, "CONVERT([int],[tenant])+(0)")), After: declared(filter(orders, "CAST(tenant AS int) + 0"), filter(invoices))},
 			want: mssqldiff.Edit{Alters: []mssqlschema.Predicate{filter(orders, "CAST(tenant AS int) + 0")}, Adds: []mssqlschema.Predicate{filter(invoices)}}},
@@ -84,6 +117,44 @@ func TestEdit(t *testing.T) {
 			edit := test.change.Edit()
 			c.Assert(edit, qt.DeepEquals, test.want)
 			c.Assert(edit.Statements(), qt.Equals, test.wantStatements)
+		})
+	}
+}
+
+// TestEdit_TablesOfOneNameInSomeCollation pairs table names and asks whether a
+// filter that moves from one to the other needs a statement for its drop. Every
+// pair was compared on SQL Server 2022 under the collation named beside it.
+func TestEdit_TablesOfOneNameInSomeCollation(t *testing.T) {
+	tests := []struct {
+		held, declared string
+		want           bool
+	}{
+		// Hungarian_100_CI_AI.
+		{held: "ccs", declared: "cscs", want: true},
+		{held: "addzx", declared: "adzdzx", want: true},
+		{held: "ddzs", declared: "dzsdzs", want: true},
+		{held: "ddzs", declared: "dzdzs"},
+		{held: "meggy", declared: "megygy", want: true},
+		{held: "lly", declared: "LYLY", want: true},
+		{held: "nny", declared: "nyny", want: true},
+		{held: "ssz", declared: "szsz", want: true},
+		{held: "tty", declared: "tyty", want: true},
+		{held: "zzs", declared: "zszs", want: true},
+		{held: "cccs", declared: "ccscs"},
+		// Frisian_100_CI_AI and Welsh_100_CI_AI.
+		{held: "yes", declared: "ies", want: true},
+		{held: "fag", declared: "gaf", want: true},
+		{held: "cs", declared: "ccs"},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" and "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			change := mssqldiff.SecurityPolicy{
+				Before: observed(true, filter(mssqlschema.ObjectName{Schema: "app", Name: test.held})),
+				After:  declared(filter(mssqlschema.ObjectName{Schema: "app", Name: test.declared})),
+			}
+
+			c.Assert(change.Edit().SeparateDrops, qt.Equals, test.want)
 		})
 	}
 }
@@ -129,6 +200,38 @@ func TestAssess(t *testing.T) {
 			effect := mssqldiff.Assess(semantics, test.before, test.after)
 			c.Assert(effect.Access, qt.Equals, test.want)
 			c.Assert(effect.Validate(), qt.IsNil)
+		})
+	}
+}
+
+// TestAssess_ReadsAnArgumentTheServerRewrote assesses a policy that gains a
+// filter on another table while its filter on orders casts its argument. SQL
+// Server stores the cast another way. With the server's spelling in the
+// declaration the filter on orders is unchanged and the change narrows access,
+// or it is changed and the effect is unknown for that reason. Without it nobody
+// can tell, and the reason says so.
+func TestAssess_ReadsAnArgumentTheServerRewrote(t *testing.T) {
+	before := observed(true, filter(orders, "CONVERT([int],[tenant])+(0)"))
+	cast := []mssqlschema.Predicate{filter(orders, "CAST(tenant AS int) + 0"), filter(invoices)}
+	tests := []struct {
+		name  string
+		after *mssqlschema.DesiredSecurityPolicy
+		want  schemaext.AccessEffect
+	}{
+		{name: "the server spells it as stored", after: serverSpelled(cast, []mssqlschema.Predicate{filter(orders, "CONVERT([int],[tenant])+(0)"), filter(invoices)}),
+			want: schemaext.AccessEffect{Access: schemaext.AccessNarrows, Reason: "a FILTER predicate on [app].[invoices] is added"}},
+		{name: "the server spells it another way", after: serverSpelled(cast, []mssqlschema.Predicate{filter(orders, "CONVERT([bigint],[tenant])+(0)"), filter(invoices)}),
+			want: schemaext.AccessEffect{Access: schemaext.AccessUnknown, Reason: "the FILTER predicate on [app].[orders] invokes another function or other arguments, " +
+				"and what a function admits is not known without running it"}},
+		{name: "no server answered", after: declared(cast...),
+			want: schemaext.AccessEffect{Access: schemaext.AccessUnknown, Reason: "the FILTER predicate on [app].[orders] is stored with arguments spelled another way than declared, " +
+				"and Ptah could not tell whether they changed: only the server can compare the two spellings"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(mssqldiff.Assess(identifier.ForDialect("sqlserver"), before, test.after), qt.Equals, test.want)
 		})
 	}
 }

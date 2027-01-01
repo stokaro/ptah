@@ -1001,7 +1001,7 @@ type foldedKey struct {
 
 func (k *foldedKey) kind() string {
 	if k.primary {
-		return "primary key"
+		return primaryKeyKind
 	}
 	return "unique constraint"
 }
@@ -1172,7 +1172,7 @@ func (s *storedNames) claimColumnKeys(table relation, column *ast.ColumnNode) {
 	taken := s.keyNameTaken(table.schema)
 	switch {
 	case column.Primary:
-		s.claimIndexConstraintName(table, "primary key", pgname.PrimaryKey(table.stored, taken), owned)
+		s.claimIndexConstraintName(table, primaryKeyKind, pgname.PrimaryKey(table.stored, taken), owned)
 	case column.Unique:
 		s.claimIndexConstraintName(table, "unique constraint", pgname.Unique(table.stored, []string{stored}, nil, taken), owned)
 	}
@@ -1201,7 +1201,7 @@ func isSerialType(columnType string) bool {
 func constraintKind(kind ast.ConstraintType) string {
 	switch kind {
 	case ast.PrimaryKeyConstraint:
-		return "primary key"
+		return primaryKeyKind
 	case ast.UniqueConstraint:
 		return "unique constraint"
 	case ast.ForeignKeyConstraint:
@@ -1293,7 +1293,10 @@ func (s *storedNames) alterTable(node *ast.AlterTableNode) error {
 	if node.IfExists && !s.taken(relationSpace, table.schema)(table.stored) {
 		return nil
 	}
-	for _, operation := range node.Operations {
+	operations := primaryKeyDropFirst(node.Operations, s.sourcePlatform, func(constraint string) bool {
+		return s.heldConstraint(table, constraint).kind == primaryKeyKind
+	})
+	for _, operation := range operations {
 		if err := s.alterOperation(&table, operation); err != nil {
 			return err
 		}
@@ -1331,8 +1334,7 @@ func (s *storedNames) alterOperation(table *relation, operation ast.AlterOperati
 			return err
 		}
 	case *ast.DropConstraintOperation:
-		written := foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(op.ConstraintName))
-		constraint := s.spaces[spaceKey(constraintSpace, owner)][s.keyIn(constraintSpace, written)]
+		constraint := s.heldConstraint(*table, op.ConstraintName)
 		s.drop(constraintSpace, owner, op.ConstraintName)
 		if constraint.paired {
 			s.drop(relationSpace, table.schema, op.ConstraintName)
@@ -1350,6 +1352,13 @@ func (s *storedNames) alterOperation(table *relation, operation ast.AlterOperati
 		return s.renameTable(table, op.NewName)
 	}
 	return nil
+}
+
+// heldConstraint returns the entry of the constraint of table that a
+// statement writes as name, and the zero entry where table holds none.
+func (s *storedNames) heldConstraint(table relation, name string) storedEntry {
+	written := foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(name))
+	return s.spaces[spaceKey(constraintSpace, table.tableKey())][s.keyIn(constraintSpace, written)]
 }
 
 func (s *storedNames) renameTable(table *relation, newName string) error {
@@ -1393,6 +1402,9 @@ func (s *storedNames) renameOwnedColumn(table, from, to string) {
 		}
 	}
 }
+
+// primaryKeyKind is the kind of a primary key's name.
+const primaryKeyKind = "primary key"
 
 // seededKind is the kind of a name [storedNames.seed] enters, which the model of
 // an earlier document names without saying which kind of relation holds it.
@@ -1441,9 +1453,9 @@ func (s *storedNames) seedKeys(base *schemamodel.Database, schema, owner string)
 		owned := ownership{table: stored.tableKey()}
 		switch {
 		case table.PrimaryKeyName != "":
-			s.claimIndexConstraintName(stored, "primary key", table.PrimaryKeyName, owned)
+			s.claimIndexConstraintName(stored, primaryKeyKind, table.PrimaryKeyName, owned)
 		case hasPrimaryKey([]*schemamodel.Database{base}, table):
-			s.claimIndexConstraintName(stored, "primary key", pgname.PrimaryKey(table.Name, s.keyNameTaken(owner)), owned)
+			s.claimIndexConstraintName(stored, primaryKeyKind, pgname.PrimaryKey(table.Name, s.keyNameTaken(owner)), owned)
 		}
 		for _, constraint := range base.Constraints {
 			kind, builds := keyKinds[strings.ToUpper(constraint.Type)]
@@ -1455,7 +1467,7 @@ func (s *storedNames) seedKeys(base *schemamodel.Database, schema, owner string)
 }
 
 // keyKinds names the model's constraint types that build an index.
-var keyKinds = map[string]string{"PRIMARY KEY": "primary key", "UNIQUE": "unique constraint"}
+var keyKinds = map[string]string{"PRIMARY KEY": primaryKeyKind, "UNIQUE": "unique constraint"}
 
 // tableNameOf is the qualified name of the table base declares under
 // structName, or empty.

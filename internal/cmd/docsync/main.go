@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/agentsurface"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/capabilityprobe"
 	"ptah.run/internal/cli/drift"
 	"ptah.run/internal/cli/root"
@@ -66,6 +67,18 @@ func targets() []docsync.Target {
 			Begin: "<!-- BEGIN GENERATED PRESET MATRIX -->", End: "<!-- END GENERATED PRESET MATRIX -->",
 			Source: "capability.NamedPresets",
 			Render: writerOf(capabilityprobe.WritePresetMarkdown),
+		},
+		{
+			Name: "the version ladders", Path: "docs/capabilities.md",
+			Begin: "<!-- BEGIN GENERATED VERSION LADDERS -->", End: "<!-- END GENERATED VERSION LADDERS -->",
+			Source: "internal/builtindialects",
+			Render: writerOf(capabilityprobe.WriteLadderMarkdown),
+		},
+		{
+			Name: "the HCL schema functions", Path: "docs/site/src/content/docs/reference/hcl-schema.md",
+			Begin: "<!-- BEGIN GENERATED HCL FUNCTIONS -->", End: "<!-- END GENERATED HCL FUNCTIONS -->",
+			Source: "internal/atlashcl/evalcontext.go",
+			Render: atlashcl.WriteFunctionNames,
 		},
 		{
 			Name: "the lint rules", Path: "docs/site/src/content/docs/reference/lint-rules.md",

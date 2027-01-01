@@ -124,3 +124,39 @@ func TestReplayUnqualifiedCatalogNameE2E_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestReplayLockBehindTheDatabaseNameE2E_FailurePath locks a catalog table
+// written with the dev database's name in front, which PostgreSQL reads as the
+// table itself. The lock could stall another session, so the replay refuses
+// the statement as it refuses the spelling without the name.
+func TestReplayLockBehindTheDatabaseNameE2E_FailurePath(t *testing.T) {
+	for _, mode := range []string{"ACCESS SHARE", "ACCESS EXCLUSIVE"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			h, dev := newPgDumpHistory(c, dbtarget.PostgreSQL)
+			database := quoteE2EIdent(pgDumpQuery[string](c, dev, "SELECT current_database()"))
+
+			got := pgDumpRefused(c, h, dev, fmt.Sprintf("LOCK TABLE %s.pg_catalog.pg_description IN %s MODE;\n", database, mode))
+
+			c.Assert(got, qt.Contains, `rejects LOCK of protected namespace "pg_catalog" because`)
+		})
+	}
+}
+
+// TestReplayLockBehindTheDatabaseNameE2E_HappyPath is the control for the test
+// above: a lock on a table of the history replays with the database's name in
+// front of its schema and without it.
+func TestReplayLockBehindTheDatabaseNameE2E_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	h, dev := newPgDumpHistory(c, dbtarget.PostgreSQL)
+	database := quoteE2EIdent(pgDumpQuery[string](c, dev, "SELECT current_database()"))
+	writePgDumpMigration(c, h, 1, "locks", fmt.Sprintf(`CREATE SCHEMA app;
+CREATE TABLE app.pg_description (id integer PRIMARY KEY);
+LOCK TABLE app.pg_description IN ACCESS SHARE MODE;
+LOCK TABLE %[1]s.app.pg_description, ONLY (%[1]s.app.pg_description) IN ACCESS EXCLUSIVE MODE;
+`, database), "DROP SCHEMA app CASCADE;\n")
+
+	got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
+
+	c.Assert(got, qt.Contains, "migration SQL validated on dev database")
+}

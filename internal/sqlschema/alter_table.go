@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -82,6 +83,12 @@ type alterStatement struct {
 	// rename columns to, which a key of the statement may name; see
 	// [alterTarget.keyColumns].
 	laterColumns []string
+	// unindexed are the foreign keys an index drop of the statement left with
+	// no index; see [alterTarget.refuseUnsupportedForeignKeys].
+	unindexed []unindexedForeignKey
+	// primaryKeyAdded reports that the statement added the primary key the
+	// table holds; see [alterTarget.dropsNamedPrimaryKey].
+	primaryKeyAdded bool
 	// clause is the index a MySQL `ADD FOREIGN KEY name (columns)` clause
 	// names, which the parser hands over as an operation of its own just
 	// before the key's, until that key takes it.
@@ -108,6 +115,67 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 	statement.nextCheck = mysqlname.NextCheckNumber(target.table.Name, held)
 	statement.checkNames = slices.Concat(held, addedCheckNames(operations, target.sourcePlatform))
 	return statement
+}
+
+// primaryKeyDropFirst returns operations in the order the server runs them
+// where one of them drops the primary key the table holds, on an engine that
+// drops it before it adds anything
+// ([descriptor.Statements.PrimaryKeyDropRunsFirst]). Read as written, `ADD
+// COLUMN c int PRIMARY KEY, DROP CONSTRAINT a_pkey` adds a second key, and the
+// drop then takes the new key away.
+//
+// The other drops of the statement run in the same pass, in the order written.
+// Measured on PostgreSQL 18, `ALTER COLUMN id DROP NOT NULL, DROP CONSTRAINT
+// a_pkey` answers `column "id" is in a primary key`, and the other order leaves
+// id nullable; `DROP CONSTRAINT u, DROP COLUMN b, DROP CONSTRAINT a_pkey` drops
+// the column that u no longer holds. See [runsWithDrops].
+//
+// names reports whether a DROP CONSTRAINT names that key. The conversion
+// answers it from the model and the follower of the stored names from the
+// names the server holds, and both take the order from here, so they cannot
+// disagree about what a statement leaves.
+func primaryKeyDropFirst(operations []ast.AlterOperation, sourcePlatform string, names func(constraint string) bool) []ast.AlterOperation {
+	statements := factsOf(sourcePlatform).statements
+	if !statements.PrimaryKeyDropRunsFirst {
+		return operations
+	}
+	dropsKey := func(operation ast.AlterOperation) bool {
+		drop, ok := operation.(*ast.DropConstraintOperation)
+		return ok && (drop.PrimaryKey || droppedConstraintKind(drop) == "" && names(drop.ConstraintName))
+	}
+	last := -1
+	for i, operation := range operations {
+		if dropsKey(operation) {
+			last = i
+		}
+	}
+	var drops, others []ast.AlterOperation
+	for _, operation := range operations[:last+1] {
+		if runsWithDrops(operation, statements) {
+			drops = append(drops, operation)
+			continue
+		}
+		others = append(others, operation)
+	}
+	return slices.Concat(drops, others, operations[last+1:])
+}
+
+// runsWithDrops reports a clause the server runs in the pass that drops the
+// primary key: a DROP of a column, a constraint or an index, and an ALTER
+// COLUMN that drops the column's NOT NULL, its expression or, where
+// [descriptor.Statements.DefaultDropRunsFirst] holds, its default.
+func runsWithDrops(operation ast.AlterOperation, statements descriptor.Statements) bool {
+	switch typed := operation.(type) {
+	case *ast.DropColumnOperation, *ast.DropConstraintOperation:
+		return true
+	case *ast.AlterColumnOperation:
+		if typed.Action == ast.AlterColumnDropDefault {
+			return statements.DefaultDropRunsFirst
+		}
+		return typed.Action == ast.AlterColumnDropNotNull || typed.Action == ast.AlterColumnDropExpression
+	default:
+		return false
+	}
 }
 
 // laterColumnNames lists the names operations add columns under or rename
@@ -359,6 +427,11 @@ func applyModifyColumn(
 			target.written, operation.Column.Name)
 	}
 	replacement := fieldFromColumn(operation.Column, target.structName, sourcePlatform)
+	if replacement.Primary {
+		if err := target.claimPrimaryKey("MODIFY " + operation.Column.Name + " PRIMARY KEY"); err != nil {
+			return err
+		}
+	}
 	_, columns := tableColumns(target.databases, target.structName)
 	if err := refuseMySQLColumnCheckReference(replacement, columns, target); err != nil {
 		return err
@@ -368,6 +441,11 @@ func applyModifyColumn(
 		field.Nullable = replacement.Nullable
 		field.Collate = replacement.Collate
 		return nil
+	}
+	if replacement.Primary || replacement.Unique {
+		// The server drops the index of the column's foreign key when it builds
+		// the new one, before it names it.
+		target.releaseKeyIndexes(ascending([]string{field.Name}))
 	}
 	replacement.Primary = replacement.Primary || field.Primary
 	replacement.RenamedFrom = field.RenamedFrom
@@ -460,9 +538,13 @@ func refuseMySQLColumnCheckReference(field schemamodel.Field, columns []string, 
 // refuses a column another table's foreign key references. A schema file that
 // keeps those objects declared would render them over a column it no longer
 // has, so a column something still refers to is refused, and the message names
-// the object to drop first. A sequence the column owns goes with it, measured
-// on PostgreSQL 16.16, 17.11 and 18.6; kept, it is planned back with an owner
-// the table no longer has.
+// the object to drop first. PostgreSQL also drops the foreign key the column
+// itself carries, and another server keeps the column for it; see
+// [descriptor.Statements.ForeignKeyBlocksDropColumn]. A sequence the column
+// owns goes with it, measured on PostgreSQL 16.16, 17.11 and 18.6; kept, it is
+// planned back with an owner the table no longer has. So does the index the
+// server built for a foreign key that is gone; see
+// [alterTarget.dropFromKeyIndexes].
 func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) error {
 	if operation.Cascade {
 		return fmt.Errorf(
@@ -486,11 +568,16 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s: the column is in the primary key",
 			target.written, operation.ColumnName)
 	}
-	if reference := columnReference(target, field.Name); reference != "" {
+	reference := columnReference(target, field.Name)
+	if reference == "" && field.Foreign != "" && factsOf(target.sourcePlatform).statements.ForeignKeyBlocksDropColumn {
+		reference = "foreign key constraint " + cmp.Or(field.ForeignKeyName, "(unnamed)")
+	}
+	if reference != "" {
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s: %s still refers to the column",
 			target.written, operation.ColumnName, reference)
 	}
 	name := field.Name
+	target.dropFromKeyIndexes(name)
 	target.updateColumnGrants(name, "")
 	delete(target.document.serialSequences, serialColumn{table: target.structName, column: name})
 	for _, database := range target.databases {
@@ -526,7 +613,9 @@ func (t alterTarget) ownsSequence(sequence schemamodel.Sequence, column *schemam
 // Anything else that names the column -- an index, a constraint, an expression,
 // another table's foreign key -- refuses the rename. PostgreSQL follows the
 // rename in each of them; a schema file keeps their text, which would then name
-// a column that no longer exists. A sequence's owner is a name the model holds,
+// a column that no longer exists. An index the server built for a foreign key
+// has no text in the file, so it follows the rename; see
+// [alterTarget.renameInKeyIndexes]. A sequence's owner is a name the model holds,
 // not text, so it follows the rename as the server's does, measured on
 // PostgreSQL 16.16, 17.11 and 18.6; left as it is, the plan gives the sequence
 // back to the column's old name, which the server refuses.
@@ -560,6 +649,7 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 	}
 	target.updateColumnGrants(oldName, newName)
 	target.keepSerialSequence(field, newName)
+	target.renameInKeyIndexes(oldName, newName)
 	var owned []*schemamodel.Sequence
 	for _, database := range target.databases {
 		for i := range database.Sequences {
@@ -605,7 +695,10 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 // through, a statement SQLite refuses, and the render keeps a CHECK over a
 // column the document no longer declares.
 //
-// Expressions are searched for identifier tokens.
+// Expressions are searched for identifier tokens. An index the server built for
+// a foreign key has no text in the file, and it follows its column through a
+// rename and a drop, so it keeps neither; see [alterTarget.renameInKeyIndexes]
+// and [alterTarget.dropFromKeyIndexes].
 func columnReference(target alterTarget, column string) string {
 	if reference := tableFacetColumnReference(target, column); reference != "" {
 		return reference
@@ -623,7 +716,7 @@ func columnReference(target alterTarget, column string) string {
 			}
 		}
 		for _, index := range database.Indexes {
-			if target.ownsIndex(index) && indexMentions(target, index, column) {
+			if target.ownsIndex(index) && !target.keys.isDeclaredKeyIndex(target.qualified, index.Name) && indexMentions(target, index, column) {
 				return fmt.Sprintf("index %s", index.Name)
 			}
 		}
@@ -747,7 +840,9 @@ func expressionMentions(target alterTarget, expression, column string) bool {
 // of `b int UNIQUE`, and the column is no longer UNIQUE. Any other name no
 // declaration gave -- the one a server generates for an unnamed constraint --
 // is not in the model, so dropping it is refused rather than guessed at,
-// unless the statement says IF EXISTS.
+// unless the statement says IF EXISTS. A foreign key is also found by the name
+// [alterTarget.foreignKeyReached] answers, where no constraint has the name as
+// written.
 func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperation) error {
 	if !operation.PrimaryKey && !operation.ForeignKey && !operation.Check && !operation.Unique {
 		if holder, ref, found := target.ownedConstraint(normalizeSQLIdentifier(target.sourcePlatform, operation.ConstraintName)); found {
@@ -777,7 +872,7 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 		}
 		if operation.Unique {
 			target.keys.forget(target.qualified, name)
-			return target.refuseUnsupportedForeignKey(operation.ConstraintName)
+			target.noteUnindexedForeignKeys(operation.ConstraintName)
 		}
 		return nil
 	}
@@ -786,8 +881,12 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 	if !operation.ForeignKey && !operation.Check {
 		if field := target.columnWithKey(name); field != nil {
 			field.Unique = false
-			return target.refuseUnsupportedForeignKey(operation.ConstraintName)
+			target.noteUnindexedForeignKeys(operation.ConstraintName)
+			return nil
 		}
+	}
+	if target.dropForeignKeyReached(name, kind) {
+		return nil
 	}
 	if operation.IfExists {
 		return nil
@@ -1074,7 +1173,7 @@ func (t alterTarget) clearPrimaryKey() {
 // removeNamedConstraint removes the object that carries name, and reports
 // whether there was one.
 func (t alterTarget) removeNamedConstraint(name, kind string) bool {
-	if kind == "" && t.hasNamedPrimaryKey(name) {
+	if kind == "" && t.dropsNamedPrimaryKey(name) {
 		t.clearPrimaryKey()
 		return true
 	}
@@ -1146,6 +1245,18 @@ func (t alterTarget) renameFieldConstraint(field *schemamodel.Field, from, to st
 		return true
 	}
 	return false
+}
+
+// dropsNamedPrimaryKey reports whether a DROP CONSTRAINT of name drops the
+// table's primary key. On an engine that runs the drop first, a key the same
+// statement adds is not there to drop: PostgreSQL 18 answers `constraint "p" of
+// relation "t" does not exist` to `ADD CONSTRAINT p PRIMARY KEY (b), DROP
+// CONSTRAINT p`, and keeps the new key where the drop says IF EXISTS.
+func (t alterTarget) dropsNamedPrimaryKey(name string) bool {
+	if t.statement.primaryKeyAdded && factsOf(t.sourcePlatform).statements.PrimaryKeyDropRunsFirst {
+		return false
+	}
+	return t.hasNamedPrimaryKey(name)
 }
 
 func (t alterTarget) hasNamedPrimaryKey(name string) bool {

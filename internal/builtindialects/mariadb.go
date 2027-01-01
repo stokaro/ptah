@@ -273,7 +273,10 @@ func mariaDB() descriptor.Dialect {
 		// before REFERENCES alone and before nothing in a MODIFY
 		// (stokaro/ptah#3745, #3759). It spells a hidden index IGNORED, and
 		// takes IF [NOT] EXISTS on a column (stokaro/ptah#3877).
-		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
+		//
+		// Measured on 12.3: ADD PRIMARY KEY (b), DROP PRIMARY KEY leaves the
+		// key over b, and with no key to drop the answer is ERROR 1091.
+		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true, ForeignKeyBlocksDropColumn: true, PrimaryKeyDropRunsFirst: true},
 		Grammar: descriptor.Grammar{
 			AlterTableIfExists: true,
 			Columns: descriptor.ColumnGrammar{

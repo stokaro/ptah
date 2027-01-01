@@ -148,6 +148,38 @@ func TestComparePolicy_PairsTablesUnderTheCollation(t *testing.T) {
 	c.Assert(folded, qt.Equals, mssqlschema.Agree)
 }
 
+// TestUndecidedPredicates names the predicates only the server can compare: each
+// one whose slot the database holds with arguments spelled another way,
+// whatever else in the two policies differs. A predicate that agrees, one that
+// calls another function and one the database holds no slot for are left out.
+func TestUndecidedPredicates(t *testing.T) {
+	invoices := mssqlschema.ObjectName{Schema: "app", Name: "invoices"}
+	other := filter(orders, "CAST(tenant AS int)")
+	other.Function.Name = "fn_other"
+	held := &mssqlschema.ObservedSecurityPolicy{Enabled: true, SchemaBinding: true, Predicates: []mssqlschema.Predicate{
+		filter(orders, "CONVERT([int],[tenant])"), block(orders, mssqlschema.AfterInsert, "[tenant_id]")}}
+	tests := []struct {
+		name     string
+		declared mssqlschema.DesiredSecurityPolicy
+		want     []int
+	}{
+		{name: "a cast beside an added predicate", want: []int{1}, declared: mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{
+			filter(invoices, "CAST(tenant AS int)"), filter(orders, "CAST(tenant AS int)"), block(orders, mssqlschema.AfterInsert, "tenant_id")}}},
+		{name: "a cast in a policy turned off", want: []int{0}, declared: mssqlschema.DesiredSecurityPolicy{Enabled: new(false),
+			Predicates: []mssqlschema.Predicate{filter(orders, "CAST(tenant AS int)")}}},
+		{name: "another function", declared: mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{other}}},
+		{name: "arguments that agree", declared: mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{
+			block(orders, mssqlschema.AfterInsert, "tenant_id")}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(mssqlschema.UndecidedPredicates(identifier.ForDialect("sqlserver"), &test.declared, held), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestProjections pins the conversions between representations: a
 // declaration predicts its defaults resolved, and an observation declares
 // every value it holds, so converting back is the same policy.

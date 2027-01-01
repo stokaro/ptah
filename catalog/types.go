@@ -15,6 +15,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -829,6 +830,25 @@ type Table struct {
 	Assumptions []Assumption `json:"assumptions,omitempty"`
 }
 
+// FlaggedPrimaryKey names the columns the read flags as the table's primary
+// key, in key order: by [Column.PrimaryKeyPosition] where the read set it, and
+// otherwise as the table lists them. It returns nil for a table with no flagged
+// column.
+func (t Table) FlaggedPrimaryKey() []string {
+	var flagged []Column
+	for _, column := range t.Columns {
+		if column.IsPrimaryKey {
+			flagged = append(flagged, column)
+		}
+	}
+	slices.SortStableFunc(flagged, func(a, b Column) int { return cmp.Compare(a.PrimaryKeyPosition, b.PrimaryKeyPosition) })
+	var columns []string
+	for _, column := range flagged {
+		columns = append(columns, column.Name)
+	}
+	return columns
+}
+
 // Assumption is one ASSUME constraint of a ClickHouse table. Name is the
 // constraint's name, unquoted. Expression is what follows ASSUME in the
 // server's CREATE TABLE, verbatim, which ALTER TABLE ... ADD CONSTRAINT takes
@@ -1103,6 +1123,13 @@ type Column struct {
 	IsAutoIncrement   bool `json:"is_auto_increment"` // Derived field
 	IsPrimaryKey      bool `json:"is_primary_key"`    // Derived field
 	IsUnique          bool `json:"is_unique"`         // Derived field
+	// PrimaryKeyPosition is the place of the column in a primary key the read
+	// leaves to the flags of its columns, from 1, where the table lists the
+	// key's columns in another order. The Oracle reader sets it for a key Oracle
+	// named itself, which it reports as no [Constraint]. Zero means that the
+	// key, if there is one, is a constraint or has its columns in the table's
+	// order; see [Table.FlaggedPrimaryKey].
+	PrimaryKeyPosition int `json:"primary_key_position,omitempty"`
 	// NotNullFromKey reports that the column is NOT NULL only because its
 	// primary key makes it so: the column states no NOT NULL of its own, and
 	// dropping the key makes it nullable. Oracle keeps a stated NOT NULL as a

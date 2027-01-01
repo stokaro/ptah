@@ -181,10 +181,18 @@ func AdoptErrorPrefixPolicy(target, source *cobra.Command) func() {
 // the time [NormalizeCommandError] sees it the sentence an operator reads is
 // already out. See [asCancellation] for what it replaces and why.
 func printDiagnostic(cmd *cobra.Command, err error) error {
-	err = asCancellation(cmd.Context(), err)
-	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
+	err = AsReported(cmd, err)
 	fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", ErrorPrefix(cmd), err)
 	return err
+}
+
+// AsReported returns err as a diagnostic of cmd words it: a cancellation as the
+// cancellation, and a database address without its password. The result wraps
+// err. A command that renders a failure into a report of its own takes the
+// words from here, so that its report and the diagnostics of every other command
+// say the same.
+func AsReported(cmd *cobra.Command, err error) error {
+	return dburldisplay.RedactRecordedError(cmd.Context(), asCancellation(cmd.Context(), err))
 }
 
 // ErrorCodePolicy reports the process exit code the nearest configured

@@ -54,10 +54,14 @@ type scan struct {
 	// ordered is true once the statement has an ORDER BY, after which OFFSET
 	// and FETCH take an expression.
 	ordered bool
+	// joins is the number of joins still without their ON, and joined the
+	// index after the ON of the last one that has it, where its condition
+	// starts; -1 before one.
+	joins, joined int
 }
 
 func (p *parser) newScan(index int, kind Kind) *scan {
-	s := &scan{p: p, kind: kind, start: index, action: -1, columnAction: -1, execute: -1, top: -1}
+	s := &scan{p: p, kind: kind, start: index, action: -1, columnAction: -1, execute: -1, top: -1, joined: -1}
 	if kind == Simple {
 		s.lead = p.keyword(index)
 		s.expressions = s.lead == "WITH"
@@ -92,6 +96,16 @@ func (s *scan) track(index int) {
 		s.references = true
 	case "ORDER":
 		s.ordered = s.ordered || p.is(index+1, "BY")
+	case "JOIN":
+		// A CROSS JOIN takes no condition.
+		if p.keyword(index-1) != "CROSS" {
+			s.joins++
+		}
+	case "ON":
+		if s.joins > 0 {
+			s.joins--
+			s.joined = index + 1
+		}
 	case "TOP":
 		top := index + 2
 		if p.op(index+1, "(") {
@@ -174,15 +188,19 @@ func (s *scan) takes(index int, word string) bool {
 }
 
 // clause reports whether the statement word at index starts a clause of the
-// statement rather than a statement: IF EXISTS of a DROP, the actions of a
-// foreign key, FETCH after OFFSET, and a parenthesis that RETURN, VALUES, TOP,
-// OFFSET or FETCH takes.
+// statement rather than a statement: IF EXISTS of a DROP, the DROP FILE of an
+// ALTER ASSEMBLY, the actions of a foreign key, FETCH after OFFSET, and a
+// parenthesis that RETURN, VALUES, TOP, OFFSET, FETCH or the ON of a join
+// takes.
 func (s *scan) clause(index int, word string) bool {
 	p := s.p
 	switch {
 	case word == "IF":
 		// DROP ... IF EXISTS. The IF statement's EXISTS takes a subquery.
 		return p.is(index+1, "EXISTS") && !p.op(index+2, "(")
+	case word == "DROP":
+		// No statement starts with DROP FILE.
+		return p.is(index+1, "FILE") && p.is(s.start, "ALTER", "ASSEMBLY")
 	case word == "DELETE" || word == "UPDATE":
 		// ON DELETE and ON UPDATE of a foreign key.
 		return s.references && p.keyword(index-1) == "ON"
@@ -227,13 +245,14 @@ func (s *scan) offsetFetch(index int) bool {
 }
 
 // takesParenthesis reports a parenthesis at index that the statement takes:
-// RETURN's value, the rows of VALUES, the first column after TOP, and the
-// expression OFFSET and FETCH take.
+// RETURN's value, the rows of VALUES, the first column after TOP, the
+// condition of a join, and the expression OFFSET and FETCH take. An ON that no
+// join waits for can end a statement: SET NOCOUNT ON (SELECT 1) is two.
 func (s *scan) takesParenthesis(index int) bool {
 	previous := s.p.keyword(index - 1)
 	return s.lead == "RETURN" && index == s.start+1 ||
 		s.lead == "INSERT" && previous == "VALUES" && s.p.keyword(index-2) != "DEFAULT" ||
-		index == s.top ||
+		index == s.top || index == s.joined ||
 		s.ordered && s.orderedExpression(index, previous)
 }
 
@@ -263,45 +282,88 @@ func (s *scan) finish(last int) Statement {
 	return statement
 }
 
+// alterObject is an object ALTER changes with an action that starts with a
+// statement word.
+type alterObject struct {
+	// path is what stands between ALTER and the action: a word, or "" for a
+	// name.
+	path []string
+	// actions are the statement words the action may start with.
+	actions []string
+}
+
+// alterObjects are the objects whose action is a statement word, such as ALTER
+// TABLE t DROP ..., ALTER LOGIN l DROP CREDENTIAL c and ALTER DATABASE d SET
+// .... Measured on SQL Server 2022 with SET PARSEONLY ON: the server takes the
+// word as the action, and refuses each path here on its own (Msg 102), except
+// for the audit specifications, after which it refuses a DROP of anything else
+// (Msg 156).
+//
+// The first path that matches is the one that applies, so a path that begins
+// as another one does stands before it.
+var alterObjects = []alterObject{
+	{path: []string{"TABLE", ""}, actions: []string{"ALTER", "DISABLE", "DROP", "ENABLE", "SET"}},
+	{path: []string{"INDEX", "", "ON", ""}, actions: []string{"DISABLE", "SET"}},
+	{path: []string{"FULLTEXT", "INDEX", "ON", ""}, actions: []string{"ALTER", "DISABLE", "DROP", "ENABLE", "SET"}},
+	{path: []string{"FULLTEXT", "STOPLIST", ""}, actions: []string{"DROP"}},
+	{path: []string{"SEARCH", "PROPERTY", "LIST", ""}, actions: []string{"DROP"}},
+	{path: []string{"DATABASE", "SCOPED", "CONFIGURATION", "FOR", "SECONDARY"}, actions: []string{"SET"}},
+	{path: []string{"DATABASE", "SCOPED", "CONFIGURATION"}, actions: []string{"SET"}},
+	{path: []string{"DATABASE", "AUDIT", "SPECIFICATION", "", "FOR", "SERVER", "AUDIT", ""}, actions: []string{"DROP"}},
+	{path: []string{"DATABASE", "AUDIT", "SPECIFICATION", ""}, actions: []string{"DROP"}},
+	{path: []string{"DATABASE", ""}, actions: []string{"SET"}},
+	{path: []string{"SERVER", "AUDIT", "SPECIFICATION", "", "FOR", "SERVER", "AUDIT", ""}, actions: []string{"DROP"}},
+	{path: []string{"SERVER", "AUDIT", "SPECIFICATION", ""}, actions: []string{"DROP"}},
+	{path: []string{"SERVER", "CONFIGURATION"}, actions: []string{"SET"}},
+	{path: []string{"SERVER", "ROLE", ""}, actions: []string{"DROP"}},
+	{path: []string{"ROLE", ""}, actions: []string{"DROP"}},
+	{path: []string{"LOGIN", ""}, actions: []string{"DISABLE", "DROP", "ENABLE"}},
+	{path: []string{"SECURITY", "POLICY", ""}, actions: []string{"ALTER", "DROP"}},
+	{path: []string{"PARTITION", "FUNCTION", "", "(", ")"}, actions: []string{"MERGE"}},
+	{path: []string{"MASTER", "KEY"}, actions: []string{"DROP"}},
+	{path: []string{"SYMMETRIC", "KEY", ""}, actions: []string{"DROP"}},
+	{path: []string{"COLUMN", "ENCRYPTION", "KEY", ""}, actions: []string{"DROP"}},
+	{path: []string{"EVENT", "SESSION", "", "ON", "SERVER"}, actions: []string{"DROP"}},
+	{path: []string{"EVENT", "SESSION", "", "ON", "DATABASE"}, actions: []string{"DROP"}},
+	{path: []string{"AVAILABILITY", "GROUP", ""}, actions: []string{"DENY", "GRANT", "SET"}},
+	{path: []string{"BROKER", "PRIORITY", "", "FOR", "CONVERSATION"}, actions: []string{"SET"}},
+	{path: []string{"EXTERNAL", "DATA", "SOURCE", ""}, actions: []string{"SET"}},
+	{path: []string{"EXTERNAL", "LANGUAGE", "", "AUTHORIZATION", ""}, actions: []string{"SET"}},
+	{path: []string{"EXTERNAL", "LANGUAGE", ""}, actions: []string{"SET"}},
+	{path: []string{"EXTERNAL", "LIBRARY", "", "AUTHORIZATION", ""}, actions: []string{"SET"}},
+	{path: []string{"EXTERNAL", "LIBRARY", ""}, actions: []string{"SET"}},
+	{path: []string{"RESOURCE", "GOVERNOR"}, actions: []string{"RECONFIGURE"}},
+}
+
 // alterAction returns the index where the action of the ALTER at index stands
-// and the statement words the action may be, for the objects whose action is
-// such a word: ALTER TABLE t DROP ..., ALTER INDEX i ON t DISABLE, ALTER
-// DATABASE d SET .... It returns -1 for any other ALTER, whose statement words
-// start statements as anywhere else.
+// and the statement words the action may be, for the objects in
+// [alterObjects]. It returns -1 for any other ALTER, whose statement words
+// start statements as anywhere else. The DROP FILE of ALTER ASSEMBLY, which
+// follows clauses of any number, is read in [scan.clause].
 func (p *parser) alterAction(index int) (int, []string) {
-	object := index + 1
-	switch {
-	case p.is(object, "TABLE"):
-		return p.afterName(object + 1), []string{"ALTER", "DISABLE", "DROP", "ENABLE", "SET"}
-	case p.is(object, "INDEX"):
-		on := p.afterName(object + 1)
-		if !p.is(on, "ON") {
-			return -1, nil
-		}
-		return p.afterName(on + 1), []string{"DISABLE", "SET"}
-	case p.is(object, "FULLTEXT", "INDEX", "ON"):
-		return p.afterName(object + 3), []string{"ALTER", "DISABLE", "DROP", "ENABLE", "SET"}
-	case p.is(object, "DATABASE", "SCOPED", "CONFIGURATION"):
-		action := object + 3
-		if p.is(action, "FOR", "SECONDARY") {
-			action += 2
-		}
-		return action, []string{"SET"}
-	case p.is(object, "DATABASE"):
-		return p.afterName(object + 1), []string{"SET"}
-	case p.is(object, "ROLE"):
-		return p.afterName(object + 1), []string{"DROP"}
-	case p.is(object, "SERVER", "ROLE"):
-		return p.afterName(object + 2), []string{"DROP"}
-	case p.is(object, "LOGIN"):
-		return p.afterName(object + 1), []string{"DISABLE", "ENABLE"}
-	case p.is(object, "SECURITY", "POLICY"):
-		return p.afterName(object + 2), []string{"ALTER", "DROP"}
-	case p.is(object, "PARTITION", "FUNCTION"):
-		parameters := p.afterName(object + 2)
-		if p.op(parameters, "(") && p.op(parameters+1, ")") {
-			return parameters + 2, []string{"MERGE"}
+	for _, object := range alterObjects {
+		if action := p.afterPath(index+1, object.path); action >= 0 {
+			return action, object.actions
 		}
 	}
 	return -1, nil
+}
+
+// afterPath returns the index after path at index, or -1 when the tokens there
+// are not path. See [alterObject] for what a path holds.
+func (p *parser) afterPath(index int, path []string) int {
+	for _, step := range path {
+		next := index + 1
+		switch {
+		case step == "":
+			next = p.afterName(index)
+		case !p.is(index, step) && !p.op(index, step):
+			return -1
+		}
+		if next == index {
+			return -1
+		}
+		index = next
+	}
+	return index
 }

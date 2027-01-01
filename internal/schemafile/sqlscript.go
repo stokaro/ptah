@@ -49,7 +49,7 @@ type sqlScript struct {
 // addTree adds a SQL schema file and everything it imports, in the order the
 // chain runs them; see [walkSQLImports].
 func (s *sqlScript) addTree(resolved string) error {
-	return walkSQLImports(filepath.Dir(resolved), resolved, make(map[string]struct{}), 0, func(path string, data []byte) error {
+	return walkSQLImports(resolved, func(path string, data []byte) error {
 		s.files = append(s.files, sqlext.SourceFile{Path: path, Text: string(data)})
 		return nil
 	})

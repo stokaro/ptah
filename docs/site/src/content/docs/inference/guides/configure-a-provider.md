@@ -73,6 +73,16 @@ is the reference.
 
 That is what makes a specification a file you can commit.
 
+Only the owner may read a credential file, so its mode is `0600` or `0400`.
+A secret mounted into a container is refused with its default mode, and `chmod`
+does not work on a read-only mount. Set the mode where the secret is mounted:
+
+- Docker service secret: `mode: 0400`, with `uid` set to the user that runs Ptah.
+- Kubernetes secret volume: `defaultMode: 0400`, in a pod whose user owns the file.
+  `fsGroup` adds group access, which Ptah refuses.
+
+Use an `env:` reference where you cannot change the mount.
+
 A `file:` reference is refused when the filesystem lets anyone but the owner read
 it, where the platform can answer that question. A token in a world-readable
 file is a token every process on the host has.

@@ -114,8 +114,17 @@ execution driven by configuration. A key written into `credential` is refused,
 and the error does not repeat it.
 
 On Unix, the configuration and `file:` credential must not be readable by group
-or others; use mode `0600`. Windows permission bits do not represent ACL access,
-so Ptah cannot enforce the same check there.
+or others; use mode `0600` or `0400`. Windows permission bits do not represent ACL
+access, so Ptah cannot enforce the same check there.
+
+A secret mounted into a container is refused with its default mode, and `chmod`
+does not work on a read-only mount. Set the mode where the secret is mounted:
+
+- Docker service secret: `mode: 0400`, with `uid` set to the user that runs Ptah.
+- Kubernetes secret volume: `defaultMode: 0400`, in a pod whose user owns the file.
+  `fsGroup` adds group access, which Ptah refuses.
+
+Use an `env:` reference where you cannot change the mount.
 
 A variable and a file give the same credential for the same bytes. White space
 around the value is trimmed, such as the newline at the end of a file. A value

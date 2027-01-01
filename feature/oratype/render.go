@@ -2,15 +2,18 @@ package oratype
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/sqlident"
 )
 
 // Handlers returns the statement handlers of the three operations, for the
@@ -86,10 +89,27 @@ func renderReplaceObjectType(_ renderer.ExtensionContext, value *ReplaceObjectTy
 	}
 	attributes := make([]string, len(value.Attributes))
 	for i, attribute := range value.Attributes {
-		attributes[i] = identifierName(attribute.Name) + " " + strings.TrimSpace(attribute.Type)
+		attributes[i] = attributeName(attribute.Name) + " " + strings.TrimSpace(attribute.Type)
 	}
 	return append(lines, "CREATE OR REPLACE TYPE "+statementName(value.Target.Schema, value.Target.Name)+
 		" AS OBJECT ("+strings.Join(attributes, ", ")+");"), nil
+}
+
+// methodWords are the words Oracle does not take as the bare name of an
+// attribute, since they open a method or another clause of the list. Measured on
+// Oracle Free 23.26, each leaves the type incomplete and invalid without an
+// error, and in double quotes each is an attribute.
+var methodWords = []string{
+	"CONSTRUCTOR", "FINAL", "INSTANTIABLE", "MAP", "MEMBER", "NOT", "ORDER", "OVERRIDING", "PERSISTABLE", "PRAGMA", "PROCEDURE", "STATIC",
+}
+
+// attributeName writes the name of an attribute, one of [methodWords] in quotes.
+func attributeName(name string) string {
+	written := identifierName(name)
+	if word := strings.ToUpper(written); slices.Contains(methodWords, word) {
+		return sqlident.Quote(platform.Oracle, word)
+	}
+	return written
 }
 
 // renderDrop writes DROP DOMAIN for a domain and DROP TYPE otherwise, with no

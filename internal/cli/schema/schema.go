@@ -58,7 +58,6 @@ const (
 	exportFormatYAML         = "yaml"
 	exportFormatSQL          = "sql"
 	exportFormatHCL          = "hcl"
-	exportFormatLegacyHCL    = "atlas-hcl"
 	exportFormatOpenAPI      = "openapi-v3"
 	exportFormatGraphQL      = "graphql"
 	exportFormatProtobuf     = "protobuf"
@@ -86,9 +85,7 @@ const (
 //
 // One list, read by both, because the two were written out separately and only
 // the refusal was kept current: the flag's help advertised four of the seven,
-// so markdown, html and dbml were reachable and unadvertised. exportFormatLegacyHCL
-// is deliberately absent -- normalizeExportFormat still folds it onto hcl, and
-// advertising a spelling that is on its way out would invite new callers to it.
+// so markdown, html and dbml were reachable and unadvertised.
 var exportTargetFormats = []string{
 	exportFormatHCL,
 	exportFormatOpenAPI,
@@ -483,7 +480,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 	// untrimmed --to must never fall through routing while still reaching the
 	// annotation-cleanup step below.
 	opts.from = strings.TrimSpace(opts.from)
-	opts.to = normalizeExportFormat(opts.to)
+	opts.to = strings.TrimSpace(opts.to)
 	// Resolved on every export, not only the ones that reach the html branch
 	// with --open. A malformed value is a configuration error the operator
 	// should hear about the first time they run the command, not on the day
@@ -720,14 +717,6 @@ func emitAPISchema(
 		fmt.Fprintf(out, "%d export warning(s) reported\n", len(diagnostics))
 	}
 	return nil
-}
-
-func normalizeExportFormat(format string) string {
-	trimmed := strings.TrimSpace(format)
-	if trimmed == exportFormatLegacyHCL {
-		return exportFormatHCL
-	}
-	return trimmed
 }
 
 func validateExportOptions(opts exportOptions) error {

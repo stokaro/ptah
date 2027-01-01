@@ -283,8 +283,9 @@ connectable database URL whose live schema becomes the desired state, one
 migration directory (a file:// directory containing atlas.sum) replayed on the
 required --dev-url dev database, or one env://<attribute> reference (src,
 schema.src, url, dev, migration.dir) resolved through the evaluated atlas.hcl
-env. All --to values must be one source kind; unsupported schemes such as
-atlas:// fail before the target database is touched. When --env is set, the
+env. An atlas://<repository> reference resolves when PTAH_ATLAS_REGISTRY or a
+repo block names the registry. All --to values must be one source kind, and an
+unsupported scheme fails before the target database is touched. When --env is set, the
 selected atlas.hcl env can provide url, schema.src, dev, exclude, schema.mode,
 format.schema.apply, and supported diff policy values. With --edit the planned
 SQL opens in $VISUAL or $EDITOR before the plan is shown and approved, and the
@@ -304,7 +305,7 @@ fails loudly; registry plan URLs are not supported. A lock serializes
 concurrent applies against one target: a session advisory lock on PostgreSQL,
 YugabyteDB 2025.1 and later, MySQL, MariaDB, and SQL Server, a row lock on
 Oracle, and the lock service of an executable provider that offers one.
---lock-timeout bounds how long acquisition waits (empty waits indefinitely),
+--lock-timeout bounds how long acquisition waits (zero or less tries it once),
 and every other target proceeds unlocked with a note. A --to that is not already a live database — a schema
 file, a schema directory, a migration directory, or an env:// reference to one
 of those — requires --dev-url, exactly as ` + "`schema inspect`" + ` and ` + "`schema diff`" + `
@@ -993,6 +994,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			if err != nil {
 				return "", err
 			}
+			// Nor does it record what the statements leave out, which the review
+			// reads from the same comparison.
+			omissionnote.Report(cmd.Context(), cmd.ErrOrStderr(), plan.Omissions)
 		}
 		if plan.HasNative() || plan.HasInputReferences() {
 			if err := opts.checks.SchemaCheck(nil); err != nil {

@@ -1,12 +1,38 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/integrationharness"
 )
+
+// The default report format writes no file, and the default directory is a path of
+// the container image, so a run on a workstation must not try to create it.
+func TestPrepareOutputDir(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		formats []string
+		created bool
+	}{
+		{"stdout alone", []string{"stdout"}, false},
+		{"a file format", []string{"txt"}, true},
+		{"stdout beside a file format", []string{"stdout", "html"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := filepath.Join(t.TempDir(), "reports")
+
+			c.Assert(prepareOutputDir(tt.formats, dir), qt.IsNil)
+
+			_, err := os.Stat(dir)
+			c.Assert(err == nil, qt.Equals, tt.created)
+		})
+	}
+}
 
 func TestGetStaticScenarios(t *testing.T) {
 	c := qt.New(t)

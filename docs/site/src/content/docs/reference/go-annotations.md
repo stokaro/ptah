@@ -420,9 +420,9 @@ use the columns of the existing table named by `//ptah:schema:data`.
 | `generated` | No | Generated column expression. |
 | `generated_kind` | No | Generated column kind: STORED or VIRTUAL, on SQL Server also PERSISTED, and on ClickHouse MATERIALIZED, ALIAS or EPHEMERAL. Only ClickHouse's EPHEMERAL stands without `generated`; any other kind without an expression is refused. |
 | `identity_generation` | No | SQL identity generation mode. |
-| `identity_increment` | No | SQL identity increment value. |
-| `identity_options` | No | Raw SQL identity options. |
-| `identity_start` | No | SQL identity start value. |
+| `identity_increment` | No | SQL identity increment value, an integer. |
+| `identity_options` | No | Raw SQL identity options, for anything but an integer start or increment. |
+| `identity_start` | No | SQL identity start value, an integer. |
 | `name` | No | Column name. |
 | `not_null` | No | Marks the column NOT NULL. Exactly `true` or `false`; bare form allowed. |
 | `on_delete` | No | Foreign key ON DELETE action. |
@@ -486,11 +486,11 @@ properties; a selected provider validates their values.
 | `columns` | No | Synonym for `fields`. |
 | `comment` | No | Index comment. |
 | `condition` | No | Partial index condition. |
-| `fields` | No | Comma-separated column names. A Go field name is not translated to its column. |
+| `fields` | No | Comma-separated column names. A Go field name is not translated to its column, and an empty item is refused. |
 | `key_block_size` | No | MySQL-family index block-size hint. Zero uses the engine default. See [MySQL and MariaDB](../../databases/mysql/) for retention and range limits. |
 | `include` | No | Comma-separated INCLUDE columns for PostgreSQL, YugabyteDB, CockroachDB or Spanner, and `COVER` columns on YDB. Order is preserved, and a changed list rebuilds the index. |
 | `invisible` | No | Hides the index from the optimizer: `INVISIBLE` on MySQL, `IGNORED` on MariaDB, `NOT VISIBLE` on CockroachDB. Exactly `true` or `false`; bare form allowed. A target whose capability set does not carry `invisible_indexes` refuses it at render time rather than building a visible index. |
-| `name` | No | Index name. |
+| `name` | Yes | Index name. |
 | `on` | No | SQL Server data space the index is stored on, as the table's `on` writes it. |
 | `nulls_distinct` | No | Controls NULLS DISTINCT behavior. Exactly `true` or `false`; bare form allowed. The clause is PostgreSQL's; a target whose capability set does not carry `unique_nulls_distinct_clause` refuses it at render time rather than dropping it, in either spelling. |
 | `ops` | No | PostgreSQL operator class. |
@@ -570,7 +570,7 @@ Declares a table constraint.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `check` | No | CHECK expression. |
-| `columns` | No | Comma-separated local columns. |
+| `columns` | No | Comma-separated local columns. An empty item is refused. |
 | `comment` | No | Constraint comment. |
 | `foreign_column` | No | Single referenced column for FOREIGN KEY constraints. |
 | `foreign_columns` | No | Comma-separated referenced columns for composite FOREIGN KEY constraints. |
@@ -895,7 +895,7 @@ Declares a database function.
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
 | `language` | No | Function language. Omitted means the target's own: plpgsql on PostgreSQL, SQL on MySQL, MariaDB and SQL Server, PL/SQL on Oracle. |
 | `leakproof` | No | Marks the function `LEAKPROOF`. Exactly `true` or `false`; bare form allowed. |
-| `name` | No | Function name. |
+| `name` | Yes | Function name. |
 | `parallel` | No | Parallel level: `SAFE`, `RESTRICTED` or `UNSAFE`. |
 | `params` | No | Function parameter list. |
 | `returns` | No | Return type. |
@@ -953,7 +953,7 @@ type ArchiveTenant struct{}
 | `data_access` | No | SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA. Omitted means the one the volatility implies. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
 | `language` | No | Procedure language. Omitted means the target's own: plpgsql on PostgreSQL, SQL on MySQL, MariaDB and SQL Server, PL/SQL on Oracle. |
-| `name` | No | Procedure name. |
+| `name` | Yes | Procedure name. |
 | `params` | No | Procedure parameter list. |
 | `schema` | No | Target schema/namespace. |
 | `security` | No | Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle. |
@@ -1095,7 +1095,7 @@ Declares a database role.
 | `inherit` | No | Controls role inheritance; defaults to true. Exactly `true` or `false`; bare form allowed. |
 | `login` | No | Creates the role with LOGIN. Exactly `true` or `false`; bare form allowed. |
 | `member_of` | No | Comma-separated groups the role is a member of. A group may carry membership options in parentheses, such as readers(admin;inherit=false;set=true). A role that states the attribute, even empty, loses a membership the server holds in another declared role and the list leaves out; a role without it keeps every membership the server holds. |
-| `name` | No | Role name. |
+| `name` | Yes | Role name. |
 | `password` | No | Role password, a password hash, or `$PTAH_SECRET_<NAME>` to read it from that variable. Ptah never prints it; statements name the variable it is read from. See [Role passwords](../../databases/postgresql/#role-passwords). |
 | `replication` | No | Allows replication. Exactly `true` or `false`; bare form allowed. |
 | `reset_settings` | No | Comma-separated settings to take away with `ALTER ROLE ... RESET`, such as `work_mem, app.tenant`. PostgreSQL only. |

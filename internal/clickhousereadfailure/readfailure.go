@@ -34,6 +34,12 @@ type Origin struct {
 	// urlKnown reports that urlSettings lists the URL's settings, none
 	// included.
 	urlKnown bool
+	// statement is the text of the statement that failed, where the caller
+	// holds it; see [Origin.running].
+	statement string
+	// clause names the SETTINGS clause of the statement that may have set the
+	// limit, as a place to check; see [Origin.setByStatement].
+	clause string
 }
 
 // FromURL is the origin of a session whose URL's query string sends settings,
@@ -124,7 +130,10 @@ var limitCodes = []int32{161, 164, 165, 166, 167, 168, 191, 241, 306, 396, 718}
 // code of a value the server cannot read, and code 62 with "Max query size
 // exceeded" for max_query_size=1, which is also the code of a syntax error.
 // Measured on both lines at the first read.
-var limitMessages = []string{"Query tree is too big", "Max query size exceeded"}
+var limitMessages = []string{expandedTreeMessage, "Max query size exceeded"}
+
+// expandedTreeMessage opens the message of max_expanded_ast_elements.
+const expandedTreeMessage = "Query tree is too big"
 
 // memoryLimitCode is the code the server fails a query with when memory runs
 // out (MEMORY_LIMIT_EXCEEDED), under a limit of the session or of the server.
@@ -158,9 +167,17 @@ const timeLimitCode = 159
 // timeLimitSettings are the settings whose breach is [timeLimitCode].
 var timeLimitSettings = []string{"max_execution_time", "max_execution_time_leaf"}
 
-// profileOfTheUser is where the settings of a session come from beside the
-// URL.
-const profileOfTheUser = "the settings profile of the connection's user"
+// settingsOfTheUser is where the settings of a session come from beside the
+// URL. Measured on 26.12 and 24.10, CREATE USER u SETTINGS max_ast_depth = 5 sets
+// a limit as a profile does, and so does CREATE ROLE r SETTINGS for a role the
+// user has.
+const settingsOfTheUser = "the settings of the connection's user, its roles or its profile"
+
+// serverDefault is where a limit comes from that neither the URL nor the user
+// sets. It can stop a statement on a server nobody configured:
+// max_query_size is 262144 bytes there, so a CREATE VIEW longer than 256 KiB is
+// refused with code 62, and max_ast_elements is 50000.
+const serverDefault = "the server's default"
 
 // Hint says what made a read of a session fail, given what origin knows of
 // the session's settings:
@@ -168,21 +185,26 @@ const profileOfTheUser = "the settings profile of the connection's user"
 //   - a setting the server does not know, named where the server's message
 //     names it. A settings profile cannot hold one, since the server refuses
 //     to create a profile that does;
-//   - a time limit, in the URL's time limits where it sets one and in the
-//     settings profile of the connection's user;
+//   - a limit the statement's own SETTINGS clause sets, where origin holds the
+//     statement's text ([Origin.running]) and the clause gives the maximum the
+//     server reports. The statement's value takes the place of every other one,
+//     so nothing else is named. A clause of a subquery that gives that maximum,
+//     and a value that cannot be compared with it, are one of the places below;
+//   - a time limit, in the URL's time limits where it sets one, in the settings
+//     of the connection's user, its roles or its profile or in the server's
+//     default. The server does not say which of them holds, so the hint names
+//     the places to check;
 //   - a setting the read sets and the session may not change, under
-//     readonly or a constraint of the settings profile;
-//   - another limit the read exceeds, in the URL's limits and in the settings
-//     profile. A limit is a name [clickhouselimits.IsLimit] reports, one the
-//     replay guard refuses included, so the hint names no setting the guard
-//     does not read as a limit;
+//     readonly or a constraint of the user, a role or the settings profile;
+//   - another limit the read exceeds, in the same places. A limit is a name
+//     [clickhouselimits.IsLimit] reports, one the replay guard refuses included,
+//     so the hint names no setting the guard does not read as a limit;
 //   - a setting value the server cannot read, in the URL's query string, with
 //     its settings named where origin knows them;
 //   - otherwise one of the settings [readSettingsHint] names.
 //
-// Where origin does not know the URL, a limit is placed in the URL's query
-// string or the settings profile. It names settings only, since a value can be
-// a secret.
+// Where origin does not know the URL, its query string is one of the places. It
+// names settings only, since a value can be a secret.
 func Hint(err error, origin Origin) string {
 	var exception *clickhousedriver.Exception
 	if !errors.As(err, &exception) {
@@ -230,11 +252,11 @@ var constrainedSettingName = regexp.MustCompile(`Setting (\S+) (?:should not|sho
 func refusedSettingHint(exception *clickhousedriver.Exception, origin Origin, stopped string) (string, bool) {
 	if match := readonlySettingName.FindStringSubmatch(exception.Message); exception.Code == 164 && match != nil {
 		return "the session may not change " + match[1] + ", which " + stopped + " sets: a read-only setting in " +
-			origin.where(func(name string) bool { return name == "readonly" }) + " forbids it", true
+			listed(origin.places(func(name string) bool { return name == "readonly" })) + " forbids it", true
 	}
 	if match := constrainedSettingName.FindStringSubmatch(exception.Message); exception.Code == constraintCode && match != nil {
 		return "the session may not change " + match[1] + ", which " + stopped + " sets: a constraint on it in " +
-			profileOfTheUser + " forbids the value", true
+			settingsOfTheUser + " forbids the value", true
 	}
 	return "", false
 }
@@ -246,6 +268,13 @@ func refusedSettingHint(exception *clickhousedriver.Exception, origin Origin, st
 func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped string) (string, bool) {
 	if hint, ok := refusedSettingHint(exception, origin, stopped); ok {
 		return hint, true
+	}
+	stops, mayStop := origin.setByStatement(exception)
+	if len(stops) > 0 {
+		return stopped + "'s own SETTINGS clause sets " + strings.Join(stops, " and ") + ", the limit that stopped it", true
+	}
+	if len(mayStop) > 0 {
+		origin.clause = "a SETTINGS clause of " + stopped + " (" + strings.Join(mayStop, ", ") + ")"
 	}
 	switch {
 	case exception.Code == memoryLimitCode:
@@ -268,14 +297,14 @@ func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped str
 func memoryHint(message string, origin Origin, stopped string) string {
 	if slices.ContainsFunc(serverMemorySpellings, func(spelling string) bool { return strings.Contains(message, spelling) }) {
 		return "the server's memory limit, max_server_memory_usage in its configuration, stopped " + stopped +
-			": no setting of the dev session raises it"
+			": no setting of the session raises it"
 	}
 	for _, limit := range memoryLimits {
 		if !slices.ContainsFunc(limit.spellings, func(spelling string) bool { return strings.Contains(message, spelling) }) {
 			continue
 		}
 		if !origin.urlKnown {
-			return limit.setting + " in the URL's query string or in " + profileOfTheUser + " stopped " + stopped
+			return limit.setting + " in " + origin.where(clickhouselimits.IsLimit) + " stopped " + stopped
 		}
 		return "a limit in " + origin.where(func(name string) bool { return name == limit.setting }) +
 			" stopped " + stopped
@@ -283,19 +312,39 @@ func memoryHint(message string, origin Origin, stopped string) string {
 	return "a limit in " + origin.where(clickhouselimits.IsLimit) + " stopped " + stopped
 }
 
-// where says where a setting that limit reports can be set: in the URL's
-// settings of that kind, named, where there are any, or in the URL's query
-// string where origin does not know it, and in the settings profile of the
-// connection's user.
+// where names the places a limit that limit reports can come from: a clause of
+// the statement that may set it, those of [Origin.places], and the server's
+// default. The server's message does not say which of them holds the value, so
+// each is a place to check.
 func (o Origin) where(limit func(string) bool) string {
+	var places []string
+	if o.clause != "" {
+		places = append(places, o.clause)
+	}
+	return listed(append(append(places, o.places(limit)...), serverDefault))
+}
+
+// places are the places somebody sets a setting that limit reports: in the
+// URL's settings of that kind, named, where there are any, or in the URL's query
+// string where origin does not know it, and in the [settingsOfTheUser].
+func (o Origin) places(limit func(string) bool) []string {
 	if !o.urlKnown {
-		return "the URL's query string or in " + profileOfTheUser
+		return []string{"the URL's query string", settingsOfTheUser}
 	}
 	limits := slices.DeleteFunc(slices.Clone(o.urlSettings), func(name string) bool { return !limit(name) })
 	if len(limits) == 0 {
-		return profileOfTheUser
+		return []string{settingsOfTheUser}
 	}
-	return "the URL's settings " + strings.Join(limits, ", ") + " or in " + profileOfTheUser
+	return []string{"the URL's settings " + strings.Join(limits, ", "), settingsOfTheUser}
+}
+
+// listed joins places for a sentence that puts "in" in front of the first.
+func listed(places []string) string {
+	last := len(places) - 1
+	if last <= 0 {
+		return strings.Join(places, "")
+	}
+	return strings.Join(places[:last], ", in ") + " or in " + places[last]
 }
 
 // unreadableValue says to check the values of the URL's settings, named where

@@ -30,8 +30,8 @@ and routine queries, and the tables and columns each routine writes. It answers 
 if I drop this column" before the drop rather than after, and "what changes this
 column" alongside it.
 
-The analysis reads a schema source and contacts no database, so it answers
-before a change is applied. What it cannot attribute it reports as undecided
+Without `--db-url` the analysis reads a schema source and contacts no database, so
+it answers before a change is applied. What it cannot attribute it reports as undecided
 instead of dropping, which is the part of the output a reader has to look at.
 
 Ptah exports lineage as text, JSON, or a Graphviz digraph with `--format dot`.
@@ -194,13 +194,16 @@ undecided shapes in the table above.
 
 A procedural body is resolved for what it **writes**: the tables and columns its
 `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` statements name, including the ones
-inside an `IF` or a loop. Its reads are not derived, so it is always reported in
-`undecided` as well, and the reason says which of the two happened:
+inside an `IF` or a loop. Its reads come only from the statements that name one
+table, and MySQL and MariaDB derive none. The read list can therefore be
+incomplete, so the routine is always reported in `undecided` as well. The reason
+says whether the write list is complete:
 
 | Reason ends | Meaning |
 | --- | --- |
 | `every statement was classified, so the writes are complete; ...` | the write list above is the whole set |
 | `..., so the writes are not complete; ...` | something in the body could write and was not resolved |
+| `the body does not begin with SELECT` | a `LANGUAGE sql` routine that is not one `SELECT`, such as one that runs an `UPDATE`. Neither its reads nor its writes are resolved, so treat its writes as unknown |
 
 The clause after the semicolon says what was established about the reads, and it
 depends on the engine rather than on the body:
@@ -299,11 +302,18 @@ Expected output includes:
       "view": "customer_orders",
       "reason": "the FROM clause names more than one source, so an unqualified column cannot be attributed"
     }
-  ]
+  ],
+  "routines": {
+    "edges": [],
+    "reads": [],
+    "writes": []
+  }
 }
 ```
 
 `edges` is always present and is `[]` when there are no projected dependencies.
+`routines` is always present too and holds the `edges`, `reads` and `writes` of the
+routines, with an `undecided` list of its own when one was not fully resolved.
 `reads` appears when a clause reads a source column. `undecided` appears when
 at least one view could not be resolved. A check that wants to fail on an
 unresolved view reads that key, since the exit code stays `0` either way.

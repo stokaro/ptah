@@ -33,7 +33,7 @@ func (in *Input) Register(flags *pflag.FlagSet, name string, mode Mode) {
 		flags.StringArrayVar(&in.paths, name, []string{"./tests"}, "Test files or directories")
 		return
 	}
-	flags.StringVar(&in.dir, name, "./tests", "Directory containing declarative test-case YAML files")
+	flags.StringVar(&in.dir, name, "./tests", "Directory containing declarative test cases, YAML or .test.hcl files")
 }
 
 // Load reads the selection and checks case names across all documents.

@@ -61,16 +61,7 @@ jobs:
 
       - name: Check source pages and prepare snapshot changes
         id: update
-        run: |
-          set -euo pipefail
-          go run ./internal/cmd/securitysnapshots | tee "$RUNNER_TEMP/security-snapshots.log"
-          git add -A -- internal/vulnerability/
-          if git diff --cached --quiet; then
-            echo 'changed=false' >>"$GITHUB_OUTPUT"
-          else
-            echo 'changed=true' >>"$GITHUB_OUTPUT"
-            git diff --cached --stat
-          fi
+        run: scripts/refresh-security-snapshots.sh "$RUNNER_TEMP/security-snapshots.log"
 
       # Summarize a failed check too: the log names which engine failed.
       - name: Summarize source checks
@@ -78,7 +69,7 @@ jobs:
         run: |
           {
             printf '## Server advisory source check\n\n'
-            printf 'The scan binary uses only bundled or operator-selected local snapshots.\n\n'
+            printf 'By default a scan reads these snapshots from master over HTTPS.\n\n'
             if [ -f "$RUNNER_TEMP/security-snapshots.log" ]; then
               sed 's/^/- /' "$RUNNER_TEMP/security-snapshots.log"
             else
@@ -152,3 +143,11 @@ jobs:
               --title 'chore(security): refresh server advisory snapshots' \
               --body-file "$RUNNER_TEMP/security-body.md"
           fi
+
+      # Last, so an engine whose source is broken does not hold back the snapshots
+      # of the others.
+      - name: Fail when an engine could not be checked
+        if: ${{ !cancelled() && steps.update.outputs.failed == 'true' }}
+        run: |
+          echo 'At least one engine could not be checked; the summary names it.' >&2
+          exit 1

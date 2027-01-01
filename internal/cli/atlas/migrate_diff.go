@@ -90,10 +90,11 @@ func newAtlasMigrateDiffCommandWithPolicyAndRunner(
 		Short: "Compute migration diff against a desired schema",
 		Long: `Atlas OSS ` + "`atlas migrate diff`" + ` command path.
 
-Drops all tables in the --dev-url database, replays the local migration
-directory on it, compares the resulting state to --to desired-state sources,
-and writes new Atlas-style migration files plus atlas.sum when changes are
-found. Use a disposable dev database. --to accepts local .hcl, .yaml, .yml,
+Replays the local migration directory on the --dev-url database, compares the
+resulting state to --to desired-state sources, and writes new Atlas-style
+migration files plus atlas.sum when changes are found. The dev database must be
+empty: the command refuses one that holds a table, and cleans it after the run.
+--to accepts local .hcl, .yaml, .yml,
 .sql, and .dbml schema files, one directly connectable database URL, one local Atlas
 migration directory, or one env://<attribute> reference resolved through the
 evaluated atlas.hcl env. A database used as --to must differ from --dev-url.
@@ -119,7 +120,7 @@ exclude, schema.mode,
 format.migrate.diff, and supported
 diff policy values.` + atlasMigrateDiffExcludeHelp(policy) + atlasMigrateDiffIncludeHelp(policy),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := "migration"
+			var name string
 			if len(args) == 1 {
 				name = args[0]
 			}

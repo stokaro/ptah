@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/query"
 	"ptah.run/engine/builtin"
 )
 
@@ -82,4 +83,38 @@ func documentedDialects(c *qt.C) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// upsertRow matches one row of the upsert table: the dialects of its first
+// column, then the cell for a named key and the cell for none.
+var upsertRow = regexp.MustCompile(`(?m)^\| ((?:` + "`[a-z0-9]+`" + `(?:, )?)+) \| (.*) \| (.*) \|$`)
+
+// TestUpsertDoc_MatchesTheRenderer renders each form for every dialect the upsert
+// table names, and compares whether it is refused.
+func TestUpsertDoc_MatchesTheRenderer(t *testing.T) {
+	c := qt.New(t)
+	page, err := os.ReadFile(queryBuilderPage)
+	c.Assert(err, qt.IsNil)
+	_, after, found := strings.Cut(string(page), "### Upsert support by dialect")
+	c.Assert(found, qt.IsTrue)
+	section, _, _ := strings.Cut(after, "\n### ")
+	rows := upsertRow.FindAllStringSubmatch(section, -1)
+	c.Assert(len(rows) > 3, qt.IsTrue)
+
+	for _, row := range rows {
+		for _, match := range dialectCell.FindAllStringSubmatch(row[1], -1) {
+			t.Run(match[1], func(t *testing.T) {
+				c := qt.New(t)
+				c.Assert(upsertRefused(match[1], []string{"id"}), qt.Equals, strings.HasPrefix(row[2], "refused"))
+				c.Assert(upsertRefused(match[1], nil), qt.Equals, strings.HasPrefix(row[3], "refused"))
+			})
+		}
+	}
+}
+
+// upsertRefused reports whether the dialect refuses OnConflictDoUpdate with key.
+func upsertRefused(dialect string, key []string) bool {
+	_, _, err := query.RenderInsert(query.InsertInto("t").Columns("id", "a").Values(1, 2).
+		OnConflictDoUpdate(key, "a").Build(), dialect)
+	return err != nil
 }

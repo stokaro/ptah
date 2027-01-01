@@ -3,6 +3,7 @@ package mssqlproperty
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
@@ -91,8 +92,11 @@ func (v *Change) Copy() *Change {
 	return result
 }
 
-// ValidateChange requires an operand, valid operands, and one property on
-// both sides.
+// ValidateChange requires an operand, valid operands, and a property on the
+// same kind of object on both sides: the database, a schema, a table or a
+// column. Whether the two names are one property is the comparison's answer,
+// which it has from the server's collation. That collation is not known here,
+// and it can pair more than letter case, such as `Café` with `Cafe`.
 func ValidateChange(v *Change) error {
 	if v == nil || (v.Before == nil && v.After == nil) {
 		return fmt.Errorf("%w: an extended property change requires an operand", schemaext.ErrInvalidValue)
@@ -107,19 +111,17 @@ func ValidateChange(v *Change) error {
 			return err
 		}
 	}
-	if v.Before != nil && v.After != nil && !sameProperty(v.Before.Property, v.After.Property) {
-		return fmt.Errorf("%w: extended property change operands name different properties", schemaext.ErrInvalidValue)
+	if v.Before != nil && v.After != nil && !sameObjectKind(v.Before.Property, v.After.Property) {
+		return fmt.Errorf("%w: extended property change operands name properties of different kinds of object", schemaext.ErrInvalidValue)
 	}
 	return nil
 }
 
-// sameProperty reports whether two properties can be one: every part the
-// same without case and trailing spaces. Only the comparison knows the
-// collation, and under a case-insensitive one it pairs a declared `Docs` with
-// a read `docs`.
-func sameProperty(a, b Property) bool {
-	return loose(a.Schema) == loose(b.Schema) && loose(a.Table) == loose(b.Table) &&
-		loose(a.Column) == loose(b.Column) && loose(a.Name) == loose(b.Name)
+// sameObjectKind reports whether two properties are on the same kind of
+// object, which the parts of the address they name decide.
+func sameObjectKind(a, b Property) bool {
+	named := func(value string) bool { return strings.TrimSpace(value) != "" }
+	return named(a.Schema) == named(b.Schema) && named(a.Table) == named(b.Table) && named(a.Column) == named(b.Column)
 }
 
 func changeCodec() schemaext.Codec {

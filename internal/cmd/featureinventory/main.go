@@ -8,6 +8,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -31,7 +32,7 @@ func main() {
 	selftest := flag.Bool("selftest", false, "break each rule against fixtures and require the derivation to notice")
 	listLedger := flag.Bool("list-ledger", false, "print the stable-embedder ledger's package list, one per line")
 	listBoundary := flag.Bool("list-boundary", false, "print every classified package -- stable plus documentation-only -- one per line")
-	moduleRoot := flag.String("root", ".", "the module `directory` to read go.mod and docs/public_api.md from")
+	moduleRoot := flag.String("root", ".", "the repository `directory` to read, and to write the inventory in")
 	format := flag.String("format", "json", "check against `json`, or print a human table with md")
 	flag.Parse()
 
@@ -55,10 +56,38 @@ type options struct {
 	format       string
 }
 
+// validate refuses a combination in which an option would have no effect. A run that
+// ignored one would report success about something it was not asked.
+func (o options) validate() error {
+	listing := o.listLedger || o.listBoundary
+	switch {
+	case o.format != "json" && o.format != "md":
+		return fmt.Errorf("unknown --format %q: expected json or md", o.format)
+	case o.format == "md" && o.write:
+		return errors.New("--write writes the JSON inventory; it cannot be combined with --format md")
+	case o.format == "md" && (listing || o.selftest):
+		return errors.New("--format md prints the inventory; it cannot be combined with a list mode or --selftest")
+	case o.write && (listing || o.selftest):
+		return errors.New("--write cannot be combined with a list mode or --selftest")
+	case o.selftest && o.root != ".":
+		return errors.New("--selftest reads its own fixtures; it cannot be combined with --root")
+	}
+	return nil
+}
+
 func run(opts options) error {
+	if err := opts.validate(); err != nil {
+		return err
+	}
 	if opts.selftest {
 		return runSelfTest()
 	}
+	// Every path below is relative to the repository, so one change of directory
+	// makes --root apply to all of them.
+	if err := os.Chdir(opts.root); err != nil {
+		return fmt.Errorf("--root: %w", err)
+	}
+	opts.root = "."
 	if opts.listBoundary {
 		return runListPackages(opts.root, ledgerBoundary)
 	}
@@ -78,7 +107,7 @@ func run(opts options) error {
 	doc, problems := featureinventory.Derive(source)
 	if opts.format == "md" {
 		fmt.Print(markdown(doc))
-		return nil
+		return refuse(problems)
 	}
 	if opts.write {
 		return writeArtifact(doc, problems)
@@ -89,14 +118,22 @@ func run(opts options) error {
 		return renderErr
 	}
 	problems = featureinventory.Compare(committed, rendered, problems)
-	if len(problems) > 0 {
-		for _, problem := range problems {
-			fmt.Fprintln(os.Stderr, "featureinventory: "+problem.String())
-		}
-		return fmt.Errorf("%d rule(s) refused the tree", len(problems))
+	if err := refuse(problems); err != nil {
+		return err
 	}
 	fmt.Printf("featureinventory: %s matches the declarations (%d rows, %d claimed, floor %d)\n",
 		artifactPath, len(doc.Rows), doc.Claimed, doc.ClaimedFloor)
+	return nil
+}
+
+// refuse prints each problem the derivation found, and fails when there is one.
+func refuse(problems []featureinventory.Problem) error {
+	for _, problem := range problems {
+		fmt.Fprintln(os.Stderr, "featureinventory: "+problem.String())
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%d rule(s) refused the tree", len(problems))
+	}
 	return nil
 }
 

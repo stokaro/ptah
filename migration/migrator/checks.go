@@ -325,11 +325,16 @@ type CheckFailedError struct {
 	request string
 }
 
-func (e *CheckFailedError) Error() string {
-	label := e.Name
-	if label == "" {
-		label = "(unnamed)"
+// checkLabel is how an error names the check called name.
+func checkLabel(name string) string {
+	if name == "" {
+		return "(unnamed)"
 	}
+	return name
+}
+
+func (e *CheckFailedError) Error() string {
+	label := checkLabel(e.Name)
 	kind := "pre-migration check"
 	if e.Phase == CheckPhaseAfter {
 		kind = "post-migration check"

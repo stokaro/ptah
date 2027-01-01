@@ -95,8 +95,12 @@ type DatasetTable struct {
 	// RowsWithoutParent counts the rows of the file left out because a
 	// foreign key named a parent row the selection did not keep.
 	RowsWithoutParent int `json:"rows_without_parent,omitempty"`
-	// RowsLoaded counts the rows written.
+	// RowsLoaded counts the rows the server reported as stored.
 	RowsLoaded int `json:"rows_loaded"`
+	// RowsNotStored counts the rows sent to the server that it did not report
+	// as stored. The step passes all the same, because a trigger that returns
+	// NULL for a row can have stored it in another table.
+	RowsNotStored int `json:"rows_not_stored,omitempty"`
 	// Sample is the selection rule, "rows N" or "fraction F", and is empty
 	// when every row was kept.
 	Sample string `json:"sample,omitempty"`
@@ -190,12 +194,23 @@ func (r *runner) runDataset(ctx context.Context, step *DatasetStep) (passed bool
 		return false, fmt.Sprintf("dataset failed, no row loaded: %v", err)
 	}
 	r.lastDataset = datasetRecord(record)
-	rows := 0
+	return true, loadedText(record)
+}
+
+// loadedText says what a dataset step loaded, and how many of the rows it sent
+// the server did not store.
+func loadedText(record dataset.Record) string {
+	loaded, notStored := 0, 0
 	for _, table := range record.Tables {
-		rows += table.RowsLoaded
+		loaded += table.RowsLoaded
+		notStored += table.RowsNotStored
 	}
-	return true, fmt.Sprintf("loaded %d row(s) into %d table(s) from %s sha256:%s",
-		rows, len(record.Tables), record.Manifest, record.SHA256[:16])
+	text := fmt.Sprintf("loaded %d row(s) into %d table(s) from %s sha256:%s",
+		loaded, len(record.Tables), record.Manifest, record.SHA256[:16])
+	if notStored > 0 {
+		text += fmt.Sprintf("; the server did not store %d more row(s), as when a BEFORE trigger returns NULL", notStored)
+	}
+	return text
 }
 
 func datasetRecord(record dataset.Record) *DatasetRecord {
@@ -207,7 +222,7 @@ func datasetRecord(record dataset.Record) *DatasetRecord {
 		entry := DatasetTable{
 			Table: table.Table, Source: table.Source, File: table.File, FileSHA256: table.FileSHA256,
 			RowsRead: table.RowsRead, RowsWithoutParent: table.RowsWithoutParent, RowsLoaded: table.RowsLoaded,
-			Sample: table.Sample,
+			RowsNotStored: table.RowsNotStored, Sample: table.Sample,
 		}
 		for _, mask := range table.Masks {
 			entry.Masks = append(entry.Masks, DatasetMask{Columns: mask.Columns, Method: mask.Method, KeepRight: mask.KeepRight})
@@ -232,6 +247,9 @@ func datasetTableText(table DatasetTable) string {
 		fmt.Fprintf(&b, ", sample %s", table.Sample)
 	}
 	fmt.Fprintf(&b, ", %d loaded", table.RowsLoaded)
+	if table.RowsNotStored > 0 {
+		fmt.Fprintf(&b, ", %d not stored", table.RowsNotStored)
+	}
 	for _, mask := range table.Masks {
 		fmt.Fprintf(&b, ", %s(%s)", mask.Method, strings.Join(mask.Columns, ", "))
 		if mask.KeepRight > 0 {

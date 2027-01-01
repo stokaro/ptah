@@ -45,6 +45,18 @@ func TestCreateTableNode_FluentAPI(t *testing.T) {
 	c.Assert(table.SelectBody, qt.Equals, "SELECT * FROM seed_users")
 }
 
+// TestCreateTableNode_SetOption_StructLiteral sets an option of a node written
+// as a struct literal, which holds no options map.
+func TestCreateTableNode_SetOption_StructLiteral(t *testing.T) {
+	c := qt.New(t)
+	table := &ast.CreateTableNode{Name: "users"}
+
+	returned := table.SetOption("ENGINE", "InnoDB").SetOption("CHARSET", "utf8mb4")
+
+	c.Assert(returned, qt.Equals, table)
+	c.Assert(table.Options, qt.DeepEquals, map[string]string{"ENGINE": "InnoDB", "CHARSET": "utf8mb4"})
+}
+
 func TestNamespaceConstructorsPreserveSpelling(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(ast.NewCreateSchema("Sales Data").Name, qt.Equals, "Sales Data")

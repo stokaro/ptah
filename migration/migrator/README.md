@@ -265,14 +265,17 @@ the Atlas-compatible `executed_at TIMESTAMPTZ` column. Custom
 `--migrations-schema` / `--migrations-table` values still override the
 metadata table location.
 
-If an Atlas migration does not provide `down.sql`, `migrations down` returns a typed
-error explaining that Atlas dynamic down-plan synthesis is not implemented yet.
+If an Atlas migration does not provide `down.sql`, the migrator returns an
+`AtlasDownMissingError`: it runs the rollback a file states and derives none.
+The commands add that part. `ptah migrations down --plan --shadow-db` and
+`ptah-compat migrate down --plan --dev-url` derive the rollback from the
+difference between the database and the schema of the target version.
 The migrator validates the complete rollback selection before execution, so a
 missing down body leaves schema and revision state unchanged. This is distinct
 from transaction rollback on a failed migration: transaction rollback undoes
 an in-progress failure, Ptah paired `.down.sql` files and Atlas txtar
-`down.sql` sections revert already-applied migrations, and Atlas dynamic
-`migrate down` would synthesize a downgrade plan from database/dev state.
+`down.sql` sections revert already-applied migrations, and a derived rollback
+reverts the schema without them.
 
 `-- +ptah` directives inside `migration.sql` and `down.sql` are parsed per
 section for timeout, validation, and transaction handling. `no_transaction`

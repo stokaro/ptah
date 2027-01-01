@@ -1807,13 +1807,13 @@
       "shells": [
         {
           "shell": "bash",
-          "steps": 9,
-          "expectations": 8
+          "steps": 10,
+          "expectations": 9
         },
         {
           "shell": "powershell",
-          "steps": 9,
-          "expectations": 8
+          "steps": 10,
+          "expectations": 9
         }
       ]
     },

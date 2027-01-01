@@ -36,6 +36,21 @@ characters and keep the drive letter out of the host.
 Use `sqlite://app.db?mode=ro` for read-only access or `mode=rw` to require
 an existing file. SQLite URI options also work on plain paths.
 
+### Remote libSQL and Turso databases
+
+A libSQL server, such as a Turso database, uses the SQLite dialect over the network:
+
+| URL | Transport |
+| --- | --- |
+| `libsql://db.example` | HTTPS |
+| `libsql+ws://db.example` | WebSocket without TLS |
+
+Pass the token in the URL as `libsql://db.example?authToken=<token>`. Ptah hides it
+wherever it prints the address. The options of a local file, such as `mode` and
+`_pragma`, do not apply to a remote database.
+
+### Local connections
+
 Local connections wait up to five seconds for a busy database. Choose
 `_pragma=busy_timeout(1500)` for 1,500 milliseconds or `0` for immediate
 failure. The driver accepts `_busy_timeout` and `_timeout` too.
@@ -554,8 +569,8 @@ have no effect.
 - A changed declaration is refused rather than converged. Recreating a virtual
   table destroys its contents. Ptah preserves whitespace inside the
   argument list, so `fts5(title, body)` and `fts5( title , body )` are two
-  declarations here. Planning a recreate is tracked in
-  [#1028](https://github.com/stokaro/ptah/issues/1028).
+  declarations here. To change one, drop the table and create it again in a
+  migration you write.
 
 ## Next steps
 

@@ -40,7 +40,7 @@ func run(w io.Writer, args []string) error {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: go run main.go [command]")
+	fmt.Fprintln(w, "Usage, from the repository root: go run ./internal/examples/ast_demo <command>")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Available commands:")
 	fmt.Fprintln(w, "  demo      - Show basic AST-based SQL generation examples")

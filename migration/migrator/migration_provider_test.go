@@ -370,8 +370,8 @@ func TestNewFSMigrationProvider_AtlasFormat(t *testing.T) {
 	c.Assert(migrations[1].Checksum, qt.Equals, "h1:userhash")
 
 	err = migrations[0].Down(context.Background(), nil)
-	c.Assert(err, qt.ErrorMatches, `migration 20220318104614 has no Atlas down migration; dynamic Atlas-style down migrations are not implemented yet; add an atlas txtar down.sql section or migrate down manually`)
-	var noDown *migrator.AtlasDownNotImplementedError
+	c.Assert(err, qt.ErrorMatches, `migration 20220318104614 has no Atlas down migration; add a down.sql section to its file in the txtar form`)
+	var noDown *migrator.AtlasDownMissingError
 	c.Assert(err, qt.ErrorAs, &noDown)
 	c.Assert(noDown.Version, qt.Equals, int64(20220318104614))
 	c.Assert(noDown.Description, qt.Equals, "Team A")
@@ -418,7 +418,7 @@ func TestNewFSMigrationProvider_AtlasImportedDirectionalFiles(t *testing.T) {
 	c.Assert(interceptor.statements, qt.DeepEquals, []string{"DROP TABLE users"})
 
 	err = migrations[1].Down(context.Background(), nil)
-	c.Assert(err, qt.ErrorMatches, `migration 2 has no Atlas down migration; dynamic Atlas-style down migrations are not implemented yet; add an atlas txtar down.sql section or migrate down manually`)
+	c.Assert(err, qt.ErrorMatches, `migration 2 has no Atlas down migration; add a down.sql section to its file in the txtar form`)
 }
 
 func TestNewFSMigrationProvider_AtlasRepeatableFiles(t *testing.T) {
@@ -449,7 +449,7 @@ func TestNewFSMigrationProvider_AtlasRepeatableFiles(t *testing.T) {
 	c.Assert(migrations[1].UpSQL, qt.Equals, "CREATE VIEW active_users AS SELECT * FROM users;\n")
 
 	err = migrations[1].Down(context.Background(), nil)
-	c.Assert(err, qt.ErrorMatches, `migration 3R has no Atlas down migration; dynamic Atlas-style down migrations are not implemented yet; add an atlas txtar down.sql section or migrate down manually`)
+	c.Assert(err, qt.ErrorMatches, `migration 3R has no Atlas down migration; add a down.sql section to its file in the txtar form`)
 }
 
 func TestNewFSMigrationProvider_AtlasRepeatableFilesUseFilenameOrder(t *testing.T) {

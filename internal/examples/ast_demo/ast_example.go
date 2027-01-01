@@ -172,7 +172,7 @@ func generateNewWay() string {
         Column("name", "VARCHAR(100)").NotNull().End().
         Build()
 
-    sql, _ := renderer.RenderSQL("postgresql", table)
+    sql, _ := builtin.RenderSQL("postgresql", table)
     return sql
 }`)
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"ptah.run/core/featureplan"
+	"ptah.run/core/planext"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/modelast"
@@ -15,10 +17,18 @@ type schemaRenderingService struct {
 	declarations featureplan.DeclarationRuntime
 }
 
+// requestedCapabilities is the capability set a request states, or the default
+// preset of target where it states none. It is the rule planning has, so a
+// request without capabilities asks about the same target in each service.
+func requestedCapabilities(target string, stated capability.Capabilities) capability.Capabilities {
+	return planext.Options{Capabilities: stated}.CapabilitiesFor(target)
+}
+
 func (s schemaRenderingService) RenderSchema(ctx context.Context, request renderer.SchemaRequest) (renderer.SchemaResult, error) {
 	if err := ctx.Err(); err != nil {
 		return renderer.SchemaResult{}, err
 	}
+	request.Capabilities = requestedCapabilities(request.Target, request.Capabilities)
 	sink := &renderdiag.Sink{}
 	statements, err := orderedCreateStatements(ctx, s.declarations, request, sink)
 	if ctx.Err() != nil {

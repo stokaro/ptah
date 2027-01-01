@@ -318,7 +318,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 		&opts.driftExclude,
 		driftExcludeFlag,
 		nil,
-		"Schema objects --"+checkDriftFlag+" leaves out of the comparison, as `schema diff --exclude` selects them",
+		"Schema objects --"+checkDriftFlag+" leaves out of the comparison, as \"schema diff --exclude\" selects them",
 	)
 	flags.Uint64Var(&opts.limit, limitFlag, 0, "Apply only the first N pending migrations (0 applies all)")
 	// A string rather than an int64: a migration version is written the way the

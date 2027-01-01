@@ -78,7 +78,7 @@ with the same digest.`,
 	flags := cmd.Flags()
 	flags.StringVar(&opts.migrationsDir, "migrations-dir", "./migrations", "Migration directory to publish")
 	flags.StringArrayVar(&opts.tags, "tag", nil, "Additional movable tag to apply (repeatable)")
-	flags.StringVar(&opts.version, "version", "", "Write-once version tag (defaults to v<UTC timestamp>)")
+	flags.StringVar(&opts.version, "version", "", "Write-once version tag. Without it no version tag is written unless --generated-version is given")
 	envbinding.BindAs(flags.Lookup("version"), "push-version")
 	flags.StringVar(&opts.dirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	flags.BoolVar(&opts.latest, "latest", false,

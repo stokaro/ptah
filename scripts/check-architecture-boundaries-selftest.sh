@@ -180,6 +180,37 @@ require_refusal "a planner constructing a source schema description" \
 rm -f "$target"
 require_acceptance "the repaired tree"
 
+# 3a. The same construction through a type alias, and as an element of a slice of
+#     pointers. The type checker records neither as the named type itself.
+cat >"$target" <<'GO'
+package sqlite
+
+import "ptah.run/core/schemamodel"
+
+type boundariesSelftestAlias = schemamodel.Database
+
+func boundariesSelftestDefect() *schemamodel.Database {
+	return &boundariesSelftestAlias{}
+}
+GO
+require_refusal "a planner constructing a source schema description through an alias" \
+	'rule "pipeline-builds-source-description" grew' \
+	'    internal/planner/dialects/sqlite constructs core/schemamodel.Database'
+cat >"$target" <<'GO'
+package sqlite
+
+import "ptah.run/core/schemamodel"
+
+func boundariesSelftestDefect() []*schemamodel.Database {
+	return []*schemamodel.Database{{}}
+}
+GO
+require_refusal "a planner constructing a source schema description in a slice of pointers" \
+	'rule "pipeline-builds-source-description" grew' \
+	'    internal/planner/dialects/sqlite constructs core/schemamodel.Database'
+rm -f "$target"
+require_acceptance "the repaired tree"
+
 # 4. An IMPROVEMENT must also fail, until it is recorded. A ceiling nobody
 #    lowers is not a ratchet: leaving the old number would let the debt return
 #    to it with the gate green the whole way.

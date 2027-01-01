@@ -35,6 +35,8 @@ type fakeEngine struct {
 	calls []string
 	// refuse makes Insert into a table fail with the error given.
 	refuse map[string]error
+	// discarded is how many of a table's rows Insert reports as not stored.
+	discarded map[string]int
 	// unreadable makes Classes and Changes fail on a value, as a server
 	// fails to read one, naming its index.
 	unreadable string
@@ -47,7 +49,7 @@ type fakeEngine struct {
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
 		inserted: make(map[string][][]sql.NullString), columns: make(map[string][]string), refuse: make(map[string]error),
-		replayed: make(map[string][][]sql.NullString),
+		replayed: make(map[string][][]sql.NullString), discarded: make(map[string]int),
 	}
 }
 
@@ -140,25 +142,25 @@ func (f *fakeEngine) Changes(_ context.Context, _ *sql.Tx, column dataset.Column
 // batches a second time into replayed.
 func (f *fakeEngine) Insert(_ context.Context, _ *sql.Tx, table dataset.Table, columns []string,
 	batches iter.Seq2[[][]sql.NullString, error],
-) error {
+) (int, error) {
 	for rows, err := range batches {
 		if err != nil {
-			return err
+			return 0, err
 		}
 		f.calls = append(f.calls, "insert "+table.Name)
 		if err := f.refuse[table.Name]; err != nil {
-			return err
+			return 0, err
 		}
 		f.columns[table.Name] = columns
 		f.inserted[table.Name] = append(f.inserted[table.Name], copyRows(rows)...)
 	}
 	for rows, err := range batches {
 		if err != nil {
-			return err
+			return 0, err
 		}
 		f.replayed[table.Name] = append(f.replayed[table.Name], copyRows(rows)...)
 	}
-	return nil
+	return len(f.inserted[table.Name]) - f.discarded[table.Name], nil
 }
 
 // copyRows copies a batch, which the loader reuses for the next one.
@@ -807,6 +809,107 @@ func TestPlan_GeneratesNumbersAtTheColumnScale(t *testing.T) {
 	for _, value := range engine.column("public.events", "score") {
 		c.Assert(value, qt.Matches, `\d+\.\d\d`)
 	}
+}
+
+// normalManifest generates 20 rows of events whose column score draws from the
+// normal distribution given.
+func normalManifest(parameters string) string {
+	return "tables:\n  - {table: events, generate: {rows: 20, columns: [{column: id, sequence: {}}, {column: kind, text: {length: 3}}, " +
+		"{column: score, normal: {" + parameters + "}}]}}\n"
+}
+
+// scoreColumn is the shapes of the shop schema with column as events.score.
+func scoreColumn(column dataset.Column) map[string]dataset.Table {
+	column.Name = "score"
+	return reshaped(func(shapes map[string]dataset.Table) { shapes["events"].Columns[3] = column })
+}
+
+var (
+	bigintColumn  = dataset.Column{Type: "bigint", Kind: dataset.KindInteger}
+	numericColumn = dataset.Column{Type: "numeric", Kind: dataset.KindNumeric}
+	realColumn    = dataset.Column{Type: "real", Kind: dataset.KindNumeric, Float32: true}
+	scaledColumn  = dataset.Column{Type: "numeric(1000,2)", Kind: dataset.KindNumeric, Bounded: true, Scale: 2}
+)
+
+// TestPlan_NormalNearTheRangeOfItsColumn_HappyPath draws around values close to
+// the ends of the range a column's kind holds, with a spread too small to leave
+// the value a float64 rounds to.
+func TestPlan_NormalNearTheRangeOfItsColumn_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, parameters string
+		column           dataset.Column
+		want             string
+	}{
+		{"the smallest integer", "mean: -9223372036854775808, stddev: 1", bigintColumn, "-9223372036854775808"},
+		{"the largest float64 below 2^63", "mean: 9223372036854774784, stddev: 1", bigintColumn, "9223372036854774784"},
+		{"a numeric past the integers", "mean: 1e30, stddev: 1", numericColumn, "1e+30"},
+		{"the largest real", "mean: 3.4028234663852886e+38, stddev: 1", realColumn, "3.4028235e+38"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			engine, _ := load(c, normalManifest(test.parameters), nil, scoreColumn(test.column))
+
+			c.Assert(slices.Compact(engine.column("public.events", "score")), qt.DeepEquals, []string{test.want})
+		})
+	}
+}
+
+// TestPlan_NormalPastTheRangeOfItsColumn_FailurePath draws values the column's
+// kind does not hold. The plan refuses the first of them, so no row is written.
+func TestPlan_NormalPastTheRangeOfItsColumn_FailurePath(t *testing.T) {
+	const (
+		integer = `table public.events: column score: generated row \d+: normal drew a value outside the range of a 64-bit integer`
+		float   = `table public.events: column score: generated row \d+: normal drew a value outside the range of a floating-point number`
+	)
+	tests := []struct {
+		name, parameters string
+		column           dataset.Column
+		wantErr          string
+	}{
+		{"2^63", "mean: 9223372036854775808, stddev: 1", bigintColumn, integer},
+		{"far above", "mean: 1e30, stddev: 1", bigintColumn, integer},
+		{"below the smallest integer", "mean: -9223372036854777856, stddev: 1", bigintColumn, integer},
+		{"a spread past the range", "mean: 0, stddev: 1e30", bigintColumn, integer},
+		{"a spread past a float64", "mean: 1e308, stddev: 1e308", numericColumn, float},
+		{"the same at a scale", "mean: 1e308, stddev: 1e308", scaledColumn, float},
+		{"past a real", "mean: 1e39, stddev: 1", realColumn, float},
+		{"below a real", "mean: -1e39, stddev: 1", realColumn, float},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opened, err := dataset.Open(writeDataset(c, map[string]string{"manifest.yaml": normalManifest(test.parameters)}))
+			c.Assert(err, qt.IsNil)
+
+			planned, err := opened.Plan(context.Background(), nil, newFakeEngine(), scoreColumn(test.column))
+
+			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(planned, qt.IsNil)
+		})
+	}
+}
+
+// TestPlan_RecordsTheRowsTheServerStored loads a table the server keeps a row
+// out of. The record tells the rows stored from the ones that were sent and not
+// stored, and leaves the other table as it is.
+func TestPlan_RecordsTheRowsTheServerStored(t *testing.T) {
+	c := qt.New(t)
+	engine := newFakeEngine()
+	engine.discarded["public.customers"] = 1
+
+	record, err := loadInto(c, engine, "tables:\n  - {table: customers, csv: customers.csv}\n  - {table: orders, csv: orders.csv}\n",
+		map[string]string{"customers.csv": customersCSV, "orders.csv": ordersCSV}, shopShapes())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(record.Tables, qt.HasLen, 2)
+	c.Assert(record.Tables[0].RowsRead, qt.Equals, 4)
+	c.Assert(record.Tables[0].RowsLoaded, qt.Equals, 3)
+	c.Assert(record.Tables[0].RowsNotStored, qt.Equals, 1)
+	c.Assert(record.Tables[1].RowsLoaded, qt.Equals, 5)
+	c.Assert(record.Tables[1].RowsNotStored, qt.Equals, 0)
 }
 
 // TestPlan_KeepsEveryRowAtAFractionOfOne samples a fraction of 1, which keeps

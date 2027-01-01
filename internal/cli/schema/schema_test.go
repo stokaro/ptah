@@ -54,31 +54,17 @@ func TestSchemaExportCommandWritesHCL(t *testing.T) {
 	c.Assert(parsed.Tables[0].PrimaryKey, qt.DeepEquals, []string{"id"})
 }
 
-func TestSchemaExportCommandAcceptsLegacyHCLAlias(t *testing.T) {
+func TestSchemaExportCommand_FailurePath_NamesTheSupportedTargets(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
 	writeModel(c, dir)
 	outPath := filepath.Join(dir, "schema.hcl")
 
-	cmd := schema.NewSchemaCommand()
-	var stdout, stderr bytes.Buffer
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{
-		"export",
-		"--from", "go",
-		"--to", "atlas-hcl",
-		"--root-dir", dir,
-		"--out", outPath,
-	})
+	_, err := runSchema("", "export", "--from", "go", "--to", "atlas-hcl", "--root-dir", dir, "--out", outPath)
 
-	err := cmd.Execute()
-
-	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr.String()))
-	c.Assert(stdout.String(), qt.Contains, "Exported HCL schema")
-	content, err := os.ReadFile(outPath)
-	c.Assert(err, qt.IsNil)
-	c.Assert(string(content), qt.Contains, `table "users"`)
+	c.Assert(err, qt.ErrorMatches, `unsupported --to "atlas-hcl": expected hcl, openapi-v3, graphql, protobuf, markdown, html, or dbml`)
+	_, err = os.Stat(outPath)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }
 
 func TestSchemaExportHelpUsesNeutralHCLName(t *testing.T) {

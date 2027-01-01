@@ -298,8 +298,8 @@ func None() Set {
 // encoder, a model it encodes and does not declare, a directive without a
 // name, attributes on a directive without a decoder or a name, a limit kind
 // that is empty, not in lower case or one of the frontend's own, and a
-// directive name, an attribute of one directive, a limit kind or a model two
-// extensions claim.
+// directive name, an attribute of one directive, a limit kind or a model that
+// is claimed twice, by two extensions or by one.
 func NewSet(extensions ...Extension) (Set, error) {
 	set := Set{selected: true, owners: make(map[string]int), limits: make(map[string]int),
 		attributes: make(map[string]map[string]int), routes: make(map[string]*targetscope.Routes)}
@@ -378,6 +378,17 @@ func checkDescribes(extension Extension) error {
 	return nil
 }
 
+// claimant is the owner of the extension at index, which claimed a name first.
+// current is the extension whose claims are being read. It is not part of the
+// set yet, so an index past the set's extensions means that current claimed
+// the name twice.
+func (s *Set) claimant(index int, current Extension) string {
+	if index < len(s.extensions) {
+		return s.extensions[index].Owner
+	}
+	return current.Owner
+}
+
 func (s *Set) claimDirectives(index int, extension Extension) error {
 	for _, directive := range extension.Directives {
 		if strings.TrimSpace(directive.Name) == "" || strings.HasPrefix(directive.Name, "//") {
@@ -385,7 +396,7 @@ func (s *Set) claimDirectives(index int, extension Extension) error {
 		}
 		if previous, claimed := s.owners[directive.Name]; claimed {
 			return fmt.Errorf("%w: directive %q is declared by %s and %s", schemaext.ErrDuplicate, directive.Name,
-				s.extensions[previous].Owner, extension.Owner)
+				s.claimant(previous, extension), extension.Owner)
 		}
 		s.owners[directive.Name] = index
 	}
@@ -414,12 +425,8 @@ func (s *Set) claimAttributes(index int, extension Extension) error {
 				return fmt.Errorf("annotation extension of %s declares an attribute of %q without a name", extension.Owner, group.Directive)
 			}
 			if previous, taken := claimed[attribute.Name]; taken {
-				owner := extension.Owner
-				if previous < len(s.extensions) {
-					owner = s.extensions[previous].Owner
-				}
 				return fmt.Errorf("%w: attribute %q of %q is declared by %s and %s", schemaext.ErrDuplicate,
-					attribute.Name, group.Directive, owner, extension.Owner)
+					attribute.Name, group.Directive, s.claimant(previous, extension), extension.Owner)
 			}
 			claimed[attribute.Name] = index
 		}
@@ -454,7 +461,7 @@ func (s *Set) claimLimits(index int, extension Extension) error {
 		}
 		if previous, claimed := s.limits[kind]; claimed {
 			return fmt.Errorf("%w: not-described kind %q is read by %s and %s", schemaext.ErrDuplicate, kind,
-				s.extensions[previous].Owner, extension.Owner)
+				s.claimant(previous, extension), extension.Owner)
 		}
 		s.limits[kind] = index
 	}

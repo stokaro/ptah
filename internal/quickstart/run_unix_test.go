@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -75,6 +76,25 @@ func TestRun_AFailingCommandStopsTheRun(t *testing.T) {
 	c.Assert(result.Failures, qt.HasLen, 1)
 	c.Assert(result.Failures[0].Step, qt.Equals, 2)
 	c.Assert(result.Failures[0].Problem, qt.Equals, "the step did not finish; the run stopped here")
+}
+
+// TestRun_ACommandThatHangsEndsAtTheTimeLimit runs a child of the shell that holds
+// both streams open, which is what every command of a page is.
+func TestRun_ACommandThatHangsEndsAtTheTimeLimit(t *testing.T) {
+	c := qt.New(t)
+	path := rewritten(c, optedInPage, "cat schema.sql", "echo before; sleep 60")
+	page := loadPage(c, path)
+	started := time.Now()
+
+	result, err := quickstart.Run(context.Background(), page, quickstart.Bash, quickstart.Options{Timeout: 2 * time.Second})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(time.Since(started) < 30*time.Second, qt.IsTrue)
+	c.Assert(result.OK(), qt.IsFalse)
+	c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(result.Failures, qt.HasLen, 1)
+	c.Assert(result.Failures[0].Step, qt.Equals, 2)
+	c.Assert(result.Failures[0].Problem, qt.Equals, "the step did not finish within the time limit of 2s")
 }
 
 // rewritten copies a fixture page with one substitution and returns the copy's

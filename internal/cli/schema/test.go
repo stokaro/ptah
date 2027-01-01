@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
+	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/providerurl"
@@ -82,8 +83,6 @@ type testOptions struct {
 	sqlTypeNames sqlschema.TypeNames
 	// resetDevDatabase is [TestCommandConfig.ResetDevDatabase].
 	resetDevDatabase bool
-	// sourceTakesEveryKind is [TestCommandConfig.SourceTakesEveryKind].
-	sourceTakesEveryKind bool
 }
 
 // sourceFlag reports which desired-schema selector this run used, for a
@@ -139,7 +138,7 @@ func joinWithAnd(items []string) string {
 
 // NewSchemaTestCommand returns the "test" command for the schema namespace. It
 // applies a desired schema to a throwaway database once and runs declarative
-// YAML test cases against it.
+// test cases against it.
 func NewSchemaTestCommand() *cobra.Command {
 	return NewSchemaTestCommandWith(TestCommandConfig{})
 }
@@ -164,13 +163,6 @@ type TestCommandConfig struct {
 	// --db-url names a throwaway database, and what the cases built stays
 	// there to be read.
 	ResetDevDatabase bool
-	// SourceTakesEveryKind reports that the flag the surface forwards to
-	// --root-dir is defined for a schema file and a database as well as for a
-	// directory of Go annotations, as ptah-compat's -u/--url is. The note that
-	// --root-dir named something other than such a directory would then name
-	// a flag the operator did not type and send them to one their surface does
-	// not have, so it is not written. The native command leaves it false.
-	SourceTakesEveryKind bool
 	// TestPaths accepts repeated test files or directories on the forwarding target.
 	TestPaths testpaths.Mode
 }
@@ -180,13 +172,13 @@ type TestCommandConfig struct {
 func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
 	opts := testOptions{shape: config.Shape,
 		sqlTypeNames: config.SQLTypeNames, resetDevDatabase: config.ResetDevDatabase,
-		sourceTakesEveryKind: config.SourceTakesEveryKind,
 	}
 	cmd := &cobra.Command{
 		Use:          "test",
 		Short:        "Run declarative schema tests",
 		SilenceUsage: true,
-		Long: `Run declarative YAML schema test cases against a throwaway database.
+		Long: `Run declarative test cases against a throwaway database that holds the desired
+schema.
 
 The desired schema is converged through live introspection and planning before
 test steps run. One selector names it, and each says what it takes:
@@ -195,18 +187,24 @@ test steps run. One selector names it, and each says what it takes:
   --schema-file   a .sql, .yaml, .yml, .hcl, or .dbml file (repeatable).
   --source-db-url a database URL whose live schema is introspected.
 
-Naming two of them is refused before the throwaway database is provisioned.
---root-dir still accepts a file or a database URL, which is what it did before
-the other two existed; such a run says so on stderr and names the exact
-selector. Each test file is a YAML document with a top-level cases: list. A case is a named, ordered
-list of steps; each step performs exactly one action:
+Naming two of them is refused before the throwaway database is provisioned, and
+so is a --root-dir that names a file or a database URL.
+
+--dir holds YAML files and Atlas .test.hcl files, whose test "schema" blocks
+run. A YAML file has a top-level cases: list. A case is a named, ordered list of
+steps; each step performs exactly one action:
 
   - exec:   run raw SQL.
   - seed:   apply environment-scoped SQL seed files.
   - apply_schema: recheck the desired schema and repair supported drift.
   - dataset: load the rows a manifest names, sampled, masked, or generated,
              in one transaction (PostgreSQL only).
-  - assert: run a query and check one of row_count, scalar, or error_contains.
+  - assert: run a query and check one condition, such as row_count, scalar,
+            match, result_set or error_contains.
+  - log:    write a message to the report.
+  - external: run a program, when --allow-config-exec permits it.
+
+A case also takes cleanup steps, skip and parallel.
 
 Seed steps may specify their own dir. When omitted, --seed-dir supplies the
 default directory for the run.
@@ -231,8 +229,9 @@ grants introspected from a database source are dropped before the schema is
 applied, because a schema test must not mutate cluster-scoped security state;
 the omission is reported on stderr, so stdout carries only the report.
 
---profile measures the steps marked profile: true on PostgreSQL. Every case
-then runs in a database the run creates on the --db-url server and drops
+--profile measures the steps marked profile: true on PostgreSQL, MySQL, MariaDB
+and SQL Server. Not every engine measures every metric, and a limit on a metric
+the engine does not measure fails the case. Every case then runs in a database the run creates on the --db-url server and drops
 afterwards, and steps before the first marked step are recorded as data
 preparation. The report adds the lock samples, table rewrites and stored sizes
 of each marked step; --profile-max-blocking, --profile-fail-on-rewrite,
@@ -409,7 +408,43 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (
 	return nil
 }
 
-// resolveTestDesiredSchema classifies the desired-schema source, resolves it,
+// TestSourceFlag names the flag of `schema test` that selects source: a
+// database URL, a schema file, or anything else, which --root-dir reads as a
+// directory of Go annotations and refuses when it is missing.
+//
+// It is the one recognition of the three kinds. The native command refuses a
+// --root-dir value that belongs to another flag, and the Atlas-compatible tree,
+// whose -u/--url takes every kind, forwards the value to the flag named here.
+// With two recognitions a source could be forwarded to a flag that refuses it.
+func TestSourceFlag(source string) string {
+	set, err := atlassource.ClassifySet("--"+testRootDirFlag, []string{source}, atlassource.ProjectEnv{}, nil)
+	if err == nil && set.Kind == atlassource.KindDatabase {
+		return testSourceDBURLFlag
+	}
+	if info, err := os.Stat(source); err == nil && !info.IsDir() {
+		return testSchemaFileFlag
+	}
+	return testRootDirFlag
+}
+
+// refuseRootDirKind refuses a --root-dir that names a schema file or a
+// database, and names the flag that takes it.
+func refuseRootDirKind(rootDir string) error {
+	var kind string
+	flag := TestSourceFlag(rootDir)
+	switch flag {
+	case testSourceDBURLFlag:
+		kind = "a database URL"
+	case testSchemaFileFlag:
+		kind = "a file"
+	default:
+		return nil
+	}
+	return fmt.Errorf("--%s takes a directory of Go schema annotations, and %s is %s; pass it with --%s",
+		testRootDirFlag, dburldisplay.Format(rootDir), kind, flag)
+}
+
+// resolveTestDesiredSchema resolves the desired-schema source the run selected,
 // and restricts it to the selected schemas when a selection is present.
 //
 // A directory keeps the Go-annotation path and is left to the runner
@@ -418,13 +453,6 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (
 // --to file://schema.sql` and `--to file://schema.hcl` both work. A database URL
 // is introspected live through the same resolver `schema apply`, `schema diff`,
 // `schema inspect` and `migrate diff` already route their desired state through.
-//
-// Classification deliberately does not govern the file and directory branches:
-// it calls a plain directory a local schema file and would hand it to the
-// schema-file loader, which reads a directory of .sql or .hcl files as one
-// schema. A directory of Go annotations holds neither, so that
-// loader would refuse it; a Go-annotation directory must keep reaching
-// goschema.ParseDir.
 //
 // A schema selection has to be applied here rather than inside the runner,
 // because the runner's own parse produces the schema it immediately provisions.
@@ -461,51 +489,18 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 		}
 		return resolveProjectTestSchema(ctx, opts, set, selection)
 	}
-	set, err := atlassource.ClassifySet("--"+testRootDirFlag, []string{opts.rootDir}, atlassource.ProjectEnv{}, nil)
-	if err == nil && set.Kind == atlassource.KindDatabase {
-		if err := noteRootDirShape(diag, opts, testSourceDBURLFlag); err != nil {
-			return nil, err
-		}
-		return resolveTestDesiredDatabase(ctx, diag, opts, set, opts.rootDir, selection)
-	}
-	info, statErr := os.Stat(opts.rootDir)
-	if statErr != nil || info.IsDir() {
-		if len(selection) == 0 {
-			// Leave a missing path to the runner, which names it in its own error.
-			return nil, nil //nolint:nilerr // the runner reports this source
-		}
-		parsed, parseErr := goschema.ParseDir(opts.runtime.Annotations(), opts.rootDir)
-		if parseErr != nil {
-			return nil, fmt.Errorf("parse desired schema from %s: %w", dburldisplay.Format(opts.rootDir), parseErr)
-		}
-		return scopeTestAuthoredSchema(ctx, opts, parsed, selection)
-	}
-	if err := noteRootDirShape(diag, opts, testSchemaFileFlag); err != nil {
+	if err := refuseRootDirKind(opts.rootDir); err != nil {
 		return nil, err
 	}
-	return resolveTestSchemaFiles(ctx, opts, []string{opts.rootDir}, opts.rootDir, selection)
-}
-
-// noteRootDirShape reports that --root-dir named something that is not a
-// directory of Go annotations, and names the flag that says so.
-//
-// The source stays accepted: this is the pre-GA transition the neutral
-// selectors were added for, and refusing it would break an invocation this
-// repository documented as supported. Saying nothing is the other wrong answer,
-// because the flag name is what made the run surprising in the first place
-// (stokaro/ptah#2571). A surface whose source flag takes every kind of source
-// writes no note ([TestCommandConfig.SourceTakesEveryKind]).
-func noteRootDirShape(diag io.Writer, opts testOptions, flag string) error {
-	if opts.sourceTakesEveryKind {
-		return nil
+	if len(selection) == 0 {
+		// The runner reads the directory, and names a missing one in its error.
+		return nil, nil
 	}
-	if _, err := fmt.Fprintf(diag,
-		"note: --%s named %s, which is not a directory of Go annotations; --%s selects it exactly\n",
-		testRootDirFlag, dburldisplay.Format(opts.rootDir), flag,
-	); err != nil {
-		return fmt.Errorf("write desired-state note: %w", err)
+	parsed, err := goschema.ParseDir(opts.runtime.Annotations(), opts.rootDir)
+	if err != nil {
+		return nil, fmt.Errorf("parse desired schema from %s: %w", dburldisplay.Format(opts.rootDir), err)
 	}
-	return nil
+	return scopeTestAuthoredSchema(ctx, opts, parsed, selection)
 }
 
 // scopeTestAuthoredSchema restricts a desired schema parsed from Go annotations
@@ -660,9 +655,10 @@ func resolveTestDesiredDatabase(
 	}
 	// The cases query the throwaway database, whose session finds a table of the
 	// source by the name the source's session does.
-	if !opts.sourceTakesEveryKind {
+	if clisurface.From(ctx) == clisurface.Native {
 		// The command has no flag that leaves an object out, since its other
-		// sources are files the author can edit.
+		// sources are files the author can edit. The advice names two flags of
+		// the ptah binary.
 		ctx = readscope.LeaveOutWith(ctx, func(selectors []string) string {
 			return "describe the rest with `ptah schema inspect --exclude '" + strings.Join(selectors, "' --exclude '") +
 				"'` and test that file with --" + testSchemaFileFlag

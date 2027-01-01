@@ -51,6 +51,11 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 			ref: `"Pt"`, want: &oratype.DesiredObjectType{Attributes: []oratype.Attribute{{Name: "X", Type: "NUMBER(10,2)"}, {Name: "y", Type: "NUMBER"}}}},
 		{name: "an object type in Oracle's spelling", statements: `CREATE OR REPLACE TYPE app.pt AS OBJECT (x NUMBER);`,
 			ref: "app.pt", want: &oratype.DesiredObjectType{Attributes: []oratype.Attribute{{Name: "x", Type: "NUMBER"}}}},
+		{name: "attributes named by the words of a method", statements: `CREATE TYPE t AS OBJECT (w NUMBER, member NUMBER, map NUMBER, static static_t, final member);`,
+			ref: "t", want: &oratype.DesiredObjectType{Attributes: []oratype.Attribute{
+				{Name: "w", Type: "NUMBER"}, {Name: "member", Type: "NUMBER"}, {Name: "map", Type: "NUMBER"}, {Name: "static", Type: "static_t"},
+				{Name: "final", Type: "member"},
+			}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -79,6 +84,18 @@ func TestSQL_FailurePath(t *testing.T) {
 			want: `(?s).*unsupported domain clause "CONSTRAINT".*`},
 		{name: "a domain without AS", statements: `CREATE DOMAIN d NUMBER;`, want: `(?s).*expected AS.*`},
 		{name: "a trailing clause", statements: `CREATE OR REPLACE TYPE t AS OBJECT (a NUMBER) NOT FINAL;`, want: `(?s).*unexpected NOT.*`},
+		{name: "a member function", statements: `CREATE TYPE t AS OBJECT (a NUMBER, MEMBER FUNCTION area RETURN NUMBER);`,
+			want: `line 1, column 36: .*the object type declares a method, and Ptah does not model the methods.*`},
+		{name: "two methods of one kind", statements: `CREATE TYPE t AS OBJECT (a NUMBER, MEMBER FUNCTION f RETURN NUMBER, MEMBER PROCEDURE p);`,
+			want: `line 1, column 36: .*declares a method.*`},
+		{name: "a method in front of the attributes", statements: `CREATE TYPE t AS OBJECT (member procedure p, a NUMBER);`, want: `.*declares a method.*`},
+		{name: "a static function", statements: `CREATE TYPE t AS OBJECT (a NUMBER, STATIC FUNCTION f(x NUMBER, y NUMBER) RETURN NUMBER);`, want: `.*declares a method.*`},
+		{name: "a map method", statements: `CREATE TYPE t AS OBJECT (a NUMBER, MAP MEMBER FUNCTION f RETURN NUMBER);`, want: `.*declares a method.*`},
+		{name: "an order method", statements: `CREATE TYPE t AS OBJECT (a NUMBER, ORDER MEMBER FUNCTION f(o t) RETURN INTEGER);`, want: `.*declares a method.*`},
+		{name: "a constructor", statements: `CREATE TYPE t AS OBJECT (a NUMBER, CONSTRUCTOR FUNCTION t RETURN SELF AS RESULT);`, want: `.*declares a method.*`},
+		{name: "a method with modifiers", statements: `CREATE TYPE t AS OBJECT (a NUMBER, NOT INSTANTIABLE MEMBER FUNCTION f RETURN NUMBER);`, want: `.*declares a method.*`},
+		{name: "a final method", statements: `CREATE TYPE t AS OBJECT (a NUMBER, FINAL MEMBER FUNCTION f RETURN NUMBER);`, want: `.*declares a method.*`},
+		{name: "a pragma about a method", statements: `CREATE TYPE t AS OBJECT (a NUMBER, PRAGMA RESTRICT_REFERENCES (DEFAULT, WNDS));`, want: `.*declares a method.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

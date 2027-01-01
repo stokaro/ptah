@@ -23,8 +23,8 @@ ptah migrations test [flags]
 ptah schema test [flags]
 ```
 
-Both load `*.yaml` and `*.yml` files from `--dir`, execute cases in file order,
-render a report, and return a non-zero status when any case fails.
+Both run the `*.yaml`, `*.yml` and Atlas-format `*.test.hcl` files in `--dir`, and
+return a non-zero status when a case fails.
 
 ## Command flags
 
@@ -32,7 +32,11 @@ render a report, and return a non-zero status when any case fails.
 | --- | --- | --- | --- |
 | `--dir` | Yes | Yes | `./tests` |
 | `--migrations-dir` | Yes | No | `./migrations` |
-| `--root-dir` | Go annotation directory used by `apply_schema` | Desired-schema source: a SQL, YAML, HCL, or DBML file, a Go annotation directory, or a live database URL | `./models` |
+| `--migrations-schema` | Schema of the migration tracking table | No | Connection default schema |
+| `--root-dir` | Go annotation directory used by `apply_schema` | Go annotation directory that declares the desired schema | `./models` |
+| `--schema-file` | No | Repeatable desired-schema file: `.sql`, `.yaml`, `.yml`, `.hcl` or `.dbml` | No default |
+| `--source-db-url` | No | Database whose live schema is the desired schema | No default |
+| `--plain-http` | No | Allows an unencrypted connection to a trusted local OCI registry | Off |
 | `--seed-dir` | Default for seed steps | Default for seed steps | No default |
 | `--dir-format` | `auto`, `ptah`, or `atlas` | No | `ptah` |
 | `--db-url` | Optional explicit throwaway database | Optional explicit throwaway database | Ephemeral SQLite |
@@ -64,8 +68,17 @@ takes it.
 
 ## YAML model
 
-Each file contains `cases`, each case contains `name` and `steps`, and each step
-sets exactly one action:
+Each file contains `cases`. A case takes these keys:
+
+| Key | Value |
+| --- | --- |
+| `name` | Required, and unique across the files of a run |
+| `steps` | Required list of steps, run in order until one fails |
+| `cleanup` | Steps that run after the case, in reverse order, whatever its result |
+| `skip` | `true` skips the case |
+| `parallel` | `true` lets the case run beside other parallel cases, each in its own database |
+
+Each step may have a `name` and sets exactly one action:
 
 | Action | Value | Scope |
 | --- | --- | --- |
@@ -75,20 +88,62 @@ sets exactly one action:
 | `exec` | SQL string | Both |
 | `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
+| `script` | Mapping with `kind`, `file`; optional `run`, `vars`, and `output`, `match` or `error` | Both |
+| `log` | Message for the report | Both |
+| `external` | Mapping with `program`, a list; optional `working_dir`, `output` or `match`. Needs `--allow-config-exec` | Both |
 
-A case can also hold a `cleanup` list, which takes the same actions and runs
-after the steps in reverse order. A cleanup step uses `--migrations-dir`,
+A cleanup step takes the same actions. It uses `--migrations-dir`,
 `--root-dir` and `--seed-dir` as a step of the case does. A step that needs one
 of them is refused before the first case runs when the directory is missing.
 
-Assertion conditions are `row_count` (a non-negative integer), `scalar`, and
-`error_contains`. Unknown fields, unnamed cases, empty step lists, and steps
-with zero or multiple actions are errors.
+An assertion sets exactly one condition:
+
+| Condition | Passes when the query |
+| --- | --- |
+| `row_count` | returns this number of rows |
+| `scalar` | returns this text in the first column of the first row |
+| `match` | returns a first value this regular expression matches; with `result_layout`, a whole result |
+| `true` | returns one true value; `message` explains a failure |
+| `result_set` | returns this whole result, as `result_layout` `csv` (default) or `table` |
+| `error_contains` | fails with this text in the error |
+| `error_matches` | fails with an error this regular expression matches |
+| `expect_any_error` | fails |
+
+Unknown fields and steps with zero or multiple actions are errors.
 
 A step may also set `profile: true`, which marks the change `--profile`
-measures. Without `--profile` the marker changes nothing. A `log` step and a
-cleanup step cannot carry it. Every seed step must either set `dir`
+measures. A `log` step and a cleanup step cannot carry it. Every seed step must either set `dir`
 or receive a run-level `--seed-dir`.
+
+## HCL model
+
+A `*.test.hcl` file holds `test` blocks. `ptah migrations test` runs the kind
+`migrate` and `ptah schema test` runs `schema`:
+
+```hcl
+test "schema" "users_insert_select" {
+  exec {
+    sql = "INSERT INTO users (id, name) VALUES (1, 'ada')"
+  }
+  exec {
+    sql    = "SELECT name FROM users WHERE id = 1"
+    output = "ada"
+  }
+}
+```
+
+| Step block | Attributes |
+| --- | --- |
+| `exec` | `sql`, `output` or `match`, `format` |
+| `catch` | `sql` that must fail, `error` |
+| `assert` | `sql` that returns true, `error_message` |
+| `script "<kind>"` | `file`, `run`, `vars`, and `output`, `match` or `error` |
+| `log` | `message` |
+| `cleanup` | `sql` |
+| `external` | `program`, `working_dir`, `output` or `match` |
+| `migrate` | `to` |
+
+A `test` block takes `for_each`, `skip` and `parallel`.
 
 ## Isolation
 
@@ -152,16 +207,12 @@ selection then names the source's schema, and the object lands in the schema
 `app`, `--schema app` keeps `app.users`, and the run creates it as
 `public.users` on a `--db-url` that sets no `search_path`.
 
-`schema test` names its desired schema with one selector: `--root-dir` for a
-directory of Go annotations, `--schema-file` for a `.sql`, `.yaml`, `.yml`,
-`.hcl`, or `.dbml` file, and `--source-db-url` for a database whose live schema
-is introspected. Naming two is refused before the throwaway database is
-provisioned. `--root-dir` also accepts a file or a database URL, which is what
-it did before the other two selectors existed; such a run reports on standard
-error which selector names that source exactly. HCL files also accept repeatable
-`--var name=value` values. The same values reach a `.test.hcl` document's own
-`variable` blocks: a supplied value wins over a `default` and satisfies a block
-that has none, and a block with neither is refused by name.
+`schema test` names its desired schema with one selector: `--root-dir`,
+`--schema-file` or `--source-db-url`. Naming two is refused before the throwaway
+database is provisioned. So is a `--root-dir` that names a file or a database URL,
+and the error names the selector to use. `--var` values reach HCL schema files and
+the `variable` blocks of a `.test.hcl` document. A supplied value wins over a
+`default`, and a block with neither is refused by name.
 
 ## Datasets
 
@@ -196,9 +247,9 @@ tables:
 | `limits.max_rows` | Lowers the row ceiling of every table in this manifest; `0` keeps the fixed ceiling |
 | `limits.max_file_bytes` | Lowers the size ceiling of every file in this manifest; `0` keeps the fixed ceiling |
 | `table` | Table name, schema-qualified or found through the session's `search_path` |
-| `csv` | A CSV file with a header row, relative to the manifest's directory; a path that leaves the directory is refused, and a UTF-8 byte order mark before the header is skipped |
+| `csv` | A CSV file with a header row, relative to the manifest's directory, which the path cannot leave; a UTF-8 byte order mark before the header is skipped |
 | `sha256` | Optional digest the file must have |
-| `null` | Field text read as `NULL`; default the empty field, which also reads a quoted empty field `""` as `NULL`, so set a marker such as `\N` when the two differ |
+| `null` | Field text read as `NULL`; default the empty field, quoted `""` included, so set a marker such as `\N` when the two differ |
 | `sample` | `rows: N` keeps N rows, `fraction: F` keeps about F of them and `fraction: 1` every one; default every row |
 | `masks` | Masks applied to the columns of a file, described below |
 | `generate` | `rows` and a generator per column, described below; a table sets one of `csv` and `generate` |
@@ -206,10 +257,10 @@ tables:
 The step loads every table in one transaction, parents before children. After
 the last row it checks the deferred constraints, so a deferred constraint
 trigger refuses a row before the commit. A step that fails leaves no row
-behind, and the report says whether the dataset was refused or the server
-refused a row. The step needs a PostgreSQL `--db-url`: the loader reads keys
-and types from the catalog. Without `--db-url`, or with another engine, the run
-is refused before the first case.
+behind, and the report says whether the dataset or a row was refused. The step
+counts the rows the server reports as inserted, and says how many it did not, as
+when a `BEFORE` trigger returns `NULL`. Without a PostgreSQL `--db-url` the run is
+refused before the first case.
 
 A value the server refuses is reported by its SQLSTATE, the table, column,
 constraint and type the server names, and its line or generated row. The
@@ -231,9 +282,8 @@ times: once for the statement's failure and once for each other failure a
 confirming run meets. Two rows that fail only together are reported at the
 later one.
 
-The second run makes a failure that comes and goes, such as one a trigger
-decides by a sequence or the clock, less likely to be named at a row that did
-not cause it, but it can still be. A failure that happens to repeat at another
+A failure that comes and goes, such as one a trigger decides by the clock, can still
+be named at a row that did not cause it. A failure that happens to repeat at another
 row is reported there, and a failure whose SQLSTATE changes from run to run can
 be named at a later row than the one that raised it. When the failure does not
 repeat, or a third search ends without a row, the report names the lines of the
@@ -330,9 +380,10 @@ column numbered by an `integer` sequence, is refused before the first row is
 written. The refusal names the sequence and its type.
 
 **Bounded input.** A manifest is refused above 1 MiB. A file is refused above
-64 MiB or 1,000,000 rows, and a manifest whose tables read or generate more
-than 2,000,000 rows together is refused. Every file is checksummed as it is
-read; a `sha256` pin that does not match is refused.
+64 MiB, 1,000,000 rows or 4,096 fields in a line, and a manifest whose tables
+read or generate more than 2,000,000 rows together is refused. So is one whose
+tables read more than 128 MiB of uncompressed files together. Every file is
+checksummed as it is read; a `sha256` pin that does not match is refused.
 
 Before the first case the run reads every manifest and file a `dataset` step
 names, checks them, keeps their digests and lets the rows go. Each step reads
@@ -410,9 +461,9 @@ on a nullable column. A column left out takes its default.
 
 | Generator | Writes | Column types |
 | --- | --- | --- |
-| `sequence` | `start`, then every `step`; `prefix` makes text | Integer, text |
+| `sequence` | `start`, then every `step`, all within 64 bits; `prefix` makes text | Integer, text |
 | `uniform` | A value between `min` and `max`, both within ±2^53, and for an integer, date or timestamp fewer than 2^53 values apart | Integer, numeric, date, timestamp |
-| `normal` | A value around `mean` with deviation `stddev` | Integer, numeric |
+| `normal` | A value around `mean` with deviation `stddev`; one outside 64 bits is refused for an integer column | Integer, numeric |
 | `choice` | One of `values`, by `weights` when set | Integer, numeric, text, boolean, date, timestamp, UUID |
 | `text` | Random letters, `length` characters | Text |
 | `uuid` | A random version 4 UUID | UUID |
@@ -437,14 +488,17 @@ Every refusal comes before the first row is written, except a refused drawn
 value, which is known only once its parent is written; the transaction rolls
 back either way. No message quotes a value from a file. A profiled run records the step in its preparation: the
 manifest's SHA-256 digest, the seed, and for each table the source, the file
-digest, the rows read, dropped and loaded, the sample rule and the masks. The
-record carries no value and no salt.
+digest, the rows read, dropped, loaded and not stored, the sample rule and the
+masks. The record carries no value and no salt.
 
 ## Profiling
 
-`--profile` measures the steps marked `profile: true` on PostgreSQL 13 and
-later; a server older than 13 is refused before the first case, and the message
-names its version. The profiler is tested on PostgreSQL 13, 14, 15, 16, 17, 18
+`--profile` measures the steps marked `profile: true` on PostgreSQL, MySQL,
+MariaDB and SQL Server. Not every engine measures every metric, and a limit on a
+metric the engine does not measure fails the case; see
+[the coverage per engine](../../testing/profile-migrations/#engine-coverage). A
+PostgreSQL server older than 13 is refused before the first case, and the message
+names its version. The PostgreSQL collector is tested on 13, 14, 15, 16, 17, 18
 and 19. [Profile a migration](../../testing/profile-migrations/) walks through a
 run. These rules decide what a run does and what it reports:
 

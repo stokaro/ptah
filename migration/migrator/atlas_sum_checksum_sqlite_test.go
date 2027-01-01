@@ -614,6 +614,7 @@ func TestAtlasSumPtahRevisions_InteroperatesWithALaterExternalInsertion(t *testi
 	_, firstInsertion := newSQLiteAtlasChainMigrator(t, dbPath, firstInsertionFS)
 	firstInsertion = firstInsertion.WithExecOrder(migrator.ExecOrderNonLinear)
 	c.Assert(firstInsertion.MigrateUp(t.Context()), qt.IsNil)
+	setAtlasChainAppliedAt(t, conn, atlasChainTwoVersion, time.Date(2024, 1, 4, 0, 0, 0, 0, time.UTC))
 
 	secondInsertionFS := atlasChainFS(t, map[string]string{
 		atlasChainOneFile:    atlasChainOneSQL,
@@ -629,7 +630,7 @@ func TestAtlasSumPtahRevisions_InteroperatesWithALaterExternalInsertion(t *testi
 VALUES (?, ?, ?, 'applied', 1, 1, 0, ?)`,
 		int64(20240101750000),
 		"middle",
-		time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC),
 		atlasChainEntryHash(t, secondInsertionFS, atlasChainMiddleFile),
 	)
 	c.Assert(err, qt.IsNil)

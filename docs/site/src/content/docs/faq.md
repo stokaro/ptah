@@ -119,7 +119,7 @@ to an issue once the need is concrete.
 
 ### What license is Ptah under? {#what-license}
 
-MIT, copyright Denis Voytyuk. `ptah license` prints the license, the copyright,
+MIT, copyright Stokaro and Denis Voytyuk. `ptah license` prints the license, the copyright,
 the source location, and the Atlas-compatibility attribution notice.
 
 ### Can I use Ptah in a closed-source commercial product? {#commercial-use}

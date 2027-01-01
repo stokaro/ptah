@@ -151,24 +151,36 @@ func TestSchemaTestCommand_SourceDBURLRefusesWhatIsNotADatabase(t *testing.T) {
 	c.Assert(err.Error(), qt.Contains, "is not a database URL")
 }
 
-// TestSchemaTestCommand_RootDirNamingAFileReportsTheExactSelector covers the
-// pre-GA transition.
-//
-// The run still works, because refusing it would break an invocation this
-// repository documented as supported. It says so on stderr and names the flag
-// that selects the source exactly, because the flag name is what made the
-// invocation surprising in the first place.
-func TestSchemaTestCommand_RootDirNamingAFileReportsTheExactSelector(t *testing.T) {
+// TestSchemaTestCommand_RootDir_FailurePath_NamesTheFlagOfTheKind keeps
+// --root-dir to one kind of source. The refusal names the flag that takes the
+// other kind, and comes before the throwaway database is touched.
+func TestSchemaTestCommand_RootDir_FailurePath_NamesTheFlagOfTheKind(t *testing.T) {
 	c := qt.New(t)
-	dir := c.TempDir()
-	schemaPath := writeItemsSchemaFile(c, dir)
-	testsDir := writeItemsCases(c, dir)
+	schemaPath := writeItemsSchemaFile(c, c.TempDir())
+	tests := []struct {
+		name, source, want string
+	}{
+		{name: "a schema file", source: schemaPath, want: `is a file; pass it with --schema-file`},
+		// #nosec G101 -- a made-up password, to see that the refusal does not repeat it
+		{name: "a database URL", source: "postgres://app:secret@127.0.0.1:1/app",
+			want: `is a database URL; pass it with --source-db-url`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			testsDir := writeItemsCases(c, dir)
+			devPath := filepath.Join(dir, "dev.db")
 
-	out, err := runSchemaTestCommand("--dir", testsDir, "--root-dir", schemaPath)
+			out, err := runSchemaTestCommand("--dir", testsDir, "--db-url", "sqlite://"+devPath, "--root-dir", test.source)
 
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(out, qt.Contains, "--schema-file selects it exactly")
-	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")
+			c.Assert(err, qt.ErrorMatches,
+				`--root-dir takes a directory of Go schema annotations, and .* `+test.want, qt.Commentf("%s", out))
+			c.Assert(err.Error(), qt.Not(qt.Contains), "secret")
+			_, statErr := os.Stat(devPath)
+			c.Assert(statErr, qt.ErrorIs, os.ErrNotExist)
+		})
+	}
 }
 
 func closedMySQLURL(c *qt.C, database string) string {

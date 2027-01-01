@@ -84,8 +84,9 @@ code --extensionDevelopmentPath="$PWD/editors/vscode" .
 ```
 
 Open a trusted workspace in that window. The sample starts `ptah-ls` for Go
-files. Put the executable on `PATH` or set `ptah.languageServer.path` to its
-absolute path and reload the window.
+files, and starts it in a workspace you trust later when you trust it. Put the
+executable on `PATH` or set `ptah.languageServer.path` to its absolute path. A
+changed path restarts the server.
 
 To check it is running, open a Go file with an annotated struct and:
 

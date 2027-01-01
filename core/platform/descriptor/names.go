@@ -348,6 +348,10 @@ type Statements struct {
 	// ViewsBlockDropTable reports that a plain DROP TABLE is refused while a
 	// view or a materialized view reads the table.
 	ViewsBlockDropTable bool `json:"views_block_drop_table,omitempty"`
+	// ForeignKeyBlocksDropColumn reports that a plain DROP COLUMN is refused
+	// while the column carries a foreign key of its own, written on the column.
+	// Without it the key goes with the column, as on PostgreSQL.
+	ForeignKeyBlocksDropColumn bool `json:"foreign_key_blocks_drop_column,omitempty"`
 	// DropTableReachesViews reports that DROP TABLE also removes a view or a
 	// materialized view holding the name.
 	DropTableReachesViews bool `json:"drop_table_reaches_views,omitempty"`
@@ -366,6 +370,19 @@ type Statements struct {
 	// of its own kind. Which kinds share the tables' namespace is
 	// [Identifiers.TableNamespace].
 	RelationsShareNames bool `json:"relations_share_names,omitempty"`
+	// PrimaryKeyDropRunsFirst reports that an ALTER TABLE drops the primary
+	// key the table holds before it adds a column or a key, wherever the
+	// clauses stand, so `ADD COLUMN c int PRIMARY KEY, DROP CONSTRAINT t_pkey`
+	// replaces the key. Without it the clauses run in the order written, and
+	// the server refuses the new key while the old one stands, as
+	// CockroachDB does.
+	PrimaryKeyDropRunsFirst bool `json:"primary_key_drop_runs_first,omitempty"`
+	// DefaultDropRunsFirst reports that an ALTER TABLE runs its `ALTER COLUMN
+	// ... DROP DEFAULT` clauses with its other drops, before it adds anything,
+	// so `ALTER COLUMN c DROP DEFAULT, DROP COLUMN c` drops the column. Without
+	// it the server answers that statement with an unknown column, as MySQL
+	// does.
+	DefaultDropRunsFirst bool `json:"default_drop_runs_first,omitempty"`
 	// DoBlocks is the procedural language an anonymous DO block of a schema
 	// file is written in where the file declares roles in one, one of
 	// [DoBlockLanguages]. Empty means the engine has no such block. A read

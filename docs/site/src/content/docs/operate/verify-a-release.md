@@ -90,6 +90,14 @@ An assertion that could not run outranks one that failed in the verdict line:
 a run that never evaluated one of its requirements cannot claim the failures
 are the only violations.
 
+A run can also stop early, for example because the server ends the connection
+while an assertion runs. The command then exits `2` and names that assertion and
+the server's reason on standard error. It still prints the assertions that have
+an outcome, with the verdict `incomplete`. An assertion counts too when only the
+cleanup of its session failed. In the JSON report, `results` can hold fewer
+entries than `assertions` counts, and `error.message` says why the run stopped.
+A run that stops before any assertion has an outcome prints no report.
+
 ## What this verb does not do
 
 It applies no schema, runs no migration, loads no seed data and drops nothing.

@@ -310,7 +310,7 @@ func (m *Migrator) classifyAppliedChecksums(
 		}
 		key := migration.RevisionVersion()
 		revision := revisionsByKey[key]
-		if revision.State != migrationStateApplied || revision.Checksum == "" {
+		if revision.State != RevisionStateApplied || revision.Checksum == "" {
 			continue
 		}
 		stored := normalizeAtlasRevisionHash(revision.Checksum)
@@ -385,7 +385,7 @@ func (m *Migrator) missingAppliedRevisions(
 	}
 	var missing []MigrationRevision
 	for _, revision := range revisions {
-		if revision.State != migrationStateApplied {
+		if revision.State != RevisionStateApplied {
 			continue
 		}
 		if _, ok := held[revision.RevisionVersion()]; ok {
@@ -399,7 +399,7 @@ func (m *Migrator) missingAppliedRevisions(
 func appliedRevisionsByKey(revisions []MigrationRevision) map[string]MigrationRevision {
 	byKey := make(map[string]MigrationRevision, len(revisions))
 	for _, revision := range revisions {
-		if revision.State == migrationStateApplied {
+		if revision.State == RevisionStateApplied {
 			byKey[revision.RevisionVersion()] = revision
 		}
 	}
@@ -413,7 +413,7 @@ func implicitAtlasProjectionFloor(migrations []*Migration, revisions []Migration
 		if !migration.IsCheckpoint {
 			continue
 		}
-		if revision := revisionsByKey[migration.RevisionVersion()]; revision.State == migrationStateApplied && migration.Version > floor {
+		if revision := revisionsByKey[migration.RevisionVersion()]; revision.State == RevisionStateApplied && migration.Version > floor {
 			floor = migration.Version
 		}
 	}
@@ -512,7 +512,7 @@ func atlasStoredChecksumsMatchProjectionCohort(
 			continue
 		}
 		revision := revisionsByKey[migration.RevisionVersion()]
-		if revision.State != migrationStateApplied || revision.Checksum == "" {
+		if revision.State != RevisionStateApplied || revision.Checksum == "" {
 			continue
 		}
 		stored := normalizeAtlasRevisionHash(revision.Checksum)
@@ -680,7 +680,7 @@ func (m *Migrator) planAppliedMigrationChecksumReconciliation(
 			continue
 		}
 		revision := revisionsByKey[migration.RevisionVersion()]
-		if revision.State != migrationStateApplied || revision.Checksum == "" {
+		if revision.State != RevisionStateApplied || revision.Checksum == "" {
 			continue
 		}
 		stored := normalizeAtlasRevisionHash(revision.Checksum)
