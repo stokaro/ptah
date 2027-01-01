@@ -8,15 +8,14 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
-// TestTableColumnsWithDialect_ACallQualifiedByItsTablesSchemaIsTheCall pins
+// TestTableColumns_ACallQualifiedByItsTablesSchemaIsTheCall pins
 // that a default calling a user-defined routine compares equal to the call the
 // catalog stores qualified by the schema that holds the table. CockroachDB
 // v26.4.1 stores `DEFAULT g()` as `public.g()`, and compared as stored the
 // plan sets the default again on every run (stokaro/ptah#6895).
-func TestTableColumnsWithDialect_ACallQualifiedByItsTablesSchemaIsTheCall(t *testing.T) {
+func TestTableColumns_ACallQualifiedByItsTablesSchemaIsTheCall(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -88,7 +87,7 @@ func TestTableColumnsWithDialect_ACallQualifiedByItsTablesSchemaIsTheCall(t *tes
 				Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "bigint", DefaultExpr: test.declared}},
 			}
 
-			diff := compare.TableColumnsWithDialect(genTable, dbTable, desired, test.dialect)
+			diff := on(c, test.dialect).table(c, genTable, dbTable, desired)
 
 			var got map[string]string
 			for _, column := range diff.ColumnsModified {
@@ -99,10 +98,10 @@ func TestTableColumnsWithDialect_ACallQualifiedByItsTablesSchemaIsTheCall(t *tes
 	}
 }
 
-// TestTableColumnsWithDialect_AStringNamingACallIsNotTheCall pins that the
+// TestTableColumns_AStringNamingACallIsNotTheCall pins that the
 // reading leaves a literal alone: a text column whose default is the string
 // `public.g()` does not store the string `g()`.
-func TestTableColumnsWithDialect_AStringNamingACallIsNotTheCall(t *testing.T) {
+func TestTableColumns_AStringNamingACallIsNotTheCall(t *testing.T) {
 	c := qt.New(t)
 	genTable := schemamodel.Table{StructName: "T", Name: "t7"}
 	dbTable := catalog.Table{Name: "t7", Columns: []catalog.Column{
@@ -113,7 +112,7 @@ func TestTableColumnsWithDialect_AStringNamingACallIsNotTheCall(t *testing.T) {
 		Fields: []schemamodel.Field{{StructName: "T", Name: "s", Type: "text", Nullable: true, DefaultExpr: "'g()'"}},
 	}
 
-	diff := compare.TableColumnsWithDialect(genTable, dbTable, desired, platform.CockroachDB)
+	diff := on(c, platform.CockroachDB).table(c, genTable, dbTable, desired)
 
 	c.Assert(diff.ColumnsModified, qt.HasLen, 1)
 	c.Assert(diff.ColumnsModified[0].Changes, qt.DeepEquals, map[string]string{"default_expr": "'public.g()':::STRING -> 'g()'"})

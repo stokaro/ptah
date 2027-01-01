@@ -10,10 +10,12 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/grantcover"
 	"ptah.run/internal/membershipplan"
 	"ptah.run/internal/pgprivilege"
@@ -30,38 +32,6 @@ const grantObjectTypeSchema = "SCHEMA"
 // read names that database, it is keyed as the schema of that name; see
 // [columnSequences.comparedKey].
 const grantObjectTypeDatabase = "DATABASE"
-
-// Grants compares PostgreSQL role privilege grants using the identifier rules
-// its dialect name implies.
-//
-// Callers holding a live connection should use [GrantsWithSemantics] instead:
-// on MySQL and MariaDB a schema is a database, so nothing offline can name the
-// one that owns an unqualified target.
-func Grants(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	GrantsWithSemantics(desired, current, diff, identifier.ForDialect(""))
-}
-
-// GrantsWithSemantics is [Grants] told which identifier rules the target has.
-//
-// The two sides do not spell a target the same way, and until they were
-// normalized they could not match. A grant read from the catalog reports the
-// object through [catalog.Grant.QualifiedTarget], which qualifies it with the
-// schema the reader found -- `"public"."granted"`. A grant declared in Go
-// annotations or HCL carries whatever the author wrote, which is normally the
-// bare `granted`. Keyed raw, one grant became two: the declared one absent from
-// the database and therefore GRANTed, and the database one absent from the
-// declaration and therefore REVOKEd, on every run of an unchanged schema.
-//
-// This is [tableMemberKey]'s defect (stokaro/ptah#1232) in a comparator that
-// builds its own key, and one of the instances collected in stokaro/ptah#1276.
-func GrantsWithSemantics(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	semantics identifier.Semantics,
-) {
-	GrantsWithObjects(desired, database, diff, semantics, OwnedObjects{})
-}
 
 // GrantObjects names the object a grant is on when an owner manages it, such
 // as a YDB topic: the grant's object type is one the owner declares.
@@ -120,21 +90,6 @@ func (o OwnedObjects) describes(grant catalog.Grant) bool {
 	return true
 }
 
-// GrantsWithObjects is [GrantsWithSemantics] told how a grant names an
-// owner's object and what the desired source says about those objects. A
-// grant on an owner's object the desired source does not describe is not a
-// removal (see [OwnedObjects]), as a grant in a schema it does not describe is
-// not; a revoke the source writes out is still planned.
-func GrantsWithObjects(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	semantics identifier.Semantics,
-	objects OwnedObjects,
-) {
-	GrantsWithOptions(desired, database, diff, semantics, GrantOptions{Objects: objects})
-}
-
 // GrantOptions are the facts about the two sides a grant comparison reads.
 type GrantOptions struct {
 	// Objects is what the comparison knows of the objects owners manage.
@@ -182,7 +137,43 @@ type GrantOptions struct {
 	RoutineKindsApart bool
 }
 
-// GrantsWithOptions is [GrantsWithObjects] told what the two sides are.
+// GrantOptionsOf are the options dialect's descriptor states, and the zero
+// options for a dialect none claims, such as the empty one of a comparison of
+// two files. The caller adds what it knows of the two sides.
+func GrantOptionsOf(dialect string) GrantOptions {
+	return GrantOptions{
+		ColumnsBySpelling:                   platform.ColumnPrivilegeIsBySpelling(dialect),
+		TableRevokesTakeOnlyTableGrants:     platform.TableRevokeTakesOnlyTableGrants(dialect),
+		RoutineRevokesTakeOnlyRoutineGrants: platform.RoutineRevokeTakesOnlyRoutineGrants(dialect),
+		AllPrivileges:                       allPrivileges.Get(dialect),
+		RoutineNamesFold:                    comparisonOf(dialect).RoutineNamesFold,
+		RoutineKindsApart:                   routineGrantsByName.Get(dialect),
+	}
+}
+
+var allPrivileges = descriptortable.New(func(described descriptor.Dialect) descriptor.AllPrivileges {
+	return described.AllPrivileges
+})
+
+var routineGrantsByName = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Grammar.Statements.RoutineGrantsByName
+})
+
+// GrantsWithOptions compares the privilege grants of both schemas, and records
+// the ones to grant and to revoke on diff. options is what the comparison knows
+// of the target and of the two sides.
+//
+// The two sides do not spell a target the same way. A read reports the object
+// through [catalog.Grant.QualifiedTarget], which qualifies it with the schema
+// the reader found, as in `"public"."granted"`. A declaration holds what the
+// author wrote, which is normally the bare `granted`. Both are read under
+// semantics, the rules the target resolved: keyed as written, one grant is two,
+// and every run of an unchanged schema grants the declared one and revokes the
+// held one (stokaro/ptah#1276).
+//
+// A grant on an owner's object the desired source does not describe is not a
+// removal (see [OwnedObjects]), as a grant in a schema it does not describe is
+// not. A revoke the source writes out is still planned.
 func GrantsWithOptions(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -1390,7 +1381,7 @@ var grantRoutineKinds = map[string]bool{"FUNCTION": true, "PROCEDURE": true, "RO
 // and the object they are about.
 //
 // The object is a normalized [tableIdentity] rather than the string it was
-// written as, for the reason given on [GrantsWithSemantics]. A SCHEMA grant is
+// written as, for the reason given on [GrantsWithOptions]. A SCHEMA grant is
 // the exception -- its target is a schema, so there is no owning schema to
 // resolve -- and it goes in the schema slot with the table slot left empty,
 // which also keeps `GRANT ... ON SCHEMA app` from colliding with

@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
@@ -34,7 +35,7 @@ func TestRLSPolicyDefinitions_TheAsClauseIsCompared(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.RLSPolicyDefinitions(
+			diff := compare.RLSPolicyDefinitionsWithDialect(
 				schemamodel.RLSPolicy{
 					Name:        "p",
 					Table:       "docs",
@@ -46,8 +47,7 @@ func TestRLSPolicyDefinitions_TheAsClauseIsCompared(t *testing.T) {
 					Table:       "docs",
 					PolicyFor:   "ALL",
 					Restrictive: test.observed,
-				},
-			)
+				}, platform.Postgres)
 
 			c.Assert(diff.Changes["as"], qt.Equals, test.wantChange)
 		})
@@ -64,7 +64,7 @@ func TestRLSPolicyDefinitions_TheAsClauseIsCompared(t *testing.T) {
 func TestRLSPolicyDefinitions_TheAsClauseIsTheOnlyChangeReported(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.RLSPolicyDefinitions(
+	diff := compare.RLSPolicyDefinitionsWithDialect(
 		schemamodel.RLSPolicy{
 			Name:            "p",
 			Table:           "docs",
@@ -80,8 +80,7 @@ func TestRLSPolicyDefinitions_TheAsClauseIsTheOnlyChangeReported(t *testing.T) {
 			ToRoles:         "app",
 			UsingExpression: "true",
 			Restrictive:     false,
-		},
-	)
+		}, platform.Postgres)
 
 	c.Assert(diff.Changes, qt.HasLen, 1)
 	c.Assert(diff.Changes["as"], qt.Equals, "PERMISSIVE -> RESTRICTIVE")

@@ -12,77 +12,13 @@ import (
 	"ptah.run/internal/rlspolicy"
 )
 
-// RLSPolicies performs PostgreSQL RLS policy comparison between generated and database schemas.
+// RLSPoliciesWithSemantics compares the row-level security policies of both
+// schemas, and records the result on diff. A policy only one side holds goes to
+// RLSPoliciesAdded or RLSPoliciesRemoved, and one with another definition to
+// RLSPoliciesModified, each list sorted by the table and then by the name.
 //
-// This function handles the comparison of Row-Level Security policies, which are
-// PostgreSQL-specific security features used for multi-tenant data isolation and
-// fine-grained access control. Policies are matched by the table they belong to
-// together with their name, and then compared on their complete definition.
-//
-// # RLS Policy Comparison Logic
-//
-// **Generated Schema Policies**:
-//   - Includes all RLS policies defined in Go struct annotations
-//   - These are policies the developer intentionally created for data security
-//
-// **Database Schema Policies**:
-//   - Includes all user-defined RLS policies from the database
-//   - Excludes system-generated policies (if any)
-//
-// # Policy Modification Detection
-//
-// Policies are considered modified if any of the following differ:
-//   - Policy type (FOR clause: ALL, SELECT, INSERT, UPDATE, DELETE)
-//   - Target roles (TO clause)
-//   - USING expression for row filtering
-//   - WITH CHECK expression for INSERT/UPDATE validation
-//
-// # Example Scenarios
-//
-// **Policy addition**:
-//   - Generated schema defines "user_tenant_isolation" on "users"
-//   - Database doesn't have that policy on that table
-//   - Result: RLSPolicyRef added to diff.RLSPoliciesAdded
-//
-// **Policy removal**:
-//   - Database has "old_security_policy" on "users"
-//   - Generated schema doesn't define that policy on that table
-//   - Result: RLSPolicyRef added to diff.RLSPoliciesRemoved
-//
-// **Policy modification**:
-//   - Both have "tenant_isolation" on "users"
-//   - Generated: different USING expression or target roles
-//   - Result: RLSPolicyDiff added to diff.RLSPoliciesModified
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from database introspection
-//   - diff: SchemaDiff structure to populate with discovered differences
-//
-// # Side Effects
-//
-// Modifies the provided diff parameter by populating:
-//   - diff.RLSPoliciesAdded: Policies that need to be created
-//   - diff.RLSPoliciesRemoved: Policies that exist in database but not in target schema
-//   - diff.RLSPoliciesModified: Policies with definition differences
-//
-// # Output Consistency
-//
-// Results are sorted by table and then by policy name for consistent output
-// across multiple runs.
-func RLSPolicies(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	cov Coverage,
-) {
-	RLSPoliciesWithSemantics(desired, database, diff, identifier.ForDialect(""), "", cov)
-}
-
-// RLSPoliciesWithSemantics is [RLSPolicies] told which identifier rules the
-// target actually has, so the two sides' spellings of the owning table resolve
-// to one identity.
+// semantics are the identifier rules the target resolved, so the two sides'
+// spellings of the owning table are one identity.
 //
 // A PostgreSQL policy name is scoped to its table, not to the schema. Measured
 // on PostgreSQL 17.10: `CREATE POLICY tenant_isolation` succeeds on
@@ -252,54 +188,9 @@ func keepPlannedPolicyRemovals(cov Coverage, planned []difftypes.RLSPolicyRef) [
 	return out
 }
 
-// RLSEnabledTables performs RLS enablement comparison between generated and database schemas.
-//
-// This function handles the comparison of RLS enablement status on tables, determining
-// which tables need RLS enabled or disabled based on the target schema definition.
-//
-// # RLS Enablement Logic
-//
-// **Generated Schema RLS Tables**:
-//   - Includes all tables that should have RLS enabled according to annotations
-//   - These are tables the developer wants to secure with row-level policies
-//
-// **Database Schema RLS Tables**:
-//   - Includes all tables that currently have RLS enabled in the database
-//   - Determined by checking pg_class.relrowsecurity for PostgreSQL
-//
-// # Example Scenarios
-//
-// **RLS enablement**:
-//   - Generated schema specifies RLS should be enabled on "users" table
-//   - Database doesn't have RLS enabled on "users"
-//   - Result: "users" added to diff.RLSEnabledTablesAdded
-//
-// **RLS disablement**:
-//   - Database has RLS enabled on "unmanaged_table"
-//   - Generated schema doesn't specify RLS for "unmanaged_table"
-//   - Result: "unmanaged_table" added to diff.RLSEnabledTablesRemoved
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from database introspection
-//   - diff: SchemaDiff structure to populate with discovered differences
-//
-// # Side Effects
-//
-// Modifies the provided diff parameter by populating:
-//   - diff.RLSEnabledTablesAdded: Tables that need RLS enabled
-//   - diff.RLSEnabledTablesRemoved: Tables that need RLS disabled
-//
-// # Output Consistency
-//
-// Results are sorted alphabetically for consistent output across multiple runs.
-func RLSEnabledTables(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	RLSEnabledTablesWithSemantics(desired, current, diff, identifier.ForDialect(""), "")
-}
-
-// RLSEnabledTablesWithSemantics is [RLSEnabledTables] told which identifier
-// rules the target has.
+// RLSEnabledTablesWithSemantics compares which tables have row-level security
+// enabled, and records the ones to enable in RLSEnabledTablesAdded and the ones
+// to disable in RLSEnabledTablesRemoved, each list sorted by name.
 //
 // The two sides spell the table differently and could not match until they were
 // normalized: the database side comes from [catalog.Table.QualifiedName], which
@@ -415,60 +306,10 @@ func RLSEnabledTablesWithSemantics(
 	})
 }
 
-// RLSPolicyDefinitions performs detailed comparison between generated and database RLS policy definitions.
-//
-// This function compares all aspects of a PostgreSQL RLS policy definition to determine
-// if the policy needs to be recreated due to changes in its definition. PostgreSQL
-// RLS policies typically require dropping and recreating when modified.
-//
-// # Policy Properties Compared
-//
-// The function compares the following properties:
-//   - **PolicyFor**: Policy type (ALL, SELECT, INSERT, UPDATE, DELETE)
-//   - **ToRoles**: Target database roles
-//   - **UsingExpression**: USING clause for row filtering
-//   - **WithCheckExpression**: WITH CHECK clause for INSERT/UPDATE validation
-//
-// # Example Scenarios
-//
-// **USING expression change**:
-//   - Generated: "tenant_id = get_current_tenant_id()"
-//   - Database: "tenant_id = current_user_id()"
-//   - Result: Changes["using_expression"] = "old_expr -> new_expr"
-//
-// **Role change**:
-//   - Generated: "app_user,admin_user"
-//   - Database: "app_user"
-//   - Result: Changes["to_roles"] = "app_user -> app_user,admin_user"
-//
-// **Policy type change**:
-//   - Generated: "ALL"
-//   - Database: "SELECT"
-//   - Result: Changes["policy_for"] = "SELECT -> ALL"
-//
-// # Parameters
-//
-//   - genPolicy: Generated RLS policy definition from Go struct annotations
-//   - dbPolicy: Current database RLS policy from introspection
-//
-// # Return Value
-//
-// Returns an RLSPolicyDiff containing:
-//   - PolicyName: Name of the policy being compared
-//   - TableName: Name of the table the policy applies to
-//   - Changes: Map of property changes in "old -> new" format
-//
-// # Migration Implications
-//
-// Policy changes typically require:
-//  1. DROP POLICY policy_name ON table_name
-//  2. CREATE POLICY policy_name ON table_name with new definition
-func RLSPolicyDefinitions(genPolicy schemamodel.RLSPolicy, dbPolicy catalog.RLSPolicy) difftypes.RLSPolicyDiff {
-	return RLSPolicyDefinitionsWithDialect(genPolicy, dbPolicy, "")
-}
-
-// RLSPolicyDefinitionsWithDialect is [RLSPolicyDefinitions] told the target
-// dialect, which decides what a policy without a TO clause applies to.
+// RLSPolicyDefinitionsWithDialect compares one policy both sides hold, and
+// returns each clause that differs under its key in Changes: the command of FOR,
+// the roles of TO, PERMISSIVE or RESTRICTIVE, and the USING and WITH CHECK
+// expressions. dialect decides what a policy without a TO clause applies to.
 func RLSPolicyDefinitionsWithDialect(
 	genPolicy schemamodel.RLSPolicy,
 	dbPolicy catalog.RLSPolicy,

@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestFunctionDefinitions_AnArgumentModeIsOneArgumentWhateverItsCase pins that
@@ -77,10 +76,8 @@ func TestFunctionDefinitions_AnArgumentModeIsOneArgumentWhateverItsCase(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitions(
-				schemamodel.Function{Name: "r", Parameters: test.desired, Body: "BEGIN END;"},
-				catalog.Function{Name: "r", Parameters: test.database, Body: "BEGIN END;"},
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "r", Parameters: test.desired, Body: "BEGIN END;"},
+				catalog.Function{Name: "r", Parameters: test.database, Body: "BEGIN END;"})
 
 			c.Assert(diff.Changes["parameters"], qt.Equals, "")
 		})
@@ -125,10 +122,8 @@ func TestFunctionDefinitions_ChangingAnArgumentModeIsStillAChange(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitions(
-				schemamodel.Function{Name: "r", Parameters: test.desired, Body: "BEGIN END;"},
-				catalog.Function{Name: "r", Parameters: test.database, Body: "BEGIN END;"},
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "r", Parameters: test.desired, Body: "BEGIN END;"},
+				catalog.Function{Name: "r", Parameters: test.database, Body: "BEGIN END;"})
 
 			c.Assert(diff.Changes["parameters"], qt.Not(qt.Equals), "")
 		})
@@ -142,11 +137,8 @@ func TestFunctionDefinitions_ChangingAnArgumentModeIsStillAChange(t *testing.T) 
 func TestFunctionDefinitions_TheMySQLFamilyFoldsTheSameModes(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.FunctionDefinitionsWithDialect(
-		schemamodel.Function{Name: "p_out", Parameters: "a int, out b int, inout c int", Body: "SET b = a"},
-		catalog.Function{Name: "p_out", Parameters: "a int, OUT b int, INOUT c int", Body: "SET b = a"},
-		platform.MySQL,
-	)
+	diff := on(c, platform.MySQL).function(c, schemamodel.Function{Name: "p_out", Parameters: "a int, out b int, inout c int", Body: "SET b = a"},
+		catalog.Function{Name: "p_out", Parameters: "a int, OUT b int, INOUT c int", Body: "SET b = a"})
 
 	c.Assert(diff.Changes["parameters"], qt.Equals, "")
 }

@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // viewOptionRows are the option lists a declaration and a database can hold,
@@ -60,10 +60,8 @@ func TestViewDefinitions_ComparesOptions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ViewDefinitions(
-				schemamodel.View{Name: "v", Body: "SELECT id FROM t", Options: test.declared},
-				catalog.View{Name: "v", Schema: "public", Body: "SELECT id FROM t", Options: test.held},
-			)
+			diff := on(c, platform.Postgres).view(c, schemamodel.View{Name: "v", Body: "SELECT id FROM t", Options: test.declared},
+				catalog.View{Name: "v", Schema: "public", Body: "SELECT id FROM t", Options: test.held})
 
 			c.Assert(diff.Changes, qt.DeepEquals, test.want)
 			c.Assert(diff.PreviousOptions, qt.DeepEquals, test.held)
@@ -80,10 +78,8 @@ func TestMaterializedViewDefinitions_ComparesOptions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.MaterializedViewDefinitions(
-				schemamodel.MaterializedView{Name: "m", Body: "SELECT id FROM t", Options: test.declared},
-				catalog.MaterializedView{Name: "m", Schema: "public", Body: "SELECT id FROM t", Options: test.held},
-			)
+			diff := on(c, platform.Postgres).materializedView(c, schemamodel.MaterializedView{Name: "m", Body: "SELECT id FROM t", Options: test.declared},
+				catalog.MaterializedView{Name: "m", Schema: "public", Body: "SELECT id FROM t", Options: test.held})
 
 			c.Assert(diff.Changes, qt.DeepEquals, test.want)
 			c.Assert(diff.PreviousOptions, qt.DeepEquals, test.held)

@@ -20,33 +20,16 @@ import (
 	"ptah.run/internal/triggerorder"
 )
 
-// Triggers compares trigger definitions between generated and database schemas.
-func Triggers(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	TriggersWithDialect(desired, current, diff, "")
-}
-
-// TriggersWithDialect compares triggers with the dialect's own idea of which
-// schema an unqualified table belongs to.
-//
-// The dialect matters because the two sides spell the owning table
-// differently: the desired schema carries the table's schema explicitly while
-// the database reports it as empty wherever the engine treats it as implicit.
-// Without the fill-in, every trigger on such a table read as removed and
-// re-added (stokaro/ptah#1232).
-func TriggersWithDialect(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	dialect string,
-) {
-	TriggersWithSemanticsAndConditions(desired, database, diff, dialect, identifier.ForDialect(dialect), nil)
-}
-
 // TriggersWithSemanticsAndConditions compares triggers with the live
 // database's resolved default schema and identifier rules, and with each
 // declared WHEN condition as the server prints it, where a server was asked
 // (see [config.CompareOptions.TriggerConditions]). The dialect says where a
 // string in a condition or a body ends.
+//
+// The two sides spell the owning table differently: the desired schema can carry
+// the table's schema, and the database reports it as empty wherever the engine
+// treats it as implicit. Without the default schema of semantics, every trigger
+// on such a table reads as removed and added again (stokaro/ptah#1232).
 //
 // A condition is compared unless either side says the read it came from could
 // not report it, [catalog.Trigger.WhenUnread] and

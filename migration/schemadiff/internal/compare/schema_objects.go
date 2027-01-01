@@ -32,78 +32,6 @@ import (
 	"ptah.run/internal/viewoptions"
 )
 
-// Functions performs PostgreSQL function comparison between generated and database schemas.
-//
-// This function handles the comparison of PostgreSQL custom functions, which are
-// PostgreSQL-specific features used for stored procedures, triggers, and custom
-// business logic. Functions are compared by name and their complete definition.
-//
-// # Function Comparison Logic
-//
-// **Generated Schema Functions**:
-//   - Includes all functions defined in Go struct annotations
-//   - These are functions the developer intentionally created
-//
-// **Database Schema Functions**:
-//   - Includes all user-defined functions from the database
-//   - Excludes system functions and built-in PostgreSQL functions
-//   - Excludes extension-owned functions (filtered by database reader)
-//
-// # Extension Function Filtering
-//
-// Extension-owned functions are automatically excluded by the database reader to prevent
-// migration issues. Extension functions cannot be dropped independently and attempting
-// to do so will cause migration failures. Common extensions with functions include:
-//   - btree_gin: Functions like gin_btree_consistent, gin_extract_*
-//   - pg_trgm: Functions like similarity, word_similarity, gin_trgm_*
-//
-// # Function Modification Detection
-//
-// Functions are considered modified if any of the following differ:
-//   - Parameters (type, names, order)
-//   - Return type
-//   - Function body/implementation
-//   - Language (plpgsql, sql, etc.)
-//   - Security context (DEFINER vs INVOKER)
-//   - Volatility (STABLE, IMMUTABLE, VOLATILE)
-//
-// # Example Scenarios
-//
-// **Function addition**:
-//   - Generated schema defines "get_current_tenant_id()"
-//   - Database doesn't have this function
-//   - Result: "get_current_tenant_id" added to diff.FunctionsAdded
-//
-// **Function removal**:
-//   - Database has "old_helper_function()"
-//   - Generated schema doesn't define this function
-//   - Result: "old_helper_function" added to diff.FunctionsRemoved
-//
-// **Function modification**:
-//   - Both have "calculate_total()" function
-//   - Generated: different body or parameters
-//   - Result: FunctionDiff added to diff.FunctionsModified
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from database introspection
-//   - diff: SchemaDiff structure to populate with discovered differences
-//
-// # Side Effects
-//
-// Modifies the provided diff parameter by populating:
-//   - diff.FunctionsAdded: Functions that need to be created
-//   - diff.FunctionsRemoved: Functions that exist in database but not in target schema
-//   - diff.FunctionsModified: Functions with definition differences
-//
-// # Output Consistency
-//
-// Results are sorted alphabetically for consistent output across multiple runs.
-func Functions(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	FunctionsWithDialect(desired, current, diff, "")
-}
-
 // routineIdentityKey returns the key under which two spellings of one stored
 // routine name are the same routine.
 //
@@ -170,22 +98,11 @@ func qualifiedRoutineIdentityKey(name, dialect string) string {
 	return tableref.Canonical(ref.Schema, routineIdentityKey(ref.Name, dialect))
 }
 
-// FunctionsWithDialect compares functions using the target's routine identity
-// and type-spelling rules. See [routineIdentityKey] and
-// [FunctionDefinitionsWithDialect] for what the dialect decides.
-func FunctionsWithDialect(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	dialect string,
-) {
-	functionsWithDialect(desired, database, diff, dialect, nil, nil, capability.Capabilities{})
-}
-
-// functionsWithDialect is [FunctionsWithDialect] with the argument lists a
-// server spelled, nil when none did, the target's routine rules, nil for a
-// target with none, and the capabilities of the target the plan is written
-// for.
+// functionsWithDialect compares the routines of a target that has no default
+// schema to read an unqualified name in. It pairs them by name, as
+// [routineIdentityKey] folds it: a qualified name with the routine of that schema,
+// and an unqualified one with the only routine of its name. arguments, routines
+// and caps are what [FunctionsWithSemantics] takes.
 func functionsWithDialect(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -276,10 +193,16 @@ func functionsWithDialect(
 	})
 }
 
-// FunctionsWithSemantics compares function identities using the target
-// database's default-schema and identifier rules. The names retained in the
-// diff remain the original desired/current spellings so downstream planners
-// can resolve the exact source objects they received.
+// FunctionsWithSemantics compares the functions and the procedures of both
+// schemas, and records the result on diff. A routine only one side holds goes to
+// FunctionsAdded or FunctionsRemoved, and one with another definition to
+// FunctionsModified. The functions an extension owns are not in a read, so none
+// is removed.
+//
+// A routine is identified by the target database's default-schema and identifier
+// rules. The names retained in the diff remain the original desired/current
+// spellings so downstream planners can resolve the exact source objects they
+// received.
 //
 // arguments is [config.CompareOptions.RoutineArguments], nil when no server
 // spelled the declared argument lists. routines are the target's routine
@@ -593,84 +516,6 @@ func findDatabaseFunction(
 	return candidates[0], true
 }
 
-// FunctionDefinitions performs detailed comparison between generated and database function definitions.
-//
-// This function compares all aspects of a PostgreSQL function definition to determine
-// if the function needs to be recreated due to changes in its definition. PostgreSQL
-// functions typically require dropping and recreating when modified.
-//
-// # Function Properties Compared
-//
-// The function compares the following properties:
-//   - **Parameters**: Function parameter list and types
-//   - **Returns**: Return type specification
-//   - **Language**: Function language (plpgsql, sql, etc.)
-//   - **Security**: Security context (DEFINER vs INVOKER)
-//   - **Volatility**: Function volatility (STABLE, IMMUTABLE, VOLATILE)
-//   - **Body**: Function implementation code
-//
-// # Example Scenarios
-//
-// **Parameter change**:
-//   - Generated: "get_user_count(tenant_id TEXT)"
-//   - Database: "get_user_count()"
-//   - Result: Changes["parameters"] = "() -> (tenant_id TEXT)"
-//
-// **Body modification**:
-//   - Generated: "SELECT COUNT(*) FROM users WHERE tenant_id = $1"
-//   - Database: "SELECT COUNT(*) FROM users"
-//   - Result: Changes["body"] = "old_body -> new_body"
-//
-// **Volatility change**:
-//   - Generated: STABLE
-//   - Database: VOLATILE
-//   - Result: Changes["volatility"] = "VOLATILE -> STABLE"
-//
-// # Parameters
-//
-//   - genFunction: Generated function definition from Go struct annotations
-//   - dbFunction: Current database function from introspection
-//
-// # Return Value
-//
-// Returns a FunctionDiff containing:
-//   - FunctionName: Name of the function being compared
-//   - Changes: Map of property changes in "old -> new" format
-//
-// # Migration Implications
-//
-// Function changes typically require:
-//  1. DROP FUNCTION (with CASCADE if dependencies exist)
-//  2. CREATE OR REPLACE FUNCTION with new definition
-func FunctionDefinitions(genFunction schemamodel.Function, dbFunction catalog.Function) difftypes.FunctionDiff {
-	return FunctionDefinitionsWithDialect(genFunction, dbFunction, "")
-}
-
-// FunctionDefinitionsWithDialect compares two function definitions using the
-// target's own routine spelling rules.
-//
-// The dialect is needed because a routine type has two spellings and only the
-// target knows they are one type. On the MySQL family the operator writes
-// `returns="INTEGER"`, [schemamodel.Function.Canonicalize] lowercases it to
-// `integer`, and information_schema answers `int` -- both engines resolve the
-// synonym themselves before recording it. Comparing those exactly reported
-// `returns: int -> integer` on a function that already matched, and the planner
-// answered with another destructive drop and create, on every inspection.
-// Measured on MySQL 26.7.0 and MariaDB 12.3.2, the same declaration also
-// produced `parameters: a int -> a integer`.
-//
-// The normalization runs on BOTH sides through the one function the reader also
-// uses, [mysqlroutine.NormalizeType]. Normalizing only the catalog was the
-// original defect: it made the two engines agree with each other while leaving
-// the desired side speaking a third spelling.
-func FunctionDefinitionsWithDialect(
-	genFunction schemamodel.Function,
-	dbFunction catalog.Function,
-	dialect string,
-) difftypes.FunctionDiff {
-	return functionDefinitions(genFunction, dbFunction, dialect, nil, nil, capability.Capabilities{}, mysqlroutine.TypeFacts{})
-}
-
 func routineTypeFacts(database *catalog.Database, schema, dialect string) mysqlroutine.TypeFacts {
 	if comparisonOf(dialect).RoutineTypeAliases != "mysqlroutine" {
 		return mysqlroutine.TypeFacts{}
@@ -705,10 +550,22 @@ func comparableRoutineParameters(declared, held, dialect string) (normalizedDecl
 	return declared, held
 }
 
-// functionDefinitions is [FunctionDefinitionsWithDialect] with the argument
-// lists a server spelled, nil when none did, the target's routine rules, nil
-// for a target with none, and the capabilities of the target the plan is
+// functionDefinitions compares one routine both sides hold, and returns each
+// part that differs under its key in Changes. arguments is the argument lists a
+// server spelled, nil when none did, routines the target's routine rules, nil
+// for a target with none, and caps the capabilities of the target the plan is
 // written for.
+//
+// The dialect is needed because a routine type has two spellings and only the
+// target knows they are one type. On the MySQL family the operator writes
+// `returns="INTEGER"`, [schemamodel.Function.Canonicalize] lowercases it to
+// `integer`, and information_schema answers `int`: both engines resolve the
+// synonym themselves before recording it. Compared as spelled, a function that
+// already matches reports `returns: int -> integer`, and the planner answers
+// with a drop and a create on every inspection. Measured on MySQL 26.7.0 and
+// MariaDB 12.3.2, the same declaration also gives `parameters: a int -> a
+// integer`. Both sides are normalized through the one function the reader uses,
+// [mysqlroutine.NormalizeType], with the character sets typeFacts names.
 func functionDefinitions(
 	genFunction schemamodel.Function,
 	dbFunction catalog.Function,
@@ -886,20 +743,10 @@ func compareRoutineProperties(changes map[string]string, genFunction schemamodel
 	}
 }
 
-// ViewDefinitions performs detailed comparison between generated and database view definitions.
-func ViewDefinitions(genView schemamodel.View, dbView catalog.View) difftypes.ViewDiff {
-	return ViewDefinitionsWithDialect(genView, dbView, "")
-}
-
-// ViewDefinitionsWithDialect performs detailed comparison between generated and
-// database view definitions with dialect-aware catalog readback normalization.
-func ViewDefinitionsWithDialect(genView schemamodel.View, dbView catalog.View, dialect string) difftypes.ViewDiff {
-	return viewDefinitions(genView, dbView, dialect, declaredBodies{})
-}
-
-// viewDefinitions is [ViewDefinitionsWithDialect] with the desired relations'
-// columns, which is what lets a declared `*` match the column list a server
-// stores in its place.
+// viewDefinitions compares one view both sides hold, reading the body the
+// catalog stores as dialect writes it back. bodies carries the desired
+// relations' columns, which is what lets a declared `*` match the column list a
+// server stores in its place.
 func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect string, bodies declaredBodies) difftypes.ViewDiff {
 	viewDiff := difftypes.ViewDiff{
 		ViewName: genView.Name,
@@ -1021,42 +868,24 @@ func renderViewAttributes(attributes []string) string {
 	return strings.Join(normalized, ", ")
 }
 
-// MaterializedViewDefinitions performs detailed comparison between generated
-// and database materialized view definitions.
-func MaterializedViewDefinitions(genView schemamodel.MaterializedView, dbView catalog.MaterializedView) difftypes.MaterializedViewDiff {
-	return MaterializedViewDefinitionsWithDialect(genView, dbView, "")
-}
-
-// MaterializedViewDefinitionsWithDialect performs detailed comparison between
-// generated and database materialized view definitions with dialect-aware
-// catalog readback normalization.
+// materializedViewDefinitions compares one materialized view both sides hold,
+// as [viewDefinitions] compares a view. The bodies are compared as queries,
+// without a WITH [NO] DATA clause; see [MaterializedViewQuery].
 //
-// The body normalization is the same one ordinary views get, and it is the same
-// one for the same reason: a server records the definition it resolved, not the
-// text the author wrote. Measured on PostgreSQL 18.4, `pg_get_viewdef` reports a
-// body authored as `FROM users` as `FROM analytics.users` for a materialized
-// view exactly as it does for a plain one; measured on ClickHouse 26.7.3.19,
-// `system.tables.as_select` reports the same body as `FROM mvqual.users`. Both
-// spellings mean the object the declaration named, so the schema the catalog
-// added is stripped before the two are compared. Without it a no-op comparison
-// reported a body change and the planner answered with a drop and a create,
-// which on ClickHouse destroys the accumulated rows of a view nobody changed.
+// A server records the definition it resolved, not the text the author wrote.
+// Measured on PostgreSQL 18.4, `pg_get_viewdef` reports a body authored as `FROM
+// users` as `FROM analytics.users` for a materialized view exactly as it does
+// for a plain one. Measured on ClickHouse 26.7.3.19, `system.tables.as_select`
+// reports the same body as `FROM mvqual.users`. Both spellings mean the object
+// the declaration named, so the schema the catalog added is stripped before the
+// two are compared. Without it an unchanged view reads as changed, and the
+// planner answers with a drop and a create, which on ClickHouse destroys the
+// rows the view accumulated.
 //
 // RefreshStrategy is not catalog state. The error-returning comparison entry
-// point validates the desired strategy before calling this comparator. Settings
-// an engine attaches to a view, such as a ClickHouse refresh schedule, are its
-// owner's facets and are compared by that owner, not here.
-func MaterializedViewDefinitionsWithDialect(
-	genView schemamodel.MaterializedView,
-	dbView catalog.MaterializedView,
-	dialect string,
-) difftypes.MaterializedViewDiff {
-	return materializedViewDefinitions(genView, dbView, dialect, declaredBodies{})
-}
-
-// materializedViewDefinitions is [MaterializedViewDefinitionsWithDialect] with
-// the desired relations' columns; see viewDefinitions. The bodies are compared
-// as queries, without a WITH [NO] DATA clause; see [MaterializedViewQuery].
+// point validates the desired strategy before this runs. Settings an engine
+// attaches to a view, such as a ClickHouse refresh schedule, are its owner's
+// facets and are compared by that owner, not here.
 func materializedViewDefinitions(
 	genView schemamodel.MaterializedView,
 	dbView catalog.MaterializedView,

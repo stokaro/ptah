@@ -27,92 +27,6 @@ import (
 	"ptah.run/internal/schemaprep"
 )
 
-// Indexes performs index comparison between generated and database schemas with intelligent filtering.
-//
-// This function handles the comparison of database indexes, which requires careful
-// filtering to avoid false positives from automatically generated indexes (primary
-// keys, unique constraints) that are managed by the database system rather than
-// explicitly defined in the schema.
-//
-// # Index Filtering Logic
-//
-// The function applies intelligent filtering to focus on user-defined indexes:
-//
-// **Generated Schema Indexes**:
-//   - Includes all explicitly defined indexes from Go struct annotations
-//   - These are indexes the developer intentionally created for performance
-//
-// **Database Schema Indexes**:
-//   - Excludes primary key indexes (automatically created with PRIMARY KEY constraints)
-//   - Excludes constraint-based unique indexes (automatically created with UNIQUE constraints)
-//   - Includes explicitly defined unique indexes (created via schema annotations)
-//   - Includes manually created performance indexes
-//
-// This filtering prevents false positives where the system would suggest removing
-// automatically generated constraint indexes that are essential for constraint enforcement,
-// while still allowing comparison of explicitly defined unique indexes.
-//
-// # Example Scenarios
-//
-// **Performance index addition**:
-//
-//		```go
-//		type User struct {
-//		    Email string `db:"email" index:"idx_users_email"`
-//		}
-//		```
-//	  - Generated schema defines "idx_users_email" on "users"
-//	  - Database doesn't have this index
-//	  - Result: IndexRef{Name: "idx_users_email", TableName: "users"} is added
-//	    to diff.IndexesAdded
-//
-// **Unused index removal**:
-//   - Database has "idx_old_search" on "users"
-//   - Generated schema doesn't define this index
-//   - Result: IndexRef{Name: "idx_old_search", TableName: "users"} is added
-//     to diff.IndexesRemoved
-//
-// **Automatic index filtering**:
-//   - Database has "users_pkey" (primary key index) - filtered out
-//   - Database has "users_email_key" (constraint-based unique index) - filtered out
-//   - Database has "users_tenant_email_idx" (explicitly defined unique index) - included for comparison
-//
-// # Algorithm Details
-//
-//  1. **Set Creation**: Keys index definitions by dialect-aware owning table and
-//     index identity while preserving the declared spelling for generated DDL
-//  2. **Filtering**: Applies database-side filtering for automatic indexes
-//  3. **Comparison**: Performs set difference operations to find additions/removals
-//  4. **Canonicalization**: Stores and sorts table-qualified IndexRef values
-//
-// # Parameters
-//
-//   - generated: Target schema parsed from Go struct annotations
-//   - database: Current database schema from executor introspection
-//   - diff: SchemaDiff structure to populate with discovered differences
-//
-// # Side Effects
-//
-// Modifies the provided diff parameter by populating:
-//   - diff.IndexesAdded: Table-qualified indexes that need to be created
-//   - diff.IndexesRemoved: Table-qualified user-defined indexes that can be safely removed
-//
-// # Safety Considerations
-//
-// Index operations are generally safe:
-//   - Adding indexes improves performance but doesn't affect data
-//   - Removing indexes may impact query performance but doesn't cause data loss
-//   - Primary key and unique constraint indexes are protected from removal
-//
-// # Performance Impact
-//
-// - Time Complexity: O(n + m) where n=generated indexes, m=database indexes
-// - Space Complexity: O(n + m) for the identity maps
-// - Index operations can be expensive on large tables in production
-func Indexes(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	IndexesWithDialect(desired, current, diff, "", schemacomparison.Rules{})
-}
-
 type generatedIndexEntry struct {
 	ref   difftypes.IndexRef
 	index schemamodel.Index
@@ -168,20 +82,19 @@ type databaseIndexEntry struct {
 	partitionAttached bool
 }
 
-// IndexesWithDialect compares indexes for dialect, with its identifier
-// semantics, its default capability preset and rules, the target's comparison
-// rules.
-func IndexesWithDialect(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff, dialect string, rules schemacomparison.Rules) {
-	IndexesWithSemantics(desired, current, diff, dialect, identifier.ForDialect(dialect), nil, capability.ForDialect(dialect), rules, nil)
-}
-
-// IndexesWithSemantics compares indexes using explicit identifier semantics,
-// on a target with caps and the target's comparison rules, whose index members
-// are nil where it registers none. A target with [capability.IndexRename] gets
-// an index the declaration renamed as a rename; see [pairIndexRenames].
-// prepared holds the target's prepared tables under the identities used for
-// pairing, and the rules compare the kind each states for an index; nil
-// prepares nothing.
+// IndexesWithSemantics compares the indexes of both schemas, and records the
+// result on diff. An index is its table and its name together under semantics.
+// One only the declaration holds goes to IndexesAdded, one only the database
+// holds to IndexesRemoved, and one whose definition changed to both, each list
+// sorted and naming the table. An index a key of the database stands on goes
+// with the key, whatever its name is.
+//
+// caps are the capabilities of the target and rules its comparison rules, whose
+// index members are nil where it registers none. A target with
+// [capability.IndexRename] gets an index the declaration renamed as a rename;
+// see [pairIndexRenames]. prepared holds the target's prepared tables under the
+// identities used for pairing, and the rules compare the kind each states for
+// an index; nil prepares nothing.
 func IndexesWithSemantics(
 	desired *schemamodel.Database,
 	database *catalog.Database,

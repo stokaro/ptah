@@ -19,47 +19,19 @@ import (
 	"ptah.run/internal/tablelookup"
 )
 
-// Constraints compares the constraints of both schemas under the offline
-// identifier rules of opts.Dialect, and records the result on diff. It is
-// [ConstraintsWithSemantics] for a caller without a connection.
+// ConstraintsWithRules compares the constraints of both schemas and records the
+// result on diff. An added constraint goes to ConstraintsAdded and a removed one
+// to ConstraintsRemoved. One whose definition changed goes to both, so the plan
+// drops it and adds it again.
 //
-// An added constraint goes to ConstraintsAdded and a removed one to
-// ConstraintsRemoved. One whose definition changed goes to both, so the plan
-// drops it and adds it again. A nil opts compares under no dialect's rules.
-func Constraints(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
-	dialect := ""
-	if opts != nil {
-		dialect = opts.Dialect
-	}
-	ConstraintsWithSemantics(desired, current, diff, opts, identifier.ForDialect(dialect))
-}
-
-// ConstraintsWithSemantics is [Constraints] told which identifier rules the
-// target actually has, rather than the offline defaults its dialect name
-// implies. Table and index comparison already take the resolved rules; this
-// entry point exists so constraint comparison stops being the one side that
-// rebuilds them from the dialect string.
-//
-// The difference is not cosmetic on MySQL and MariaDB. A schema there is a
+// semantics are the identifier rules the target resolved, which are not always
+// the ones its dialect name implies. A schema of MySQL and MariaDB is a
 // database, so [identifier.ForDialect] cannot name the one that owns an
-// unqualified table and returns an empty DefaultSchema; only a connection can
-// supply it. Re-deriving the offline rules here discarded that value, the
-// normalization in [tableMemberKey] became a no-op, and every constraint the
-// database had was reported as removed -- the exact failure #1232 fixed on
-// PostgreSQL and SQLite, still live on MySQL because it could never see a
-// default schema (stokaro/ptah#1244).
-func ConstraintsWithSemantics(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	opts *config.CompareOptions,
-	semantics identifier.Semantics,
-) {
-	ConstraintsWithRules(desired, database, diff, opts, semantics, nil)
-}
-
-// ConstraintsWithRules compares constraints with the selected target's
-// rules for settings beyond the common definitions.
+// unqualified table. Under its rules [tableMemberKey] pairs nothing there, and
+// every constraint the database holds reads as removed (stokaro/ptah#1244).
+//
+// rules are the target's rules for settings beyond the common definitions, nil
+// where it registers none. A nil opts compares under no dialect's rules.
 func ConstraintsWithRules(
 	desired *schemamodel.Database,
 	database *catalog.Database,

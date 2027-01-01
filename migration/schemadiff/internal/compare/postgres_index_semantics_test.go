@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // The fixtures below are transcribed from live PostgreSQL 17.10 (container
@@ -365,7 +364,7 @@ func TestPostgresIndexSemantics_AxisIsDetected(t *testing.T) {
 			database := &catalog.Database{Indexes: []catalog.Index{test.database}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, platform.Postgres, builtinRules(c, platform.Postgres))
+			on(c, platform.Postgres).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 				{Name: "i", TableName: postgresIndexTable},
@@ -575,7 +574,7 @@ func TestPostgresIndexSemantics_EquivalentDefinitionsDoNotChurn(t *testing.T) {
 			database := &catalog.Database{Indexes: []catalog.Index{test.database}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, platform.Postgres, builtinRules(c, platform.Postgres))
+			on(c, platform.Postgres).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -612,7 +611,7 @@ func TestPostgresIndexSemantics_ChangeStaysInItsOwnSchema(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.IndexesWithDialect(desired, database, diff, platform.Postgres, builtinRules(c, platform.Postgres))
+	on(c, platform.Postgres).indexes(desired, database, diff)
 
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "i", TableName: "app.t"},
@@ -669,7 +668,7 @@ func TestPostgresIndexSemantics_OtherDialectsAreUnaffected(t *testing.T) {
 			}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, test.dialect, builtinRules(c, test.dialect))
+			on(c, test.dialect).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)

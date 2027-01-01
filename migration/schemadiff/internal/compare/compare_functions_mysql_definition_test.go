@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestFunctionDefinitions_MySQLComparesTheRoutineComment pins that a MySQL or
@@ -28,11 +27,8 @@ func TestFunctionDefinitions_MySQLComparesTheRoutineComment(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", Comment: "new note"},
-				catalog.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", Comment: "old note"},
-				test.dialect,
-			)
+			diff := on(c, test.dialect).function(c, schemamodel.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", Comment: "new note"},
+				catalog.Function{Name: "f", Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1", Comment: "old note"})
 			c.Assert(diff.Changes, qt.DeepEquals, test.want)
 		})
 	}
@@ -54,11 +50,8 @@ func TestFunctionDefinitions_MySQLReadsAParameterNameWrittenEitherWay(t *testing
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Parameters: test.declared, Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1"},
-				catalog.Function{Name: "f", Parameters: test.read, Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1"},
-				"mysql",
-			)
+			diff := on(c, "mysql").function(c, schemamodel.Function{Name: "f", Parameters: test.declared, Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1"},
+				catalog.Function{Name: "f", Parameters: test.read, Returns: "int", Volatility: "IMMUTABLE", Body: "RETURN 1"})
 			c.Assert(diff.Changes, qt.DeepEquals, make(map[string]string))
 		})
 	}
@@ -85,11 +78,8 @@ func TestFunctionDefinitions_MySQLComparesTheReturnedCharacterSet(t *testing.T) 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Returns: test.declared, Volatility: "IMMUTABLE", Body: "RETURN 'a'"},
-				catalog.Function{Name: "f", Returns: test.read, Volatility: "IMMUTABLE", Body: "RETURN 'a'"},
-				"mysql",
-			)
+			diff := on(c, "mysql").function(c, schemamodel.Function{Name: "f", Returns: test.declared, Volatility: "IMMUTABLE", Body: "RETURN 'a'"},
+				catalog.Function{Name: "f", Returns: test.read, Volatility: "IMMUTABLE", Body: "RETURN 'a'"})
 			c.Assert(diff.Changes, qt.DeepEquals, test.want)
 		})
 	}
@@ -129,11 +119,8 @@ func TestFunctionDefinitions_MySQLComparesTheDataAccess(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "p", Kind: test.kind, Volatility: test.volatility, DataAccess: test.declared, Body: "SELECT 1"},
-				catalog.Function{Name: "p", Kind: test.kind, Volatility: test.volatility, DataAccess: test.read, Body: "SELECT 1"},
-				"mysql",
-			)
+			diff := on(c, "mysql").function(c, schemamodel.Function{Name: "p", Kind: test.kind, Volatility: test.volatility, DataAccess: test.declared, Body: "SELECT 1"},
+				catalog.Function{Name: "p", Kind: test.kind, Volatility: test.volatility, DataAccess: test.read, Body: "SELECT 1"})
 			c.Assert(diff.Changes, qt.DeepEquals, test.want)
 		})
 	}

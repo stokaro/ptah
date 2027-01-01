@@ -7,12 +7,12 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
-func qualifiedTypeDiff(declaredType, reportedType, reportedSchema string) *difftypes.SchemaDiff {
+func qualifiedTypeDiff(c *qt.C, declaredType, reportedType, reportedSchema string) *difftypes.SchemaDiff {
+	c.Helper()
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
 		Fields: []schemamodel.Field{
@@ -25,8 +25,7 @@ func qualifiedTypeDiff(declaredType, reportedType, reportedSchema string) *difft
 		{Name: "m", DataType: reportedType, UDTName: reportedType, UDTSchema: reportedSchema, IsNullable: "YES"},
 	}}}}
 	diff := &difftypes.SchemaDiff{}
-	compare.TablesAndColumnsWithSemantics(desired, current, diff, "postgres",
-		identifier.ForDialect("postgres"), compare.CoverageOf(desired, current))
+	on(c, platform.Postgres).tables(c, desired, current, diff)
 	return diff
 }
 
@@ -54,7 +53,7 @@ func TestQualifiedTypeName_NamesTheReportedType(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := qualifiedTypeDiff(test.declared, test.reported, test.reportedSchema)
+			diff := qualifiedTypeDiff(c, test.declared, test.reported, test.reportedSchema)
 
 			c.Assert(diff.TablesModified, qt.HasLen, 0)
 		})
@@ -81,7 +80,7 @@ func TestQualifiedTypeName_ADifferentTypeStillPlans(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := qualifiedTypeDiff(test.declared, test.reported, test.reportedSchema)
+			diff := qualifiedTypeDiff(c, test.declared, test.reported, test.reportedSchema)
 
 			c.Assert(diff.TablesModified, qt.HasLen, 1)
 			c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes["type"], qt.Not(qt.Equals), "")

@@ -50,8 +50,8 @@ import (
 	"ptah.run/internal/typechange"
 )
 
-// TableColumns compares the columns of one table under no dialect's rules. It is
-// [TableColumnsWithDialect] with an empty dialect.
+// TableColumnsWithSemantics compares the columns of one table under explicit
+// catalog identifier rules, with none of the facts a [TableContext] carries.
 //
 // The fields of an embedded struct are expanded first, by
 // [generatedschema.FieldsForTable], and compared as columns of the table.
@@ -60,29 +60,6 @@ import (
 // holds them as one created from scratch does. Removed columns keep the order
 // the table holds them in, so a rollback puts them back where they were.
 // Modified columns are sorted by name.
-func TableColumns(genTable schemamodel.Table, dbTable catalog.Table, desired *schemamodel.Database) difftypes.TableDiff {
-	return TableColumnsWithDialect(genTable, dbTable, desired, "")
-}
-
-// TableColumnsWithDialect compares one table's columns with dialect-aware
-// normalization for catalog-rewritten generated expressions.
-func TableColumnsWithDialect(
-	genTable schemamodel.Table,
-	dbTable catalog.Table,
-	desired *schemamodel.Database,
-	dialect string,
-) difftypes.TableDiff {
-	return TableColumnsWithSemantics(
-		genTable,
-		dbTable,
-		desired,
-		dialect,
-		identifier.ForDialect(dialect),
-	)
-}
-
-// TableColumnsWithSemantics compares one table's columns using explicit
-// catalog identifier rules.
 func TableColumnsWithSemantics(
 	genTable schemamodel.Table,
 	dbTable catalog.Table,
@@ -311,110 +288,6 @@ func storedCommentChange(dialect, desired, current string) *difftypes.CommentCha
 	return commentChange(desired, current)
 }
 
-// Columns performs detailed property-level comparison between a generated column and database column.
-//
-// This function is the most granular level of schema comparison, analyzing individual
-// column properties to detect differences that require migration. It handles complex
-// cross-database type normalization and property comparison logic.
-//
-// # Property Comparison Categories
-//
-// The function compares five main categories of column properties:
-//  1. **Data Types**: Handles cross-database type normalization and comparison
-//  2. **Nullability**: Considers primary key implications and explicit nullable settings
-//  3. **Primary Key**: Compares primary key constraint status
-//  4. **Uniqueness**: Compares unique constraint status
-//  5. **Default Values**: Handles auto-increment special cases and type-specific normalization
-//
-// # Complex Logic Areas
-//
-// **Type Normalization**:
-//   - Uses Type() to handle cross-database type variations
-//   - Considers both DataType and UDTName from database introspection
-//   - Handles PostgreSQL user-defined types vs standard types
-//
-// **Nullability Logic**:
-//   - Primary key columns are always NOT NULL regardless of field definition
-//   - Explicit nullable settings override default behavior
-//   - Database "YES"/"NO" strings converted to boolean for comparison
-//
-// **Auto-increment Handling**:
-//   - SERIAL columns have special default value handling
-//   - Database shows sequence defaults, but entities expect empty defaults
-//   - Prevents false positives for auto-increment columns
-//
-// # Example Comparisons
-//
-// **Type difference detection**:
-//
-//	```
-//	Generated: VARCHAR(255)
-//	Database:  VARCHAR(100)
-//	Result:    Changes["type"] = "varchar -> varchar" (normalized)
-//	```
-//
-// **Nullability change**:
-//
-//	```
-//	Generated: nullable=false
-//	Database:  nullable=true
-//	Result:    Changes["nullable"] = "true -> false"
-//	```
-//
-// **Primary key promotion**:
-//
-//	```
-//	Generated: primary=true
-//	Database:  primary=false
-//	Result:    Changes["primary_key"] = "false -> true"
-//	```
-//
-// **Default value normalization**:
-//
-//	```
-//	Generated: default=""
-//	Database:  default_expr="NULL"
-//	Result:    No change (both normalize to empty string)
-//	```
-//
-// # Parameters
-//
-//   - genCol: Generated column definition from Go struct field
-//   - dbCol: Current database column from introspection
-//
-// # Return Value
-//
-// Returns a ColumnDiff with:
-//   - ColumnName: Name of the column being compared
-//   - Changes: Map of property changes in "old -> new" format
-//
-// # Cross-Database Considerations
-//
-// The function handles database-specific variations:
-//   - **PostgreSQL**: UDT names, SERIAL types, native boolean types
-//   - **MySQL/MariaDB**: TINYINT boolean representation, AUTO_INCREMENT
-//   - **Type mapping**: Intelligent normalization for accurate comparison
-func Columns(genCol schemamodel.Field, dbCol catalog.Column) difftypes.ColumnDiff {
-	return ColumnsWithDialect(genCol, dbCol, "")
-}
-
-// ColumnsWithDialect compares two columns using dialect-specific expression
-// normalization where catalog readback rewrites equivalent SQL.
-//
-// It knows nothing about which type names the desired schema declares as
-// domains, so it decides a domain from the DATABASE column alone. Every
-// comparison that has a desired schema to consult goes through
-// tableColumnsWithSemantics, which passes that set down.
-func ColumnsWithDialect(genCol schemamodel.Field, dbCol catalog.Column, dialect string) difftypes.ColumnDiff {
-	return ColumnsWithRules(genCol, dbCol, dialect, schemacomparison.Rules{})
-}
-
-// ColumnsWithRules is [ColumnsWithDialect] with the target's comparison rules,
-// whose column members are nil where it registers none.
-func ColumnsWithRules(genCol schemamodel.Field, dbCol catalog.Column, dialect string, rules schemacomparison.Rules) difftypes.ColumnDiff {
-	return columnsWithDesiredTypes(genCol, dbCol, dialect, desiredTypes{}, columnContext{rules: rules.Columns, generated: rules.GeneratedExpressions})
-}
-
 // columnContext carries what a column comparison needs about the table it sits
 // in and about the server that answered for the schema.
 //
@@ -483,6 +356,14 @@ func (ctx columnContext) columnSpelling(dialect, column string) (config.ColumnSp
 	return spelling, ok && spelling.Resolved
 }
 
+// columnsWithDesiredTypes compares one column both sides hold, and returns each
+// property that differs under its key in Changes, as [difftypes.ChangeText]
+// writes it. types are the types the desired schema declares, which the type of
+// a column can name, and ctx is what is known of the table and the server.
+//
+// A column of a primary key is NOT NULL whatever its declaration says, and the
+// default of an auto-increment column belongs to its sequence, so neither is a
+// difference.
 func columnsWithDesiredTypes(
 	genCol schemamodel.Field,
 	dbCol catalog.Column,

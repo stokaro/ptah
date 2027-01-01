@@ -21,44 +21,17 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// Sequences compares standalone sequence definitions between the target schema
-// (Go annotations) and the current database schema.
+// SequencesWithRules compares the standalone sequences of both schemas, under
+// the static facts of dialect and the comparison rules an external provider
+// registered.
 //
 // Only sequences the database reader classifies as standalone reach
-// database.Sequences: implicit sequences that back SERIAL / identity columns are
-// excluded by the reader, so declaring a plain SERIAL column never produces a
-// spurious sequence diff here.
+// database.Sequences. The reader leaves out the one behind a SERIAL or an
+// identity column, so a plain SERIAL column is no sequence difference here.
 //
-// Modification detection is intentionally asymmetric: only options the target
-// explicitly sets are compared. A numeric option left unset in the annotation
-// (nil pointer) is treated as "unmanaged" and never flagged, so a sequence that
-// relies on PostgreSQL defaults does not churn against the catalog's fully
-// populated values.
-func Sequences(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	cov Coverage,
-) {
-	sequencesWithSemantics(desired, database, diff, cov, descriptor.Comparison{}, identifier.ForDialect(""))
-}
-
-// SequencesWithSemantics compares sequence identity using the target
-// database's resolved default schema and identifier rules, and each
-// sequence's options as dialect reads them.
-func SequencesWithSemantics(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	cov Coverage,
-	dialect string,
-	semantics identifier.Semantics,
-) {
-	SequencesWithRules(desired, database, diff, cov, dialect, semantics, schemacomparison.Rules{})
-}
-
-// SequencesWithRules compares sequence options under the target's static
-// dialect facts and the comparison rules registered by an external provider.
+// Only the options the declaration sets are compared. A numeric option it
+// leaves out is one it does not manage, so a sequence that relies on the
+// server's defaults does not differ from the values the catalog reports.
 func SequencesWithRules(
 	desired *schemamodel.Database,
 	database *catalog.Database,

@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // A role the schema does not manage keeps a grant option the declaration
@@ -103,7 +103,7 @@ func TestGrants_TakesAGrantOptionTheSchemaRevokes(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.Grants(&schemamodel.Database{Roles: test.roles, Grants: test.grants}, &catalog.Database{Grants: test.held}, diff)
+			on(c, platform.Postgres).grants(&schemamodel.Database{Roles: test.roles, Grants: test.grants}, &catalog.Database{Grants: test.held}, diff)
 
 			c.Assert(diff.GrantOptionsRevoked, qt.DeepEquals, test.wantRevoked)
 			c.Assert(diff.GrantsAdded, qt.HasLen, 0)

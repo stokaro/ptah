@@ -7,14 +7,12 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // An ACL can hold the same privilege from more than one grantor. The plan
 // must retain the row it cannot safely revoke, regardless of catalog order.
-func TestGrantsWithSemantics_KeepsForeignGrantorForRemoval(t *testing.T) {
+func TestGrants_KeepsForeignGrantorForRemoval(t *testing.T) {
 	fromRunner := catalog.Grant{
 		Role: "reader", Privilege: "SELECT", ObjectType: "TABLE",
 		Schema: "public", ObjectName: "events", GrantedBy: "runner",
@@ -35,7 +33,7 @@ func TestGrantsWithSemantics_KeepsForeignGrantorForRemoval(t *testing.T) {
 			database := &catalog.Database{ConnectedRole: "runner", Grants: test.grants}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("postgres"))
+			on(c, "postgres").grants(desired, database, diff)
 
 			c.Assert(diff.ConnectedRole, qt.Equals, "runner")
 			c.Assert(diff.GrantsRemoved, qt.HasLen, 1)
@@ -46,7 +44,7 @@ func TestGrantsWithSemantics_KeepsForeignGrantorForRemoval(t *testing.T) {
 
 // The option belongs to the grantor's ACL row too; keeping the first row
 // would let a plain REVOKE GRANT OPTION FOR leave another row in place.
-func TestGrantsWithSemantics_KeepsForeignGrantorForOptionRevoke(t *testing.T) {
+func TestGrants_KeepsForeignGrantorForOptionRevoke(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{
 		Roles:  []schemamodel.Role{{Name: "reader"}},
@@ -61,14 +59,14 @@ func TestGrantsWithSemantics_KeepsForeignGrantorForOptionRevoke(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("postgres"))
+	on(c, "postgres").grants(desired, database, diff)
 
 	c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
 	c.Assert(diff.GrantOptionsRevoked, qt.HasLen, 1)
 	c.Assert(diff.GrantOptionsRevoked[0].GrantedBy, qt.Equals, "owner")
 }
 
-func TestGrantsWithSemantics_SuperuserKeepsNonownerGrantor(t *testing.T) {
+func TestGrants_SuperuserKeepsNonownerGrantor(t *testing.T) {
 	owner := catalog.Grant{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "events", GrantedBy: "owner", ObjectOwner: "owner"}
 	delegate := owner
 	delegate.GrantedBy = "delegate"
@@ -77,7 +75,7 @@ func TestGrantsWithSemantics_SuperuserKeepsNonownerGrantor(t *testing.T) {
 		desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "reader"}}}
 		database := &catalog.Database{ConnectedRole: "admin", ConnectedRoleSuperuser: true, Grants: grants}
 		diff := &difftypes.SchemaDiff{}
-		compare.GrantsWithSemantics(desired, database, diff, identifier.ForDialect("postgres"))
+		on(c, "postgres").grants(desired, database, diff)
 		c.Assert(diff.GrantsRemoved, qt.HasLen, 1)
 		c.Assert(diff.GrantsRemoved[0].GrantedBy, qt.Equals, "delegate")
 	}

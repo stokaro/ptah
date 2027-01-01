@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestIndexes_ExclusionConstraintBackingIndex pins issue #2013 with the two
@@ -97,7 +96,7 @@ func TestIndexes_ExclusionConstraintBackingIndex(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, "postgres", builtinRules(c, "postgres"))
+			on(c, "postgres").indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, test.wantAdditions)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, test.wantRemovals)

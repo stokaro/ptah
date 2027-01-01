@@ -37,7 +37,7 @@ func TestFunctionDefinitions_DetectsBodyChange(t *testing.T) {
 		Body:       "BEGIN PERFORM set_config('app.current_tenant_id', tenant_id_param, false); END;",
 	}
 
-	diff := compare.FunctionDefinitions(gen, db)
+	diff := on(c, platform.Postgres).function(c, gen, db)
 
 	c.Assert(diff.FunctionName, qt.Equals, "set_tenant_context")
 	c.Assert(diff.Changes, qt.HasLen, 1)
@@ -65,7 +65,7 @@ func TestFunctionDefinitions_DetectsSecurityVolatilityLanguageChanges(t *testing
 		Body:       "SELECT 1;",
 	}
 
-	diff := compare.FunctionDefinitions(gen, db)
+	diff := on(c, platform.Postgres).function(c, gen, db)
 
 	c.Assert(diff.Changes["language"], qt.Equals, "plpgsql -> sql")
 	c.Assert(diff.Changes["security"], qt.Equals, "DEFINER -> INVOKER")
@@ -91,7 +91,7 @@ func TestFunctionDefinitions_NoChangeWhenIdentical(t *testing.T) {
 		},
 	}
 
-	diff := compare.FunctionDefinitions(fn.gen, fn.db)
+	diff := on(c, platform.Postgres).function(c, fn.gen, fn.db)
 	c.Assert(diff.Changes, qt.HasLen, 0)
 }
 
@@ -156,7 +156,7 @@ func TestFunctionDefinitions_LowercaseAnnotationDoesNotDiff(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitions(tc.gen, db)
+			diff := on(c, platform.Postgres).function(c, tc.gen, db)
 			c.Assert(diff.Changes, qt.HasLen, 0,
 				qt.Commentf("normalization should produce a clean diff; got: %v", diff.Changes))
 		})
@@ -186,7 +186,7 @@ func TestFunctionDefinitions_ExplicitNonDefaultLanguage(t *testing.T) {
 		Body:       "SELECT 1;",
 	}
 
-	diff := compare.FunctionDefinitions(gen, db)
+	diff := on(c, platform.Postgres).function(c, gen, db)
 	c.Assert(diff.Changes, qt.HasLen, 0)
 }
 
@@ -219,7 +219,7 @@ func TestFunctions_PopulatesModifiedList(t *testing.T) {
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.Functions(gen, db, diff)
+	on(c, platform.Postgres).functions(gen, db, diff)
 
 	c.Assert(diff.FunctionsAdded, qt.HasLen, 0)
 	c.Assert(diff.FunctionsRemoved, qt.HasLen, 0)
@@ -228,7 +228,7 @@ func TestFunctions_PopulatesModifiedList(t *testing.T) {
 	c.Assert(diff.FunctionsModified[0].Changes["body"], qt.Not(qt.Equals), "")
 }
 
-// TestFunctionsWithDialect_FoldsOnlyTheRoutineHalfOfAQualifiedName pins the
+// TestFunctions_FoldsOnlyTheRoutineHalfOfAQualifiedName pins the
 // SCOPE of routine case folding, which matters as much as the rule itself.
 //
 // Stored-routine names are case-insensitive on MySQL and MariaDB. Schema names
@@ -243,7 +243,7 @@ func TestFunctions_PopulatesModifiedList(t *testing.T) {
 // The last row is the control: a genuinely different SCHEMA must still be a
 // different function, or the fix would have replaced one collision with
 // another.
-func TestFunctionsWithDialect_FoldsOnlyTheRoutineHalfOfAQualifiedName(t *testing.T) {
+func TestFunctions_FoldsOnlyTheRoutineHalfOfAQualifiedName(t *testing.T) {
 	function := func(name string) schemamodel.Function {
 		return schemamodel.Function{
 			Name: name, Returns: "int", Language: "sql",
@@ -294,7 +294,7 @@ func TestFunctionsWithDialect_FoldsOnlyTheRoutineHalfOfAQualifiedName(t *testing
 			}
 
 			diff := &difftypes.SchemaDiff{}
-			compare.FunctionsWithDialect(gen, db, diff, "mysql")
+			on(c, "mysql").functions(gen, db, diff)
 
 			c.Check(diff.FunctionsAdded, qt.HasLen, test.wantUnmatched)
 			c.Check(diff.FunctionsRemoved, qt.HasLen, test.wantUnmatched)

@@ -33,11 +33,8 @@ func TestViewComparisonPreservesOutputNamesAndExpressionGrouping(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.ViewDefinitionsWithDialect(
-				schemamodel.View{Name: "v", Body: test.desired},
-				catalog.View{Name: "v", Body: test.current},
-				test.dialect,
-			)
+			diff := on(c, test.dialect).view(c, schemamodel.View{Name: "v", Body: test.desired},
+				catalog.View{Name: "v", Body: test.current})
 			c.Assert(diff.Changes["body"] != "", qt.Equals, test.changed)
 		})
 	}

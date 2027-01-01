@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestViewDefinitions_SQLSecurityIsCompared pins the security change a view
@@ -33,8 +32,8 @@ func TestViewDefinitions_SQLSecurityIsCompared(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.ViewDefinitionsWithDialect(schemamodel.View{Name: "v", Body: "SELECT 1", Security: test.declared},
-				catalog.View{Name: "v", Body: "SELECT 1", Security: test.held}, test.dialect)
+			diff := on(c, test.dialect).view(c, schemamodel.View{Name: "v", Body: "SELECT 1", Security: test.declared},
+				catalog.View{Name: "v", Body: "SELECT 1", Security: test.held})
 			c.Assert(diff.Changes["security"], qt.Equals, test.want)
 			c.Assert(diff.PreviousSecurity, qt.Equals, test.wantHeld)
 			c.Assert(diff.Desired.Security, qt.Equals, test.declared)
@@ -48,8 +47,8 @@ func TestViewDefinitions_SQLSecurityIsCompared(t *testing.T) {
 func TestViewDefinitions_BodyChangeReportsTheLostSQLSecurity(t *testing.T) {
 	c := qt.New(t)
 
-	diff := compare.ViewDefinitionsWithDialect(schemamodel.View{Name: "v", Body: "SELECT 2"},
-		catalog.View{Name: "v", Body: "SELECT 1", Security: "INVOKER"}, platform.MySQL)
+	diff := on(c, platform.MySQL).view(c, schemamodel.View{Name: "v", Body: "SELECT 2"},
+		catalog.View{Name: "v", Body: "SELECT 1", Security: "INVOKER"})
 
 	c.Assert(diff.Changes, qt.DeepEquals, map[string]string{"body": "SELECT 1 -> SELECT 2", "security": "INVOKER -> DEFINER"})
 	c.Assert(diff.PreviousSecurity, qt.Equals, "INVOKER")
@@ -72,8 +71,8 @@ func TestViewDefinitions_RecordsTheHeldDefiner(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ViewDefinitionsWithDialect(schemamodel.View{Name: "v", Body: "SELECT 2"},
-				catalog.View{Name: "v", Body: "SELECT 1", Security: "DEFINER", Definer: "owner@%"}, test.dialect)
+			diff := on(c, test.dialect).view(c, schemamodel.View{Name: "v", Body: "SELECT 2"},
+				catalog.View{Name: "v", Body: "SELECT 1", Security: "DEFINER", Definer: "owner@%"})
 
 			c.Assert(diff.PreviousDefiner, qt.Equals, test.want)
 		})

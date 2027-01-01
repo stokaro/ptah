@@ -7,10 +7,10 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintscope"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 func TestConstraints(t *testing.T) {
@@ -334,7 +334,7 @@ func TestConstraints(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Constraints(tt.desired, tt.database, diff, nil)
+			on(c, platform.Postgres).constraints(tt.desired, tt.database, diff)
 
 			// The rows state the constraints by name; the records they resolve
 			// to are asserted by the tests that are about the body.
@@ -380,7 +380,7 @@ func TestConstraints_SameNameTypeDriftCarriesAdditionBody(t *testing.T) {
 			expected: []difftypes.ConstraintAdditionInfo{{
 				Name:      "accounts_identity",
 				TableName: "accounts",
-				Identity:  difftypes.ConstraintIdentity{Table: "accounts", Name: "accounts_identity"},
+				Identity:  difftypes.ConstraintIdentity{Schema: "public", Table: "accounts", Name: "accounts_identity"},
 				Type:      "UNIQUE",
 				Columns:   []string{"email", "region"},
 			}},
@@ -407,7 +407,7 @@ func TestConstraints_SameNameTypeDriftCarriesAdditionBody(t *testing.T) {
 			expected: []difftypes.ConstraintAdditionInfo{{
 				Name:            "products_quantity_guard",
 				TableName:       "products",
-				Identity:        difftypes.ConstraintIdentity{Table: "products", Name: "products_quantity_guard"},
+				Identity:        difftypes.ConstraintIdentity{Schema: "public", Table: "products", Name: "products_quantity_guard"},
 				Type:            "CHECK",
 				CheckExpression: "quantity > 10",
 			}},
@@ -419,7 +419,7 @@ func TestConstraints_SameNameTypeDriftCarriesAdditionBody(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Constraints(tt.desired, tt.database, diff, nil)
+			on(c, platform.Postgres).constraints(tt.desired, tt.database, diff)
 
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{tt.expected[0].Name})
 			c.Assert(diff.ConstraintsRemoved.Names(), qt.DeepEquals, []string{tt.expected[0].Name})
@@ -498,19 +498,19 @@ func TestConstraints_UniqueIncludeDrift(t *testing.T) {
 			database := &catalog.Database{Constraints: []catalog.Constraint{tt.database}}
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Constraints(desired, database, diff, nil)
+			on(c, platform.Postgres).constraints(desired, database, diff)
 
 			c.Assert(diff.ConstraintsRemoved, qt.DeepEquals, difftypes.ConstraintRemovals{{
 				Name:      tt.desired.Name,
 				TableName: tt.desired.Table,
-				Identity:  difftypes.ConstraintIdentity{Table: tt.desired.Table, Name: tt.desired.Name},
+				Identity:  difftypes.ConstraintIdentity{Schema: "public", Table: tt.desired.Table, Name: tt.desired.Name},
 				Type:      "UNIQUE",
 				Columns:   tt.database.ColumnNames,
 			}})
 			c.Assert(diff.ConstraintsAdded, qt.DeepEquals, difftypes.ConstraintAdditions{{
 				Name:           tt.desired.Name,
 				TableName:      tt.desired.Table,
-				Identity:       difftypes.ConstraintIdentity{Table: tt.desired.Table, Name: tt.desired.Name},
+				Identity:       difftypes.ConstraintIdentity{Schema: "public", Table: tt.desired.Table, Name: tt.desired.Name},
 				Type:           "UNIQUE",
 				Columns:        append([]string(nil), tt.desired.Columns...),
 				IncludeColumns: append([]string(nil), tt.desired.IncludeColumns...),
@@ -592,14 +592,14 @@ func TestConstraints_CompositeForeignKeyAdditionCarriesReferencedColumns(t *test
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.Constraints(desired, &catalog.Database{}, diff, nil)
+	on(c, platform.Postgres).constraints(desired, &catalog.Database{}, diff)
 
 	c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"fk_orders_accounts"})
 	c.Assert(diff.ConstraintsAdded, qt.DeepEquals, difftypes.ConstraintAdditions{
 		{
 			Name:           "fk_orders_accounts",
 			TableName:      "orders",
-			Identity:       difftypes.ConstraintIdentity{Table: "orders", Name: "fk_orders_accounts"},
+			Identity:       difftypes.ConstraintIdentity{Schema: "public", Table: "orders", Name: "fk_orders_accounts"},
 			Type:           "FOREIGN KEY",
 			Columns:        []string{"tenant_id", "owner_id"},
 			ForeignTable:   "accounts",
@@ -645,15 +645,15 @@ func TestConstraints_CompositeForeignKeyReferencedColumnDrift(t *testing.T) {
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.Constraints(desired, database, diff, nil)
+	on(c, platform.Postgres).constraints(desired, database, diff)
 
 	c.Assert(diff.ConstraintsRemoved, qt.DeepEquals, difftypes.ConstraintRemovals{
-		{Name: "fk_orders_accounts", TableName: "orders", Type: "FOREIGN KEY", Columns: []string{"tenant_id", "owner_id"}, Identity: difftypes.ConstraintIdentity{Table: "orders", Name: "fk_orders_accounts"}},
+		{Name: "fk_orders_accounts", TableName: "orders", Type: "FOREIGN KEY", Columns: []string{"tenant_id", "owner_id"}, Identity: difftypes.ConstraintIdentity{Schema: "public", Table: "orders", Name: "fk_orders_accounts"}},
 	})
 	c.Assert(diff.ForeignKeysRemovedWithTables, qt.DeepEquals, []difftypes.ForeignKeyRemovalInfo{
 		{
 			Name: "fk_orders_accounts", TableName: "orders",
-			Identity: constraintscope.Identity(identifier.Semantics{}, "orders", "fk_orders_accounts"),
+			Identity: constraintscope.Identity(identifier.ForDialect(platform.Postgres), "orders", "fk_orders_accounts"),
 			Columns:  []string{"tenant_id", "owner_id"}, ForeignTable: "accounts",
 			ForeignColumns: []string{"tenant_id", "account_id"},
 		},
@@ -662,7 +662,7 @@ func TestConstraints_CompositeForeignKeyReferencedColumnDrift(t *testing.T) {
 		{
 			Name:           "fk_orders_accounts",
 			TableName:      "orders",
-			Identity:       difftypes.ConstraintIdentity{Table: "orders", Name: "fk_orders_accounts"},
+			Identity:       difftypes.ConstraintIdentity{Schema: "public", Table: "orders", Name: "fk_orders_accounts"},
 			Type:           "FOREIGN KEY",
 			Columns:        []string{"tenant_id", "owner_id"},
 			ForeignTable:   "accounts",
@@ -707,15 +707,15 @@ func TestConstraints_CompositeForeignKeyLocalColumnDrift(t *testing.T) {
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.Constraints(desired, database, diff, nil)
+	on(c, platform.Postgres).constraints(desired, database, diff)
 
 	c.Assert(diff.ConstraintsRemoved, qt.DeepEquals, difftypes.ConstraintRemovals{
-		{Name: "fk_orders_accounts", TableName: "orders", Type: "FOREIGN KEY", Columns: []string{"tenant_id", "account_owner_id"}, Identity: difftypes.ConstraintIdentity{Table: "orders", Name: "fk_orders_accounts"}},
+		{Name: "fk_orders_accounts", TableName: "orders", Type: "FOREIGN KEY", Columns: []string{"tenant_id", "account_owner_id"}, Identity: difftypes.ConstraintIdentity{Schema: "public", Table: "orders", Name: "fk_orders_accounts"}},
 	})
 	c.Assert(diff.ForeignKeysRemovedWithTables, qt.DeepEquals, []difftypes.ForeignKeyRemovalInfo{
 		{
 			Name: "fk_orders_accounts", TableName: "orders",
-			Identity: constraintscope.Identity(identifier.Semantics{}, "orders", "fk_orders_accounts"),
+			Identity: constraintscope.Identity(identifier.ForDialect(platform.Postgres), "orders", "fk_orders_accounts"),
 			Columns:  []string{"tenant_id", "account_owner_id"}, ForeignTable: "accounts",
 			ForeignColumns: []string{"tenant_id", "id"},
 		},
@@ -724,7 +724,7 @@ func TestConstraints_CompositeForeignKeyLocalColumnDrift(t *testing.T) {
 		{
 			Name:           "fk_orders_accounts",
 			TableName:      "orders",
-			Identity:       difftypes.ConstraintIdentity{Table: "orders", Name: "fk_orders_accounts"},
+			Identity:       difftypes.ConstraintIdentity{Schema: "public", Table: "orders", Name: "fk_orders_accounts"},
 			Type:           "FOREIGN KEY",
 			Columns:        []string{"tenant_id", "owner_id"},
 			ForeignTable:   "accounts",
@@ -744,7 +744,7 @@ func TestConstraints_EdgeCases(t *testing.T) {
 	database := &catalog.Database{}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Constraints(desired, database, diff, nil)
+	on(c, platform.Postgres).constraints(desired, database, diff)
 
 	c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
@@ -754,7 +754,7 @@ func TestConstraints_EdgeCases(t *testing.T) {
 // annotations need to participate in drift detection. The compare layer
 // synthesizes schemamodel.Constraint entries from field.Check for columns that
 // already exist in the introspected database, so add/remove/modify all run
-// through the standard Constraints() diff path.
+// through the standard ConstraintsWithRules diff path.
 func TestConstraints_FieldLevelCheck(t *testing.T) {
 	// Shared setup: a "files" table with one existing column "category".
 	filesTable := catalog.Table{
@@ -973,7 +973,7 @@ func TestConstraints_FieldLevelCheck(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Constraints(tt.desired, tt.database, diff, nil)
+			on(c, platform.Postgres).constraints(tt.desired, tt.database, diff)
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, len(tt.expected.ConstraintsAdded),
 				qt.Commentf("ConstraintsAdded=%v", diff.ConstraintsAdded))
