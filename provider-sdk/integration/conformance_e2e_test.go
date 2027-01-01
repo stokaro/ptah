@@ -213,15 +213,19 @@ func TestConformanceCommandLaunchesWithArgumentsAndAWorkingDirectory(t *testing.
 	}
 }
 
-// runWithFixtures runs the command over the fixture provider with a live
-// database and the fixture file content, and returns its exit code and
-// report.
-func runWithFixtures(c *qt.C, command, program, content string) (int, *conformance.Report) {
+// fixtureArguments are the command's arguments for the fixture provider's
+// program and a fixture file of content.
+func fixtureArguments(c *qt.C, program, content string) []string {
 	c.Helper()
 	path := filepath.Join(c.TempDir(), "fixtures.json")
 	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
-	run := exec.CommandContext(c.Context(), command, "-json", "-executable", buildFixture(c, program), "-provider-id", "example.org/fixture",
-		"-require", provider.InspectFeature, "-fixtures", path)
+	return []string{"-json", "-executable", buildFixture(c, program), "-provider-id", "example.org/fixture", "-require", provider.InspectFeature, "-fixtures", path}
+}
+
+// liveReport runs the command with a live database of its own, and returns
+// its exit code and report.
+func liveReport(c *qt.C, run *exec.Cmd) (int, *conformance.Report) {
+	c.Helper()
 	run.Env = append(os.Environ(), "PTAH_CONFORMANCE_ADDRESS="+fixtureDatabase(c))
 	stdout, err := run.Output()
 	var report conformance.Report
@@ -256,7 +260,8 @@ func TestConformanceCommandExpectations(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			exit, report := runWithFixtures(c, command, "provider", test.content)
+			arguments := fixtureArguments(c, "provider", test.content)
+			exit, report := liveReport(c, exec.CommandContext(c.Context(), command, arguments...))
 			c.Assert(report.Failures(), qt.DeepEquals, test.want)
 			c.Assert(exit, qt.Equals, test.exit)
 		})
@@ -269,12 +274,14 @@ func TestConformanceCommandLiveCalls(t *testing.T) {
 	c := qt.New(t)
 	command := buildConformanceCommand(c)
 
-	exit, report := runWithFixtures(c, command, "devdb", `{"live":{"calls":[
+	arguments := fixtureArguments(c, "devdb", `{"live":{"calls":[
 		{"name":"objects","method":"ListDevObjects","request":{}},
 		{"name":"history","method":"ReadHistory","request":{"scope":{"table":"revisions","format":"NATIVE"},"maxRevisions":10}},
 		{"name":"select","method":"RunStatement","request":{"requestId":"select","sql":"SELECT 1","access":"READ_ONLY","maxRows":1}},
 		{"name":"broken","method":"RunStatement","request":{"requestId":"broken","sql":"SELECT 1","access":"READ_ONLY","maxRows":1},"refused":true}
 	]}}`)
+
+	exit, report := liveReport(c, exec.CommandContext(c.Context(), command, arguments...))
 
 	c.Assert(exit, qt.Equals, 1)
 	calls := slices.DeleteFunc(slices.Clone(report.Results), func(result conformance.Result) bool { return !strings.HasPrefix(result.ID, "live.calls") })

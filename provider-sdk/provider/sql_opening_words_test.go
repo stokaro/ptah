@@ -82,7 +82,12 @@ func claimedStatement(dialect *protocol.QueryDialect, text string) (*protocol.De
 	document.ByteLength = uint64(len(text))
 	fragment := document.Fragments[0]
 	fragment.Content = &protocol.SourceFragment_Sql{Sql: text}
-	fragment.Span.End = &protocol.SourcePosition{ByteOffset: uint64(len(text)), Line: 1, Column: uint32(len(text) + 1)}
+	end := &protocol.SourcePosition{Line: 1, Column: 1}
+	for range len(text) {
+		end.ByteOffset++
+		end.Column++
+	}
+	fragment.Span.End = end
 	return description, request
 }
 

@@ -31,7 +31,8 @@ func main() {
 	description.SemanticIdentity = "fixture-schema-locks-1"
 	description.Features = append(description.Features, provider.LocksFeature)
 	description.Engines[0].Features = append(description.Engines[0].Features, provider.LocksFeature)
-	err := runtime.Serve(runtime.Server{Description: description, Locks: owner, Sessions: owner, Inspector: owner, Renderer: crashingRenderer{owner}, Executor: owner, SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner})
+	err := runtime.Serve(runtime.Server{Description: description, Locks: owner, Sessions: owner, Inspector: owner, Renderer: crashingRenderer{owner},
+		Executor: owner, SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
