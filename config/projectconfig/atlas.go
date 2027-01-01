@@ -87,6 +87,10 @@ type AtlasLoadOptions struct {
 	// option for its strict policy. The zero value mints the token when a
 	// selected value reaches the block.
 	RejectAzureDBToken bool
+	// RejectBareTxMode refuses `tx_mode = none` without quotes in a migration
+	// block, as the community binary does. The zero value reads the bare words
+	// none, file and all like the quoted ones.
+	RejectBareTxMode bool
 	// RejectDatabricksLakebaseToken rejects the declaration even if the
 	// selected environment never requests a credential.
 	RejectDatabricksLakebaseToken bool
@@ -329,6 +333,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
 	p.strictSensitiveMode = opts.StrictSensitiveMode
 	p.strictLint = opts.StrictLint
+	p.rejectBareTxMode = opts.RejectBareTxMode
 	p.resolveLintCheck = opts.ResolveLintCheck
 	p.ignoreTests = opts.IgnoreTests
 	p.rejectCloudDatabases = opts.RejectCloudDatabases
@@ -447,6 +452,7 @@ type atlasParser struct {
 	ignoreRepoStorage         bool
 	strictSensitiveMode       bool
 	strictLint                bool
+	rejectBareTxMode          bool
 	resolveLintCheck          func(string) []string
 	rejectCloudDatabases      bool
 	ignoreVersionedExtensions bool
@@ -535,7 +541,7 @@ type atlasParser struct {
 type hclSchemaVarScope struct {
 	// values is the decoded `vars` map, nil when the block declares none. A nil
 	// map still scopes: see [Config.SchemaSourceVars].
-	values map[string]string
+	values map[string]cty.Value
 	// urls are the file:// URLs this block put into data.hcl_schema.<name>.url.
 	urls []string
 }
@@ -1849,7 +1855,15 @@ func (p atlasParser) parseMigrationAttr(
 		migration.ExecOrder = strings.ReplaceAll(strings.ToLower(value), "_", "-")
 		cfg.presence.mark(fieldMigrationExecOrder)
 	case "tx_mode":
-		value, err := p.stringAttr(attrName, attr)
+		// The community binary declares no enum for this attribute and refuses
+		// a bare word as an unknown variable.
+		read := p.stringAttr
+		if !p.rejectBareTxMode {
+			read = func(name string, attr *hclsyntax.Attribute) (string, error) {
+				return p.bareWordOrStringAttr(name, attr, "none", "file", "all")
+			}
+		}
+		value, err := read(attrName, attr)
 		if err != nil {
 			return err
 		}
@@ -2573,6 +2587,7 @@ func (p atlasParser) parseMigrateFormat(block *hclsyntax.Block, cfg *Config) err
 		"apply":  {destination: &cfg.Format.Migrate.Apply, presence: fieldFormatMigrateApply},
 		"diff":   {destination: &cfg.Format.Migrate.Diff, presence: fieldFormatMigrateDiff},
 		"lint":   {destination: &cfg.Format.Migrate.Lint, presence: fieldFormatMigrateLint},
+		"down":   {destination: &cfg.Format.Migrate.Down, presence: fieldFormatMigrateDown},
 		"drift":  {destination: &cfg.Format.Migrate.Drift, presence: fieldFormatMigrateDrift},
 		"status": {destination: &cfg.Format.Migrate.Status, presence: fieldFormatMigrateStatus},
 	})
@@ -3415,19 +3430,19 @@ func (p atlasParser) parseSchemaSources(attr *hclsyntax.Attribute, cfg *Config) 
 func (p atlasParser) schemaSourceVarScopes(
 	attr *hclsyntax.Attribute,
 	urls []string,
-) (map[string]map[string]string, error) {
+) (map[string]map[string]cty.Value, error) {
 	referenced := p.hclSchemaReferences(attr.Expr)
 	if len(referenced) == 0 {
 		return nil, nil
 	}
 	minted := make(map[string]string)
-	scopes := make(map[string]map[string]string)
+	scopes := make(map[string]map[string]cty.Value)
 	// file records one spelling of one URL under the data source that minted
 	// it, and refuses when a block already filed that spelling with different
 	// values. reported is the URL the refusal names, which is always the
 	// project file's own spelling even when the key is the resolved one.
-	file := func(key, reported, owner string, values map[string]string) error {
-		if previous, taken := minted[key]; taken && !maps.Equal(p.hclSchemaScopes[previous].values, values) {
+	file := func(key, reported, owner string, values map[string]cty.Value) error {
+		if previous, taken := minted[key]; taken && !maps.EqualFunc(p.hclSchemaScopes[previous].values, values, cty.Value.RawEquals) {
 			return fmt.Errorf(
 				"atlas.hcl data.hcl_schema %q and %q both select %q with different vars at %s:%d",
 				previous, owner, reported, attr.NameRange.Filename, attr.NameRange.Start.Line,
@@ -3616,12 +3631,51 @@ func appendHCLSchemaTraversalNames(traversals []hcl.Traversal, names *[]string) 
 //	vars = { tenant = [1, 2] }                -> 1  variable "tenant": string
 //	                                                 required
 //
-// The last row is refused HERE rather than by the schema file, because Ptah
-// carries the value as text. That is exit 1 on both binaries for a string-typed
-// variable; for a variable declared `list(string)` the pinned binary may take a
-// list where Ptah does not, which is a narrower surface in the safe direction
-// and is not measured above.
-func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]string, error) {
+// A string, a number and a bool are carried as text, which the declared type of
+// the variable converts back. A list, a set and a map keep their type, so that
+// the schema file converts each element, and refuses a value that does not fit
+// with the name of its variable, as the last row does.
+func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]cty.Value, error) {
+	members, err := p.varsAttr(attr)
+	if members == nil || err != nil {
+		return nil, err
+	}
+	values := make(map[string]cty.Value, len(members))
+	for name, member := range members {
+		if collection := member.Type(); !collection.IsPrimitiveType() && member.CanIterateElements() {
+			values[name] = member
+			continue
+		}
+		text, err := convert.Convert(member, cty.String)
+		if err != nil || text.IsNull() {
+			return nil, wrongValueType("vars."+name, attr, "a string, a number, a bool, a list, a set, or a map")
+		}
+		values[name] = text
+	}
+	return values, nil
+}
+
+// testVarsAttr decodes the `vars` of a `test` block into text, the form in which
+// the test runner takes its variables. It has no form for a list or a map.
+func (p atlasParser) testVarsAttr(attr *hclsyntax.Attribute) (map[string]string, error) {
+	members, err := p.varsAttr(attr)
+	if members == nil || err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(members))
+	for name, member := range members {
+		text, err := convert.Convert(member, cty.String)
+		if err != nil || text.IsNull() {
+			return nil, wrongValueType("vars."+name, attr, "a string, a number, or a bool")
+		}
+		values[name] = text.AsString()
+	}
+	return values, nil
+}
+
+// varsAttr evaluates a `vars` map. An absent and a null attribute both yield a
+// nil map.
+func (p atlasParser) varsAttr(attr *hclsyntax.Attribute) (map[string]cty.Value, error) {
 	if attr == nil {
 		return nil, nil
 	}
@@ -3636,19 +3690,12 @@ func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]st
 	if !valueType.IsObjectType() && !valueType.IsMapType() {
 		return nil, wrongValueType("vars", attr, "a map of values")
 	}
-	values := make(map[string]string)
+	members := make(map[string]cty.Value, value.LengthInt())
 	for it := value.ElementIterator(); it.Next(); {
 		name, member := it.Element()
-		if member.IsNull() {
-			return nil, wrongValueType("vars."+name.AsString(), attr, "a string, a number, or a bool")
-		}
-		text, err := convert.Convert(member, cty.String)
-		if err != nil {
-			return nil, wrongValueType("vars."+name.AsString(), attr, "a string, a number, or a bool")
-		}
-		values[name.AsString()] = text.AsString()
+		members[name.AsString()] = member
 	}
-	return values, nil
+	return members, nil
 }
 
 // selectAtlasEnvBlocks returns the blocks a non-empty envName selects: the
@@ -3846,6 +3893,15 @@ func (p atlasParser) identifierOrStringAttr(name string, attr *hclsyntax.Attribu
 		return "", wrongValueType(name, attr, "a string or a bare identifier")
 	}
 	return root.Name, nil
+}
+
+// bareWordOrStringAttr reads a string attribute that may also hold one of words
+// without quotes. Every other expression is read, and refused, as a string.
+func (p atlasParser) bareWordOrStringAttr(name string, attr *hclsyntax.Attribute, words ...string) (string, error) {
+	if word := hcl.ExprAsKeyword(attr.Expr); slices.Contains(words, word) {
+		return word, nil
+	}
+	return p.stringAttr(name, attr)
 }
 
 func (p atlasParser) scopedEnumOrStringAttr(

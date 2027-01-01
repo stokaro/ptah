@@ -113,7 +113,10 @@ type Options struct {
 	// today -- a schema file selected by a data source takes that block's vars
 	// and no `--var` at all, which is what the pinned community binary
 	// does -- but the rule has to be stated for the field to mean anything.
-	VarValues map[string]string
+	//
+	// The variable's declared type converts each value, so a list reaches a
+	// list(string) variable element by element.
+	VarValues map[string]cty.Value
 
 	// CoverageVocabulary is the coverage kinds the document's
 	// `ptah:not-described` header may name: the common kinds and those of the

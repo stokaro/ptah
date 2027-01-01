@@ -100,6 +100,76 @@ func TestSchemaApplyScopesHCLSchemaVarsToProjectSources(t *testing.T) {
 	}
 }
 
+// A list, a set and a map of a data source reach a schema variable of a
+// matching type.
+func TestSchemaApplyReadsCollectionVariablesOfADataSource_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		typ      string
+		value    string
+		selected string
+	}{
+		{name: "list", typ: "list(string)", value: `["acme", "other"]`, selected: "var.v[0]"},
+		{name: "set", typ: "set(string)", value: `toset(["acme", "acme"])`, selected: "tolist(var.v)[0]"},
+		{name: "map", typ: "map(string)", value: `{ first = "acme" }`, selected: "var.v.first"},
+		{name: "list converted element by element", typ: "list(string)", value: `[7, "x"]`, selected: `"acme${var.v[0]}"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			writeAtlasCollectionVarProject(c, test.typ, test.value, test.selected)
+
+			output, err := atlastest.RunCompatOutput("schema", "apply", "--env", "local", "--dry-run")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("command output:\n%s", output))
+			c.Check(output, qt.Contains, "DEFAULT 'acme")
+		})
+	}
+}
+
+func TestSchemaApplyReadsCollectionVariablesOfADataSource_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	writeAtlasCollectionVarProject(c, "string", `["acme"]`, "var.v")
+
+	_, err := atlastest.RunCompatOutput("schema", "apply", "--env", "local", "--dry-run")
+
+	c.Assert(err, qt.ErrorMatches, `.*variable "v".*string required.*`)
+}
+
+// writeAtlasCollectionVarProject writes a schema file whose variable v has the
+// type typ and whose column default is the expression selected, and a project
+// that sets v to value through a data source.
+func writeAtlasCollectionVarProject(c *qt.C, typ, value, selected string) {
+	c.Helper()
+	c.Assert(os.WriteFile("s.hcl", fmt.Appendf(nil, `variable "v" {
+  type = %s
+}
+schema "main" {
+}
+table "users" {
+  schema = schema.main
+  column "tenant" {
+    type    = text
+    default = %s
+  }
+}
+`, typ, selected), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", fmt.Appendf(nil, `data "hcl_schema" "app" {
+  paths = ["s.hcl"]
+  vars = {
+    v = %s
+  }
+}
+env "local" {
+  src = data.hcl_schema.app.url
+  url = "sqlite://target.db"
+  dev = "sqlite://dev.db"
+}
+`, value), 0o600), qt.IsNil)
+}
+
 // TestSchemaApplyRefusesExplicitToOutsideTheProjectVarScope is the rule (a) row
 // of the table in [TestSchemaApplyScopesHCLSchemaVarsToProjectSources]: a --to
 // the operator typed carries no project scope, so a schema file with a required

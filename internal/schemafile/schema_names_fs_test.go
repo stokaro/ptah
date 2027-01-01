@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemafile"
@@ -71,7 +72,7 @@ func TestLoadSources_SchemaNamedInAnotherFile_HappyPath(t *testing.T) {
 			name: "a directory with its own variables",
 			opts: namedSchemaOptions("tenant=acme"),
 			sources: func(dir string) []schemafile.Source {
-				return []schemafile.Source{{URL: dir, VarsScoped: true, VarValues: map[string]string{"tenant": "scoped"}}}
+				return []schemafile.Source{{URL: dir, VarsScoped: true, VarValues: map[string]cty.Value{"tenant": cty.StringVal("scoped")}}}
 			},
 			wantSchema: "scoped",
 		},
@@ -79,7 +80,7 @@ func TestLoadSources_SchemaNamedInAnotherFile_HappyPath(t *testing.T) {
 			name: "two files of one data source",
 			opts: namedSchemaOptions(),
 			sources: func(dir string) []schemafile.Source {
-				values := map[string]string{"tenant": "scoped"}
+				values := map[string]cty.Value{"tenant": cty.StringVal("scoped")}
 				return []schemafile.Source{
 					{URL: filepath.Join(dir, "a_users.hcl"), VarsScoped: true, VarValues: values},
 					{URL: filepath.Join(dir, "b_schema.hcl"), VarsScoped: true, VarValues: values},
@@ -93,7 +94,7 @@ func TestLoadSources_SchemaNamedInAnotherFile_HappyPath(t *testing.T) {
 			sources: func(dir string) []schemafile.Source {
 				return []schemafile.Source{
 					{URL: filepath.Join(dir, "a_users.hcl")},
-					{URL: filepath.Join(dir, "b_schema.hcl"), VarsScoped: true, VarValues: map[string]string{"tenant": "scoped"}},
+					{URL: filepath.Join(dir, "b_schema.hcl"), VarsScoped: true, VarValues: map[string]cty.Value{"tenant": cty.StringVal("scoped")}},
 				}
 			},
 			wantSchema: "scoped",
@@ -318,7 +319,7 @@ locals { z = upper(var.tenant) }`,
 	c.Assert(db.Fields[0].Default, qt.Equals, "WEST")
 	var paths []schemafile.Source
 	for _, file := range []string{"a_table.hcl", "b_schema.hcl", "c_vars.hcl"} {
-		paths = append(paths, schemafile.Source{Path: filepath.Join(dir, file), VarsScoped: true, VarValues: map[string]string{"tenant": "east"}})
+		paths = append(paths, schemafile.Source{Path: filepath.Join(dir, file), VarsScoped: true, VarValues: map[string]cty.Value{"tenant": cty.StringVal("east")}})
 	}
 	scoped, err := schemafile.LoadSources(c.Context(), paths, namedSchemaOptions("tenant=west"))
 	c.Assert(err, qt.IsNil)

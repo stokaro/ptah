@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlascompatpolicy"
@@ -137,7 +138,7 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		in.toURLs = []string{"env://src"}
 	}
 	fromProject := loaded && !cmd.Flags().Changed("to") && len(projectCfg.SchemaSources) > 0 && atlasExpandedDesiredState(projectCfg) == ""
-	var scope func(string) (map[string]string, bool)
+	var scope func(string) (map[string]cty.Value, bool)
 	if fromProject {
 		in.toURLs, err = atlasProjectConfigSchemaURLs(cmd, in.toURLs)
 		if err != nil {

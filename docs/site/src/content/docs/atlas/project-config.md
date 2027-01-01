@@ -154,6 +154,7 @@ that data block's `vars` scope.
 | `format.schema.diff` | Default `schema diff --format`. |
 | `format.migrate.apply` | Default `migrate apply --format`. |
 | `format.migrate.diff` | Default `migrate diff --format`. |
+| `format.migrate.down` | Default `migrate down --format`. A run with `--plan` or a native flag does not use it and says so. |
 | `format.migrate.lint` | Default `migrate lint --format`. |
 | `format.migrate.drift` | Default template for each target of `migrate drift` with `PTAH_ATLAS_MIGRATE_DRIFT=1`. |
 | `format.migrate.status` | Default `migrate status --format`. |
@@ -471,7 +472,8 @@ example, `" sql "` writes hex `20 73 71 6c 20`. Use `"{{ hcl . }}"`,
 `"{{ sql . }}"`, or `"{{ json . }}"` to render the inspected schema. Native
 `ptah schema inspect --format hcl|sql|json` keeps its rendered shorthands.
 
-`migration.tx_mode` accepts `file`, `all`, or `none`. A migration's leading
+`migration.tx_mode` accepts `file`, `all`, or `none`, with or without quotes.
+Strict mode refuses the bare word, as Atlas CE does. A migration's leading
 `atlas:txmode file` or `atlas:txmode none` header overrides global `file` or
 `none`; global `all` rejects every explicit file mode before the selected batch
 starts. An explicit file mode under global `none` restores a per-file
@@ -1065,9 +1067,15 @@ schema test's `--url` — keeps `--var` even when it is the very file a data
 source of the loaded env selects. For example, `schema apply --env local --to
 file://schema.hcl` reads `--var tenant=…` and fails without one.
 
-The map takes strings, numbers and bools; each is carried as the text of the
-literal, so `tenant = 42` reaches the file as `"42"`. A name the file does not
-declare is ignored. `vars = null` and `vars = {}` are both read as "no values
+A string, a number or a bool is carried as the text of the literal, so
+`tenant = 42` reaches the file as `"42"`. A list, a set or a map reaches a
+variable of a matching type, such as `list(string)`, and its elements are
+converted to the element type. A value that does not convert is refused with the
+name of the variable. `schema test` passes the values on as `--var` flags, so it
+takes a list or a set of scalars and refuses an empty list, a map and a nested
+list.
+
+A name the file does not declare is ignored. `vars = null` and `vars = {}` are both read as "no values
 given", and a value that is not a map — `vars = "acme"`, `vars = [1, 2]` — is
 refused with `atlas.hcl "vars" at atlas.hcl:3 must be a map of values`.
 

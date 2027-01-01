@@ -989,7 +989,7 @@ refused, as `migrate apply` refuses `PTAH_TO_VERSION`.
 | Flag | Behavior |
 | --- | --- |
 | `--dev-url` | Replays and verifies the rollback plan on the dev database before the target is touched (native `--shadow-db`). |
-| `--format` | Flag or `PTAH_FORMAT`; renders an Atlas Go-template report. Real and dry-run rollbacks are non-interactive. |
+| `--format` | Flag or `PTAH_FORMAT`; renders an Atlas Go-template report. Overrides `format.migrate.down` in `atlas.hcl`. Real and dry-run rollbacks are non-interactive. |
 | `--revision-format` | Defaults to the `atlas` table layout, like `migrate set`. The native `ptah` pass-through selects the `ptah` layout. Both retain recoverable failed-down state. |
 
 Because the forward defaults to the Atlas revision-table layout, a bare invocation

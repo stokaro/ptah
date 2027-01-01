@@ -166,7 +166,7 @@ type Config struct {
 	// schemaSourceVars maps a SchemaSources entry to the variable values the
 	// atlas.hcl `data "hcl_schema"` block that minted it scopes to its files.
 	// Read through [Config.SchemaSourceVars]; see there for the rule it carries.
-	schemaSourceVars     map[string]map[string]string
+	schemaSourceVars     map[string]map[string]cty.Value
 	migrationDirectories map[string]MigrationDirectorySource
 	// compositeSchemas holds the evaluated atlas.hcl `data "composite_schema"`
 	// blocks by name. Read through [Config.CompositeSchema].
@@ -250,7 +250,11 @@ func (c Config) DeclaredSettings() []string {
 // The control is what separates "the boundary is closed" from "this binary has
 // no --var": the same flag, the same file, the same command, and only the way
 // the env names the source differs.
-func (c Config) SchemaSourceVars(rawURL string) (map[string]string, bool) {
+//
+// A string, a number and a bool are string values, for the variable's declared
+// type to convert. A list, a set and a map keep the type the project file gave
+// them. The map is a copy.
+func (c Config) SchemaSourceVars(rawURL string) (map[string]cty.Value, bool) {
 	values, ok := c.schemaSourceVars[rawURL]
 	if !ok {
 		return nil, false
@@ -378,6 +382,8 @@ const (
 	StringMigrationToVersion
 	// StringFormatMigrateDrift selects the template for drift reports.
 	StringFormatMigrateDrift
+	// StringFormatMigrateDown selects the template for rollback reports.
+	StringFormatMigrateDown
 	stringFieldCount
 )
 
@@ -431,6 +437,7 @@ const (
 	fieldFormatMigrateLint         configField = "format.migrate.lint"
 	fieldFormatMigrateStatus       configField = "format.migrate.status"
 	fieldFormatMigrateDrift        configField = "format.migrate.drift"
+	fieldFormatMigrateDown         configField = "format.migrate.down"
 	fieldFormatSchemaApply         configField = "format.schema.apply"
 	fieldFormatSchemaClean         configField = "format.schema.clean"
 	fieldFormatSchemaDiff          configField = "format.schema.diff"
@@ -633,6 +640,10 @@ var stringFieldDescriptors = [stringFieldCount]stringFieldDescriptor{
 	StringFormatMigrateStatus: {
 		presence: fieldFormatMigrateStatus,
 		value:    func(c Config) string { return c.Format.Migrate.Status },
+	},
+	StringFormatMigrateDown: {
+		presence: fieldFormatMigrateDown,
+		value:    func(c Config) string { return c.Format.Migrate.Down },
 	},
 	StringFormatMigrateDrift: {
 		presence: fieldFormatMigrateDrift,
@@ -1056,6 +1067,7 @@ type FormatConfig struct {
 
 // MigrateFormatConfig holds Atlas env.format.migrate templates.
 type MigrateFormatConfig struct {
+	Down   string
 	Drift  string
 	Apply  string
 	Diff   string
@@ -2149,6 +2161,13 @@ func mergeFormat(
 		base.Migrate.Status,
 		override.Migrate.Status,
 		fieldFormatMigrateStatus,
+		overridePresence,
+		resultPresence,
+	)
+	result.Migrate.Down = mergeStringValue(
+		base.Migrate.Down,
+		override.Migrate.Down,
+		fieldFormatMigrateDown,
 		overridePresence,
 		resultPresence,
 	)

@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
 )
@@ -201,7 +203,7 @@ env "local" {
 			c.Assert(cfg.SchemaSources, qt.DeepEquals, []string{test.wantURL})
 			values, scoped := cfg.SchemaSourceVars(test.wantURL)
 			c.Check(scoped, qt.Equals, test.wantScoped)
-			c.Check(values, qt.DeepEquals, test.wantValues)
+			c.Check(textVars(values), qt.DeepEquals, test.wantValues)
 		})
 	}
 }
@@ -235,15 +237,15 @@ func TestParseAtlasHCLSchemaVarsFailurePath(t *testing.T) {
 			wantErr: `atlas.hcl "vars" at atlas.hcl:3 must be a map of values`,
 		},
 		{
-			name: "a member that is not a scalar is refused by name",
+			name: "a member without a value is refused by name",
 			raw: `data "hcl_schema" "app" {
   paths = ["s.hcl"]
   vars = {
-    tenant = [1, 2]
+    tenant = null
   }
 }
 `,
-			wantErr: `atlas.hcl "vars.tenant" at atlas.hcl:3 must be a string, a number, or a bool`,
+			wantErr: `atlas.hcl "vars.tenant" at atlas.hcl:3 must be a string, a number, a bool, a list, a set, or a map`,
 		},
 		{
 			name: "an unevaluable expression is reported as one",
@@ -367,7 +369,7 @@ env "local" {
 			c.Assert(cfg.SchemaSources, qt.DeepEquals, []string{"file://s.hcl"})
 			values, scoped := cfg.SchemaSourceVars("file://s.hcl")
 			c.Check(scoped, qt.IsTrue)
-			c.Check(values, qt.DeepEquals, test.wantValues)
+			c.Check(textVars(values), qt.DeepEquals, test.wantValues)
 		})
 	}
 }
@@ -498,7 +500,7 @@ env "local" {
 			c.Assert(cfg.SchemaSources, qt.DeepEquals, []string{"file://s.hcl"})
 			values, scoped := cfg.SchemaSourceVars("file://s.hcl")
 			c.Check(scoped, qt.IsTrue)
-			c.Check(values, qt.DeepEquals, test.wantValues)
+			c.Check(textVars(values), qt.DeepEquals, test.wantValues)
 		})
 	}
 }
@@ -583,10 +585,10 @@ env "local" {
 	c.Assert(cfg.SchemaSources, qt.DeepEquals, []string{"file://a.hcl", "file://b.hcl"})
 	appValues, appScoped := cfg.SchemaSourceVars("file://a.hcl")
 	c.Check(appScoped, qt.IsTrue)
-	c.Check(appValues, qt.DeepEquals, map[string]string{"tenant": "acme"})
+	c.Check(textVars(appValues), qt.DeepEquals, map[string]string{"tenant": "acme"})
 	otherValues, otherScoped := cfg.SchemaSourceVars("file://b.hcl")
 	c.Check(otherScoped, qt.IsTrue)
-	c.Check(otherValues, qt.DeepEquals, map[string]string{"tenant": "zzz"})
+	c.Check(textVars(otherValues), qt.DeepEquals, map[string]string{"tenant": "zzz"})
 }
 
 // TestParseAtlasHCLSchemaVarsRefusesAmbiguousOwnership keeps the one shape that
@@ -619,4 +621,49 @@ env "local" {
 
 	c.Assert(err, qt.ErrorMatches,
 		`atlas.hcl data.hcl_schema "app" and "other" both select "file://s.hcl" with different vars at atlas.hcl:\d+`)
+}
+
+// textVars is a variable scope of text values, in a form DeepEquals compares.
+func textVars(values map[string]cty.Value) map[string]string {
+	if values == nil {
+		return nil
+	}
+	texts := make(map[string]string, len(values))
+	for name, value := range values {
+		texts[name] = value.AsString()
+	}
+	return texts
+}
+
+// A list, a set and a map keep their type: the schema file that declares the
+// variable converts the elements.
+func TestParseAtlasHCLSchemaVarsKeepsCollections(t *testing.T) {
+	c := qt.New(t)
+
+	cfg, err := projectconfig.ParseAtlas([]byte(`data "hcl_schema" "app" {
+  paths = ["s.hcl"]
+  vars = {
+    names  = ["a", "b"]
+    labels = { a = "x" }
+    unique = toset(["a"])
+    port   = 5432
+  }
+}
+
+env "local" {
+  url = "sqlite://file.db"
+  src = data.hcl_schema.app.url
+}
+`), "atlas.hcl", "local")
+
+	c.Assert(err, qt.IsNil)
+	values, scoped := cfg.SchemaSourceVars("file://s.hcl")
+	c.Assert(scoped, qt.IsTrue)
+	c.Assert(values, qt.HasLen, 4)
+	c.Check(values["names"].AsValueSlice(), qt.CmpEquals(cmp.Comparer(cty.Value.RawEquals)),
+		[]cty.Value{cty.StringVal("a"), cty.StringVal("b")})
+	c.Check(values["labels"].AsValueMap(), qt.CmpEquals(cmp.Comparer(cty.Value.RawEquals)),
+		map[string]cty.Value{"a": cty.StringVal("x")})
+	c.Check(values["unique"].Type().IsSetType(), qt.IsTrue)
+	c.Check(values["port"].AsString(), qt.Equals, "5432")
 }

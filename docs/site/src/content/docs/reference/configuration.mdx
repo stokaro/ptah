@@ -641,7 +641,7 @@ The following paths belong to `atlas.hcl`. Do not copy them into `ptah.yaml`.
 | --- | --- |
 | Desired schema | `src`, `schema.src` |
 | Lint policy | `lint.git.base`, `lint.destructive.error`, `lint.concurrent_index.error`, `lint.naming` |
-| Atlas-compatible output | `format.schema.inspect`, `format.schema.apply`, `format.schema.clean`, `format.schema.diff`, `format.migrate.apply`, `format.migrate.diff`, `format.migrate.lint`, `format.migrate.status` |
+| Atlas-compatible output | `format.schema.inspect`, `format.schema.apply`, `format.schema.clean`, `format.schema.diff`, `format.migrate.apply`, `format.migrate.diff`, `format.migrate.down`, `format.migrate.drift`, `format.migrate.lint`, `format.migrate.status` |
 | Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.skip.drop_schema`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
 
 Use a separate `.ptah-lint.yaml` for rule severities, disabled rules and

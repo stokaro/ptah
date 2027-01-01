@@ -86,6 +86,74 @@ env "local" {
 	c.Assert(out, qt.Contains, `PASS  case "HCL variable reaches desired schema"`)
 }
 
+// schema test passes the variables of a data source on as --var flags, which
+// spell a list as one flag for each element.
+func TestCompatCommand_SchemaTestReadsAListVariable_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeCompatSchemaTestListVariableProject(c, `["scoped,inc", "other"]`)
+	testsDir := writeCompatSchemaTestHCLVariableCase(c, dir, "scoped,inc")
+
+	out, err := runCompatSchemaTestWithArgs("schema", "test", testsDir, "--env", "local")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, `PASS  case "HCL variable reaches desired schema"`)
+}
+
+func TestCompatCommand_SchemaTestReadsAListVariable_FailurePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "an empty list", value: `[]`},
+		{name: "a map", value: `{ first = "a" }`},
+		{name: "a nested list", value: `[["a"]]`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			writeCompatSchemaTestListVariableProject(c, test.value)
+			testsDir := writeCompatSchemaTestHCLVariableCase(c, dir, "scoped,inc")
+
+			_, err := runCompatSchemaTestWithArgs("schema", "test", testsDir, "--env", "local")
+
+			c.Assert(err, qt.ErrorMatches, `atlas.hcl schema variable "tenants": schema test passes variables as --var flags, `+
+				`which have no form for an empty list, a map or a nested list`)
+		})
+	}
+}
+
+func writeCompatSchemaTestListVariableProject(c *qt.C, value string) {
+	c.Helper()
+	c.Assert(os.WriteFile("schema.hcl", []byte(`variable "tenants" {
+  type = list(string)
+}
+schema "main" {
+}
+table "users" {
+  schema = schema.main
+  column "tenant" {
+    type    = text
+    default = var.tenants[0]
+  }
+}
+`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`data "hcl_schema" "app" {
+  paths = ["schema.hcl"]
+  vars = {
+    tenants = `+value+`
+  }
+}
+env "local" {
+  src = data.hcl_schema.app.url
+  dev = "sqlite://dev.db"
+}
+`), 0o600), qt.IsNil)
+}
+
 func TestCompatCommand_SchemaTestEmptyDataSourceScopeRejectsRunVariable(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

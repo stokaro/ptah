@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
@@ -45,7 +46,7 @@ func TestLoadSourcesScopesVarsPerSource(t *testing.T) {
 			sources: func(dir string) []schemafile.Source {
 				return []schemafile.Source{{
 					URL:        filepath.Join(dir, "tenant.hcl"),
-					VarValues:  map[string]string{"tenant": "acme"},
+					VarValues:  map[string]cty.Value{"tenant": cty.StringVal("acme")},
 					VarsScoped: true,
 				}}
 			},
@@ -69,7 +70,7 @@ func TestLoadSourcesScopesVarsPerSource(t *testing.T) {
 				return []schemafile.Source{
 					{
 						URL:        filepath.Join(dir, "tenant.hcl"),
-						VarValues:  map[string]string{"tenant": "scoped"},
+						VarValues:  map[string]cty.Value{"tenant": cty.StringVal("scoped")},
 						VarsScoped: true,
 					},
 					{URL: filepath.Join(dir, "region.hcl")},
@@ -86,7 +87,7 @@ func TestLoadSourcesScopesVarsPerSource(t *testing.T) {
 			sources: func(dir string) []schemafile.Source {
 				return []schemafile.Source{{
 					URL:        filepath.Join(dir, "tenant.hcl"),
-					VarValues:  map[string]string{"tenant": "acme,inc"},
+					VarValues:  map[string]cty.Value{"tenant": cty.StringVal("acme,inc")},
 					VarsScoped: true,
 				}}
 			},
@@ -146,7 +147,7 @@ func TestLoadSourcesRefusesValuesFromOutsideTheScope(t *testing.T) {
 				return []schemafile.Source{
 					{
 						URL:        filepath.Join(dir, "tenant.hcl"),
-						VarValues:  map[string]string{"tenant": "scoped", "region": "scoped"},
+						VarValues:  map[string]cty.Value{"tenant": cty.StringVal("scoped"), "region": cty.StringVal("scoped")},
 						VarsScoped: true,
 					},
 					{URL: filepath.Join(dir, "region.hcl")},

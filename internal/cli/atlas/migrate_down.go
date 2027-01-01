@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -46,7 +48,9 @@ import (
 // forward runs unchanged, so the default output and exit codes stay
 // byte-identical to the plain forward; with --format (flag or PTAH_FORMAT) the
 // verb executes the rollback through internal/atlasmigrate and renders the
-// Atlas Go-template report instead of the native text output. Under
+// Atlas Go-template report instead of the native text output. A
+// format.migrate.down template of the selected project is the default of
+// --format; see [openAtlasDownTemplateProject]. Under
 // PTAH_ATLAS_REPEATABLE_MIGRATIONS both paths refuse a directory that holds an
 // R__ file where they read it, before they connect; see
 // [atlasRepeatableReading.refuseDown].
@@ -54,7 +58,7 @@ func newAtlasMigrateDownCommand(policy atlascompatpolicy.Policy) *cobra.Command 
 	verb := atlasMigrateDownVerb()
 	cmd := newAtlasAdapterCommand("migrate", verb)
 	forward := cmd.RunE
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+	cmd.RunE = func(cmd *cobra.Command, args []string) (runErr error) {
 		if cmdadapter.AnswersHelp(cmd, args) {
 			return forward(cmd, args)
 		}
@@ -69,7 +73,17 @@ func newAtlasMigrateDownCommand(policy atlascompatpolicy.Policy) *cobra.Command 
 		if err != nil {
 			return err
 		}
-		if !atlasMigrateDownWantsFormat(verb, args) {
+		var template selectedAtlasProject
+		wantsFormat := atlasMigrateDownWantsFormat(verb, args)
+		if !wantsFormat {
+			if template, err = openAtlasDownTemplateProject(cmd, verb, policy, args); err != nil {
+				return err
+			}
+			// The report closes the project too, and closing it twice is safe.
+			defer closeAtlasProject(&template.project, &runErr)
+			wantsFormat = template.loaded
+		}
+		if !wantsFormat {
 			// The forwarded rollback reads PTAH_MIGRATIONS_ENGINE through the
 			// native --migrations-engine binding, whose refusal of an empty
 			// value says to leave that flag out. This verb has no such flag,
@@ -80,9 +94,93 @@ func newAtlasMigrateDownCommand(policy atlascompatpolicy.Policy) *cobra.Command 
 			cmd.SetContext(repeatables.downSourceCheck(cmd.Context()))
 			return forward(cmd, args)
 		}
-		return runAtlasMigrateDownFormat(cmd, verb, policy, repeatables, args)
+		return runAtlasMigrateDownFormat(cmd, verb, policy, repeatables, args, template)
 	}
 	return cmd
+}
+
+// openAtlasDownTemplateProject opens the project the invocation selects when it
+// supplies the report template, and returns a project that is not loaded
+// otherwise. The caller closes the project.
+//
+// The forwarded rollback loads the project itself, and loading one can run a
+// program or mint a token. So the file is evaluated here only when it declares
+// a template for this verb.
+//
+// The template is a default, so it does not stop a run that the report cannot
+// carry out: that run is forwarded, with a note that the template is not used.
+// See [atlasDownTemplateObstacle].
+func openAtlasDownTemplateProject(
+	cmd *cobra.Command,
+	verb atlasVerb,
+	policy atlascompatpolicy.Policy,
+	args []string,
+) (selectedAtlasProject, error) {
+	project, remaining, err := resolveAtlasProjectArgs(cmd, args)
+	if err != nil {
+		return selectedAtlasProject{}, err
+	}
+	declared, err := atlasProjectDeclaresDownTemplate(project.flags)
+	if err != nil || !declared {
+		return selectedAtlasProject{}, err
+	}
+	selected, err := openMergedProjectConfigWithPolicy(cmd.Context(), project.flags, policy, "migrate down")
+	if err != nil {
+		return selectedAtlasProject{}, err
+	}
+	if !selected.targetConfig.StringValue(projectconfig.StringFormatMigrateDown).Present {
+		return selectedAtlasProject{}, selected.project.Close()
+	}
+	obstacle := atlasDownTemplateObstacle(verb, remaining, selected.targetConfig)
+	if obstacle == "" {
+		return selected, nil
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "note: atlas.hcl format.migrate.down is not used: %s\n", obstacle)
+	return selectedAtlasProject{}, selected.project.Close()
+}
+
+// atlasDownTemplateObstacle says why a run with args cannot render the report,
+// and is empty when it can. The report takes none of the native flags the
+// forwarded rollback passes on, and reads the Atlas directory format only.
+func atlasDownTemplateObstacle(verb atlasVerb, args []string, cfg projectconfig.Config) string {
+	opts, err := parseAtlasMigrateDownFormatArgs(verb, args)
+	if err != nil {
+		return err.Error()
+	}
+	if opts.plan {
+		return "a derived rollback has no migration files for the report to name"
+	}
+	if _, err := atlasMigrateDirFormatValue(cfg.StringValue(projectconfig.StringMigrationFormat).Value); err != nil {
+		return fmt.Sprintf("migration.format: %v", err)
+	}
+	return ""
+}
+
+// atlasProjectDeclaresDownTemplate reports whether any format.migrate block of
+// the project file sets `down`. A file that does not parse declares none here:
+// the run that reads it reports why.
+func atlasProjectDeclaresDownTemplate(flags atlasProjectFlagValues) (bool, error) {
+	source, loaded, err := openAtlasProjectSource(flags)
+	if err != nil || !loaded {
+		return false, err
+	}
+	file, diags := hclsyntax.ParseConfig(source.raw, source.path, hcl.InitialPos)
+	if err := source.Close(); err != nil || diags.HasErrors() {
+		return false, err
+	}
+	body, ok := file.Body.(*hclsyntax.Body)
+	return ok && declaresDownTemplate(body), nil
+}
+
+func declaresDownTemplate(body *hclsyntax.Body) bool {
+	return slices.ContainsFunc(body.Blocks, func(block *hclsyntax.Block) bool {
+		if block.Type != "format" {
+			return declaresDownTemplate(block.Body)
+		}
+		return slices.ContainsFunc(block.Body.Blocks, func(nested *hclsyntax.Block) bool {
+			return nested.Type == "migrate" && nested.Body.Attributes["down"] != nil
+		})
+	})
 }
 
 // atlasMigrateDownWantsFormat reports whether the invocation requests Atlas
@@ -133,6 +231,7 @@ func runAtlasMigrateDownFormat(
 	compatibilityPolicy atlascompatpolicy.Policy,
 	repeatables atlasRepeatableReading,
 	args []string,
+	opened selectedAtlasProject,
 ) (runErr error) {
 	migrationsEngine, err := migrationsEngineFromEnv()
 	if err != nil {
@@ -173,7 +272,15 @@ func runAtlasMigrateDownFormat(
 		return err
 	}
 	opts.migrationsEngine = migrationsEngine
-	loadedProject, err := applyAtlasMigrateDownFormatProjectConfig(cmd.Context(), cmd.ErrOrStderr(), opts, project, compatibilityPolicy)
+	if !opened.loaded {
+		// Same rule as resolveAtlasVerbProject: only -c and --env name a project
+		// file; --var supplies values to one and opens none.
+		opened, err = openMergedProjectConfigWithPolicy(cmd.Context(), project.flags, compatibilityPolicy, "migrate down")
+		if err != nil {
+			return err
+		}
+	}
+	loadedProject, err := applyAtlasMigrateDownFormatProjectConfig(cmd.Context(), cmd.ErrOrStderr(), opts, opened)
 	if err != nil {
 		return err
 	}
@@ -610,18 +717,11 @@ func applyAtlasMigrateDownFormatProjectConfig(
 	ctx context.Context,
 	diagnostics io.Writer,
 	opts *atlasMigrateDownFormatOptions,
-	projectArgs atlasProjectArgValues,
-	policy atlascompatpolicy.Policy,
+	selected selectedAtlasProject,
 ) (
 	project atlasProject,
 	returnErr error,
 ) {
-	// Same rule as resolveAtlasVerbProject: only -c and --env name a project
-	// file; --var supplies values to one and opens none.
-	selected, err := openMergedProjectConfigWithPolicy(ctx, projectArgs.flags, policy, "migrate down")
-	if err != nil {
-		return atlasProject{}, err
-	}
 	if !selected.loaded {
 		return atlasProject{}, nil
 	}
@@ -632,6 +732,12 @@ func applyAtlasMigrateDownFormatProjectConfig(
 	if err := dbcli.ReportIgnoredAtlasConstructs(ctx, diagnostics, cfg); err != nil {
 		return project, err
 	}
+	opts.format = atlasDownEffective(
+		opts.flagSet,
+		"format",
+		opts.format,
+		cfg.StringValue(projectconfig.StringFormatMigrateDown),
+	)
 	opts.url = atlasDownEffective(
 		opts.flagSet,
 		"url",
