@@ -39,6 +39,14 @@ func goDirectiveClaims(description *protocol.Description) (*goSource, error) {
 	return &goSource{claims: claims}, nil
 }
 
+// readsGoSource reports whether engine takes part in a Go source: it claims a
+// directive, or an index type it reads in place of the frontend's common
+// index. An engine that takes part states its coverage of every file, receives
+// the header entries it claims, and writes its values.
+func readsGoSource(engine *protocol.Engine) bool {
+	return len(engine.GetGoSourceDirectives()) != 0 || len(engine.GetIndexKinds()) != 0
+}
+
 // annotationExtensions returns the provider's Go annotation extension, or none
 // when no engine claims a directive. A provider's models reach the annotation
 // frontend only through the directives it claims.
@@ -52,7 +60,7 @@ func (h *Host) annotationExtensions() []annotation.Extension {
 	}
 	extension.File = func() annotation.FileDecoder { return &goFileDecoder{host: h} }
 	if slices.ContainsFunc(h.description.GetEngines(), func(engine *protocol.Engine) bool {
-		return h.targets[engine.GetId()].encodes() && (len(engine.GetGoSourceDirectives()) > 0 || len(engine.GetIndexKinds()) > 0)
+		return h.targets[engine.GetId()].encodes() && readsGoSource(engine)
 	}) {
 		extension.Encoder, extension.Encodes = goEncoder{host: h}, slices.Clone(extension.Kinds)
 	}
@@ -71,7 +79,7 @@ func (h *Host) goBaseCoverage() (schemaext.Coverage, error) {
 	}
 	var combined schemaext.Coverage
 	for _, engine := range h.description.GetEngines() {
-		if len(engine.GetGoSourceDirectives()) == 0 && len(engine.GetIndexKinds()) == 0 {
+		if !readsGoSource(engine) {
 			continue
 		}
 		decoded, err := h.decodeGoSource(engine, nil, nil, nil)

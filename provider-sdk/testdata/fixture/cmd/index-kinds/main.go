@@ -12,6 +12,11 @@
 // it writes, as a provider whose index parts spell part of a facet does. A
 // fanout written on an index of another type is refused: only a tree index
 // fans out.
+//
+// With FIXTURE_TREE_GO=types the engine claims no Go directive, so its index
+// types are all it reads of a Go source, and it claims the header kind "tree":
+// a file whose header does not describe the kind leaves every tree index set
+// of it unread.
 package main
 
 import (
@@ -95,8 +100,18 @@ func description() *protocol.Description {
 		{Site: protocol.HCLSourceBlock_INDEX_ATTRIBUTES, Type: "index", Selector: "fanout", Models: models,
 			Attributes: []*protocol.HCLSourceAttribute{{Name: "fanout", Kind: protocol.HCLSourceAttribute_TEXT}}},
 	}}
+	if goTypesOnly() {
+		description.Features = append(description.Features, provider.SourceLimitsFeature)
+		engine.Features = append(engine.Features, provider.SourceLimitsFeature)
+		engine.GoSourceDirectives, engine.GoHeaderKinds = nil, []string{"tree"}
+		engine.ValueModels[0].SourceFormats = slices.DeleteFunc(engine.ValueModels[0].SourceFormats, func(format protocol.SourceDocument_Format) bool {
+			return format == protocol.SourceDocument_GO_ANNOTATIONS
+		})
+	}
 	return description
 }
+
+func goTypesOnly() bool { return os.Getenv("FIXTURE_TREE_GO") == "types" }
 
 type treeIndexes struct{ *backend.Provider }
 
@@ -193,6 +208,13 @@ func (p *treeIndexes) answer(ctx context.Context, document *protocol.SourceDocum
 		sets[fragment.GetBindingId()] = append(sets[fragment.GetBindingId()], index)
 	}
 	answered := &protocol.DecodedSourceDocument{Id: base.GetId(), Coverage: base.GetCoverage()}
+	if len(document.GetLimits()) != 0 {
+		for _, kind := range answered.GetCoverage().GetKinds() {
+			if kind.GetModel().GetKind() == treeKind {
+				kind.Knowledge = &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED, Reason: "the header does not describe the tree indexes"}
+			}
+		}
+	}
 	results := base.GetFragments()
 	for _, fragment := range document.GetFragments() {
 		if !ownFragment(fragment) {
