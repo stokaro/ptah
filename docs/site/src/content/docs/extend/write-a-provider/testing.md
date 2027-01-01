@@ -374,7 +374,9 @@ directory to `PATH`. The runner reads the database address from
 `PTAH_CONFORMANCE_ADDRESS`, an optional credential canary address from
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS`, and the requests and changes from
 `-fixtures`. A request of `live.calls` leaves the session ID out, and the runner
-fills it in. Set the probe credential to `ptah-conformance-canary-3f9c1a`.
+fills it in. The fixture fields `reply`, `tables` and `live.calls` need an SDK
+release newer than v0.53.0; an older runner refuses a file that holds them.
+Set the probe credential to `ptah-conformance-canary-3f9c1a`.
 A nonempty credential address without this text causes exit 2.
 Pass `-sha256` to verify a known digest before launch. The runner
 exits 1 when a check fails. Confirm the live checks show `passed` when you
