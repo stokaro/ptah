@@ -67,3 +67,39 @@ func TestOracleUnnamedCompositeKeyKeepsItsOrder_HappyPathE2E(t *testing.T) {
 	c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
 	c.Assert(accountNames(c, ctx, conn, oracleKeyOrderQuery), qt.DeepEquals, held)
 }
+
+// TestOracleUnnamedKeyLeavesAfterItsForeignKey_HappyPathE2E drops a primary key
+// that Oracle named together with the foreign key that references it, and moves
+// another such key under a foreign key that leaves. Oracle answers the drop of a
+// referenced key with ORA-02273. The rollback adds the keys back before the
+// foreign keys that need them.
+func TestOracleUnnamedKeyLeavesAfterItsForeignKey_HappyPathE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	const columns = " (a NUMBER(10) NOT NULL, b NUMBER(10) NOT NULL, c NUMBER(10) NOT NULL"
+	runAsAccount(c, ctx, conn, []string{
+		"CREATE TABLE gk" + columns + ", PRIMARY KEY (b, a))",
+		"CREATE TABLE gt" + columns + ", PRIMARY KEY (b, a))",
+		"CREATE TABLE fk1 (x NUMBER(10), y NUMBER(10), CONSTRAINT f1 FOREIGN KEY (x, y) REFERENCES gk (b, a))",
+		"CREATE TABLE fk2 (x NUMBER(10), y NUMBER(10), CONSTRAINT f2 FOREIGN KEY (x, y) REFERENCES gt (b, a))",
+	})
+	const foreignKeys = "SELECT constraint_name FROM user_constraints WHERE constraint_type = 'R' ORDER BY 1"
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
+	generated := runPtahIn(c, "migrations", "generate", "--db-url", dbURL, "--migrations-dir", dir, "--name", "keys",
+		"--schema-file", writeDeclaredSchema(c, "CREATE TABLE gk"+columns+");\nCREATE TABLE gt"+columns+", PRIMARY KEY (c));\n"+
+			"CREATE TABLE fk1 (x NUMBER(10), y NUMBER(10));\nCREATE TABLE fk2 (x NUMBER(10), y NUMBER(10));\n"))
+	c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
+
+	up := runPtahIn(c, "migrations", "up", "--db-url", dbURL, "--migrations-dir", dir, "--allow-destructive")
+	c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+	c.Assert(accountNames(c, ctx, conn, oracleKeyOrderQuery), qt.DeepEquals, []string{"GT C"})
+	c.Assert(accountNames(c, ctx, conn, foreignKeys), qt.HasLen, 0)
+
+	down := runPtahIn(c, "migrations", "down", "--db-url", dbURL, "--migrations-dir", dir, "--target", "0", "--confirm")
+	c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
+	c.Assert(accountNames(c, ctx, conn, oracleKeyOrderQuery), qt.DeepEquals, []string{"GK B,A", "GT B,A"})
+	c.Assert(accountNames(c, ctx, conn, foreignKeys), qt.DeepEquals, []string{"F1", "F2"})
+}
