@@ -274,6 +274,7 @@ func measuredLines() map[string]measuredLine {
 				capability.ReplicationSecretPaths:          replicationKeyCarried,
 				capability.PartitioningOptions:             tableSettingKeyCarried,
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
+				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -496,6 +497,7 @@ func measuredLines() map[string]measuredLine {
 				capability.ReplicationSecretPaths:          replicationKeyCarried,
 				capability.PartitioningOptions:             tableSettingKeyCarried,
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
+				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -719,6 +721,7 @@ func measuredLines() map[string]measuredLine {
 				capability.ReplicationSecretPaths:          replicationKeyCarried,
 				capability.PartitioningOptions:             tableSettingKeyCarried,
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
+				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -1043,6 +1046,12 @@ const tableSettingKeyCarried = "this run predates the key and sent no table-sett
 // value here is the preset's.
 const inlinePartitionsKeyCarried = "the key names what Ptah's model holds, which the probe leaves undecided; " +
 	"the value here is the preset's"
+
+// secondaryEngineKeyCarried is why the secondary engine key is carried on
+// every measured line: the run named there predates it.
+const secondaryEngineKeyCarried = "this run predates the key. Measured separately: `CREATE TABLE t (id int NOT NULL PRIMARY KEY, " +
+	"n int NOT SECONDARY) SECONDARY_ENGINE=RAPID` is accepted on MySQL 8.0.17, 8.4.13 and 26.10.0, and is error 1064 on " +
+	"MySQL 8.0.13, MariaDB 10.11.20 and MariaDB 12.3.3; no other engine has either clause"
 
 // secretKeyCarried is why the secrets key is carried on every measured line:
 // the run named there predates it, and the value here is the preset's.

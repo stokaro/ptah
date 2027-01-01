@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
@@ -116,6 +117,7 @@ func corpus() []Fixture {
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
 		{Name: "table-mysql-partition-range", Schema: tableMySQLPartitionRangeFixture()},
 		{Name: "table-mysql-partition-key", Schema: tableMySQLPartitionKeyFixture()},
+		{Name: "table-mysql-secondary-engine", Schema: tableMySQLSecondaryEngineFixture()},
 		{Name: "table-engine", Schema: tableEngineFixture()},
 		{Name: "table-sqlite", Schema: tableSQLiteFixture()},
 		{Name: "table-unlogged", Schema: tableUnloggedFixture()},
@@ -1026,6 +1028,16 @@ func tableMySQLPartitionKeyFixture() schemamodel.Database {
 			Count:   4,
 		})),
 	})
+}
+
+// tableMySQLSecondaryEngineFixture names a MySQL table's secondary engine and
+// keeps a column out of it.
+func tableMySQLSecondaryEngineFixture() schemamodel.Database {
+	database := oneTable("T", schemamodel.Table{Name: "t",
+		Facets: must.Must(mysqlsecondary.WithDesiredEngine(schemaext.Facets{}, "RAPID"))})
+	database.Fields = append(database.Fields, schemamodel.Field{StructName: "T", Name: "note", Type: "TEXT", Nullable: true,
+		Facets: must.Must(mysqlsecondary.WithDesiredColumn(schemaext.Facets{}, true))})
+	return database
 }
 
 // tableEngineFixture declares a table's engine with the common attribute,

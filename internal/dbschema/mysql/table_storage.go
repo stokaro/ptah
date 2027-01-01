@@ -8,12 +8,19 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/readscope"
 )
 
-func noteTableStorage(table *catalog.Table, createOptions string) []catalog.UnmodeledObject {
+// noteTableStorage reads a table's CREATE_OPTIONS: whether its row format was
+// stated, and the secondary engine it names, as the MySQL owner's observation.
+// It returns a note for every option the model does not hold. SECONDARY_LOAD
+// says whether the table is loaded into its secondary engine, which is a state
+// of the server and no part of the schema.
+func noteTableStorage(table *catalog.Table, createOptions string) ([]catalog.UnmodeledObject, error) {
 	var notes []catalog.UnmodeledObject
 	scanner := lexer.NewLexerWithOptions(createOptions, dialectlexer.Options("mysql"))
 	for option := scanner.NextToken(); option.Type != lexer.TokenEOF; option = scanner.NextToken() {
@@ -24,9 +31,19 @@ func noteTableStorage(table *catalog.Table, createOptions string) []catalog.Unmo
 		if equals := scanner.NextToken(); !equals.MatchOperatorValue("=") {
 			continue
 		}
-		scanner.NextToken() // The value belongs to the option and may carry private data.
-		if name == "ROW_FORMAT" {
+		value := scanner.NextToken() // The value belongs to the option and may carry private data.
+		switch name {
+		case "ROW_FORMAT":
 			table.RowFormatExplicit = true
+			continue
+		case "SECONDARY_ENGINE":
+			facets, err := mysqlsecondary.WithObservedEngine(table.Facets, strings.Trim(value.Value, `"`))
+			if err != nil {
+				return nil, fmt.Errorf("table %s: %w", table.Name, err)
+			}
+			table.Facets = facets
+			continue
+		case "SECONDARY_LOAD":
 			continue
 		}
 		notes = append(notes, catalog.UnmodeledObject{
@@ -34,7 +51,22 @@ func noteTableStorage(table *catalog.Table, createOptions string) []catalog.Unmo
 			Reason: "Ptah does not model this MySQL table option",
 		})
 	}
-	return notes
+	return notes, nil
+}
+
+// claimSecondaryEngine records that the read describes the secondary engine of
+// every table and the columns kept out of it, so a table read without one has
+// none. MariaDB has neither clause, so a read of it claims nothing.
+func claimSecondaryEngine(account sessionAccount, schema *catalog.Database) error {
+	if account.mariaDB {
+		return nil
+	}
+	claim, err := mysqlsecondary.Coverage(schemaext.Observed)
+	if err != nil {
+		return err
+	}
+	schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(claim)
+	return err
 }
 
 type columnAttribute struct {

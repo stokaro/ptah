@@ -11,6 +11,7 @@ import (
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
@@ -57,6 +58,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexBlockSizeCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.PartitionCodecs()},
+		{owner: mysqlsecondary.Owner, codecs: mysqlsecondary.Codecs()},
 		{owner: mssqlschema.Owner, codecs: mssqlschema.Codecs()},
 		{owner: mssqlschema.RoutineOwner, codecs: mssqlschema.RoutineOptionsCodecs()},
 		{owner: mssqlproperty.Owner, codecs: mssqlproperty.Codecs()},

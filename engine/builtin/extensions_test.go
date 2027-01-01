@@ -26,6 +26,7 @@ import (
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/timescaledb/tsast"
@@ -148,6 +149,12 @@ func mysqlAddPartitionFixture() extensionFixture {
 		wantSQL: "ALTER TABLE `items` ADD PARTITION (PARTITION `p1` VALUES LESS THAN (20));\n\n"}
 }
 
+// mysqlSecondaryEngineFixture names a table's secondary engine, which no
+// other MySQL-family engine has.
+func mysqlSecondaryEngineFixture() extensionFixture {
+	return extensionFixture{payload: &mysqlsecondary.SetEngine{Engine: "RAPID"}, wantSQL: "ALTER TABLE `items` SECONDARY_ENGINE = RAPID;\n\n"}
+}
+
 // partitionMoveFixture attaches a table to a parent under the bound the
 // declaration gives it, the second statement of a partition move.
 func partitionMoveFixture() extensionFixture {
@@ -157,7 +164,7 @@ func partitionMoveFixture() extensionFixture {
 }
 
 func allExtensionFixtures() []extensionFixture {
-	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), cockroachDBRowTTLFixture(),
+	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), mysqlSecondaryEngineFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), cockroachDBRowTTLFixture(),
 		hypertableFixture(), continuousAggregateFixture(), policyFixture(), policyCommentFixture(), tableStateFixture(), securityPolicyFixture(), extendedPropertyFixture(), synonymFixture(),
 		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
 		pgTypeAlterCompositeFixture(), pgTypeCreateRangeFixture(), pgTypeDropFixture(), pgTypeCommentFixture(),

@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/dialect/mysql/mysqlast"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlindex"
@@ -231,12 +232,14 @@ var registry = sync.OnceValues(func() (renderer.Extensions, error) {
 // [mysqlast.ReplaceIndex], `ALTER TABLE t DROP INDEX k, ADD <definition>`, or
 // `DROP PRIMARY KEY, ADD PRIMARY KEY ...` for a primary key, with
 // ALGORITHM=COPY when the payload asks for it and the online clause the parent
-// asks for otherwise; and [mysqlast.AlterPartitioning], one ALTER TABLE
-// statement that changes the table's partitioning.
+// asks for otherwise; [mysqlast.AlterPartitioning], one ALTER TABLE
+// statement that changes the table's partitioning; and
+// [mysqlsecondary.SetEngine], one that sets or clears its secondary engine.
 func Handlers() []renderer.ExtensionHandler {
 	return []renderer.ExtensionHandler{
 		renderer.TypedHandler(&mysqlast.ReplaceIndex{}, ast.AlterExtension, validateReplaceIndex, renderReplaceIndex),
 		renderer.TypedHandler(&mysqlast.AlterPartitioning{}, ast.AlterExtension, validateAlterPartitioning, renderAlterPartitioning),
+		renderer.TypedHandler(&mysqlsecondary.SetEngine{}, ast.AlterExtension, validateSetSecondaryEngine, renderSetSecondaryEngine),
 	}
 }
 

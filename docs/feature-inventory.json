@@ -1228,6 +1228,12 @@
       "claimed_by": null
     },
     {
+      "id": "gopkg-dialect-mysql-mysqlsecondary",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/mysql/mysqlsecondary",
+      "claimed_by": null
+    },
+    {
       "id": "gopkg-dialect-mysql-mysqlsource",
       "kind": "public-package",
       "surface": "ptah.run/dialect/mysql/mysqlsource",

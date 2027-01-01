@@ -441,6 +441,9 @@ properties of the field: `platform.mysql.charset="latin1"` and
 `platform.mariadb` for MariaDB. The bare `on_update` attribute is the foreign
 key action. See
 [column character set and ON UPDATE](../../databases/mysql/#column-character-set-and-on-update).
+`platform.mysql.secondary="false"` keeps a column out of the table's
+[secondary engine](../../databases/mysql/#a-secondary-engine-mysql-heatwave),
+which the table states with `platform.mysql.secondary_engine`.
 
 ### `//ptah:embedded`
 

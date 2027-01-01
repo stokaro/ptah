@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-696 fields are reachable from the desired schema, and each one carries
+698 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 559 | reaches rendered SQL on at least one target |
+| `ddl` | 561 | reaches rendered SQL on at least one target |
 | `comparison` | 45 | read when two schemas are compared, and written into no statement |
 | `planning` | 15 | read while a change set is assembled or ordered |
 | `derived` | 25 | computed from other fields rather than authored |
@@ -440,6 +440,8 @@ migration nobody asked for.
 | `mysqlschema.PartitionDefinition.Comment` | `ddl` | — |
 | `mysqlschema.PartitionDefinition.Name` | `ddl` | — |
 | `mysqlschema.PartitionDefinition.Values` | `ddl` | — |
+| `mysqlsecondary.DesiredColumn.Excluded` | `ddl` | — |
+| `mysqlsecondary.DesiredEngine.Engine` | `ddl` | — |
 | `oraclephysical.Attributes.IniTrans` | `ddl` | — |
 | `oraclephysical.Attributes.PctFree` | `ddl` | — |
 | `oraclephysical.Desired.Attributes` | `ddl` | — |

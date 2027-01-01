@@ -310,6 +310,8 @@ var registry = []Entry{
 	{Field: "mysqlschema.DesiredTable.AutoIncrement", Disposition: DDL},
 	{Field: "mysqlschema.DesiredTable.Charset", Disposition: DDL},
 	{Field: "mysqlschema.DesiredTable.Engine", Disposition: DDL},
+	{Field: "mysqlsecondary.DesiredColumn.Excluded", Disposition: DDL},
+	{Field: "mysqlsecondary.DesiredEngine.Engine", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Facets", Disposition: DDL},
 	{Field: "schemamodel.Database.Facets", Disposition: DDL},
 	{Field: "schemamodel.Enum.Facets", Disposition: DDL},

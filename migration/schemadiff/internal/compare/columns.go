@@ -506,6 +506,9 @@ func columnsWithDesiredTypes(
 	if heldUpdate != wantedUpdate {
 		colDiff.Changes["on_update"] = heldUpdate + " -> " + wantedUpdate
 	}
+	if held, wanted := excludedFromSecondaryEngine(dbCol.Facets, dialect), excludedFromSecondaryEngine(genCol.Facets, dialect); held != wanted {
+		colDiff.Changes["not_secondary"] = strconv.FormatBool(held) + " -> " + strconv.FormatBool(wanted)
+	}
 
 	dbRawType := dbCol.RawType()
 
@@ -2938,6 +2941,20 @@ func updateExpression(facets schemaext.Facets, dialect string) string {
 		}
 	}
 	return ""
+}
+
+// excludedFromSecondaryEngine lets a target say that a column is kept out of
+// its table's secondary engine. Only MODIFY COLUMN with the whole definition
+// changes that, so it belongs to the ordinary column change.
+func excludedFromSecondaryEngine(facets schemaext.Facets, dialect string) bool {
+	values, err := facets.Values()
+	if err != nil {
+		return false
+	} // The facet owner rejects invalid values.
+	return slices.ContainsFunc(values, func(value schemaext.Value) bool {
+		source, ok := value.(interface{ ExcludedFromSecondaryEngine(string) bool })
+		return ok && source.ExcludedFromSecondaryEngine(dialect)
+	})
 }
 
 func applyIdentityOptions(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {

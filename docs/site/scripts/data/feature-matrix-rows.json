@@ -1792,6 +1792,15 @@
   },
   {
     "area": "Schema sources",
+    "feature": "MySQL HeatWave `SECONDARY_ENGINE` and `NOT SECONDARY`",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "yes",
+    "note": "SQL, HCL, YAML and Go declare both; a plan adds and replaces an engine and keeps one the schema leaves out. Ptah never loads a table. MySQL 8.0.17 and later; MariaDB has neither clause.",
+    "evidence": "dialect/mysql/mysqlsecondary (model, sources, comparison, plan, reversal), internal/dbschema/mysql/table_storage.go and reader.go (TABLES.CREATE_OPTIONS and COLUMNS.EXTRA). integration/mysql_secondary_engine_e2e_test.go applies, changes, inspects and rolls back both on MySQL 8.4 and 26.10. Measured 2027-01-01: MySQL 5.7.44 and 8.0.12 refuse both clauses, 8.0.13 and 8.0.14 take only the option, 8.0.16 reports neither in the catalog, 8.0.17, 8.4.13 and 26.10.0 take and report both; MariaDB 10.11.20 and 12.3.3 refuse both. Atlas side from its documentation at ac90f89, skills/atlas-mysql/references/hcl.md: secondary_engine and secondary = false. No HeatWave cluster was used."
+  },
+  {
+    "area": "Schema sources",
     "feature": "HCL table and column child blocks",
     "ptah": "yes",
     "atlas_oss": "partial",

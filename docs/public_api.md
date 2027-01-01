@@ -139,6 +139,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/mysql/mysqlreport`
 - `ptah.run/dialect/mysql/mysqlroutine`
 - `ptah.run/dialect/mysql/mysqlschema`
+- `ptah.run/dialect/mysql/mysqlsecondary`
 - `ptah.run/dialect/mysql/mysqlsource`
 - `ptah.run/dialect/postgres/pglint`
 - `ptah.run/dialect/postgres/pgproject`
@@ -2216,6 +2217,24 @@ declarations, even when a property's value is empty. They copy the selected
 owners, also when there is nothing to decode or export, and leave other schema
 data shared and read-only. Errors and cancellation return no schema. They
 establish no inspection coverage and do not resolve omitted settings.
+
+`dialect/mysql/mysqlsecondary` owns a MySQL table's secondary engine,
+`SECONDARY_ENGINE = RAPID` on MySQL HeatWave, as the table facet `EngineKind`,
+and a column kept out of it, `NOT SECONDARY`, as the column facet `ColumnKind`.
+Both are bound to the mysql target. `Engine` and `Column` read either
+representation of a facet collection, and `WithDesiredEngine`,
+`WithObservedEngine`, `WithDesiredColumn` and `WithObservedExclusion` build one.
+An empty desired engine and a column that is not excluded state an absence; a
+table or a column that states nothing holds no facet, and the comparison keeps
+what the server holds for it.
+
+The package holds the SQL, HCL, YAML, Go
+annotation and platform property sources, the comparison, conversion, planning,
+reversal and reporting services, the change `EngineChange` and the operation
+`SetEngine`. `mysqlrender.SecondaryEngineOption` and
+`mysqlrender.NotSecondaryClause` write the clauses, and refuse them with
+`ptaherr.ErrUnsupportedFeature` on a target without
+`capability.SecondaryEngine`.
 
 `dialect/mysql/mysqlschema` owns the options a MySQL or MariaDB table is
 created with as a table facet under `TableKind`. `DesiredTable` holds the

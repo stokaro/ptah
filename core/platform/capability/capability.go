@@ -2042,6 +2042,21 @@ const (
 	// Subpartitions and MariaDB's PARTITION BY SYSTEM_TIME are refused by name.
 	InlinePartitions Capability = "inline_partitions"
 
+	// SecondaryEngine marks a target on which Ptah declares, reads and plans a
+	// table's secondary engine, MySQL HeatWave's `SECONDARY_ENGINE = RAPID`,
+	// and the columns kept out of it with `NOT SECONDARY`. A community server
+	// stores both without a secondary engine, so the key says nothing about
+	// whether the server is a HeatWave cluster.
+	//
+	// Measured: MySQL 5.7.44 and 8.0.12 refuse both clauses with error 1064.
+	// 8.0.13 and 8.0.14 take the option and refuse the column attribute, and
+	// 8.0.16 takes both and reports neither in information_schema. 8.0.17,
+	// 8.4.13 and 26.10.0 take both and report them in TABLES.CREATE_OPTIONS and
+	// COLUMNS.EXTRA. MariaDB 10.11.20 and 12.3.3 refuse the attribute with
+	// error 1064 and the option with error 1911. Without the key, the renderer
+	// refuses a declared clause by name.
+	SecondaryEngine Capability = "secondary_engine"
+
 	// ReadReplicas marks a target on which Ptah declares, reads and changes a
 	// row table's read replicas: YDB's READ_REPLICAS_SETTINGS, `PER_AZ:<n>` or
 	// `ANY_AZ:<n>`. Measured on YDB 25.1.4.7 and 26.2.1.14, CREATE TABLE and
@@ -2753,6 +2768,9 @@ var registry = map[Capability]spec{
 	InlinePartitions: {
 		doc: "Ptah declares, reads and changes a table's partitions inside its definition, and plans ADD, DROP and REORGANIZE PARTITION (MySQL and MariaDB PARTITION BY)",
 	},
+	SecondaryEngine: {
+		doc: "Ptah declares, reads and plans a table's secondary engine and the columns kept out of it (MySQL HeatWave's SECONDARY_ENGINE and NOT SECONDARY, 8.0.17 and later)",
+	},
 	ReadReplicas: {
 		doc: "Ptah declares, reads and changes a row table's read replicas (YDB's READ_REPLICAS_SETTINGS)",
 	},
@@ -3212,6 +3230,7 @@ func buildMySQL84() Capabilities {
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     true,
+		SecondaryEngine:      true,
 		// MySQL has no RETURNING. CTEs arrived in 8.0.1, correlated subqueries
 		// and any JOIN condition are older, and OFFSET is taken only after a
 		// LIMIT.
@@ -3283,16 +3302,28 @@ func buildMySQL82() Capabilities {
 	return MySQL8029().With(ExternalRoutineLanguages, true)
 }
 
-// MySQL8016 is the preset for MySQL 8.0.16–8.0.18: CHECK constraints are
+// MySQL8017 is the preset for MySQL 8.0.17 and 8.0.18: CHECK constraints are
 // enforced, but the generic DROP CONSTRAINT clause does not exist yet (CHECK
 // drops must use ALTER TABLE ... DROP CHECK).
+func MySQL8017() Capabilities { return presetMySQL8017() }
+
+var presetMySQL8017 = sync.OnceValue(buildMySQL8017)
+
+// buildMySQL8017 builds the [MySQL8017] set; the preset builds it once and shares it.
+func buildMySQL8017() Capabilities {
+	return MySQL8019().With(DropConstraintGeneric, false)
+}
+
+// MySQL8016 is the preset for MySQL 8.0.16: the same set as [MySQL8017]
+// without [SecondaryEngine], whose clauses 8.0.16 does not report in its
+// catalog.
 func MySQL8016() Capabilities { return presetMySQL8016() }
 
 var presetMySQL8016 = sync.OnceValue(buildMySQL8016)
 
 // buildMySQL8016 builds the [MySQL8016] set; the preset builds it once and shares it.
 func buildMySQL8016() Capabilities {
-	return MySQL8019().With(DropConstraintGeneric, false)
+	return MySQL8017().With(SecondaryEngine, false)
 }
 
 // MySQLLegacy is the preset for MySQL before 8.0. Role grants need
@@ -3492,6 +3523,7 @@ func buildMariaDB1011() Capabilities {
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     true,
+		SecondaryEngine:      false,
 		// RETURNING on INSERT and DELETE, not on UPDATE: measured on 12.3.3,
 		// `UPDATE ... RETURNING id` is a syntax error. A bare OFFSET is one
 		// too, while `OFFSET 1 ROWS` is accepted.
@@ -3695,6 +3727,7 @@ func buildPostgres16() Capabilities {
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     false,
+		SecondaryEngine:      false,
 		// The family takes every query-builder construct in the standard
 		// spelling, a bare OFFSET included.
 		ReturningClause:        true,
@@ -4048,6 +4081,7 @@ func buildClickHouse24() Capabilities {
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     false,
+		SecondaryEngine:      false,
 		// No RETURNING. Measured on 24.10.4.191: a correlated EXISTS and `ON
 		// a.n < b.n` are refused, while a CTE and a bare OFFSET run.
 		ReturningClause:        false,
@@ -4288,6 +4322,7 @@ func buildSQLite3() Capabilities {
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     false,
+		SecondaryEngine:      false,
 		// RETURNING arrived in 3.35; OFFSET is taken only after a LIMIT.
 		ReturningClause:        true,
 		CommonTableExpressions: true,
@@ -4585,6 +4620,7 @@ func buildSQLServer2022() Capabilities {
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     false,
+		SecondaryEngine:      false,
 		// T-SQL spells RETURNING as OUTPUT, a different clause, and pages
 		// only with `OFFSET n ROWS`.
 		ReturningClause:        false,
@@ -5197,6 +5233,7 @@ func buildOracle23() Capabilities {
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
 		InlinePartitions:     false,
+		SecondaryEngine:      false,
 		// RETURNING needs an INTO clause binding out-parameters (measured on
 		// 23.26, `RETURNING id` alone answers ORA-00925), and OFFSET needs
 		// ROWS.
@@ -5294,6 +5331,7 @@ func NamedPresets() []NamedPreset {
 		{"MySQL80", MySQL80()},
 		{"MySQL8013", MySQL8013()},
 		{"MySQL8016", MySQL8016()},
+		{"MySQL8017", MySQL8017()},
 		{"MySQL8019", MySQL8019()},
 		{"MySQL8020", MySQL8020()},
 		{"MySQL8029", MySQL8029()},

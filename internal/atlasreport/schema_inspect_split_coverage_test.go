@@ -17,6 +17,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/chsource"
 	"ptah.run/dialect/mssql/mssqlproperty"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
@@ -205,6 +206,8 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	combined, err = combined.Combine(must.Must(mysqlsource.BlockSizeCoverage()))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(mysqlsource.PartitionCoverage()))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(mysqlsecondary.Coverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgobjects.Coverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)

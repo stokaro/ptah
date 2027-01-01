@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/internal/dbschema/mysql/catalogtext"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/descriptortable"
@@ -610,6 +611,9 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, partitioned...)
+	if err := claimSecondaryEngine(account, schema); err != nil {
+		return nil, err
+	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, tableCatalog.storageNotes...)
 
 	// Reconcile per-column flags after all catalog metadata is loaded.
@@ -694,7 +698,11 @@ func (r *Reader) readTables(
 		if table.Facets, err = mysqlschema.ObserveStorage(table.Facets, table.Charset, engine, fallback); err != nil {
 			return tableRead{}, fmt.Errorf("table %s: %w", table.Name, err)
 		}
-		result.storageNotes = append(result.storageNotes, noteTableStorage(&table, options)...)
+		notes, err := noteTableStorage(&table, options)
+		if err != nil {
+			return tableRead{}, err
+		}
+		result.storageNotes = append(result.storageNotes, notes...)
 		table.Columns = inheritTableCollation(columnsByTable[table.Name], table.Collate)
 		result.tables = append(result.tables, table)
 	}
@@ -901,6 +909,13 @@ func applyMySQLColumnMetadata(
 			col.GeneratedKind = "VIRTUAL"
 		}
 		settings.OnUpdate = mysqlUpdateExpression(extra.String)
+		if strings.Contains(extraValue, "not secondary") {
+			facets, err := mysqlsecondary.WithObservedExclusion(col.Facets)
+			if err != nil {
+				return err
+			}
+			col.Facets = facets
+		}
 	}
 	if generatedExpression.Valid && generatedExpression.String != "" {
 		expression := expressions.sql(generatedExpression.String)
@@ -931,7 +946,7 @@ func mysqlUpdateExpression(extra string) string {
 		return ""
 	}
 	value := strings.TrimSpace(extra[index+len(keyword):])
-	for _, attribute := range []string{" INVISIBLE", " DEFAULT_GENERATED", " STORED GENERATED", " VIRTUAL GENERATED"} {
+	for _, attribute := range []string{" INVISIBLE", " NOT SECONDARY", " DEFAULT_GENERATED", " STORED GENERATED", " VIRTUAL GENERATED"} {
 		if until := strings.Index(strings.ToUpper(value), attribute); until >= 0 {
 			value = value[:until]
 		}
