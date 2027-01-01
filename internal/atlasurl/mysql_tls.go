@@ -23,8 +23,9 @@ import (
 //
 // `ssl-mode` says which checks the server's certificate has to pass, in the
 // words of the MySQL client option: VERIFY_IDENTITY is every check, as without
-// the parameter, and VERIFY_CA leaves out the comparison of the host name. The
-// community binary v1.4.0 sends it to the server too, which answers Error 1064.
+// the parameter, VERIFY_CA leaves out the comparison of the host name, and
+// REQUIRED leaves out every check and keeps the encryption. The community binary
+// v1.4.0 sends it to the server too, which answers Error 1064.
 //
 // go-sql-driver never sees these parameters. It reads every parameter it does
 // not know as a system variable to SET, and a name with a hyphen is never a
@@ -40,12 +41,17 @@ const (
 	mysqlModeParam = "ssl-mode"
 )
 
-// The values of ssl-mode, as [mysqlMode] spells them. Each is verified TLS. The
-// client's other modes ask for less, and the driver's tls parameter sets those.
+// The values of ssl-mode, as [mysqlMode] spells them. Each refuses a connection
+// without TLS. The client's other modes accept one, and the driver's tls
+// parameter sets those.
 const (
+	mysqlRequired       = "REQUIRED"
 	mysqlVerifyCA       = "VERIFY_CA"
 	mysqlVerifyIdentity = "VERIFY_IDENTITY"
 )
+
+// mysqlModes lists the values in a refusal.
+const mysqlModes = mysqlRequired + ", " + mysqlVerifyCA + " or " + mysqlVerifyIdentity
 
 // mysqlMode is a value of ssl-mode in the spelling of the MySQL client. Case
 // does not matter, and "-" is read as "_", as in the parameter names.
@@ -89,13 +95,30 @@ func (p mysqlOwnedParams) verifying() string {
 	return mysqlModeParam
 }
 
+// mode is the value of ssl-mode, or "" without the parameter.
+func (p mysqlOwnedParams) mode() string {
+	return mysqlMode(p.values.Get(mysqlModeParam))
+}
+
 // skipsHostName reports whether the mode leaves out the host name.
 func (p mysqlOwnedParams) skipsHostName() bool {
-	return mysqlMode(p.values.Get(mysqlModeParam)) == mysqlVerifyCA
+	return p.mode() == mysqlVerifyCA || p.mode() == mysqlRequired
 }
+
+// mysqlDriverTLSParam is the driver's own TLS parameter, and mysqlSkipVerify its
+// pair for the level of ssl-mode=REQUIRED.
+const (
+	mysqlDriverTLSParam = "tls"
+	mysqlSkipVerify     = mysqlDriverTLSParam + "=skip-verify"
+)
 
 // cutMySQLOwnedParams takes Ptah's parameters out of a raw query and returns
 // the rest as written, byte for byte, for the driver.
+//
+// ssl-mode=REQUIRED is the one the driver knows, as tls=skip-verify, so the
+// query asks the driver for that level unless it sets tls itself. The pair goes
+// first: the driver obeys the last one, so a tls this function does not
+// recognize still decides, and the parser refuses one that contradicts the mode.
 //
 // It is the one recognizer of those parameters for all three URL forms, so a
 // form cannot hand the driver a parameter another form takes out.
@@ -132,7 +155,18 @@ func cutMySQLOwnedParams(rawQuery string) (string, mysqlOwnedParams) {
 		}
 		owned.values.Add(param, value)
 	}
+	if owned.mode() == mysqlRequired && !slices.ContainsFunc(kept, isMySQLDriverTLS) {
+		kept = slices.Insert(kept, 0, mysqlSkipVerify)
+	}
 	return strings.Join(kept, "&"), owned
+}
+
+// isMySQLDriverTLS reports whether pair names the driver's tls parameter. The
+// driver passes over a name with no "=", but a URL written again from its query
+// spells it "tls=", so both are one case here, and REQUIRED refuses it.
+func isMySQLDriverTLS(pair string) bool {
+	name, _, _ := strings.Cut(pair, "=")
+	return name == mysqlDriverTLSParam
 }
 
 // rawMySQLOwnedParams reads Ptah's parameters out of a URL that no reader can
@@ -217,8 +251,8 @@ func NamesMySQLClientCertificate(rawURL string) bool {
 
 // NamesMySQLTLSMode reports whether rawURL is a MySQL-family URL whose query
 // names ssl-mode, in any spelling and with any value, and reads a URL the
-// parser refuses as [NamesMySQLCABundle] does. The mode alone asks for a
-// verified server, which nothing but Ptah's connector is known to apply.
+// parser refuses as [NamesMySQLCABundle] does. Every mode asks for TLS, which
+// nothing but Ptah's connector is known to apply from this parameter.
 func NamesMySQLTLSMode(rawURL string) bool {
 	_, owned, _ := readMySQLURL(rawURL)
 	return owned.values.Has(mysqlModeParam)
@@ -243,8 +277,8 @@ func (u MySQLURL) checkTLSParams(owned mysqlOwnedParams) error {
 	param := owned.verifying()
 	switch {
 	case u.config.Net != "tcp" && owned.skipsHostName():
-		return errors.New("ssl-mode=VERIFY_CA applies to a TCP connection, and the URL names a socket address; " +
-			"connect over TCP to use ssl-mode")
+		return fmt.Errorf("ssl-mode=%s applies to a TCP connection, and the URL names a socket address; "+
+			"connect over TCP to use ssl-mode", owned.mode())
 	case u.config.Net != "tcp":
 		return fmt.Errorf("%s verifies the server's certificate against the host the URL connects to, "+
 			"and a socket address names no host; connect over TCP to use %s", param, param)
@@ -252,6 +286,13 @@ func (u MySQLURL) checkTLSParams(owned mysqlOwnedParams) error {
 		return fmt.Errorf("%s verifies the server's certificate against the host the URL connects to, "+
 			"and the URL names a port with no host; name the host the server's certificate is issued for, "+
 			"as in mysql://app@db.example.com:3306/shop?ssl-ca=/etc/mysql/ca.pem", param)
+	}
+	if owned.mode() == mysqlRequired {
+		if contradiction := u.notRequiredTLS(); contradiction != "" {
+			return fmt.Errorf("ssl-mode=REQUIRED asks for TLS with any server certificate, and %s; "+
+				"remove one of the two parameters", contradiction)
+		}
+		return nil
 	}
 	if contradiction := u.unverifiedTLS(); contradiction != "" {
 		return fmt.Errorf("%s asks for TLS with a verified server certificate, and %s; remove one of the two parameters",
@@ -287,24 +328,28 @@ func checkMySQLFiles(owned mysqlOwnedParams) error {
 // checkMySQLMode refuses an ssl-mode that does not say which checks to make.
 // VERIFY_CA needs ssl-ca, as in the MySQL client: every public authority signs
 // certificates for anybody, so without the host name such a certificate says
-// nothing about the server.
+// nothing about the server. REQUIRED takes no ssl-ca: the client warns that it
+// does not read the file, and whoever named one expects it to be read.
 func checkMySQLMode(owned mysqlOwnedParams) error {
 	modes := owned.values[mysqlModeParam]
 	switch {
 	case len(modes) == 0:
 		return nil
 	case len(modes) > 1:
-		return errors.New("the ssl-mode parameter is given more than once; write one mode, VERIFY_CA or VERIFY_IDENTITY")
+		return errors.New("the ssl-mode parameter is given more than once; write one mode, " + mysqlModes)
 	case modes[0] == "":
-		return errors.New("the ssl-mode parameter is empty; write VERIFY_CA or VERIFY_IDENTITY")
+		return errors.New("the ssl-mode parameter is empty; write " + mysqlModes)
 	}
 	switch mode := mysqlMode(modes[0]); {
-	case mode != mysqlVerifyCA && mode != mysqlVerifyIdentity:
-		return errors.New("the ssl-mode parameter takes VERIFY_CA or VERIFY_IDENTITY only; " +
+	case mode != mysqlRequired && mode != mysqlVerifyCA && mode != mysqlVerifyIdentity:
+		return errors.New("the ssl-mode parameter takes " + mysqlModes + " only; " +
 			"the tls parameter sets the other levels of encryption")
 	case mode == mysqlVerifyCA && !owned.values.Has(mysqlCAParam):
 		return errors.New("ssl-mode=VERIFY_CA needs ssl-ca, because without the host name only a bundle of your own " +
 			"authorities tells the server from another one; name the PEM file, as in ?ssl-ca=/etc/mysql/ca.pem&ssl-mode=VERIFY_CA")
+	case mode == mysqlRequired && owned.values.Has(mysqlCAParam):
+		return errors.New("ssl-mode=REQUIRED does not verify the server's certificate, and ssl-ca names the authorities " +
+			"to verify it against; remove ssl-ca, or verify the server with ssl-mode=VERIFY_CA or VERIFY_IDENTITY")
 	}
 	return nil
 }
@@ -336,6 +381,31 @@ func (u MySQLURL) unverifiedTLS() string {
 	return ""
 }
 
+// notRequiredTLS says how the URL's driver TLS settings ask for another level
+// than ssl-mode=REQUIRED, or "" when the driver is at that level, which it
+// calls skip-verify. The driver is what applies the level, so nothing else
+// passes here. A setting that verifies the server is refused rather than
+// dropped.
+func (u MySQLURL) notRequiredTLS() string {
+	switch u.config.TLSConfig {
+	case "":
+		return "an empty tls parameter turns TLS off"
+	case "false":
+		return "tls=false turns TLS off"
+	case "preferred":
+		return "tls=preferred continues unencrypted when the server has no TLS"
+	case "true":
+		return "tls=true verifies the server's certificate"
+	}
+	switch {
+	case u.config.AllowFallbackToPlaintext:
+		return "allowFallbackToPlaintext=true continues unencrypted when the server has no TLS"
+	case u.config.TLSConfig != "skip-verify":
+		return "the tls parameter names a TLS configuration of its own"
+	}
+	return ""
+}
+
 // CAFile is the CA bundle the URL's ssl-ca parameter names, as written, or ""
 // when it names none. A connection to a URL with one verifies the server's
 // certificate against that bundle alone, and refuses to continue without TLS.
@@ -351,8 +421,8 @@ func (u MySQLURL) ClientCertificate() (certFile, keyFile string) {
 }
 
 // OwnsTLS reports whether the URL sets a TLS parameter that Ptah applies
-// itself. [MySQLURL.DSN] says nothing of these, so a connection opened from the
-// DSN alone would not be held to them.
+// itself. Of these, [MySQLURL.DSN] says only what ssl-mode=REQUIRED asks for, so
+// a connection opened from the DSN alone would not be held to the others.
 func (u MySQLURL) OwnsTLS() bool {
 	return len(u.ownedParams()) > 0
 }
@@ -379,7 +449,8 @@ const (
 	// turns it off, or falls back to plaintext.
 	MySQLTLSOptional MySQLTLS = iota
 	// MySQLTLSEncrypted refuses an unencrypted connection and accepts any
-	// certificate, as tls=skip-verify does.
+	// certificate, as tls=skip-verify and ssl-mode=REQUIRED do. The URL can
+	// still name a client certificate, which a program has to be given.
 	MySQLTLSEncrypted
 	// MySQLTLSVerifiedCA refuses an unencrypted connection and a server whose
 	// certificate is not signed by the authorities of [MySQLURL.CAFile], which
@@ -398,6 +469,8 @@ const (
 // of the URL.
 func (u MySQLURL) TLS() MySQLTLS {
 	switch {
+	case u.mode == mysqlRequired:
+		return MySQLTLSEncrypted
 	case u.mode == mysqlVerifyCA:
 		return MySQLTLSVerifiedCA
 	case u.OwnsTLS():

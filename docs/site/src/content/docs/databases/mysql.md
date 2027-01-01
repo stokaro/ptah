@@ -1370,7 +1370,7 @@ mysql://app:secret@db.internal:3306/shop?ssl-ca=/etc/ptah/mysql-ca.pem
 `ssl-ca` requires TLS and verifies two properties: the server's certificate
 chains to a certificate in the bundle, and the certificate names the URL's
 host. That is what the MySQL client's `--ssl-mode=VERIFY_IDENTITY` checks.
-[`ssl-mode=VERIFY_CA`](#verify-the-authority-without-the-host-name) leaves out
+[`ssl-mode=VERIFY_CA`](#choose-what-the-connection-verifies) leaves out
 the host name.
 
 The bundle replaces the system roots for this connection only. The process trust
@@ -1464,9 +1464,9 @@ Ptah refuses a URL that contradicts `ssl-ca`, before it connects:
   `allowFallbackToPlaintext=true`, each of which leaves the connection
   unverified or unencrypted;
 - a socket address, `mysql+unix://` or `unix(...)`, which names no host to
-  verify. `ssl-mode=VERIFY_CA` applies to TCP connections only, too;
-- a port with no host, as in `mysql://app@:3306/shop`, unless the URL sets
-  `ssl-mode=VERIFY_CA`. A URL that names no address at all dials
+  verify. Every `ssl-mode` applies to TCP connections only, too;
+- a port with no host, as in `mysql://app@:3306/shop`, unless `ssl-mode` leaves
+  out the host name. A URL that names no address at all dials
   `127.0.0.1:3306`, and the certificate must name `127.0.0.1`;
 - an empty `ssl-ca`, or `ssl-ca` given twice, in any spelling.
 
@@ -1477,25 +1477,26 @@ The driver would send such a parameter to the server as a
 session variable, which the server refuses with an error that carries the
 value. So the URL cannot set a session variable whose name starts with `ssl_`.
 
-### Verify the authority without the host name
+### Choose what the connection verifies
 
 The `ssl-mode` URL parameter says which checks the server's certificate has to
-pass. It takes two values of the MySQL client option with the same name:
+pass. It takes three values of the MySQL client option with the same name. Each
+requires TLS and never continues without it:
 
 | Value | Chain, validity dates and use as a server | Host name |
 | --- | --- | --- |
 | `VERIFY_IDENTITY` | verified | verified |
 | `VERIFY_CA` | verified | not compared |
+| `REQUIRED` | not verified | not compared |
 
-A URL with `ssl-ca` and no `ssl-mode` verifies both, as `VERIFY_IDENTITY` does.
-Set `VERIFY_CA` for a server whose certificate names another host or none:
+A URL with `ssl-ca` or a client certificate and no `ssl-mode` verifies both, as
+`VERIFY_IDENTITY` does. Set `VERIFY_CA` for a server whose certificate names another host or none:
 
 ```text
 mysql://app:secret@db.internal:3306/shop?ssl-ca=/etc/ptah/mysql-ca.pem&ssl-mode=VERIFY_CA
 ```
 
-PostgreSQL calls this level `sslmode=verify-ca`. The connection still requires
-TLS. Ptah accepts every server that presents a certificate of an authority in
+PostgreSQL calls this level `sslmode=verify-ca`. Ptah accepts every server that presents a certificate of an authority in
 the bundle, so name a bundle whose authorities sign for your database servers
 only. Give the server a certificate for its host name where you can, and leave
 `ssl-mode` out.
@@ -1508,8 +1509,22 @@ only. Give the server a certificate for its host name where you can, and leave
 - Case does not matter, and `verify-ca` is the same value as `VERIFY_CA`. An
   empty value, a repeated parameter and any other value are refused. The `tls`
   parameter sets the other levels of encryption.
-- Both values work with a client certificate, and both refuse the `tls` values
-  listed above.
+- Every value works with a client certificate. `VERIFY_CA` and `VERIFY_IDENTITY`
+  refuse the `tls` values listed above.
+
+`REQUIRED` is for an account that needs a client certificate on a server whose
+certificate nobody can verify:
+
+```text
+mysql://app:secret@db.internal:3306/shop?ssl-mode=REQUIRED&ssl-cert=/tls/client.pem&ssl-key=/tls/client-key.pem
+```
+
+It is the level of `tls=skip-verify`, and PostgreSQL calls it `sslmode=require`.
+Anyone who can answer in place of the server can receive the password and the SQL,
+so verify the server wherever you can. `REQUIRED` refuses `ssl-ca`, which it
+would not read. It also refuses `tls=false`, `tls=preferred` and
+`allowFallbackToPlaintext=true`, which allow a connection without TLS, and
+`tls=true`, which verifies the server.
 
 The pinned Atlas CLI community binary sends `ssl-mode` to the server as a session
 variable, and the server answers `Error 1064`. `PTAH_ATLAS_STRICT_COMPAT=1`
@@ -1556,8 +1571,8 @@ password. Each connection in the pool and each scratch database on that
 server uses the pair. A missing file, a damaged pair or a key that does
 not match the certificate stops the connection before the first dial.
 
-Ptah's built-in connector checks the server's certificate chain, and its host
-name unless the URL sets `ssl-mode=VERIFY_CA`.
+Ptah's built-in connector checks the server's certificate chain and its host
+name, unless [`ssl-mode`](#choose-what-the-connection-verifies) asks for less.
 Without `ssl-ca`, Ptah trusts the system authorities. With `ssl-ca`, it trusts
 only that bundle. The same rules for TCP, path spelling, repeated parameters
 and conflicting TLS options apply to the pair. Both `ptah` and the default
@@ -1583,7 +1598,8 @@ the URL demands, or refuses to start it:
 | Client pair with `ssl-ca` | CA options plus `--ssl-cert` and `--ssl-key` | CA options plus `--ssl-cert` and `--ssl-key` | refused | refused |
 | Client pair with system roots | refused | refused | refused | refused |
 | `tls=true` or `ssl-mode=VERIFY_IDENTITY` alone | refused | refused | `--ssl` | refused |
-| `tls=skip-verify` | `--ssl-mode=REQUIRED` | refused | `--ssl --ssl-allow-insecure` | refused |
+| `tls=skip-verify` or `ssl-mode=REQUIRED` | `--ssl-mode=REQUIRED` | refused | `--ssl --ssl-allow-insecure` | refused |
+| Client pair with `ssl-mode=REQUIRED` | `--ssl-mode=REQUIRED`, `--ssl-cert` and `--ssl-key` | refused | refused | refused |
 | no `tls`, `tls=false`, `tls=preferred` | no option | no option | no option | no option |
 
 `tls=true` verifies the server against the certificate authorities of the

@@ -117,16 +117,20 @@ func TestProviderOfMySQLRefusesAClientCertificate_FailurePath(t *testing.T) {
 }
 
 // TestProviderOfMySQLRefusesATLSMode_FailurePath refuses a URL whose ssl-mode
-// asks for a verified server, which this provider would open without checking.
+// asks for a level of TLS, which this provider would open without applying it.
 func TestProviderOfMySQLRefusesATLSMode_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	f := mysqlProviderCLI(c)
-	_, stderr, code := executeProviderCLI(c.Context(),
-		[]string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address + "?ssl_mode=VERIFY_IDENTITY"})
-	c.Assert(code, qt.Equals, 2, qt.Commentf("%s", stderr))
-	c.Assert(stderr, qt.Contains, "the provider cannot apply ssl-mode")
-	_, err := os.Stat(f.databasePath)
-	c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+	for _, query := range []string{"ssl_mode=VERIFY_IDENTITY", "ssl-mode=REQUIRED"} {
+		t.Run(query, func(t *testing.T) {
+			c := qt.New(t)
+			f := mysqlProviderCLI(c)
+			_, stderr, code := executeProviderCLI(c.Context(),
+				[]string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address + "?" + query})
+			c.Assert(code, qt.Equals, 2, qt.Commentf("%s", stderr))
+			c.Assert(stderr, qt.Contains, "the provider cannot apply ssl-mode")
+			_, err := os.Stat(f.databasePath)
+			c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+		})
+	}
 }
 
 // mysqlContextRuntime is a runtime over the value-context program serving the

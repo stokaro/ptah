@@ -331,6 +331,7 @@ func TestExecuteStatement_GhostCarriesTheTLSOfTheAddress(t *testing.T) {
 		{name: "the system's authorities", query: "?tls=true", want: []string{"--ssl"}},
 		{name: "the system's authorities by ssl-mode", query: "?ssl-mode=VERIFY_IDENTITY", want: []string{"--ssl"}},
 		{name: "encryption alone", query: "?tls=skip-verify", want: []string{"--ssl", "--ssl-allow-insecure"}},
+		{name: "encryption alone by ssl-mode", query: "?ssl-mode=REQUIRED", want: []string{"--ssl", "--ssl-allow-insecure"}},
 		{name: "no demand", query: ""},
 		{name: "TLS where the server has it", query: "?tls=preferred"},
 	}
@@ -371,6 +372,7 @@ func TestExecuteStatement_PTOSCRefusesAnAddressThatDemandsTLS(t *testing.T) {
 		{name: "the system's authorities", directives: directive, query: "?tls=true"},
 		{name: "the system's authorities by ssl-mode", directives: directive, query: "?ssl-mode=VERIFY_IDENTITY"},
 		{name: "encryption alone", directives: directive, query: "?tls=skip-verify"},
+		{name: "encryption alone by ssl-mode", directives: directive, query: "?ssl-mode=REQUIRED"},
 		{name: "a dry run", directives: directive, query: "?tls=true", dryRun: true},
 		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}, query: "?tls=skip-verify"},
 		{name: "a table over the threshold in a dry run", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}, query: "?tls=skip-verify", dryRun: true},
