@@ -17,7 +17,9 @@ package integration_test
 // is new takes the release -- which is the only statement Oracle refuses, so
 // without that shape the Oracle row passes with the portable spelling.
 //
-// PostgreSQL is the control: it takes all three statements.
+// PostgreSQL, MySQL, MariaDB, CockroachDB and YugabyteDB take all three
+// statements. Each has a server of its own here, since a server decides what it
+// takes and which error a duplicate row is.
 
 import (
 	"context"
@@ -31,7 +33,6 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/exeext"
 	"ptah.run/internal/revisiontable"
 )
 
@@ -46,6 +47,26 @@ type idempotentSeedTarget struct {
 var idempotentSeedTargets = []idempotentSeedTarget{
 	{
 		name: "postgres", engine: dbtarget.PostgreSQL, table: "ptah_idem_seed",
+		create:    "CREATE TABLE ptah_idem_seed (id INT PRIMARY KEY)",
+		dropTable: "DROP TABLE IF EXISTS %s",
+	},
+	{
+		name: "mysql", engine: dbtarget.MySQL, table: "ptah_idem_seed",
+		create:    "CREATE TABLE ptah_idem_seed (id INT PRIMARY KEY)",
+		dropTable: "DROP TABLE IF EXISTS %s",
+	},
+	{
+		name: "mariadb", engine: dbtarget.MariaDB, table: "ptah_idem_seed",
+		create:    "CREATE TABLE ptah_idem_seed (id INT PRIMARY KEY)",
+		dropTable: "DROP TABLE IF EXISTS %s",
+	},
+	{
+		name: "cockroachdb", engine: dbtarget.CockroachDB, table: "ptah_idem_seed",
+		create:    "CREATE TABLE ptah_idem_seed (id INT PRIMARY KEY)",
+		dropTable: "DROP TABLE IF EXISTS %s",
+	},
+	{
+		name: "yugabytedb", engine: dbtarget.YugabyteDB, table: "ptah_idem_seed",
 		create:    "CREATE TABLE ptah_idem_seed (id INT PRIMARY KEY)",
 		dropTable: "DROP TABLE IF EXISTS %s",
 	},
@@ -69,10 +90,6 @@ func TestSeedIdempotentToleratesADuplicateRowE2E(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
 			defer cancel()
-
-			binary := filepath.Join(c.TempDir(), "ptah"+exeext.Suffix)
-			repoRoot := e2eRepoRoot(t)
-			buildPtah(c, ctx, repoRoot, binary)
 
 			conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 			c.Assert(err, qt.IsNil)
@@ -100,10 +117,9 @@ func TestSeedIdempotentToleratesADuplicateRowE2E(t *testing.T) {
 			fresh := fmt.Sprintf("INSERT INTO %s (id) VALUES (2);\n", target.table)
 			c.Assert(os.WriteFile(filepath.Join(seedsDir, "020_fresh.test.sql"), []byte(fresh), 0o600), qt.IsNil)
 
-			output, runErr := runPtah(ctx, repoRoot, binary,
-				"seed", "--db-url", dbURL, "--seeds-dir", seedsDir, "--env", "test", "--idempotent")
-			c.Assert(runErr, qt.IsNil, qt.Commentf("ptah seed --idempotent:\n%s", output))
-			c.Assert(output, qt.Contains, "Seeds completed successfully.")
+			seeded := runPtahIn(c, "seed", "--db-url", dbURL, "--seeds-dir", seedsDir, "--env", "test", "--idempotent")
+			assertRunExited(c, seeded, 0)
+			c.Assert(seeded.Stdout, qt.Contains, "Seeds completed successfully.")
 
 			// The duplicate was rolled back to the savepoint rather than
 			// inserted, the new row landed, and both files were recorded.

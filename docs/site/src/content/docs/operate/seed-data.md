@@ -134,9 +134,12 @@ removal, and a declaration does not manage a table of that name. A provider
 that keeps a ledger of its own reports it as reserved storage under
 `schema.reserved-seeds`, with the same effect.
 
-SQL Server, Oracle, Spanner and YDB do not take the statement the other engines
-get, so each has its own:
+ClickHouse, SQL Server, Oracle, Spanner and YDB do not take the statement the
+other engines get, so each has its own:
 
+- On ClickHouse the table is a `MergeTree` ordered by `seed_path`, with `String`
+  columns and `applied_at` as `DateTime`. The key does not keep a second row out,
+  so a forced run deletes the record of a file before it writes the new one.
 - On SQL Server the statement is guarded with `IF OBJECT_ID(...) IS NULL`, and
   `applied_at` is `DATETIME2`. In T-SQL, `TIMESTAMP` is a row version the
   server fills in, not a point in time. The table sits beside the migration
@@ -237,20 +240,26 @@ can commit earlier rows even when the file fails. With `--idempotent`, use
 direct data statements. Ptah rejects files that could end the savepoint before
 it runs their first statement.
 
+ClickHouse has no transaction that undoes an `INSERT`. A seed file that fails
+there keeps the rows its earlier statements wrote, and the file is not recorded.
+The next run executes it again from its first statement. Delete those rows before
+you run it again, or put one statement in each file.
+
 ## Re-run seeds
 
 - `--force` re-runs seeds that are already recorded in `schema_seeds`, and is
   what gets past the checksum refusal above. Plain `INSERT` statements then hit
   duplicate-key errors on tables with primary or unique keys.
-- `--idempotent` treats a duplicate-key conflict as already-applied data,
-  using the driver error code or provider conflict report. It uses a per-file\n  savepoint, so `--force --idempotent` re-runs cleanly over
-  existing rows. The savepoint is spelled for the engine: SQL Server gets
-  `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`, Oracle gets `SAVEPOINT` and
-  `ROLLBACK TO SAVEPOINT`, and neither has a statement that releases one. YDB
-  has no savepoint, and a conflict ends the transaction it happens in, so there
-  the whole file is rolled back and the seed is recorded in a transaction of
-  its own; either way nothing of the file is applied. The flag is refused on
-  ClickHouse, which has neither transactions nor savepoints.
+- `--idempotent` treats a duplicate-key conflict as already-applied data, using
+  the driver error code or provider conflict report. It uses a per-file
+  savepoint, so `--force --idempotent` re-runs cleanly over existing rows. The
+  savepoint is spelled for the engine: SQL Server gets `SAVE TRANSACTION` and
+  `ROLLBACK TRANSACTION`, Oracle gets `SAVEPOINT` and `ROLLBACK TO SAVEPOINT`,
+  and neither has a statement that releases one. YDB has no savepoint, and a
+  conflict ends the transaction it happens in, so there the whole file is rolled
+  back and the seed is recorded in a transaction of its own; either way nothing
+  of the file is applied. The flag is refused on ClickHouse, which has neither
+  transactions nor savepoints.
 
 ## Limitations
 
