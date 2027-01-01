@@ -19,21 +19,25 @@ import (
 type goEncoder struct{ host *Host }
 
 // goEncodingEngine is the engine whose provider writes a source's values: the
-// one the source is written for, or, without a target, the only engine that
-// encodes and takes part in a Go source.
+// one the source is written for. Without a target, or for an engine of the
+// provider that writes no Go source itself, it is the only engine that encodes
+// and takes part in one.
 func (g goEncoder) goEncodingEngine(written string) (*target, error) {
+	single := written == ""
 	var encoding []*target
 	for _, engine := range g.host.description.GetEngines() {
 		selected := g.host.targets[engine.GetId()]
-		if !selected.encodes() || !readsGoSource(engine) {
-			continue
-		}
-		if written != "" && (engine.GetId() == written || slices.Contains(engine.GetAliases(), written)) {
+		named := written != "" && (engine.GetId() == written || slices.Contains(engine.GetAliases(), written))
+		switch {
+		case !selected.encodes() || !readsGoSource(engine):
+			single = single || named
+		case named:
 			return selected, nil
+		default:
+			encoding = append(encoding, selected)
 		}
-		encoding = append(encoding, selected)
 	}
-	if written != "" || len(encoding) != 1 {
+	if !single || len(encoding) != 1 {
 		return nil, fmt.Errorf("%w: provider %s writes Go annotations for %d engines, and the source is written for %q, which names none of them",
 			ptaherr.ErrUnsupportedFeature, g.host.description.GetProviderId(), len(encoding), written)
 	}
