@@ -335,7 +335,10 @@ const searchSavepoint = "ptah_generation_search"
 // passes, so that the same read can succeed a moment later. Class 40 is a
 // transaction rolled back, such as a deadlock, and class 57 an operator who
 // intervened: a statement timeout, a canceled query, a server that starts or
-// stops. 55P03 is a lock that was not available in time.
+// stops. 55P03 is a lock that was not available in time. 42P01 and 42703 are a
+// table and a column that somebody renamed or dropped after the search listed
+// them, so the next search finds them under their new names.
 func readableLater(state string) bool {
-	return strings.HasPrefix(state, "40") || strings.HasPrefix(state, "57") || state == "55P03"
+	return strings.HasPrefix(state, "40") || strings.HasPrefix(state, "57") ||
+		state == "55P03" || state == "42P01" || state == "42703"
 }

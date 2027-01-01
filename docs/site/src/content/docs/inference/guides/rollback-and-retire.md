@@ -172,7 +172,8 @@ role can read them:
   table, so you can look there before you approve.
 
 A timeout, a canceled query or a lock on such a table says nothing about its rows.
-The retirement stops with the error of the server, so run it again.
+The retirement stops with the error of the server. Run it again, and raise the
+limit first when a timeout stopped it.
 
 In outbox mode, the retirement of the last generation that reads a source removes
 the triggers on it. When somebody renamed or moved the source table, the triggers
