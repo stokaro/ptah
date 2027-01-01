@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/goschema"
 	"ptah.run/core/planext"
@@ -831,13 +832,28 @@ func testServerDialect(ctx context.Context, dbURL string) (string, error) {
 
 // loadTestSchemaFiles reads files as dialect, with the explicit root a live
 // source uses. The URL is context; reading the files opens no connection.
+// Variables from [WithTestSchemaVars] replace the ones --var gives.
 func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, dialect string) (*schemamodel.Database, error) {
+	vars := opts.vars
+	values, scoped := ctx.Value(testSchemaVarsKey{}).(map[string]cty.Value)
+	if scoped {
+		vars = nil
+	}
 	return schemaload.LoadContext(ctx, schemaload.Options{
 		Owners:      opts.runtime,
-		SchemaFiles: files, Vars: opts.vars, PlainHTTP: opts.plainHTTP,
+		SchemaFiles: files, Vars: vars, VarValues: values, PlainHTTP: opts.plainHTTP,
 		Dialect: dialect, DatabaseURL: opts.dbURL,
 		SQLTypeNames: opts.sqlTypeNames,
 	})
+}
+
+type testSchemaVarsKey struct{}
+
+// WithTestSchemaVars carries the variables of the desired schema files across
+// the command adapter, with their types. The files then read these values alone,
+// also when there are none, and --var stays with the test files.
+func WithTestSchemaVars(ctx context.Context, values map[string]cty.Value) context.Context {
+	return context.WithValue(ctx, testSchemaVarsKey{}, values)
 }
 
 type testProjectEnvKey struct{}

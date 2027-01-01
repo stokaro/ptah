@@ -78,6 +78,10 @@ type atlasVerb struct {
 	// projectConfig overrides how loaded atlas.hcl values map onto the verb's
 	// Atlas flags. When nil, the generic applyAtlasProjectConfigToArgs is used.
 	projectConfig atlasProjectArgsApplier
+	// projectContext hands values of the loaded atlas.hcl to the native command
+	// that its flags cannot carry. It reads the arguments before projectConfig
+	// adds to them. Nil hands over nothing.
+	projectContext func(ctx context.Context, flags []atlasargs.Flag, args []string, cfg projectconfig.Config) context.Context
 	// requireDirScheme marks a verb that refuses a --dir naming no scheme, the
 	// way the mirrored surface does. It is opt-in per verb rather than the rule
 	// for every forwarded verb because turning it on where it was off is a
@@ -1355,6 +1359,7 @@ func atlasSchemaTestVerb() atlasVerb {
 		nativeOnlyFlags:      testprofile.Names(),
 		nativeOnlyInvocation: testprofile.Invocation,
 		projectConfig:        applyAtlasSchemaTestProjectConfig,
+		projectContext:       withAtlasSchemaTestVars,
 		flags: []atlasargs.Flag{
 			atlasSchemaTestSourceFlag(),
 			atlasTestDevURLFlag(),
@@ -2041,6 +2046,9 @@ func resolveAtlasVerbProject(
 	}
 	resolved.project = loadedProject
 	resolved.projectLoaded = true
+	if verb.projectContext != nil {
+		resolved.context = verb.projectContext(resolved.context, verb.flags, resolved.args, loadedProject.Config)
+	}
 	applyProjectConfig := verb.projectConfig
 	if applyProjectConfig == nil {
 		applyProjectConfig = applyAtlasProjectConfigToArgs
