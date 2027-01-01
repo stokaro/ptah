@@ -415,8 +415,7 @@ func printStatus(out io.Writer, status embedreport.Status) error {
 		bullet(fmt.Sprintf("scanned %d, embedded %d, skipped %d, deleted %d",
 			status.Progress.RowsScanned, status.Progress.RowsEmbedded,
 			status.Progress.RowsSkipped, status.Progress.RowsDeleted)),
-		bullet(fmt.Sprintf("%d batches committed, %d retries since the last one",
-			status.Progress.BatchesCommitted, status.Progress.RetryCount)),
+		bullet(fmt.Sprintf("%d batches committed", status.Progress.BatchesCommitted)),
 		// The number an operator compares against an invoice, and the reason
 		// the capacity strategy page has a Cost section at all. It was
 		// recorded on the run and reachable only through --format json, while
