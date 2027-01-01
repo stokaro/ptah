@@ -90,9 +90,9 @@ func TestPreparedIndexPredicates_FailurePath(t *testing.T) {
 		want   string
 		mutate func(*protocol.PrepareTablesRequest, *protocol.PreparedTable)
 	}{
-		{"a partial index without its predicate", `.*states a predicate for index "by_label" exactly when the declaration states one`,
+		{"a partial index without its predicate", `.*table preparation states no predicate for index "by_label", which declares one`,
 			func(_ *protocol.PrepareTablesRequest, p *protocol.PreparedTable) { p.Indexes[0].Condition = "" }},
-		{"a predicate for an index without one", `.*states a predicate for index "by_id" exactly when the declaration states one`,
+		{"a predicate for an index without one", `.*table preparation states a predicate for index "by_id", which declares none`,
 			func(_ *protocol.PrepareTablesRequest, p *protocol.PreparedTable) { p.Indexes[1].Condition = "id > 0" }},
 		{"surrounding white space", `.*states the predicate of index "by_label" with surrounding white space`,
 			func(_ *protocol.PrepareTablesRequest, p *protocol.PreparedTable) { p.Indexes[0].Condition = "id > 0 " }},

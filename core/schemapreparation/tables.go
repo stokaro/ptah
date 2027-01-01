@@ -416,8 +416,12 @@ func acceptIndexConditions(source Table, conditions map[string]string) error {
 		if position < 0 {
 			return fmt.Errorf("%w: preparation states the predicate of index %q, which the table does not declare", ErrInvalid, name)
 		}
-		if (strings.TrimSpace(source.Desired.Indexes[position].Condition) == "") != (condition == "") {
-			return fmt.Errorf("%w: preparation states a predicate for index %q exactly when the index declares one", ErrInvalid, name)
+		declared := strings.TrimSpace(source.Desired.Indexes[position].Condition) != ""
+		if declared && condition == "" {
+			return fmt.Errorf("%w: preparation states no predicate for index %q, which declares one", ErrInvalid, name)
+		}
+		if !declared && condition != "" {
+			return fmt.Errorf("%w: preparation states a predicate for index %q, which declares none", ErrInvalid, name)
 		}
 		if strings.TrimSpace(condition) != condition {
 			return fmt.Errorf("%w: preparation states the predicate of index %q with surrounding white space", ErrInvalid, name)
