@@ -507,10 +507,7 @@ func (e *ExecutionError) Error() string {
 	if e.TimedOut {
 		summary = fmt.Sprintf("provider execution: %s at the statement timeout (%d units confirmed applied)", e.Outcome, e.Applied)
 	}
-	if e.Reason != "" {
-		return summary + ": " + e.Reason
-	}
-	return summary
+	return withReason(summary, e.Reason)
 }
 
 // Is reports a stop at the statement timeout as ErrStatementTimeout.
@@ -569,6 +566,15 @@ func resultReason(diagnostic *protocol.ProviderDiagnostic) string {
 		return ""
 	}
 	return diagnostic.GetReason()
+}
+
+// withReason is the text of an error about an outcome: summary, followed by
+// the provider's reason when there is one.
+func withReason(summary, reason string) string {
+	if reason == "" {
+		return summary
+	}
+	return summary + ": " + reason
 }
 
 // ValidateExecuteRequest refuses a request without a session, a request ID or

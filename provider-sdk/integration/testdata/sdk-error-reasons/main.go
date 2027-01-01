@@ -4,8 +4,9 @@
 // while the status message quotes the session's address, and a lock that
 // another session holds is BUSY with a reason. On such a session every
 // execution applies nothing and every commit rolls back, each with a reason,
-// while the result's message quotes the address. A process test then sees
-// which of the texts crossed the boundary.
+// while the result's message quotes the address. Its revision table, migration
+// log and record of repeatable migrations refuse every write with a reason. A
+// process test then sees which of the texts crossed the boundary.
 package main
 
 import (
@@ -14,29 +15,33 @@ import (
 	"os"
 
 	"example.com/ptah-fixture-provider/backend"
-	protocol "ptah.run/provider-sdk/protocol/experimental"
-	"ptah.run/provider-sdk/provider"
-	"ptah.run/provider-sdk/runtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
+	"ptah.run/provider-sdk/runtime"
 )
 
 func main() {
 	description := backend.Description()
 	description.SemanticIdentity += "-sdk-error-reasons"
-	description.Features = append(description.Features, provider.TransactionsFeature, provider.LocksFeature, provider.ErrorReasonsFeature)
-	description.Engines[0].Features = append(description.Engines[0].Features, provider.TransactionsFeature, provider.LocksFeature)
+	services := []string{provider.TransactionsFeature, provider.LocksFeature, provider.HistoryFeature, provider.MetadataFeature, provider.RepeatableRecordFeature}
+	description.Features = append(append(description.Features, services...), provider.ErrorReasonsFeature)
+	description.Engines[0].Features = append(description.Engines[0].Features, services...)
 	owner := &reasonsOwner{TransactionalProvider: &backend.TransactionalProvider{}}
 	if err := runtime.Serve(runtime.Server{Description: description, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
-		Transactions: owner, Locks: owner, SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner}); err != nil {
+		Transactions: owner, Locks: owner, History: owner, Metadata: owner, Repeatables: owner, SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
+// reasonsOwner serves the record of repeatable migrations with its
+// preparation alone, which is all the process test calls.
 type reasonsOwner struct {
 	*backend.TransactionalProvider
+	provider.Repeatables
 }
 
 // Inspect refuses a session opened with the fault "refuse". The reason is the
@@ -91,6 +96,36 @@ func (o *reasonsOwner) FinishTransaction(ctx context.Context, request *protocol.
 	result.Message = "cannot commit " + access.Path
 	result.Diagnostic = &protocol.ProviderDiagnostic{Reason: "the fixture refuses to commit"}
 	return result, nil
+}
+
+// PrepareHistory refuses the revision table of a session opened with the
+// fault "refuse". The reason is the program's own sentence; the result's
+// message and diagnostic_code quote the session's database, which the host
+// must not show.
+func (o *reasonsOwner) PrepareHistory(ctx context.Context, request *protocol.PrepareHistoryRequest) (*protocol.HistoryResult, error) {
+	access, err := o.access(ctx, request.GetScope().GetSessionId(), "")
+	if err != nil || access.Fault != "refuse" {
+		return o.TransactionalProvider.PrepareHistory(ctx, request)
+	}
+	return &protocol.HistoryResult{Scope: request.GetScope(), RequestId: request.GetRequestId(), Outcome: protocol.HistoryResult_REFUSED,
+		DiagnosticCode: access.Path, Message: "cannot adopt the table of " + access.Path,
+		Diagnostic: &protocol.ProviderDiagnostic{Reason: "the revision table has another layout"}}, nil
+}
+
+// PrepareMetadata refuses the log or the tag store of such a session.
+func (o *reasonsOwner) PrepareMetadata(ctx context.Context, request *protocol.PrepareMetadataRequest) (*protocol.MetadataResult, error) {
+	access, err := o.access(ctx, request.GetScope().GetSessionId(), request.GetScope().GetTransactionId())
+	if err != nil || access.Fault != "refuse" {
+		return o.TransactionalProvider.PrepareMetadata(ctx, request)
+	}
+	return &protocol.MetadataResult{Scope: request.GetScope(), RequestId: request.GetRequestId(), Outcome: protocol.MetadataResult_REJECTED,
+		Diagnostic: &protocol.ProviderDiagnostic{Reason: "the store has a trigger"}}, nil
+}
+
+// PrepareRepeatables refuses the record of every session.
+func (o *reasonsOwner) PrepareRepeatables(_ context.Context, request *protocol.PrepareRepeatablesRequest) (*protocol.RepeatableResult, error) {
+	return &protocol.RepeatableResult{Scope: request.GetScope(), RequestId: request.GetRequestId(), Outcome: protocol.RepeatableResult_REFUSED,
+		Diagnostic: &protocol.ProviderDiagnostic{Reason: "another owner holds the record"}}, nil
 }
 
 // access returns what the call reaches of its session.

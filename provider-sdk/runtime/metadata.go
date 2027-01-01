@@ -26,6 +26,17 @@ func metadataCall[Q, R proto.Message](scope *protocol.MetadataScope, validate fu
 		timeout: CallTimeout, transaction: scope.GetTransactionId(), validateInput: validate, validateOutput: check}
 }
 
+// metadataWrite is metadataCall for a write to a store: a failed call leaves
+// its effect unknown, and its result may carry the provider's reason.
+func metadataWrite[Q proto.Message](scope *protocol.MetadataScope, validate func(Q) error,
+	check func(Q, *protocol.MetadataResult) error,
+) sessionCall[Q, *protocol.MetadataResult] {
+	call := metadataCall(scope, validate, check)
+	call.reasons = negotiatedMetadata
+	call.uncertain = func() error { return &provider.MetadataError{Kind: scope.GetKind()} }
+	return call
+}
+
 func metadataServerCall[Q proto.Message, R proto.Message](ctx context.Context, s *serverAdapter, request Q, scope *protocol.MetadataScope,
 	validate func(Q) error, invoke func(context.Context, Q) (R, error), check func(Q, R) error, cleanup func(context.Context) error) (R, error) {
 	var zero R
@@ -85,39 +96,44 @@ func (s *serverAdapter) closeMetadataReader(ctx context.Context, request *protoc
 }
 
 // PrepareMetadata validates or creates the selected store. A lost receipt is unknown and is never replayed.
+// Under provider.ErrorReasonsFeature, a result other than APPLIED may carry the provider's reason, which the
+// returned provider.MetadataError carries as Execute's error does.
 func (c *Client) PrepareMetadata(ctx context.Context, request *protocol.PrepareMetadataRequest) (*protocol.MetadataResult, error) {
 	request = proto.CloneOf(request)
-	result, err := metadataClientCall(ctx, c, request, request.GetScope(), provider.ValidatePrepareMetadataRequest, c.rpc.PrepareMetadata, provider.ValidatePrepareMetadataResult, provider.ErrOutcomeUnknown)
+	result, err := metadataWrite(request.GetScope(), provider.ValidatePrepareMetadataRequest, provider.ValidatePrepareMetadataResult).
+		call(ctx, c, request, c.rpc.PrepareMetadata)
 	if err != nil {
 		return nil, err
 	}
 	return result, provider.CheckMetadataResult(result)
 }
 func (s *serverAdapter) PrepareMetadata(ctx context.Context, request *protocol.PrepareMetadataRequest) (*protocol.MetadataResult, error) {
+	if nilService(s.server.Metadata) {
+		return nil, unavailable("migration metadata")
+	}
 	request = proto.CloneOf(request)
-	return metadataServerCall(ctx, s, request, request.GetScope(), provider.ValidatePrepareMetadataRequest,
-		func(call context.Context, message *protocol.PrepareMetadataRequest) (*protocol.MetadataResult, error) {
-			return s.server.Metadata.PrepareMetadata(call, message)
-		},
-		provider.ValidatePrepareMetadataResult, nil)
+	return metadataWrite(request.GetScope(), provider.ValidatePrepareMetadataRequest, provider.ValidatePrepareMetadataResult).
+		serve(ctx, s, request, s.server.Metadata.PrepareMetadata)
 }
 
 // MutateMetadata performs one typed mutation. Confirmed rejection differs from an unknown outcome; neither permits transport replay.
+// Its error carries the provider's reason as PrepareMetadata's does.
 func (c *Client) MutateMetadata(ctx context.Context, request *protocol.MutateMetadataRequest) (*protocol.MetadataResult, error) {
 	request = proto.CloneOf(request)
-	result, err := metadataClientCall(ctx, c, request, request.GetScope(), negotiatedMutation(c.description), c.rpc.MutateMetadata, provider.ValidateMutateMetadataResult, provider.ErrOutcomeUnknown)
+	result, err := metadataWrite(request.GetScope(), negotiatedMutation(c.description), provider.ValidateMutateMetadataResult).
+		call(ctx, c, request, c.rpc.MutateMetadata)
 	if err != nil {
 		return nil, err
 	}
 	return result, provider.CheckMetadataResult(result)
 }
 func (s *serverAdapter) MutateMetadata(ctx context.Context, request *protocol.MutateMetadataRequest) (*protocol.MetadataResult, error) {
+	if nilService(s.server.Metadata) {
+		return nil, unavailable("migration metadata")
+	}
 	request = proto.CloneOf(request)
-	return metadataServerCall(ctx, s, request, request.GetScope(), negotiatedMutation(s.negotiated()),
-		func(call context.Context, message *protocol.MutateMetadataRequest) (*protocol.MetadataResult, error) {
-			return s.server.Metadata.MutateMetadata(call, message)
-		},
-		provider.ValidateMutateMetadataResult, nil)
+	return metadataWrite(request.GetScope(), negotiatedMutation(s.negotiated()), provider.ValidateMutateMetadataResult).
+		serve(ctx, s, request, s.server.Metadata.MutateMetadata)
 }
 
 // LookupMetadataTag reads one exact label without creating storage. Missing labels remain distinct from version zero.

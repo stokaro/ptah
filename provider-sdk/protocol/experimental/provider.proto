@@ -2975,7 +2975,13 @@ message HistoryResult {
   string request_id = 2;
   Outcome outcome = 3;
   string diagnostic_code = 4;
+  // Provider-authored, redacted text. Never include credentials or raw URLs.
+  // No host prints it or diagnostic_code; a reason the host shows is in
+  // diagnostic.
   string message = 5;
+  // Why the write has an outcome other than APPLIED; never set with APPLIED.
+  // Sent only when both sides list errors.reasons. Contract 26.10.
+  ProviderDiagnostic diagnostic = 6;
 }
 
 // RepeatableScope binds the record of repeatable migrations to a live session.
@@ -3144,6 +3150,9 @@ message RepeatableResult {
   // Set only by a removal that APPLIED and deleted a row. False there
   // confirms the record held none.
   bool removed = 5;
+  // Why the write has an outcome other than APPLIED; never set with APPLIED.
+  // Sent only when both sides list errors.reasons. Contract 26.10.
+  ProviderDiagnostic diagnostic = 6;
 }
 
 // LockScope identifies one acquisition attempt within a live session. The name
@@ -3189,7 +3198,8 @@ message LockResult {
 // one line of at most 512 bytes of valid UTF-8 with no control character and
 // no surrounding white space. Sent only when both sides list errors.reasons.
 // Contract 25.16; the execution and transaction results carry it from
-// contract 25.18.
+// contract 25.18, and the results of a history, metadata or repeatable
+// migration write from contract 26.10.
 message ProviderDiagnostic {
   string reason = 1;
 }
@@ -3247,6 +3257,9 @@ message MetadataResult {
   Outcome outcome = 3;
   // Only DELETE_TAG can set deleted. False confirms atomic absence.
   bool deleted = 4;
+  // Why the write has an outcome other than APPLIED; never set with APPLIED.
+  // Sent only when both sides list errors.reasons. Contract 26.10.
+  ProviderDiagnostic diagnostic = 5;
 }
 message LookupMetadataTagRequest {
   MetadataScope scope = 1;

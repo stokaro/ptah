@@ -83,10 +83,11 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.9. Each released SDK speaks one contract:
+speaks contract 26.10. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
+| `provider-sdk/v0.54.0` | 26.10 |
 | `provider-sdk/v0.53.0` | 26.9 |
 | `provider-sdk/v0.52.0` | 26.8 |
 | `provider-sdk/v0.51.0` | 26.7 |
@@ -244,6 +245,7 @@ returns to 0.
   Contract 26.8 adds [HCL numbers](#hcl-numbers) and
   [migration formats](#migration-formats).
   Contract 26.9 adds [file units](#file-units).
+  Contract 26.10 adds [the reasons of stored writes](#error-reasons).
 - An incompatible change alters what an existing peer relies on: a field
   removed, renumbered, retyped or given another meaning, a field a request
   must now carry, a validator that refuses what an older peer sends, or
@@ -541,6 +543,10 @@ expected record before replacing or deleting it. An absent expected record
 means insert only if absent. A conflict changes nothing. Changing a record's
 identity is refused.
 
+A store the provider does not accept is a `REFUSED` result, and a row that
+changed is a `CONFLICT`. Either can say why in `HistoryResult.diagnostic`; see
+[Error reasons](#error-reasons).
+
 `APPLIED` within a transaction confirms execution, not commit. A lost or
 malformed acknowledgment leaves the outcome unknown. Neither the transport
 nor a request ID permits automatic replay. The host must stop and reconcile
@@ -640,6 +646,21 @@ to a rollback. `provider.ExecutionError` and `provider.TransactionError` gain
 `provider transaction outcome is ROLLED_BACK: <reason>`. The `message` of
 either result keeps its meaning and is never shown.
 
+From contract 26.10, a write to a store of the migration run that is not
+`APPLIED` carries one in the `diagnostic` of its result:
+
+| Store | Result | Error the host prints |
+| --- | --- | --- |
+| The [revision table](#revision-storage) | `HistoryResult` | `provider.HistoryError`: `provider history outcome is REFUSED: <reason>` |
+| The [migration log and the tags](#migration-logs-and-tags) | `MetadataResult` | `provider.MetadataError`: `provider migration log outcome is REJECTED: <reason>`, or `provider migration tag store outcome is ...` |
+| The [repeatable migration record](#repeatable-migration-record) | `RepeatableResult` | `provider.RepeatableError`: `provider repeatable migration record outcome is REFUSED: <reason>` |
+
+Answer a refusal with that result and its reason, not with a failed call. The
+host reads every failed call of a write as an `UNKNOWN` outcome, so it cannot
+say that nothing changed. `HistoryResult.message` and
+`HistoryResult.diagnostic_code` are never shown, as the `message` of an
+execution is not.
+
 Listing the feature is the provider's promise about the text. The provider
 writes each reason itself. It names what failed and why, and never quotes
 statement text, a value, an address or a credential, so a reason is never the
@@ -657,10 +678,10 @@ Both transport boundaries enforce the negotiation and the shape, each alone:
   in place of a reason the check refuses or of more than one.
 - It removes a lock receipt's diagnostic the same way, and refuses a receipt
   whose diagnostic is malformed or accompanies a success.
-- It removes an execution or transaction result's diagnostic the same way,
-  and one that accompanies a success. It puts the same sentence in place of a
-  malformed one and keeps the result: a refused result would turn a confirmed
-  outcome into an unknown one.
+- It removes the diagnostic of an execution, a transaction or a stored write
+  the same way, and one that accompanies a success. It puts the same sentence in
+  place of a malformed one and keeps the result: a refused result would turn a
+  confirmed outcome into an unknown one.
 - The client shows a reason only under the negotiated feature, and writes the
   same sentence for a malformed one. A result it finds malformed in another
   way is an unknown outcome and has no reason.
@@ -2072,7 +2093,9 @@ A log scope uses the session's durable store and cannot name an execution
 transaction. A tag scope selects the active handle. Preparation inside a
 transaction validates an existing store; it cannot create one. A missing tag
 differs from a tag selecting version zero. Delete reports actual atomic removal.
-Unknown mutation outcomes do not permit automatic replay.
+Unknown mutation outcomes do not permit automatic replay. A store or a write the
+provider refuses is a `REJECTED` result, which can say why in
+`MetadataResult.diagnostic`; see [Error reasons](#error-reasons).
 
 Snapshot readers use caller-selected, single-use handles. Pages carry an exact
 request receipt, a page number, existence, and explicit completion. The record
@@ -2136,7 +2159,8 @@ read the record. `holder_run_id` names the run the row holds, and is empty
 when the record holds no row, which an inserting claim never meets.
 `REFUSED` is every other confirmed refusal: a record another owner holds or
 another layout keeps, a completion of another digest, or a write the store
-cannot hold.
+cannot hold. Either outcome can say why in `RepeatableResult.diagnostic`; see
+[Error reasons](#error-reasons).
 
 Runs that read the same record race for its rows, and the provider settles
 the race by these rules:

@@ -151,7 +151,7 @@ func TestMinimumContractDecidesWhoStarts(t *testing.T) {
 	c.Assert(provider.ContractString(provider.MinimumContract(got)), qt.Equals, provider.ContractString(&protocol.ContractVersion{Major: provider.Revision}))
 	described.MinContract = &protocol.ContractVersion{Major: provider.Revision, Minor: provider.ContractMinor + 1}
 	got, err = negotiate(described, Options{})
-	c.Assert(err, qt.ErrorMatches, `provider requires contract 26\.10 or a later minor of it; this host speaks 26\.9`)
+	c.Assert(err, qt.ErrorMatches, `provider requires contract 26\.11 or a later minor of it; this host speaks 26\.10`)
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 	c.Assert(got, qt.IsNil)
 }
@@ -205,7 +205,7 @@ func TestServerRefusesAMinimumAboveItsSDK(t *testing.T) {
 	description.Features = []string{provider.LintFeature}
 	description.MinContract = &protocol.ContractVersion{Major: provider.Revision, Minor: provider.ContractMinor + 1}
 	server := Server{Description: description, Sessions: &sessionOwner{}, Linter: &factsLinter{}}
-	c.Assert(server.Validate(), qt.ErrorMatches, `.*minimum contract 26\.10 is outside contract 26\.9`)
+	c.Assert(server.Validate(), qt.ErrorMatches, `.*minimum contract 26\.11 is outside contract 26\.10`)
 	description.MinContract.Minor = provider.ContractMinor
 	c.Assert(server.Validate(), qt.IsNil)
 }
@@ -220,7 +220,7 @@ func TestRevisionRefusalNamesBothContracts(t *testing.T) {
 	_, err := server.Describe(c.Context(), &protocol.DescribeRequest{Revision: provider.Revision - 1})
 	c.Assert(status.Code(err), qt.Equals, codes.FailedPrecondition)
 	c.Assert(status.Convert(err).Message(), qt.Equals,
-		"incompatible provider protocol revision: this provider speaks contract 26.9 and the host asked for revision 25")
+		"incompatible provider protocol revision: this provider speaks contract 26.10 and the host asked for revision 25")
 	c.Assert(proto.Equal(statedContract(status.Convert(err)), provider.Contract()), qt.IsTrue)
 }
 
@@ -234,13 +234,13 @@ func TestRevisionRefusalNamesTheRemedy(t *testing.T) {
 		want   string
 	}{
 		{name: "an SDK that states no contract",
-			want: `.*the provider speaks another contract revision than this host, which speaks contract 26\.9; ` +
+			want: `.*the provider speaks another contract revision than this host, which speaks contract 26\.10; ` +
 				`rebuild the provider with an SDK of revision 26 \(revision 26 identifies lint rules by name, category/name\)`},
 		{name: "a newer provider", stated: []protoadapt.MessageV1{&protocol.ContractVersion{Major: 27, Minor: 3}},
-			want: `.*the provider speaks contract 27\.3, which is newer than this host's contract 26\.9; ` +
+			want: `.*the provider speaks contract 27\.3, which is newer than this host's contract 26\.10; ` +
 				`upgrade Ptah, or select an older release of the provider, built for contract 26`},
 		{name: "an older provider", stated: []protoadapt.MessageV1{&protocol.ContractVersion{Major: 25, Minor: 45}},
-			want: `.*the provider speaks contract 25\.45, which is older than this host's contract 26\.9; ` +
+			want: `.*the provider speaks contract 25\.45, which is older than this host's contract 26\.10; ` +
 				`update the provider to a release built for contract 26 \(revision 26 identifies lint rules by name, category/name\)`},
 		{name: "a version of no major", stated: []protoadapt.MessageV1{&protocol.ContractVersion{}}, want: `.*the provider speaks another contract revision than this host.*`},
 	} {

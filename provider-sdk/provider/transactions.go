@@ -101,10 +101,7 @@ type TransactionError struct {
 // the provider's reason when there is one. It never includes
 // TransactionResult.message.
 func (e *TransactionError) Error() string {
-	if e.Reason != "" {
-		return fmt.Sprintf("provider transaction outcome is %s: %s", e.Outcome, e.Reason)
-	}
-	return fmt.Sprintf("provider transaction outcome is %s", e.Outcome)
+	return withReason(fmt.Sprintf("provider transaction outcome is %s", e.Outcome), e.Reason)
 }
 
 // Unwrap identifies whether the transaction's final effect is uncertain.
