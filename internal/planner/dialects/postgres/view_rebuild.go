@@ -609,9 +609,7 @@ func routineCandidates(diff *difftypes.SchemaDiff, rebuild *viewRebuild) []rebui
 			current.Returns = before
 		}
 		// The server recorded what the routine depends on from the body it
-		// holds, so a SQL-standard body is read as the database holds it. A
-		// body that holds " -> " itself is cut short there, which reads less,
-		// never more.
+		// holds, so a SQL-standard body is read as the database holds it.
 		if before := previousColumnType(fnDiff.Changes["body"]); before != "" {
 			current.Body = before
 		}

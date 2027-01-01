@@ -2531,8 +2531,8 @@ type ColumnDiff struct {
 	// ColumnName is the name of the column being modified
 	ColumnName string `json:"column_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// TypeNarrows reports that a value the column holds may not fit its new type, as
@@ -2589,9 +2589,8 @@ type ColumnDiff struct {
 	// the comment is unchanged.
 	//
 	// It is a field of its own rather than an entry in Changes because a
-	// comment is prose: it can contain the " -> " the map's format uses as a
-	// separator, and it can be empty, which that format cannot tell from
-	// absent. Both distinctions are the ones a planner needs.
+	// comment can be empty, which the map's text cannot tell from absent, and
+	// a planner needs that distinction.
 	CommentChange *CommentChange `json:"comment_change,omitzero"`
 
 	// NotNullConstraintNameChange carries the column's NOT NULL constraint name
@@ -2917,8 +2916,8 @@ type FunctionDiff struct {
 	// FunctionName is the name of the function being modified
 	FunctionName string `json:"function_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// FeatureChanges carries owner-defined changes to settings attached to
@@ -2983,8 +2982,8 @@ type SequenceDiff struct {
 	// SequenceName is the (optionally schema-qualified) name of the sequence.
 	SequenceName string `json:"sequence_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// Desired is the sequence this change asks the database to hold.
@@ -3434,8 +3433,8 @@ type RLSPolicyDiff struct {
 	// TableName is the name of the table the policy applies to
 	TableName string `json:"table_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// Desired is the policy this entry asks the database to hold.
@@ -3484,8 +3483,8 @@ type RoleDiff struct {
 	// RoleName is the name of the role being modified
 	RoleName string `json:"role_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// Desired is the role this change asks the database to hold.

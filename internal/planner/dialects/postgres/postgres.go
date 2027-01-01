@@ -978,7 +978,7 @@ func columnPropertiesForAlter(colDiff difftypes.ColumnDiff) (changed ast.ColumnP
 	changed.Default = changed.Default || restatesDefault(colDiff)
 	previousIdentity = columnchange.PreviousIdentity(colDiff)
 	if options, ok := colDiff.Changes["identity_options"]; ok {
-		previousOptions, _, _ = strings.Cut(options, " -> ")
+		previousOptions, _, _ = difftypes.CutChange(options)
 		if !changed.Identity {
 			previousIdentity = colDiff.Desired.IdentityGeneration
 		}
@@ -1458,7 +1458,7 @@ func findGeneratedTableByDiffName(
 }
 
 func previousColumnType(change string) string {
-	before, _, ok := strings.Cut(change, " -> ")
+	before, _, ok := difftypes.CutChange(change)
 	if !ok {
 		return ""
 	}
@@ -1466,7 +1466,7 @@ func previousColumnType(change string) string {
 }
 
 func previousColumnNullable(change string) bool {
-	before, _, ok := strings.Cut(change, " -> ")
+	before, _, ok := difftypes.CutChange(change)
 	return ok && strings.TrimSpace(before) == "true"
 }
 

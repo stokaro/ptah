@@ -120,8 +120,7 @@ func TriggersWithSemanticsAndConditions(
 		}
 		if ordered && canonical.Follows != "" && !heldOrder[position] && semantics.TableIdentityKey(canonical.Follows) !=
 			semantics.TableIdentityKey(strings.TrimSpace(database.Triggers[index].Follows)) {
-			triggerDiff.Changes["follows"] = fmt.Sprintf("%s -> %s",
-				strings.TrimSpace(database.Triggers[index].Follows), canonical.Follows)
+			triggerDiff.Changes["follows"] = difftypes.ChangeText(strings.TrimSpace(database.Triggers[index].Follows), canonical.Follows)
 		}
 		if len(triggerDiff.Changes) > 0 {
 			triggerDiff.Desired = inPlace(declared, database.Triggers[index])
@@ -362,40 +361,44 @@ func TriggerDefinitions(
 	}
 
 	if genTrigger.Timing != strings.ToUpper(dbTrigger.Timing) {
-		triggerDiff.Changes["timing"] = fmt.Sprintf("%s -> %s", dbTrigger.Timing, genTrigger.Timing)
+		triggerDiff.Changes["timing"] = difftypes.ChangeText(dbTrigger.Timing, genTrigger.Timing)
 	}
 	if !sameTriggerEvent(semantics, genTrigger.Event, dbTrigger.Event) {
-		triggerDiff.Changes["event"] = fmt.Sprintf("%s -> %s", dbTrigger.Event, genTrigger.Event)
+		triggerDiff.Changes["event"] = difftypes.ChangeText(dbTrigger.Event, genTrigger.Event)
 	}
 	dbForEach := strings.ToUpper(strings.TrimSpace(dbTrigger.ForEach))
 	if dbForEach == "" {
 		dbForEach = "ROW"
 	}
 	if genTrigger.ForEach != dbForEach {
-		triggerDiff.Changes["for"] = fmt.Sprintf("%s -> %s", dbForEach, genTrigger.ForEach)
+		triggerDiff.Changes["for"] = difftypes.ChangeText(dbForEach, genTrigger.ForEach)
 	}
 	if !sameTriggerCondition(genTrigger.When, dbTrigger.When, normalize.QuotingOf(dialect)) {
-		triggerDiff.Changes["when"] = fmt.Sprintf("%s -> %s", describeCondition(dbTrigger.When), describeCondition(genTrigger.When))
+		triggerDiff.Changes["when"] = difftypes.ChangeText(describeCondition(dbTrigger.When), describeCondition(genTrigger.When))
 	}
 	// A transition table's name is compared exactly: the renderer quotes it,
 	// so the server keeps the case it was declared in, and `OldRows` and
 	// `oldrows` are two names the trigger function would have to spell apart.
 	if genTrigger.OldTable != strings.TrimSpace(dbTrigger.OldTable) ||
 		genTrigger.NewTable != strings.TrimSpace(dbTrigger.NewTable) {
-		triggerDiff.Changes["referencing"] = fmt.Sprintf("old=%s new=%s -> old=%s new=%s",
-			dbTrigger.OldTable, dbTrigger.NewTable, genTrigger.OldTable, genTrigger.NewTable)
+		triggerDiff.Changes["referencing"] = difftypes.ChangeText(
+			transitionNames(dbTrigger.OldTable, dbTrigger.NewTable), transitionNames(genTrigger.OldTable, genTrigger.NewTable),
+		)
 	}
 	if !sameRowAlias(genTrigger.OldAlias, dbTrigger.OldAlias, "OLD") ||
 		!sameRowAlias(genTrigger.NewAlias, dbTrigger.NewAlias, "NEW") {
-		triggerDiff.Changes["aliases"] = fmt.Sprintf("old=%s new=%s -> old=%s new=%s",
-			rowAlias(dbTrigger.OldAlias, "OLD"), rowAlias(dbTrigger.NewAlias, "NEW"),
-			rowAlias(genTrigger.OldAlias, "OLD"), rowAlias(genTrigger.NewAlias, "NEW"))
+		triggerDiff.Changes["aliases"] = difftypes.ChangeText(
+			transitionNames(rowAlias(dbTrigger.OldAlias, "OLD"), rowAlias(dbTrigger.NewAlias, "NEW")),
+			transitionNames(rowAlias(genTrigger.OldAlias, "OLD"), rowAlias(genTrigger.NewAlias, "NEW")),
+		)
 	}
 	if genTrigger.Disabled != dbTrigger.Disabled {
-		triggerDiff.Changes[difftypes.TriggerStatusChange] = fmt.Sprintf("%s -> %s", triggerStatuses[dbTrigger.Disabled], triggerStatuses[genTrigger.Disabled])
+		triggerDiff.Changes[difftypes.TriggerStatusChange] = difftypes.ChangeText(triggerStatuses[dbTrigger.Disabled], triggerStatuses[genTrigger.Disabled])
 	}
 	if !slices.Equal(genTrigger.FunctionArguments, dbTrigger.FunctionArguments) {
-		triggerDiff.Changes["arguments"] = fmt.Sprintf("%q -> %q", dbTrigger.FunctionArguments, genTrigger.FunctionArguments)
+		triggerDiff.Changes["arguments"] = difftypes.ChangeText(
+			fmt.Sprintf("%q", dbTrigger.FunctionArguments), fmt.Sprintf("%q", genTrigger.FunctionArguments),
+		)
 	}
 	// MySQL and MariaDB run a trigger's body under the sql_mode it was created
 	// with, as they run a routine's.
@@ -419,7 +422,7 @@ func TriggerDefinitions(
 	genExecuteFunction := strings.TrimSpace(genTrigger.ExecuteFunction)
 	if genExecuteFunction != "" && dbExecuteFunction != "" {
 		if !sameExecuteFunction(genExecuteFunction, dbExecuteFunction) {
-			triggerDiff.Changes["function"] = fmt.Sprintf("%s -> %s", dbExecuteFunction, genExecuteFunction)
+			triggerDiff.Changes["function"] = difftypes.ChangeText(dbExecuteFunction, genExecuteFunction)
 		}
 		return triggerDiff
 	}
@@ -427,7 +430,7 @@ func TriggerDefinitions(
 	genBody := normalizeTriggerBody(genTrigger.Body, dialect)
 	dbBody := normalizeTriggerBody(dbTrigger.Body, dialect)
 	if genBody != dbBody {
-		triggerDiff.Changes["body"] = fmt.Sprintf("%s -> %s", strings.TrimSpace(dbTrigger.Body), strings.TrimSpace(genTrigger.Body))
+		triggerDiff.Changes["body"] = difftypes.ChangeText(strings.TrimSpace(dbTrigger.Body), strings.TrimSpace(genTrigger.Body))
 	}
 
 	return triggerDiff
@@ -448,6 +451,12 @@ func storedRowAlias(alias string) string {
 		return strings.ReplaceAll(strings.TrimSuffix(inner, `"`), `""`, `"`)
 	}
 	return strings.ToUpper(alias)
+}
+
+// transitionNames spells the names a trigger gives the old and the new rows as
+// one side of a change.
+func transitionNames(old, latest string) string {
+	return fmt.Sprintf("old=%s new=%s", old, latest)
 }
 
 // rowAlias is alias, or defaultName where alias is empty.

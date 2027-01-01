@@ -348,7 +348,7 @@ func ColumnSequencesArriving(database *catalog.Database, diff *difftypes.SchemaD
 			diff.SequencesRemoved = slices.Delete(diff.SequencesRemoved, position, position+1)
 			diff.SequencesModified = append(diff.SequencesModified, difftypes.SequenceDiff{
 				SequenceName: sequence.QualifiedName(),
-				Changes:      map[string]string{"owned_by": " -> " + owner},
+				Changes:      map[string]string{"owned_by": difftypes.ChangeText("", owner)},
 				Desired:      sequence,
 			})
 		}
@@ -381,7 +381,7 @@ func integerSequenceType(columnType string) string {
 // defaultLeaves reports whether change takes the column's default away.
 func defaultLeaves(change difftypes.ColumnDiff) bool {
 	for _, key := range []string{"default", "default_expr"} {
-		if transition, changed := change.Changes[key]; changed && strings.HasSuffix(transition, " -> ") {
+		if _, after, changed := difftypes.CutChange(change.Changes[key]); changed && after == "" {
 			return true
 		}
 	}
@@ -396,7 +396,7 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	changes := make(map[string]string)
 
 	if target.AsType != "" && !sameSequenceType(target.AsType, current.DataType) {
-		changes["as"] = fmt.Sprintf("%s -> %s", current.DataType, target.AsType)
+		changes["as"] = difftypes.ChangeText(current.DataType, target.AsType)
 	}
 	// Where a start is where the counter stands, or changing it moves the
 	// counter, a counter at or past the declared start holds it. Counted as a
@@ -425,7 +425,7 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 		owner = ""
 	}
 	if owner != "" && !strings.EqualFold(owner, current.OwnedBy) {
-		changes["owned_by"] = fmt.Sprintf("%s -> %s", current.OwnedBy, target.OwnedBy)
+		changes["owned_by"] = difftypes.ChangeText(current.OwnedBy, target.OwnedBy)
 	}
 
 	return changes

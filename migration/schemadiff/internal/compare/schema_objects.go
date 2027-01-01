@@ -2,7 +2,6 @@ package compare
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -749,7 +748,7 @@ func functionDefinitions(
 	// so we only normalize the gen side.
 	if chlambda.Enabled(dialect) && strings.Contains(genFunction.Body, "->") {
 		if !chlambda.Same(genFunction.Name, genFunction.Body, dbFunction.Body) {
-			functionDiff.Changes["body"] = fmt.Sprintf("%s -> %s", dbFunction.Body, genFunction.Body)
+			functionDiff.Changes["body"] = difftypes.ChangeText(dbFunction.Body, genFunction.Body)
 		}
 		return functionDiff
 	}
@@ -807,7 +806,7 @@ func functionDefinitions(
 
 	// Compare parameters
 	if genFunction.Parameters != dbFunction.Parameters {
-		functionDiff.Changes["parameters"] = fmt.Sprintf("%s -> %s", dbFunction.Parameters, genFunction.Parameters)
+		functionDiff.Changes["parameters"] = difftypes.ChangeText(dbFunction.Parameters, genFunction.Parameters)
 	}
 
 	// The same aliases, one field over. A return type is written by the same
@@ -822,12 +821,12 @@ func functionDefinitions(
 
 	// Compare return type
 	if genFunction.Returns != dbFunction.Returns {
-		functionDiff.Changes["returns"] = fmt.Sprintf("%s -> %s", dbFunction.Returns, genFunction.Returns)
+		functionDiff.Changes["returns"] = difftypes.ChangeText(dbFunction.Returns, genFunction.Returns)
 	}
 
 	// Compare language
 	if genFunction.Language != dbFunction.Language {
-		functionDiff.Changes["language"] = fmt.Sprintf("%s -> %s", dbFunction.Language, genFunction.Language)
+		functionDiff.Changes["language"] = difftypes.ChangeText(dbFunction.Language, genFunction.Language)
 	}
 
 	// Where the comment is a characteristic of the CREATE statement, the
@@ -837,13 +836,12 @@ func functionDefinitions(
 	// the server holds.
 	if comparisonOf(dialect).RoutineCommentCharacteristic &&
 		strings.TrimSpace(genFunction.Comment) != strings.TrimSpace(dbFunction.Comment) {
-		functionDiff.Changes["comment"] = fmt.Sprintf("%s -> %s",
-			strings.TrimSpace(dbFunction.Comment), strings.TrimSpace(genFunction.Comment))
+		functionDiff.Changes["comment"] = difftypes.ChangeText(strings.TrimSpace(dbFunction.Comment), strings.TrimSpace(genFunction.Comment))
 	}
 
 	// Compare security context (DEFINER vs INVOKER)
 	if genFunction.Security != dbFunction.Security {
-		functionDiff.Changes["security"] = fmt.Sprintf("%s -> %s", dbFunction.Security, genFunction.Security)
+		functionDiff.Changes["security"] = difftypes.ChangeText(dbFunction.Security, genFunction.Security)
 	}
 
 	compareRoutineProperties(functionDiff.Changes, genFunction, dbFunction, dialect, caps)
@@ -858,7 +856,7 @@ func functionDefinitions(
 	dbBody := strings.TrimSpace(dbFunction.Body)
 	storedForm := spelled.BodyResolved && strings.TrimSpace(spelled.Body) == dbBody
 	if genBody != dbBody && !storedForm {
-		functionDiff.Changes["body"] = fmt.Sprintf("%s -> %s", dbBody, genBody)
+		functionDiff.Changes["body"] = difftypes.ChangeText(dbBody, genBody)
 	}
 
 	return functionDiff
@@ -869,7 +867,7 @@ func functionDefinitions(
 func compareRoutineProperties(changes map[string]string, genFunction schemamodel.Function, dbFunction catalog.Function, dialect string, caps capability.Capabilities) {
 	properties := routineproperties.For(dialect, genFunction.IsProcedure())
 	if properties.Volatility && genFunction.Volatility != dbFunction.Volatility {
-		changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
+		changes["volatility"] = difftypes.ChangeText(dbFunction.Volatility, genFunction.Volatility)
 	}
 
 	if properties.DataAccess {
@@ -884,8 +882,7 @@ func compareRoutineProperties(changes map[string]string, genFunction schemamodel
 	genSettings := routinesetting.ComparableAll(genFunction.Settings)
 	dbSettings := routinesetting.ComparableAll(dbFunction.Settings)
 	if !slices.Equal(genSettings, dbSettings) {
-		changes["settings"] = fmt.Sprintf("%s -> %s",
-			strings.Join(dbSettings, ", "), strings.Join(genSettings, ", "))
+		changes["settings"] = difftypes.ChangeText(strings.Join(dbSettings, ", "), strings.Join(genSettings, ", "))
 	}
 }
 
@@ -922,7 +919,7 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 
 	genView, dbView = withCheckOptionsApart(genView, dbView, dialect)
 	if !declaredBodyEqual(genView.Body, dbView.Body, dialect, dbView.Schema, bodies) {
-		viewDiff.Changes["body"] = fmt.Sprintf("%s -> %s", strings.TrimSpace(dbView.Body), strings.TrimSpace(genView.Body))
+		viewDiff.Changes["body"] = difftypes.ChangeText(strings.TrimSpace(dbView.Body), strings.TrimSpace(genView.Body))
 	}
 
 	// The declaration states every option the view holds, so an option the
@@ -930,8 +927,7 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 	// a check option it leaves out is. Two spellings of one value are the same
 	// option: the server stores `security_invoker = on` as written.
 	if !viewoptions.Equal(genView.Options, dbView.Options) {
-		viewDiff.Changes[difftypes.OptionsChange] = fmt.Sprintf("%s -> %s",
-			viewoptions.Describe(dbView.Options), viewoptions.Describe(genView.Options))
+		viewDiff.Changes[difftypes.OptionsChange] = difftypes.ChangeText(viewoptions.Describe(dbView.Options), viewoptions.Describe(genView.Options))
 	}
 
 	// The same words decide whether a view asks for WITH CHECK OPTION, and at
@@ -942,7 +938,7 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 	// as the declared CASCADED one hides a check the database does not make.
 	held := checkOptionLevel(sqlutil.CheckOptionRequestsCheck(dbView.CheckOption), sqlutil.CheckOptionIsLocal(dbView.CheckOption))
 	if declared := checkOptionLevel(genView.WithCheck, genView.LocalCheck); declared != held {
-		viewDiff.Changes["with_check"] = held + " -> " + declared
+		viewDiff.Changes["with_check"] = difftypes.ChangeText(held, declared)
 	}
 	if comparisonOf(dialect).ViewSQLSecurity {
 		// A declaration that names no mode states the server default, DEFINER,
@@ -958,10 +954,10 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 		declared := mysqlviewsecurity.Effective(genView.Security)
 		held := mysqlviewsecurity.Effective(dbView.Security)
 		if declared != held {
-			viewDiff.Changes["security"] = held + " -> " + declared
+			viewDiff.Changes["security"] = difftypes.ChangeText(held, declared)
 		}
 	} else if genView.Security != "" {
-		viewDiff.Changes["security"] = "(unsupported) -> " + genView.Security
+		viewDiff.Changes["security"] = difftypes.ChangeText("(unsupported)", genView.Security)
 	}
 
 	// The view's own WITH clause. A view that gains or loses SCHEMABINDING is a
@@ -969,8 +965,7 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 	// indexed view requires it -- so a change here has to be planned rather
 	// than tolerated (stokaro/ptah#2125).
 	if !sameViewAttributes(genView.Attributes, dbView.Attributes) {
-		viewDiff.Changes["attributes"] = fmt.Sprintf("%s -> %s",
-			renderViewAttributes(dbView.Attributes), renderViewAttributes(genView.Attributes))
+		viewDiff.Changes["attributes"] = difftypes.ChangeText(renderViewAttributes(dbView.Attributes), renderViewAttributes(genView.Attributes))
 	}
 
 	return viewDiff
@@ -1079,14 +1074,13 @@ func materializedViewDefinitions(
 
 	declared, stored := MaterializedViewQuery(genView.Body, dialect), MaterializedViewQuery(dbView.Body, dialect)
 	if !declaredBodyEqual(declared, stored, dialect, dbView.Schema, bodies) {
-		viewDiff.Changes["body"] = fmt.Sprintf("%s -> %s", strings.TrimSpace(dbView.Body), strings.TrimSpace(genView.Body))
+		viewDiff.Changes["body"] = difftypes.ChangeText(strings.TrimSpace(dbView.Body), strings.TrimSpace(genView.Body))
 	}
 
 	// Storage parameters are compared as a view's options are; see
 	// viewDefinitions. A change to them alone keeps the view and its rows.
 	if !viewoptions.Equal(genView.Options, dbView.Options) {
-		viewDiff.Changes[difftypes.OptionsChange] = fmt.Sprintf("%s -> %s",
-			viewoptions.Describe(dbView.Options), viewoptions.Describe(genView.Options))
+		viewDiff.Changes[difftypes.OptionsChange] = difftypes.ChangeText(viewoptions.Describe(dbView.Options), viewoptions.Describe(genView.Options))
 	}
 
 	return viewDiff

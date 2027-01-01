@@ -1,7 +1,6 @@
 package compare
 
 import (
-	"fmt"
 	"sort"
 
 	"ptah.run/catalog"
@@ -484,13 +483,13 @@ func RLSPolicyDefinitionsWithDialect(
 	// Compare policy type (FOR clause), folded so an unspecified clause and an
 	// explicit ALL are the same value on both sides (stokaro/ptah#2211).
 	if rlspolicy.Command(genPolicy.PolicyFor) != rlspolicy.Command(dbPolicy.PolicyFor) {
-		policyDiff.Changes["policy_for"] = fmt.Sprintf("%s -> %s", dbPolicy.PolicyFor, genPolicy.PolicyFor)
+		policyDiff.Changes["policy_for"] = difftypes.ChangeText(dbPolicy.PolicyFor, genPolicy.PolicyFor)
 	}
 
 	// Compare target roles (TO clause), folded so an omitted clause and the
 	// PUBLIC the catalog reports for it are one value; see [rlspolicy.Roles].
 	if rlspolicy.Roles(dialect, genPolicy.ToRoles) != rlspolicy.Roles(dialect, dbPolicy.ToRoles) {
-		policyDiff.Changes["to_roles"] = fmt.Sprintf("%s -> %s", dbPolicy.ToRoles, genPolicy.ToRoles)
+		policyDiff.Changes["to_roles"] = difftypes.ChangeText(dbPolicy.ToRoles, genPolicy.ToRoles)
 	}
 
 	// Compare the AS clause. Permissive and restrictive policies combine
@@ -498,8 +497,7 @@ func RLSPolicyDefinitionsWithDialect(
 	// the result -- so a comparison that skipped this reports two policies
 	// equal while one grants what the other withholds (stokaro/ptah#3121).
 	if genPolicy.Restrictive != dbPolicy.Restrictive {
-		policyDiff.Changes["as"] = fmt.Sprintf("%s -> %s",
-			rlspolicy.AsClause(dbPolicy.Restrictive), rlspolicy.AsClause(genPolicy.Restrictive))
+		policyDiff.Changes["as"] = difftypes.ChangeText(rlspolicy.AsClause(dbPolicy.Restrictive), rlspolicy.AsClause(genPolicy.Restrictive))
 	}
 
 	// Compare the two clauses through the textual normalizer. PostgreSQL's
@@ -507,10 +505,10 @@ func RLSPolicyDefinitionsWithDialect(
 	// never wrote, is compared by its owner; see package pgpolicy.
 	declaredUsing, declaredWithCheck := genPolicy.UsingExpression, genPolicy.WithCheckExpression
 	if normalize.Expression(declaredUsing) != normalize.Expression(dbPolicy.UsingExpression) {
-		policyDiff.Changes["using_expression"] = fmt.Sprintf("%s -> %s", dbPolicy.UsingExpression, genPolicy.UsingExpression)
+		policyDiff.Changes["using_expression"] = difftypes.ChangeText(dbPolicy.UsingExpression, genPolicy.UsingExpression)
 	}
 	if normalize.Expression(declaredWithCheck) != normalize.Expression(dbPolicy.WithCheckExpression) {
-		policyDiff.Changes["with_check_expression"] = fmt.Sprintf("%s -> %s", dbPolicy.WithCheckExpression, genPolicy.WithCheckExpression)
+		policyDiff.Changes["with_check_expression"] = difftypes.ChangeText(dbPolicy.WithCheckExpression, genPolicy.WithCheckExpression)
 	}
 
 	return policyDiff

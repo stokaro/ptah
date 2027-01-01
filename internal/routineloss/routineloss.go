@@ -60,7 +60,7 @@ func transactSQLLosses(change difftypes.FunctionDiff) []string {
 	if held, changed := heldParameters(change); changed {
 		dropped = tsqlsignature.DroppedParameters(change.Desired.Parameters, held)
 	}
-	if held, _, changed := strings.Cut(change.Changes["returns"], " -> "); changed {
+	if held, _, changed := difftypes.CutChange(change.Changes["returns"]); changed {
 		dropped = append(dropped, tsqlsignature.DroppedResult(change.Desired.Returns, held)...)
 	}
 	lost := make([]string, 0, len(dropped))

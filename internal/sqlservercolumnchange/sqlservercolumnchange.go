@@ -96,7 +96,7 @@ func ColumnsOf(table difftypes.TableDiff, semantics identifier.Semantics) Column
 // migration that widens the column, and the server refuses it when the
 // rollback runs.
 func indexTakesTypeChange(change string) bool {
-	held, declared, found := strings.Cut(change, " -> ")
+	held, declared, found := difftypes.CutChange(change)
 	if !found {
 		return false
 	}
@@ -519,12 +519,12 @@ func defaultLeaves(diff *difftypes.SchemaDiff, held catalog.Constraint, semantic
 			// A name the declaration gives the default is never the name the
 			// CHECK comes back under: a derived CHECK name is numbered past
 			// every name the schema declares, in any case.
-			if _, declared, renamed := strings.Cut(column.Changes["default_name"], " -> "); renamed && declared != "" {
+			if _, declared, renamed := difftypes.CutChange(column.Changes["default_name"]); renamed && declared != "" {
 				return true
 			}
 			return slices.ContainsFunc([]string{"default", "default_expr"}, func(key string) bool {
 				change, changed := column.Changes[key]
-				_, declared, _ := strings.Cut(change, " -> ")
+				_, declared, _ := difftypes.CutChange(change)
 				return changed && strings.TrimSpace(declared) == ""
 			})
 		}

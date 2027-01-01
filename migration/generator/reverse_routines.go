@@ -73,22 +73,9 @@ func reverseFunctionDiffs(
 ) []difftypes.FunctionDiff {
 	reversed := make([]difftypes.FunctionDiff, len(functionDiffs))
 	for i, functionDiff := range functionDiffs {
-		// For function changes, we need to reverse the direction of changes
-		reversedChanges := make(map[string]string)
-		for key, change := range functionDiff.Changes {
-			// Split "old -> new" and reverse to "new -> old"
-			parts := strings.Split(change, " -> ")
-			if len(parts) == 2 {
-				reversedChanges[key] = parts[1] + " -> " + parts[0]
-			} else {
-				// If format is unexpected, keep as is
-				reversedChanges[key] = change
-			}
-		}
-
 		reversed[i] = difftypes.FunctionDiff{
 			FunctionName: functionDiff.FunctionName,
-			Changes:      reversedChanges,
+			Changes:      reverseChangeMap(functionDiff.Changes),
 			// The replacement renders from the operand, so reversing the change
 			// map without reversing the operand would have the down direction
 			// re-apply the body it is undoing (stokaro/ptah#2315).

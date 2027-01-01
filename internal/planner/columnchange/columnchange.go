@@ -57,7 +57,7 @@ func PreviousDefault(colDiff difftypes.ColumnDiff) (string, bool) {
 			continue
 		}
 		changed = true
-		if before, _, ok := strings.Cut(change, " -> "); ok {
+		if before, _, ok := difftypes.CutChange(change); ok {
 			return strings.TrimSpace(before), true
 		}
 	}
@@ -70,7 +70,7 @@ func PreviousType(diff difftypes.ColumnDiff) string {
 	if diff.PreviousType != "" {
 		return diff.PreviousType
 	}
-	before, _, found := strings.Cut(diff.Changes["type"], " -> ")
+	before, _, found := difftypes.CutChange(diff.Changes["type"])
 	if !found {
 		return ""
 	}
@@ -81,7 +81,7 @@ func PreviousType(diff difftypes.ColumnDiff) string {
 // from the `sequence_type` entry, and two empty strings where the sequence keeps
 // its type.
 func SequenceType(colDiff difftypes.ColumnDiff) (before, after string) {
-	before, after, found := strings.Cut(colDiff.Changes["sequence_type"], " -> ")
+	before, after, found := difftypes.CutChange(colDiff.Changes["sequence_type"])
 	if !found {
 		return "", ""
 	}
@@ -92,7 +92,7 @@ func SequenceType(colDiff difftypes.ColumnDiff) (before, after string) {
 // colDiff records, from its `identity` entry, and empty where the column holds none or
 // the identity does not change.
 func PreviousIdentity(colDiff difftypes.ColumnDiff) string {
-	before, _, found := strings.Cut(colDiff.Changes["identity"], " -> ")
+	before, _, found := difftypes.CutChange(colDiff.Changes["identity"])
 	if !found {
 		return ""
 	}

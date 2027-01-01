@@ -203,10 +203,10 @@ func (h heldOwners) compare(changes map[string]string, kind objectowner.Kind, sc
 		return held
 	}
 	if !known {
-		changes[difftypes.OwnerChange] = "(unknown) -> " + declared
+		changes[difftypes.OwnerChange] = difftypes.ChangeText("(unknown)", declared)
 		return held
 	}
-	changes[difftypes.OwnerChange] = held + " -> " + declared
+	changes[difftypes.OwnerChange] = difftypes.ChangeText(held, declared)
 	return held
 }
 

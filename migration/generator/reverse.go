@@ -5,7 +5,6 @@ package generator
 
 import (
 	"slices"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -404,14 +403,15 @@ func stringSet(values []string) map[string]struct{} {
 	return set
 }
 
+// reverseChangeMap swaps the two sides of every change text. An entry that is
+// no change text, such as the one that says a role's password has to be set,
+// stays as it is.
 func reverseChangeMap(changes map[string]string) map[string]string {
 	reversed := make(map[string]string, len(changes))
 	for key, change := range changes {
-		parts := strings.Split(change, " -> ")
-		if len(parts) == 2 {
-			reversed[key] = parts[1] + " -> " + parts[0]
-		} else {
-			reversed[key] = change
+		reversed[key] = change
+		if before, after, found := difftypes.CutChange(change); found {
+			reversed[key] = difftypes.ChangeText(after, before)
 		}
 	}
 	return reversed

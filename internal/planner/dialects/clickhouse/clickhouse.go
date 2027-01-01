@@ -431,7 +431,7 @@ func (p *Planner) dropTable(name string) ast.Node {
 }
 
 func previousColumnNullable(change string) bool {
-	before, _, ok := strings.Cut(change, " -> ")
+	before, _, ok := difftypes.CutChange(change)
 	return ok && strings.TrimSpace(before) == "true"
 }
 

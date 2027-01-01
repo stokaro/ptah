@@ -696,7 +696,7 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 // replaced by the same default under the declared name, through the batch
 // that reads the old name from the catalog when it runs.
 func sqlServerDefaultRename(table string, modify *ast.ModifyColumnOperation, change string) []ast.Node {
-	held, declared, found := strings.Cut(change, " -> ")
+	held, declared, found := difftypes.CutChange(change)
 	changed := modify.Changed
 	if !found || declared == "" || changed.Type || changed.Default {
 		return nil
@@ -864,7 +864,7 @@ func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
 // no column on its own, so each remedy is a migration written by hand
 // ([columnReplacement]).
 func refuseUnalterableType(tableName string, colDiff difftypes.ColumnDiff) error {
-	changed, _, found := strings.Cut(colDiff.Changes["type"], " -> ")
+	changed, _, found := difftypes.CutChange(colDiff.Changes["type"])
 	current := cmp.Or(strings.TrimSpace(colDiff.PreviousType), strings.TrimSpace(changed))
 	declared := declaredTypeOf(colDiff)
 	table, column := bracketed(tableName), bracketed(colDiff.ColumnName)
@@ -1062,7 +1062,7 @@ func declaredTypeOf(colDiff difftypes.ColumnDiff) string {
 // ([difftypes.ColumnDiff.PreviousType]) and the declared one is what the
 // renderer writes for the declaration, where the change carries them.
 func typeChangeOf(colDiff difftypes.ColumnDiff) (held, declared string, found bool) {
-	held, declared, found = strings.Cut(colDiff.Changes["type"], " -> ")
+	held, declared, found = difftypes.CutChange(colDiff.Changes["type"])
 	if !found {
 		return "", "", false
 	}
@@ -4313,7 +4313,7 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 // previousColumnNullable reads the value before the change out of a boolean
 // change the comparison spells `before -> after`, such as nullable or unique.
 func previousColumnNullable(change string) bool {
-	before, _, ok := strings.Cut(change, " -> ")
+	before, _, ok := difftypes.CutChange(change)
 	return ok && strings.TrimSpace(before) == "true"
 }
 
