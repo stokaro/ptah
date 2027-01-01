@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/postgres"
@@ -28,8 +29,7 @@ func TestReadSchemaContext_RefusedDefaultACLLoweringFailurePath(t *testing.T) {
 	reader := postgres.NewPostgreSQLWireReaderWithCapabilities(db.SQL, "public", platform.CockroachDB, capability.CockroachDB26())
 	schema, err := reader.ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), schema, platform.CockroachDB, runtime)
 	c.Assert(err, qt.IsNil)
 

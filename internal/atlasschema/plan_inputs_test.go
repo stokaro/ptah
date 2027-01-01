@@ -6,16 +6,15 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/renderer"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planapproval"
 )
 
 func TestSavedPlanBindsInputReferencesToApprovalAndReports(t *testing.T) {
 	c := qt.New(t)
 	_, conn, plan := prepareBoundPlan(c)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	refs := []renderer.InputReference{{Source: renderer.InputEnvironment, Name: "DECLARED_INPUT"}}
 	plan.Statements[0].Inputs = refs
 	encoded, err := atlasschema.MarshalPlanFile(plan)

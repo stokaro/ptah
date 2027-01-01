@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
@@ -405,8 +406,7 @@ func TestOrdinaryClickHouseReadRecordsUnsupportedLiveTables(t *testing.T) {
 	c.Assert(schema.UnreadTables, qt.HasLen, 1)
 	c.Assert(schema.UnreadTables[0].Identity.Name.Source, qt.Equals, "k")
 	c.Assert(schema.UnreadTables[0].Reason, qt.Contains, "Kafka")
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "k", StructName: "Queue"}}}
 	semantics := identifier.ForDialect("clickhouse")
 	semantics.DefaultSchema = "analytics"
@@ -427,8 +427,7 @@ func TestRedactedViewDefinitionNeedsManualRollback(t *testing.T) {
 	c.Assert(current.UnmodeledObjects, qt.HasLen, 1)
 	c.Assert(current.UnmodeledObjects[0].DefinitionIncomplete, qt.IsTrue)
 
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{}
 	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)

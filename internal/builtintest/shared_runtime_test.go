@@ -24,7 +24,7 @@ var ownRuntime = map[string]string{
 }
 
 var (
-	inlineRuntime  = regexp.MustCompile(`must\.Must\(builtin\.New\(\)\)`)
+	inlineRuntime  = regexp.MustCompile(`\bbuiltin\.New\(\)`)
 	integrationTag = regexp.MustCompile(`(?m)^//go:build .*\bintegration\b`)
 )
 

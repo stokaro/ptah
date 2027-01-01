@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/migrator"
@@ -117,8 +116,7 @@ func TestSavedPlanWithNativeOperationsRefusesSQLExecution_FailurePath(t *testing
 	c.Assert(err, qt.IsNil)
 	path := filepath.Join(c.TempDir(), "native.plan.json")
 	c.Assert(os.WriteFile(path, encoded, 0o600), qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	_, _, err = atlasschema.ReadPlanDocument(c.Context(), runtime, path)
 	c.Assert(err, qt.ErrorIs, renderer.ErrNativeSQL)
 	complete, format, err := atlasschema.ReadExecutionPlanDocument(c.Context(), runtime, path)

@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
@@ -64,9 +65,9 @@ func options(c *qt.C, runtime generator.Runtime, dialect string, before, after *
 // capture is not changed.
 func TestGeneratorUsesOwnerReversalAndReportsRecoveryLimits(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	after := declaration(c, "fresh")
+	var err error
 	after.FeatureCoverage, err = chschema.RowPolicyCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{
 		{Kind: chschema.RowPolicyKind, Subject: chschema.RowPolicyRef("", "orders", "retained"), Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "this source does not declare the retained policy"}},
 	})
@@ -101,10 +102,10 @@ func TestGeneratorUsesOwnerReversalAndReportsRecoveryLimits(t *testing.T) {
 // declaration, which names no composition, or from the policy as it was.
 func TestGeneratorProjectsImplicitStateFromTheOwner(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	declared := func(policy *chschema.DesiredRowPolicy) *schemamodel.Database {
 		database := declaration(c)
+		var err error
 		database.FeatureObjects, err = schemaext.NewObjects(schemaext.Object{Ref: chschema.RowPolicyRef("", "orders", "tenant"), Value: policy})
 		c.Assert(err, qt.IsNil)
 		return database
@@ -128,8 +129,7 @@ func TestGeneratorProjectsImplicitStateFromTheOwner(t *testing.T) {
 
 func TestGeneratorProjectsOnlyAcceptedColumnChanges(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	before := declaration(c, "tenant")
 	before.Fields = append(before.Fields, schemamodel.Field{StructName: "Order", Name: "retained", Type: "String", Nullable: true})
 	after := declaration(c, "tenant")
@@ -166,8 +166,7 @@ func (r *failingReverser) ReverseChanges(ctx context.Context, request schemaext.
 
 func TestGeneratorPropagatesContextAndSelectedReversalFailure(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	failure := errors.New("owner transport failed")
 	selected := &failingReverser{Runtime: runtime, err: failure}
 	opts := options(c, selected, platform.ClickHouse, declaration(c), declaration(c, "tenant"))

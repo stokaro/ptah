@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -44,8 +44,7 @@ func TestComparisonRefusesMissingSnapshotsBeforeDispatch(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			base, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			base := builtintest.Runtime()
 			runtime := &missingInputRuntime{Runtime: base}
 			diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(t.Context(), test.desired, test.current, nil, runtime)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -77,8 +76,7 @@ func TestCompareSchemasRefusesMissingDocumentsBeforeConversion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			base, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			base := builtintest.Runtime()
 			runtime := &missingInputRuntime{Runtime: base}
 			diff, err := schemadiff.CompareSchemas(t.Context(), test.desired, test.current, "postgres", runtime)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
@@ -91,8 +89,7 @@ func TestCompareSchemasRefusesMissingDocumentsBeforeConversion(t *testing.T) {
 
 func TestComparisonAcceptsExplicitEmptySnapshots(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, &catalog.Database{}, "postgres", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.HasChanges(), qt.IsFalse)

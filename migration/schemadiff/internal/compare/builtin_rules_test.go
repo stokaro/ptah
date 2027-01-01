@@ -1,17 +1,11 @@
 package compare_test
 
 import (
-	"sync"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemacomparison"
-	"ptah.run/engine"
-	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 )
-
-// bundledRuntime is the built-in runtime, assembled once for the package.
-var bundledRuntime = sync.OnceValues(func() (*engine.Runtime, error) { return builtin.New() })
 
 // builtinRules returns the comparison rules the built-in runtime registers for
 // dialect, so a test of an engine's index or expression reading compares with
@@ -22,9 +16,7 @@ func builtinRules(c *qt.C, dialect string) schemacomparison.Rules {
 	if dialect == "" {
 		return schemacomparison.Rules{}
 	}
-	runtime, err := bundledRuntime()
-	c.Assert(err, qt.IsNil)
-	rules, err := runtime.ComparisonRules(dialect)
+	rules, err := builtintest.Runtime().ComparisonRules(dialect)
 	c.Assert(err, qt.IsNil)
 	return rules
 }

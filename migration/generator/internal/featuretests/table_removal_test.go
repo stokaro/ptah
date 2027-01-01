@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
@@ -44,10 +45,10 @@ func tenantPolicy() *chschema.ObservedRowPolicy {
 // capture; one that skips the drop removes it from a copy of the diff only.
 func TestTableRemovalCapturesUnknownOwnedStateBeforePolicy(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	opts := options(c, runtime, platform.ClickHouse, declaration(c, "tenant"), declaration(c, "tenant"))
 	parent := ordersTable()
+	var err error
 	opts.CurrentSchema.FeatureCoverage, err = chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{
 		{Kind: chschema.RowPolicyKind, Subject: parent, Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the roles of row policies were not inspected"}},
 	})
@@ -79,8 +80,7 @@ func TestTableRemovalCapturesUnknownOwnedStateBeforePolicy(t *testing.T) {
 // keeps when the table goes.
 func TestReverseTableRemovalProjectsAcceptedCreation(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := declaration(c, "tenant")
 	current := &catalog.Database{}
 	caps := capability.ForDialect(platform.ClickHouse)
@@ -115,10 +115,10 @@ func TestReverseTableRemovalProjectsAcceptedCreation(t *testing.T) {
 // no policy, and that is known.
 func TestReverseTableRemovalRetainsDeclaredEmptyNamespace(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := declaration(c)
 	current := &catalog.Database{}
+	var err error
 	current.FeatureCoverage, err = chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	c.Assert(err, qt.IsNil)
 	caps := capability.ForDialect(platform.ClickHouse)
@@ -142,11 +142,11 @@ func TestReverseTableRemovalRetainsDeclaredEmptyNamespace(t *testing.T) {
 // policies unknown, rather than the claim the document gained afterwards.
 func TestReverseTableRemovalDoesNotStrengthenAnUndeclaredNamespace(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := declaration(c)
 	desired.FeatureCoverage = schemaext.Coverage{}
 	current := &catalog.Database{}
+	var err error
 	current.FeatureCoverage, err = chschema.RowPolicyCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	c.Assert(err, qt.IsNil)
 	caps := capability.ForDialect(platform.ClickHouse)
@@ -166,8 +166,7 @@ func TestReverseTableRemovalDoesNotStrengthenAnUndeclaredNamespace(t *testing.T)
 
 func TestReverseTableRemovalCapturesAcceptedCommonChildren(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		Tables:      []schemamodel.Table{{Name: "items", StructName: "Item"}},
 		Fields:      []schemamodel.Field{{StructName: "Item", Name: "id", Type: "int", Primary: true}, {StructName: "Item", Name: "quantity", Type: "int"}},
@@ -199,8 +198,7 @@ func TestReverseTableRemovalCapturesAcceptedCommonChildren(t *testing.T) {
 
 func TestReverseTableRemovalOrderUsesCapturedDependencies(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "accounts", StructName: "Account"}, {Name: "projects", StructName: "Project"}},
 		Fields: []schemamodel.Field{
@@ -226,8 +224,7 @@ func TestReverseTableRemovalOrderUsesCapturedDependencies(t *testing.T) {
 // neither the catalog nor the forward diff.
 func TestReverseTableCreationRestoresTheCapturedRemoval(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	opts := options(c, runtime, platform.ClickHouse, declaration(c, "tenant"), &schemamodel.Database{})
 	c.Assert(opts.Diff.TablesRemoved, qt.HasLen, 1)
 	opts.CurrentSchema = &catalog.Database{}
@@ -251,8 +248,7 @@ func TestReverseTableCreationRestoresTheCapturedRemoval(t *testing.T) {
 
 func TestReverseTableCreationRestoresCapturedCommonChildren(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	before := &schemamodel.Database{
 		Tables:      []schemamodel.Table{{Name: "items", StructName: "Item"}},
 		Fields:      []schemamodel.Field{{StructName: "Item", Name: "id", Type: "int", Primary: true}},
@@ -288,8 +284,7 @@ func TestReverseTableCreationRestoresCapturedCommonChildren(t *testing.T) {
 // another. The caller's catalog is not changed.
 func TestTableRestorationDoesNotDescribeUncapturedNamespaces(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	before := declaration(c, "tenant")
 	kept := schemamodel.Table{Name: "kept", StructName: "Kept", Engine: "MergeTree"}
 	field := schemamodel.Field{Name: "id", StructName: "Kept", Type: "UInt64", Primary: true}
@@ -319,8 +314,7 @@ func TestTableRestorationRefusesInvalidCaptures(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
 				Runtime: runtime, Diff: &difftypes.SchemaDiff{TablesRemoved: test.removals}, DesiredSchema: &schemamodel.Database{}, CurrentSchema: &catalog.Database{}, Dialect: "postgres",
 			})

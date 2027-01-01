@@ -18,7 +18,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -480,8 +479,7 @@ func TestStrictCEIgnoresOnlyInspectedPostgresPublicUsageBaseline(t *testing.T) {
 
 func TestPrepareInspectedSchemaRemovesOnlyStrictPostgresBaselines(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	baseline := &catalog.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("plpgsql"),
 			pgextension.ObservedExtension{Schema: "pg_catalog", Version: "1.0"})))),
@@ -517,8 +515,7 @@ func TestPrepareInspectedSchemaRefusesTheUsageOfAnotherPublicSchema(t *testing.T
 	for _, schema := range []string{" public", "PUBLIC"} {
 		t.Run(schema, func(t *testing.T) {
 			c := qt.New(t)
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			other := &catalog.Database{
 				Grants: []catalog.Grant{{
 					Role:       "PUBLIC",

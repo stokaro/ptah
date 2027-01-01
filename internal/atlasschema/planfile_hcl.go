@@ -482,7 +482,7 @@ func (p PlanFile) ForPlanSession(ctx context.Context, runtime safety.Runtime, in
 		return p, nil
 	}
 	if err := sqlutil.VerifyRoutineBodiesEnd(p.HCLMigration, info.Dialect); err != nil {
-		return PlanFile{}, fmt.Errorf("read the statements of plan %q: %w", p.Name, err)
+		return PlanFile{}, fmt.Errorf("read the migration text of plan %q: %w", p.Name, err)
 	}
 	raw := splitPlanStatements(p.HCLMigration, info.Dialect, info.Capabilities)
 	statements, destructive, err := classifyPlanStatements(ctx, runtime, raw, info.Dialect, nil, nil, nil)

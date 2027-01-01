@@ -5,7 +5,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbschema/sqlite"
 	"ptah.run/internal/sqlschema"
@@ -26,8 +25,7 @@ func TestReadKeepsAnExplicitViewColumnList(t *testing.T) {
 	c.Assert(read.Views[0].Body, qt.Equals, `SELECT id AS "the id", a AS amount FROM t`)
 	desired, _, err := sqlschema.Read([]byte(table+";"+view+";"), "sqlite")
 	c.Assert(err, qt.IsNil)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, read, "sqlite", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 0)

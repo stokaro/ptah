@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
@@ -61,8 +60,7 @@ func TestSchemaPlanRatesTheRenderedType(t *testing.T) {
 				Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
 				Fields: []schemamodel.Field{{StructName: "T", Name: "c", Type: test.declared, Nullable: true}},
 			}
-			runtime, err := builtin.New()
-			c.Assert(err, qt.IsNil)
+			runtime := builtintest.Runtime()
 			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, test.current, test.dialect, runtime)
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)

@@ -58,8 +58,7 @@ type User struct {
 	db, err := goschema.ParseFS(builtintest.Annotations(), fsys, "models")
 	c.Assert(err, qt.IsNil)
 
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	rendered, err := renderer.RenderSchema(t.Context(), runtime, renderer.SchemaRequest{
 		Target: "sqlite", Schema: db, Capabilities: capability.ForDialect("sqlite"),
 	})

@@ -27,8 +27,7 @@ import (
 // plan modifies and the reverse plan captures.
 func indexProjectionOptions(c *qt.C) generator.BidirectionalSchemaPlanOptions {
 	c.Helper()
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	table := func(comment string) *schemamodel.Database {
 		return &schemamodel.Database{
 			Tables: []schemamodel.Table{{Name: "items", StructName: "Item", Comment: comment}},
@@ -194,8 +193,7 @@ func TestGeneratorRefusesAmbiguousIndexCapture(t *testing.T) {
 
 func TestGeneratorProjectsIndexVisibilityUnderCapturedIdentityRules(t *testing.T) {
 	c := qt.New(t)
-	runtime, err := builtin.New()
-	c.Assert(err, qt.IsNil)
+	runtime := builtintest.Runtime()
 	before := &schemamodel.Database{
 		Tables:  []schemamodel.Table{{Name: "items", StructName: "Item"}},
 		Fields:  []schemamodel.Field{{StructName: "Item", Name: "id", Type: "INT"}},
