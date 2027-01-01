@@ -3979,6 +3979,7 @@ const describedRoutinePredicate = `
 func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) ([]catalog.Function, error) {
 	functionsQuery := `
 		SELECT
+			p.oid::bigint AS oid,
 			p.proname AS function_name,
 			pg_get_function_arguments(p.oid) AS parameters,
 			pg_get_function_identity_arguments(p.oid) AS identity_arguments,
@@ -4023,13 +4024,16 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 	defer rows.Close()
 
 	var functions []catalog.Function
+	var oids []int64
 	for rows.Next() {
 		var fn catalog.Function
+		var oid int64
 		var properties pgroutine.Properties
 		var identityArguments string
 		var settings string
 		var returnsSet bool
 		err := rows.Scan(
+			&oid,
 			&fn.Name,
 			&fn.Parameters,
 			&identityArguments,
@@ -4066,11 +4070,12 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 		fn.Schema = r.outputSchema(rows.schema)
 		fn.IdentityArguments = &identityArguments
 		functions = append(functions, fn)
+		oids = append(oids, oid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read functions for schema %s: %w", schemaName, err)
 	}
-	if err := r.readSQLStandardBodies(ctx, schemaName, functions); err != nil {
+	if err := r.readSQLStandardBodies(ctx, schemaName, functions, oids); err != nil {
 		return nil, err
 	}
 	// A body read as stored names this database and the OIDs of its
@@ -4087,47 +4092,60 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 	return functions, nil
 }
 
+// sqlStandardBodiesQuery reads the SQL-standard body of every routine of a
+// schema, $1, that has one.
+const sqlStandardBodiesQuery = `
+		SELECT p.oid::bigint AS oid, pg_get_function_sqlbody(p.oid) AS body
+		FROM pg_proc p
+		JOIN pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = $1 AND p.prosqlbody IS NOT NULL`
+
 // readSQLStandardBodies reads the body of every SQL routine in functions whose
 // pg_proc.prosrc is empty: one with a SQL-standard body, `BEGIN ATOMIC ...
 // END` or `RETURN expression`, which PostgreSQL 14 and later keep parsed in
-// prosqlbody instead, and pg_get_function_sqlbody prints.
+// prosqlbody instead, and pg_get_function_sqlbody prints. oids holds the
+// pg_proc oid of each routine of functions, by position. One statement reads
+// the bodies of the whole scope, so the number of statements does not depend
+// on the number of routines.
 //
-// An empty prosrc is not proof of such a body: `CREATE FUNCTION f() RETURNS
-// void LANGUAGE sql AS ”` leaves it empty on every version. The server is
-// asked once, before the first body is read, whether it has
+// An empty prosrc is not proof of such a body: a routine declared over an empty
+// string has one on every version. The server is asked first whether it has
 // pg_get_function_sqlbody, because a query naming a function the server lacks
 // fails as a whole (42883 on PostgreSQL 13). Without it the body stays empty.
 //
 // A body read as the empty string reads nothing: a plan could not tell what
 // the routine depends on, and a rollback would create it with an empty one.
-func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, functions []catalog.Function) error {
-	asked, available := false, false
+func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, functions []catalog.Function, oids []int64) error {
+	unread := make(map[int64]int)
 	for i, fn := range functions {
-		if fn.Body != "" || !strings.EqualFold(fn.Language, "sql") || fn.IdentityArguments == nil {
-			continue
+		if fn.Body == "" && strings.EqualFold(fn.Language, "sql") {
+			unread[oids[i]] = i
 		}
-		if !asked {
-			asked = true
-			if err := r.db.QueryRowContext(ctx,
-				`SELECT to_regproc('pg_catalog.pg_get_function_sqlbody') IS NOT NULL`).Scan(&available); err != nil {
-				return fmt.Errorf("failed to ask whether the server prints SQL-standard bodies: %w", err)
-			}
-		}
-		if !available {
-			return nil
-		}
+	}
+	if len(unread) == 0 {
+		return nil
+	}
+	var available bool
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT to_regproc('pg_catalog.pg_get_function_sqlbody') IS NOT NULL`).Scan(&available); err != nil {
+		return fmt.Errorf("failed to ask whether the server prints SQL-standard bodies: %w", err)
+	}
+	if !available {
+		return nil
+	}
+	err := r.eachRow(ctx, sqlStandardBodiesQuery, schemaName, func(rows *catalogRows) error {
+		var oid int64
 		var body sql.NullString
-		err := r.db.QueryRowContext(ctx, `
-			SELECT pg_get_function_sqlbody(p.oid)
-			FROM pg_proc p
-			JOIN pg_namespace n ON n.oid = p.pronamespace
-			WHERE n.nspname = $1 AND p.proname = $2
-			AND pg_get_function_identity_arguments(p.oid) = $3`,
-			cmp.Or(fn.Schema, schemaName, r.schema), fn.Name, *fn.IdentityArguments).Scan(&body)
-		if err != nil {
-			return fmt.Errorf("failed to read the body of %s: %w", fn.Name, err)
+		if err := rows.Scan(&oid, &body); err != nil {
+			return err
 		}
-		functions[i].Body = strings.TrimSpace(body.String)
+		if i, found := unread[oid]; found {
+			functions[i].Body = strings.TrimSpace(body.String)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to read the SQL-standard bodies of schema %q: %w", schemaName, err)
 	}
 	return nil
 }
