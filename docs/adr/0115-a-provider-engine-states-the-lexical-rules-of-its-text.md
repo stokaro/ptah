@@ -169,3 +169,7 @@ marker or a white space character of an invalid shape, and two rules that read
 the same characters in different ways, such as `dollar_names` beside
 `dollar_parameters`: the lexer would drop one of them without a word, and the
 author of the provider would learn it from a user.
+
+`TestLexicalRulesCarryEveryRuleOfADescriptor` compares the field names of the
+two sections. A rule that the descriptor gains fails it until the message has
+the field or the test names the exception.

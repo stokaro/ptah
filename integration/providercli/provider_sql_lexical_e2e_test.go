@@ -3,6 +3,7 @@
 package providercli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"ptah.run/core/query"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/sqlident"
 )
@@ -23,7 +25,9 @@ import (
 // "backslash-names" an engine fixture-backslash-names whose backtick-quoted
 // names read a backslash escape, "literal-names" an engine
 // fixture-literal-names whose backtick-quoted names read a backslash as
-// itself, and "none" states none.
+// itself, "mysql-text", "clickhouse-text" and "oracle-text" every rule of the
+// built-in dialect, "mysql-base" the MySQL rules without query.lexical-text, and
+// "none" states none.
 func sqlLexicalSpec(c *qt.C, lexical string) providerhost.Spec {
 	c.Helper()
 	return fixtureSpec(c, "sql-lexical", "FIXTURE_LEXICAL="+lexical)
@@ -140,6 +144,116 @@ func TestProviderHostQuotesAndSplitsNamesByTheIdentifierEscapesAProviderStates(t
 			c.Assert(sqlident.Quote(test.engine, name), qt.Equals, test.wantQuoted)
 			c.Assert(rendered, qt.Equals, "SELECT "+test.wantQuoted+" FROM `t`")
 			c.Assert(sqlutil.SplitSQLStatementsForDialect(text, test.engine), qt.DeepEquals, test.wantSplit)
+		})
+	}
+}
+
+// lexicalEngineCLI runs commands against the sql-lexical fixture under an engine
+// of its own name, fixture- and the value of FIXTURE_LEXICAL. A process keeps the
+// rules of an engine's name, so two variants in one test binary need two names.
+func lexicalEngineCLI(c *qt.C, lexical string) (f providerCLI, engine string) {
+	c.Helper()
+	engine = "fixture-" + lexical
+	f = newProviderCLI(c, sqlLexicalSpec(c, lexical))
+	manifest, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion,
+		Providers: []providerconfig.Installation{{Spec: sqlLexicalSpec(c, lexical), Engines: []providerconfig.Engine{{ID: engine}}}}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(f.manifestPath, manifest, 0o600), qt.IsNil)
+	return f, engine
+}
+
+// renderedSchema runs `schema render` over a SQL file of text for the engine of
+// a sql-lexical variant.
+func renderedSchema(c *qt.C, lexical, text string) (stdout, stderr string, exitCode int) {
+	c.Helper()
+	f, engine := lexicalEngineCLI(c, lexical)
+	path := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+	return executeProviderCLI(c.Context(), []string{"schema", "render", "--provider-config", f.manifestPath, "--dialect", engine, "--schema-file", path})
+}
+
+// textRuleSchemas are SQL files that an engine reads by the rules of
+// query.lexical-text: the variant of the fixture that states every rule of a
+// built-in dialect, the table each file creates, and the variant that states
+// the rules of the earlier minors alone.
+var textRuleSchemas = []struct{ name, lexical, earlier, text, table string }{
+	{"a name that begins with a digit", "mysql-text", "mysql-base", "CREATE TABLE 1other (id INTEGER);\n", `"1other"`},
+	{"names that begin with dollar signs", "mysql-text", "mysql-base", "CREATE TABLE $$a (id INTEGER); CREATE TABLE $$b (id INTEGER);\n", `"$$b"`},
+	{"a name that holds U+00A0", "mysql-text", "mysql-base", "CREATE TABLE a\u00a0b (id INTEGER);\n", "\"a\u00a0b\""},
+	{"a comment that # opens", "mysql-text", "mysql-base", "# it's a comment\nCREATE TABLE notes (id INTEGER);\n", `"notes"`},
+	{"a comment that // opens", "clickhouse-text", "backslash-names", "// it's a comment\nCREATE TABLE notes (id INTEGER);\n", `"notes"`},
+	{"white space that Unicode does not list", "clickhouse-text", "backslash-names", "CREATE TABLE\u200bnotes (id INTEGER);\n", `"notes"`},
+}
+
+// TestNativeCLIReadsAProviderEnginesTextByItsTextRules renders SQL schema files
+// that a built-in dialect of the engine's family reads, for an engine whose
+// provider states the same rules.
+func TestNativeCLIReadsAProviderEnginesTextByItsTextRules(t *testing.T) {
+	for _, test := range textRuleSchemas {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			rendered, diagnostics, code := renderedSchema(c, test.lexical, test.text)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			c.Assert(rendered, qt.Contains, "CREATE TABLE "+test.table+` ("id" INTEGER`)
+		})
+	}
+}
+
+// TestNativeCLIReadsAProviderEnginesTextByItsTextRules_FailurePath renders the
+// same files for an engine whose provider states the rules of the earlier
+// minors alone. Each is refused, so the rules are what reads them above.
+func TestNativeCLIReadsAProviderEnginesTextByItsTextRules_FailurePath(t *testing.T) {
+	for _, test := range textRuleSchemas {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, diagnostics, code := renderedSchema(c, test.earlier, test.text)
+			c.Assert(code, qt.Equals, 2)
+			c.Assert(diagnostics, qt.Contains, "error parsing schema file: read SQL schema file")
+		})
+	}
+}
+
+// TestNativeCLIReadsALineCommentToTheLineFeed renders a file whose first comment
+// holds a carriage return. An engine that states that a line feed alone ends a
+// comment keeps the table after it. Without the rule the comment ends at the
+// carriage return, the words after it take the CREATE TABLE with them, and the
+// file declares nothing, without an error.
+func TestNativeCLIReadsALineCommentToTheLineFeed(t *testing.T) {
+	const text = "-- a comment\rwith a carriage return\nCREATE TABLE notes (id INTEGER);\n"
+	for _, test := range []struct {
+		lexical string
+		want    string
+	}{
+		{lexical: "mysql-text", want: "Found 1 tables, 1 fields"},
+		{lexical: "mysql-base", want: "Found 0 tables, 0 fields"},
+	} {
+		t.Run(test.lexical, func(t *testing.T) {
+			c := qt.New(t)
+			rendered, diagnostics, code := renderedSchema(c, test.lexical, text)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			c.Assert(rendered+diagnostics, qt.Contains, test.want)
+		})
+	}
+}
+
+// TestNativeCLIReadsTheStringQuotesOfAProviderEngine reads Oracle's q'[...]' and
+// ClickHouse's curly quotes as one default each, with the semicolon inside. The
+// fixture's renderer takes no default, so the error that comes from it shows
+// that the parser read the literal whole: without the rule the document is
+// refused where the literal stands.
+func TestNativeCLIReadsTheStringQuotesOfAProviderEngine(t *testing.T) {
+	const alternative, curly = "CREATE TABLE notes (id INTEGER, v TEXT DEFAULT q'[a;'b]');\n", "CREATE TABLE notes (id INTEGER, v TEXT DEFAULT \u2018x;y\u2019);\n"
+	for _, test := range []struct{ name, lexical, text, want string }{
+		{"alternative quotes", "oracle-text", alternative, "error rendering fixture-oracle-text schema"},
+		{"alternative quotes without the rule", "mysql-base", alternative, "error parsing schema file: read SQL schema file"},
+		{"curly quotes", "clickhouse-text", curly, "error rendering fixture-clickhouse-text schema"},
+		{"curly quotes without the rule", "backslash-names", curly, "error parsing schema file: read SQL schema file"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, diagnostics, code := renderedSchema(c, test.lexical, test.text)
+			c.Assert(code, qt.Equals, 2)
+			c.Assert(diagnostics, qt.Contains, test.want)
 		})
 	}
 }

@@ -482,9 +482,17 @@ are told the engine's switches, as a PostgreSQL-family engine's is. The
 engine's `query_dialect` states them in `lexical`, with the names of a dialect
 descriptor's lexical section: escape strings, continued and Unicode strings,
 nested block comments, backslash escapes, a `--` that needs a space,
-executable comments, bracketed names and names that begin with `#`. The
-message has no line comment markers, so the text of such an engine has no `#`
-comments: a `#` is an operator character.
+executable comments, bracketed names and names that begin with `#`.
+
+`query.lexical-text` adds the rest of that section: the comment markers beside
+`--`, a line comment that a line feed alone ends, Oracle's `q'[...]'`, curly
+quotes, ClickHouse's string escapes, white space outside ASCII, and names that
+hold a dollar sign, begin with a digit or hold any character outside ASCII. An
+engine that is compatible with MySQL states a `#` comment this way. A `#` it does
+not state is an operator character. The feature needs provider contract 26.10. An
+older Ptah can misread a file that depends on one of these rules, and plan to
+drop a table whose `CREATE TABLE` it lost. So such a provider sets its minimum
+contract to 26.10, and an older Ptah refuses to start it.
 
 While the
 provider is selected, every reader above reads the engine's text by them, and
