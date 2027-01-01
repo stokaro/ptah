@@ -8,6 +8,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -225,6 +226,8 @@ func TestStoredWriteReasons_HappyPath(t *testing.T) {
 	}{
 		{name: "a negotiated reason", hostFeatures: storesBoth, reason: storeReason, want: storeReason, carried: true, suffix: ": " + storeReason},
 		{name: "a malformed reason", hostFeatures: storesBoth, reason: "refused\nby the store", want: malformedReason, carried: true, suffix: ": " + malformedReason},
+		{name: "a reason longer than a metadata receipt may be", hostFeatures: storesBoth, reason: strings.Repeat("x", provider.MaxMetadataBytes+1),
+			want: malformedReason, carried: true, suffix: ": " + malformedReason},
 		{name: "a host that does not list the feature", hostFeatures: storesAlone, reason: storeReason},
 	} {
 		t.Run(test.name, func(t *testing.T) {

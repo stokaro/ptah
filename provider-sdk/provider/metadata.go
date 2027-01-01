@@ -166,9 +166,10 @@ func ValidateMutateMetadataRequest(request *protocol.MutateMetadataRequest) erro
 }
 
 // validateMetadataResult binds every receipt to its exact request. It accepts a
-// diagnostic of any shape, for the reason [ValidateHistoryResult] does.
+// diagnostic of any shape and length, for the reason [ValidateHistoryResult]
+// does, so the bound on a receipt leaves the diagnostic out.
 func validateMetadataResult(scope *protocol.MetadataScope, requestID string, result *protocol.MetadataResult) error {
-	if result == nil || !proto.Equal(scope, result.GetScope()) || requestID != result.GetRequestId() || proto.Size(result) > MaxMetadataBytes {
+	if result == nil || !proto.Equal(scope, result.GetScope()) || requestID != result.GetRequestId() || oversizedReceipt(result) {
 		return fmt.Errorf("%w: metadata receipt changed request identity", ErrProtocol)
 	}
 	switch result.GetOutcome() {
@@ -180,6 +181,17 @@ func validateMetadataResult(scope *protocol.MetadataScope, requestID string, res
 		return fmt.Errorf("%w: inconsistent metadata deletion receipt", ErrProtocol)
 	}
 	return nil
+}
+
+// oversizedReceipt reports a receipt that exceeds MaxMetadataBytes without its
+// diagnostic. Only a receipt that exceeds it with the diagnostic is copied.
+func oversizedReceipt(result *protocol.MetadataResult) bool {
+	if proto.Size(result) <= MaxMetadataBytes {
+		return false
+	}
+	facts := proto.CloneOf(result)
+	facts.Diagnostic = nil
+	return proto.Size(facts) > MaxMetadataBytes
 }
 
 // ValidatePrepareMetadataResult refuses preparation receipts claiming deletion.
