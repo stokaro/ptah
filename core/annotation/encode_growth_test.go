@@ -1,6 +1,7 @@
 package annotation_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -12,50 +13,57 @@ import (
 	"ptah.run/internal/testutils"
 )
 
-// answeredSchema is a schema of n fields whose owner adds an attribute to each
-// and types each, and the set that encodes it.
-func answeredSchema(n int) (annotation.Set, annotation.EncodeRequest) {
+// steadyEncoder answers every request with the same result and keeps nothing.
+type steadyEncoder struct{ result annotation.EncodeResult }
+
+func (e steadyEncoder) EncodeAnnotations(context.Context, annotation.EncodeRequest) (annotation.EncodeResult, error) {
+	return e.result, nil
+}
+
+// answeringFields is a request of n fields, and the set whose owner adds an
+// attribute to every step-th of them, claims its option and gives it a type.
+func answeringFields(n, step int) (annotation.Set, annotation.EncodeRequest) {
 	table := annotation.Table{Name: "t", Struct: "T"}
 	levels := must.Must(schemaext.NewFacets(&level{Value: "high"}))
+	options := map[string]string{"fill": "70"}
 	request := annotation.EncodeRequest{Tables: annotation.Tables{table}}
 	var result annotation.EncodeResult
 	for i := range n {
 		slot := annotation.Slot{Directive: "ptah:schema:field", Table: table, Name: fmt.Sprintf("column_%06d", i)}
-		request.Slots = append(request.Slots, annotation.SlotFacets{Slot: slot, Facets: levels, Options: map[string]string{"fill": "70"}})
+		request.Slots = append(request.Slots, annotation.SlotFacets{Slot: slot, Facets: levels, Options: options})
 		request.Fields = append(request.Fields, annotation.FieldDeclaration{Slot: slot, Type: "string"})
+	}
+	for i := 0; i < n; i += step {
+		slot := request.Slots[i].Slot
 		result.Attributes = append(result.Attributes, annotation.SlotAttributes{Slot: slot, Options: []string{"fill"},
 			Attributes: []annotation.EncodedAttribute{{Name: "platform.mysql.level", Value: "high"}}})
 		result.FieldTypes = append(result.FieldTypes, annotation.FieldType{Slot: slot, Name: "string"})
 	}
 	var handed []annotation.EncodeRequest
 	owner := optioned("example.org/levels", &handed, result)
+	owner.Encoder = steadyEncoder{result: result}
 	for i := range owner.Attributes {
 		owner.Attributes[i].Directive = "ptah:schema:field"
 	}
 	return must.Must(annotation.NewSet(owner)), request
 }
 
-// TestSet_Encode_CostGrowsWithTheDeclarations checks an owner's answer for
-// every column of a large schema at the cost of the same columns in many small
-// schemas. MySQL reports a character set for each text column, so its owner
-// answers for nearly all of them.
-func TestSet_Encode_CostGrowsWithTheDeclarations(t *testing.T) {
+// TestSet_Encode_AnswersCostLittle encodes one large schema twice: with an
+// owner that answers for a tenth of its fields, and with one that answers for a
+// few. Looking an answer's field up is cheap beside handing the owner the
+// schema, so both cost about the same. A scan of the schema for each answer
+// makes the first cost many times as much. MySQL reports a character set for
+// each text column, so its owner answers for nearly every field.
+func TestSet_Encode_AnswersCostLittle(t *testing.T) {
 	c := qt.New(t)
-	const schemas, fields = 16, 1000
-	large, whole := answeredSchema(schemas * fields)
-	small, part := answeredSchema(fields)
-	encode := func(set annotation.Set, request annotation.EncodeRequest) {
-		must.Must(set.Encode(t.Context(), request))
+	const fields, limit = 32_000, 8
+	talkative, request := answeringFields(fields, 10)
+	quiet, _ := answeringFields(fields, 1000)
+	encode := func(set annotation.Set) func() {
+		return func() { must.Must(set.Encode(t.Context(), request)) }
 	}
 
-	ratio := testutils.CostRatio(
-		func() { encode(large, whole) },
-		func() {
-			for range schemas {
-				encode(small, part)
-			}
-		},
-	)
+	ratio := testutils.CostRatio(limit, encode(talkative), encode(quiet))
 
-	c.Assert(ratio < schemas/3, qt.IsTrue, qt.Commentf("one schema of %d fields costs %.1f times as much as %d of %d", schemas*fields, ratio, schemas, fields))
+	c.Assert(ratio < limit, qt.IsTrue, qt.Commentf("answers for a tenth of %d fields cost %.1f times as much as for a few", fields, ratio))
 }

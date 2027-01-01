@@ -12,9 +12,9 @@ import (
 	"ptah.run/internal/testutils"
 )
 
-// answeredDocument is a document of n columns whose owner adds an attribute to
-// each, and the set that encodes it.
-func answeredDocument(n int) (hclext.Set, hclext.EncodeRequest) {
+// answeringColumns is a document of n columns, and the set whose owner adds an
+// attribute to every step-th of them.
+func answeringColumns(n, step int) (hclext.Set, hclext.EncodeRequest) {
 	facets := must.Must(schemaext.NewFacets(&widget{kind: "example.org/a/x"}))
 	table := hclext.Table{Name: "t"}
 	var request hclext.EncodeRequest
@@ -22,33 +22,29 @@ func answeredDocument(n int) (hclext.Set, hclext.EncodeRequest) {
 	for i := range n {
 		slot := hclext.Slot{Kind: hclext.SlotColumn, Table: table, Name: fmt.Sprintf("column_%06d", i)}
 		request.Columns = append(request.Columns, hclext.SlotFacets{Slot: slot, Facets: facets})
-		answers = append(answers, hclext.SlotAttributes{Slot: slot, Attributes: []hclext.EncodedAttribute{
+	}
+	for i := 0; i < n; i += step {
+		answers = append(answers, hclext.SlotAttributes{Slot: request.Columns[i].Slot, Attributes: []hclext.EncodedAttribute{
 			{Name: "charset", Value: hclext.Value{Kind: hclext.String, Text: "utf8mb4"}}}})
 	}
-	set := must.Must(hclext.NewSet(encodingExtension("example.org/a", "example.org/a/x", slotEncoder{slots: answers})))
-	return set, request
+	return must.Must(hclext.NewSet(encodingExtension("example.org/a", "example.org/a/x", slotEncoder{slots: answers}))), request
 }
 
-// TestSet_Encode_CostGrowsWithTheBlocks checks an owner's answer for every
-// column of a large document at the cost of the same columns in many small
-// documents.
-func TestSet_Encode_CostGrowsWithTheBlocks(t *testing.T) {
+// TestSet_Encode_AnswersCostLittle encodes one large document twice: with an
+// owner that answers for a tenth of its columns, and with one that answers for
+// a few. Looking an answer's column up is cheap beside handing the owner the
+// document, so both cost about the same. A scan of the document for each answer
+// makes the first cost many times as much.
+func TestSet_Encode_AnswersCostLittle(t *testing.T) {
 	c := qt.New(t)
-	const documents, columns = 16, 1000
-	large, whole := answeredDocument(documents * columns)
-	small, part := answeredDocument(columns)
-	encode := func(set hclext.Set, request hclext.EncodeRequest) {
-		must.Must(set.Encode(t.Context(), request))
+	const columns, limit = 32_000, 8
+	talkative, document := answeringColumns(columns, 10)
+	quiet, _ := answeringColumns(columns, 1000)
+	encode := func(set hclext.Set) func() {
+		return func() { must.Must(set.Encode(t.Context(), document)) }
 	}
 
-	ratio := testutils.CostRatio(
-		func() { encode(large, whole) },
-		func() {
-			for range documents {
-				encode(small, part)
-			}
-		},
-	)
+	ratio := testutils.CostRatio(limit, encode(talkative), encode(quiet))
 
-	c.Assert(ratio < documents/3, qt.IsTrue, qt.Commentf("one document of %d columns costs %.1f times as much as %d of %d", documents*columns, ratio, documents, columns))
+	c.Assert(ratio < limit, qt.IsTrue, qt.Commentf("answers for a tenth of %d columns cost %.1f times as much as for a few", columns, ratio))
 }
