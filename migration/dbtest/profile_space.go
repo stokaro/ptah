@@ -25,32 +25,40 @@ func byteProfileState(profile *ByteProfile) measurementState {
 	return measurementState{profile.State, profile.Reason}
 }
 
-func sampledPeak(samples []lockSample, get func(lockSample) byteSample, interrupted error) *ByteProfile {
-	var highest int64
-	var firstErr error
-	var observed int
-	for _, sample := range samples {
-		measured := get(sample)
-		if measured.err != nil {
-			if firstErr == nil {
-				firstErr = measured.err
-			}
-			continue
+// byteTally is the highest of the sizes sampled during a step. It keeps no
+// sample.
+type byteTally struct {
+	taken, observed int
+	highest         int64
+	firstErr        error
+}
+
+func (t *byteTally) add(sample byteSample) {
+	t.taken++
+	if sample.err != nil {
+		if t.firstErr == nil {
+			t.firstErr = sample.err
 		}
-		highest = max(highest, measured.bytes)
-		observed++
+		return
 	}
+	t.highest = max(t.highest, sample.bytes)
+	t.observed++
+}
+
+// profile reports the tally. interrupted is the error that stopped the step,
+// where one did.
+func (t *byteTally) profile(interrupted error) *ByteProfile {
 	switch {
-	case observed == 0 && errors.Is(firstErr, profiling.ErrUnsupported):
-		return &ByteProfile{State: MetricUnsupported, Reason: firstErr.Error()}
-	case observed == 0:
-		return &ByteProfile{State: MetricUnavailable, Reason: fmt.Sprintf("no sample succeeded: %v", firstErr)}
+	case t.observed == 0 && errors.Is(t.firstErr, profiling.ErrUnsupported):
+		return &ByteProfile{State: MetricUnsupported, Reason: t.firstErr.Error()}
+	case t.observed == 0:
+		return &ByteProfile{State: MetricUnavailable, Reason: fmt.Sprintf("no sample succeeded: %v", t.firstErr)}
 	case interrupted != nil:
-		return &ByteProfile{State: MetricPartial, Bytes: new(highest), Reason: "the step was interrupted"}
-	case observed < len(samples):
-		return &ByteProfile{State: MetricPartial, Bytes: new(highest), Reason: fmt.Sprintf("%d samples failed: %v", len(samples)-observed, firstErr)}
+		return &ByteProfile{State: MetricPartial, Bytes: new(t.highest), Reason: "the step was interrupted"}
+	case t.observed < t.taken:
+		return &ByteProfile{State: MetricPartial, Bytes: new(t.highest), Reason: fmt.Sprintf("%d samples failed: %v", t.taken-t.observed, t.firstErr)}
 	default:
-		return &ByteProfile{State: MetricMeasured, Bytes: new(highest)}
+		return &ByteProfile{State: MetricMeasured, Bytes: new(t.highest)}
 	}
 }
 

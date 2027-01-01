@@ -1,7 +1,7 @@
 package dbtest
 
-// White-box testing required: lockSpans and lockProfile turn the send and
-// receive times of lock samples into the bounds a profile claims, and the
+// White-box testing required: lockTrace turns the send and receive times of
+// lock samples into the bounds a profile claims, and the
 // public path takes its samples from a live server at times no test controls,
 // so only synthetic samples can pin that arithmetic to the nanosecond. The
 // requirement and limit rules in evaluate act on metric states a live server
@@ -11,10 +11,12 @@ package dbtest
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp"
 
 	"ptah.run/migration/internal/profiling"
 )
@@ -36,6 +38,15 @@ func seen(sent, received int, during string, locks ...profiling.Lock) lockSample
 
 func failedSample(sent, received int) lockSample {
 	return lockSample{sent: at(sent), received: at(received), during: "step 2", err: errors.New("sample failed")}
+}
+
+// traced is the trace of samples in a step that started with before.
+func traced(samples []lockSample, before ...profiling.Relation) *lockTrace {
+	trace := newLockTrace(before)
+	for _, sample := range samples {
+		trace.add(sample)
+	}
+	return trace
 }
 
 func idleInTransaction(lock profiling.Lock) profiling.Lock {
@@ -133,7 +144,7 @@ func TestLockSpans_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := lockSpans(test.samples, keyOf(tableLock), map[uint32]bool{100: true}, nil)
+			got := traced(test.samples, profiling.Relation{ID: 100}).finish(nil).Locks
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
@@ -159,12 +170,64 @@ func TestLockSpans_HeldAfterStatement(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := lockSpans(test.samples, keyOf(tableLock), nil, nil)
+			got := traced(test.samples).finish(nil).Locks
 
 			c.Assert(got, qt.HasLen, 1)
 			c.Assert(got[0].HeldAfterStatement, qt.Equals, test.want)
 		})
 	}
+}
+
+// TestStepSamples_KeepNoSample holds the memory of a long step. Every sample
+// holds all the locks the server lists, and a step takes a hundred in a second,
+// so a sample that stays behind costs megabytes each second on a table with
+// many partitions. A sample that sees the locks the last one saw adds nothing.
+func TestStepSamples_KeepNoSample(t *testing.T) {
+	c := qt.New(t)
+	locks := make([]profiling.Lock, 400)
+	for i := range locks {
+		locks[i] = tableLock
+		locks[i].Relation, locks[i].RelationName = uint32(i+1), "public.p"+strconv.Itoa(i+1)
+	}
+	samples := newStepSamples(nil)
+	samples.add(seen(0, 1, "step 2", locks...))
+	next := seen(10, 11, "step 2", locks...)
+
+	allocations := testing.AllocsPerRun(1000, func() { samples.add(next) })
+
+	c.Assert(allocations, qt.Equals, float64(0))
+	profile := samples.locks.finish(nil)
+	c.Assert(profile.Locks, qt.HasLen, 400)
+	c.Assert(profile.Locks[399].Relation, qt.Equals, "public.p400")
+	c.Assert(profile.Locks[399].Samples, qt.Equals, 1002)
+}
+
+// TestLockTrace_SeparatesAndOrdersLocks lists the locks as the samples first
+// saw them, each with its own spans, and counts a lock a sample lists twice
+// once.
+func TestLockTrace_SeparatesAndOrdersLocks(t *testing.T) {
+	c := qt.New(t)
+	waiting := tableLock
+	waiting.PID, waiting.Granted, waiting.BlockedBy = 8, false, []int{7}
+
+	got := traced([]lockSample{
+		seen(0, 1, "step 2", waiting),
+		seen(10, 12, "step 2", tableLock, waiting, tableLock),
+		seen(20, 21, "step 2", tableLock),
+		seen(30, 31, "step 2", waiting),
+	}).finish(nil).Locks
+
+	type found struct {
+		pid, samples int
+		blockedBy    []int
+	}
+	var locks []found
+	for _, lock := range got {
+		locks = append(locks, found{pid: lock.PID, samples: lock.Samples, blockedBy: lock.BlockedBy})
+	}
+	c.Assert(locks, qt.CmpEquals(cmp.AllowUnexported(found{})), []found{
+		{pid: 8, samples: 2, blockedBy: []int{7}}, {pid: 8, samples: 1, blockedBy: []int{7}}, {pid: 7, samples: 2},
+	})
 }
 
 // TestLockProfile_States reads the state a trace earns. A count is present
@@ -211,7 +274,7 @@ func TestLockProfile_States(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := lockProfile(test.samples, nil, test.interrupted)
+			got := traced(test.samples).finish(test.interrupted)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
