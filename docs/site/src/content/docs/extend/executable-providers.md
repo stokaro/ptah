@@ -896,8 +896,9 @@ readable only by you. Then it writes the install record
 version and holds the executable's SHA-256. The command never runs the
 executable and never edits a manifest. Installing the release the record already
 names downloads no archive, unless the stored executable is missing, was changed
-or lost its execute permission. The command then replaces it. Runs that install
-one provider at the same time,
+or lost its execute permission. The command then replaces it.
+
+Runs that install one provider at the same time,
 in one process or in several, take turns on the lock file
 `ptah/providers/<provider-id>/.install.lock`, so parallel runs of one release
 download it once. An interrupted or parallel run leaves no executable that is

@@ -1460,11 +1460,13 @@ In a SQL document of the engine the host reads a clause that opens with a
 claim's words, matched without regard to case, among the options after the
 column list, up to the next top-level comma or the end of the statement.
 `provider.SQLTableClauseClaim` matches a clause's text to a claim the same way.
+
 White space and comments may stand between the words, so the text a provider
 receives can be `ROW /* 30 days */ TTL 2 MINUTES`. The SDK reads a block
 comment there by the engine's `nested_comments` rule, and accepts either
 reading for an engine that states no lexical rules. A SQL statement claim is
 matched in the same way.
+
 The host sends the clause to `DecodeSource` as a fragment of a `SQL` document:
 `sql_table_clause` holds the claim, the content is the clause's text with its
 opening words, the binding is the table and the subject is that table. Each
