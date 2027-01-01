@@ -93,7 +93,7 @@ const hiddenRowGuard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM syst
 	"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
 	"A row policy, or a table filter in the user''s settings, hides them. " +
-	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead + ";\n"
+	"Run the plan as a user that reads every row, or plan without the scan, with --skip-check-scan or PTAH_SKIP_CHECK_SCAN=1') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead + ";\n"
 
 // heldRowScan is the SELECT that stops the plan when table t holds a row the
 // CHECK name with condition refuses.
@@ -442,6 +442,39 @@ func TestApplyClickHouseTableChecks_StopsWhereALimitCutsTheScanShort(t *testing.
 			c.Assert(applied.ExitCode, qt.Equals, 2, historyComment(applied))
 			c.Assert(applied.Stderr, qt.Matches, "(?s).*code: 158, message: Limit for rows .*")
 			c.Assert(catalogReadBack(c, url, []string{checkConstraints}), qt.DeepEquals, [][]string{{""}})
+		})
+	}
+}
+
+// TestApplyClickHouseTableChecks_APinnedSettingNamesTheWayOut applies a plan that
+// adds a CHECK as a user whose settings pin apply_deleted_mask, which the
+// statement ahead of the scans sets. The server refuses the statement with code
+// 452, and the error names the flag and the variable that plan without the scan.
+// With the flag the same user adds the CHECK.
+func TestApplyClickHouseTableChecks_APinnedSettingNamesTheWayOut(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range clickHouseServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, url)
+			rebuildExec(c, conn, strings.TrimSuffix(createdT, ";\n"))
+			pinned := rebuildUser(c, url, conn)
+			target, err := neturl.Parse(pinned)
+			c.Assert(err, qt.IsNil)
+			rebuildExec(c, conn, "ALTER USER "+target.User.Username()+" SETTINGS apply_deleted_mask = 1 CONST")
+			apply := []string{"schema", "apply", "--db-url", pinned, "--schema-file", writeSchemaSQL(c, checkedT), "--auto-approve"}
+
+			refused := runPtahIn(c, apply...)
+			afterRefused := catalogReadBack(c, url, []string{checkConstraints})
+			unscanned := runPtahIn(c, append(apply, "--skip-check-scan")...)
+
+			c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Matches, "(?s).*code: 452, message: Setting apply_deleted_mask should not be changed.*")
+			c.Assert(refused.Stderr, qt.Contains, "plan without the scan, with --skip-check-scan or PTAH_SKIP_CHECK_SCAN=1")
+			c.Assert(afterRefused, qt.DeepEquals, [][]string{{""}})
+			c.Assert(unscanned.ExitCode, qt.Equals, 0, historyComment(unscanned))
+			c.Assert(catalogReadBack(c, url, []string{checkConstraints}), qt.DeepEquals, [][]string{{"CONSTRAINT t_held CHECK"}})
 		})
 	}
 }

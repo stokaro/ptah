@@ -2407,6 +2407,11 @@ because other sessions write to the table or a merge removes rows. `OPTIMIZE TAB
 Writes can also cover a small number of hidden rows, and the plan then goes on. Run
 it while nobody writes to the table, or as a user that reads every row.
 
+The statement sets `apply_deleted_mask`, `final` and the overflow modes. A settings
+profile that pins one of them to another value refuses it with code 452. Apply as a
+user without that constraint, or plan without the counts, as the end of this section
+describes.
+
 The counts read the whole table twice for each `CHECK` the plan adds, so on a large
 table they cost what two of those `SELECT` statements cost. To find the rows before
 you apply, run the same filter:

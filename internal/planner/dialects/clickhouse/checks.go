@@ -180,7 +180,9 @@ func (p *Planner) hiddenRowGuards(builder objectidentity.Builder, additions []ad
 // from the metadata of the table; [wholeRead] makes the scans fail on one.
 // apply_deleted_mask = 0 counts the rows a lightweight DELETE has hidden and
 // final = 0 those a FINAL of the user's settings leaves out, since total_rows
-// counts both.
+// counts both. The server refuses the statement with code 452 where the user's
+// profile pins one of these settings to another value, and the error prints the
+// statement, so its message names the way to plan without it.
 //
 // A table that receives writes is no reason to stop, and two counts of it never
 // describe one moment. So the statement takes the stored count on both sides of
@@ -229,7 +231,7 @@ func hiddenRowGuard(table string) string {
 		chcolumn.StringLiteral("cannot add a CHECK to "+table+": the user running the plan does not read every row "+table+" stores, "+
 			"so the scan for rows the CHECK refuses would miss some. "+
 			"A row policy, or a table filter in the user's settings, hides them. "+
-			"Run the plan as a user that reads every row, or plan without the scan"), wholeRead)
+			"Run the plan as a user that reads every row, or plan without the scan, with --skip-check-scan or PTAH_SKIP_CHECK_SCAN=1"), wholeRead)
 }
 
 // scannedNote is the comment above the ADD CONSTRAINT of a CHECK the plan

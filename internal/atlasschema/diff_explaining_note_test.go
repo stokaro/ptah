@@ -52,7 +52,7 @@ func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing
 		"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = 'shop' AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 		"'cannot add a CHECK to shop.t: the user running the plan does not read every row shop.t stores, so the scan for rows the CHECK refuses would miss some. " +
 		"A row policy, or a table filter in the user''s settings, hides them. " +
-		"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead + ";\n"
+		"Run the plan as a user that reads every row, or plan without the scan, with --skip-check-scan or PTAH_SKIP_CHECK_SCAN=1') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead + ";\n"
 	const add = "ALTER TABLE `shop`.`t` ADD CONSTRAINT `t_held` CHECK (v > 0);\n"
 	const check = "  check \"t_held\" {\n    expr = \"v > 0\"\n  }\n"
 	tests := []struct {

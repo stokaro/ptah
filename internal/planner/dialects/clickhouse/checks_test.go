@@ -92,7 +92,7 @@ const hiddenRowGuard = "SELECT throwIf(ifNull(((SELECT sum(total_rows) FROM syst
 	"((SELECT sum(total_rows) + 0 + 0 + 0 FROM system.tables WHERE database = currentDatabase() AND name = 't' AND engine LIKE '%MergeTree') AS stored4), 0), " +
 	"'cannot add a CHECK to t: the user running the plan does not read every row t stores, so the scan for rows the CHECK refuses would miss some. " +
 	"A row policy, or a table filter in the user''s settings, hides them. " +
-	"Run the plan as a user that reads every row, or plan without the scan') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead
+	"Run the plan as a user that reads every row, or plan without the scan, with --skip-check-scan or PTAH_SKIP_CHECK_SCAN=1') SETTINGS apply_deleted_mask = 0, final = 0, " + wholeRead
 
 // heldRowScan is the SELECT that stops the plan when table t holds a row the
 // CHECK name with condition refuses.
