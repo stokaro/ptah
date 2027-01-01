@@ -61,7 +61,7 @@ func TwoWayFeatures() []string {
 		SQLUndeclaredFeature, RemovalBlockersFeature, CurrentContextFeature, NotDescribedFeature, SecurityAdvisorySnapshotFeature,
 		ReplayTrustFeature, RepeatableRecordFeature, ReservedRepeatableRecordFeature, SQLStatementsFeature, IndexStorageParametersFeature,
 		QueryLexicalIdentifierEscapesFeature, RoundingFeature, RoundingReadingsFeature, AddressBaseFeature, HCLNumbersFeature,
-		MigrationFormatFeature, RenderFileUnitsFeature}
+		MigrationFormatFeature, RenderFileUnitsFeature, QueryLexicalTextFeature}
 }
 
 // ContractError reports a host and a provider that cannot work together:

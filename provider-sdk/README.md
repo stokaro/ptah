@@ -245,7 +245,8 @@ returns to 0.
   Contract 26.8 adds [HCL numbers](#hcl-numbers) and
   [migration formats](#migration-formats).
   Contract 26.9 adds [file units](#file-units).
-  Contract 26.10 adds [the reasons of stored writes](#error-reasons).
+  Contract 26.10 adds [the reasons of stored writes](#error-reasons) and
+  [text rules](#query-builder-spelling).
 - An incompatible change alters what an existing peer relies on: a field
   removed, renumbered, retyped or given another meaning, a field a request
   must now carry, a validator that refuses what an older peer sends, or
@@ -303,7 +304,7 @@ does not oblige a peer to use it.
   `schema.index-storage-parameters`, `query.lexical-identifier-escapes`,
   `engine.rounding`, `engine.rounding-readings`,
   `database.address-base-directory`, `source.hcl-numbers`,
-  `units.migration-format` and `render.file-units`. The
+  `units.migration-format`, `render.file-units` and `query.lexical-text`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
@@ -2517,6 +2518,36 @@ each engine that states the rule list the feature beside `query.lexical`. A
 host that does not list it receives the other lexical rules without this one
 and writes a backslash in a quoted name as itself, so an engine whose names may
 hold one requires contract 26.4 as its minimum.
+
+The fields under `query.lexical-text` (contract 26.10) state how the engine
+spells comments, names, quotes, white space and escapes:
+
+| Field of `QueryLexical` | What the host's lexer reads |
+| --- | --- |
+| `line_comments` | The markers, beside `--`, that open a comment to the end of the line, such as `#` and `//`. A `#` that is not listed is an operator character |
+| `line_comments_end_at_line_feed` | A carriage return is part of a line comment; only a line feed ends it |
+| `alternative_quoting` | `q'[...]'` and `nq'[...]'` are string literals |
+| `unicode_quotes` | U+2018 to U+2019 is a string literal and U+201C to U+201D a quoted name, with no escape inside |
+| `control_and_hex_escapes` | A backslash escape in a string reads as on ClickHouse, such as `\x5f` and `\a`. Needs `backslash_escapes` |
+| `whitespace` | The characters outside ASCII that separate tokens, each once. Empty, the Unicode `White_Space` set |
+| `dollar_names` | A dollar sign is a name character and opens no dollar-quoted string |
+| `digit_leading_names` | A run of digits followed by a name character is one name, such as `1other` |
+| `non_ascii_names` | Every character outside ASCII is a name character, U+00A0 included |
+
+- The provider and each engine that states one of the rules list the feature
+  beside `query.lexical`. A host that does not list it receives the other
+  lexical rules without these, and can refuse a file the engine accepts, so an
+  engine whose text depends on one requires contract 26.10 as its minimum.
+- The SDK refuses a comment marker that is empty, holds a space, is repeated or
+  is `--`, and a `whitespace` character that is ASCII or repeated.
+- The SDK refuses two rules that read the same characters in different ways:
+  `dollar_names` beside a rule of `query.lexical-dollars`, `non_ascii_names`
+  beside `whitespace` or `unicode_quotes`, and `hash_names` beside a comment
+  marker that begins with `#`.
+- A MySQL-compatible engine states `line_comments` with `#`,
+  `line_comments_end_at_line_feed`, `dollar_names`, `digit_leading_names` and
+  `non_ascii_names`, beside `backslash_escapes`, `dash_comment_needs_space` and
+  `executable_comments`.
 
 The SDK conformance tests in `runtime` read pages and resume them, separate an
 empty table from a missing one, type two spellings into one form, render each

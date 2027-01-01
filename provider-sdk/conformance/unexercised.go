@@ -123,6 +123,7 @@ var plannedFeatures = map[string]func(*protocol.ModelPlanning) bool{
 // description are all there is to them.
 var describedFeatures = []string{
 	provider.QueryDialectFeature, provider.QueryLexicalFeature, provider.QueryLexicalDollarsFeature, provider.QueryLexicalIdentifierEscapesFeature,
+	provider.QueryLexicalTextFeature,
 	provider.SecurityAdvisorySnapshotFeature, provider.SQLStatementFactsFeature, provider.RoundingFeature, provider.RoundingReadingsFeature,
 	provider.ConnectionCapabilitySourceFeature, provider.OmissionCountsFeature, provider.DefaultCapabilitiesFeature, provider.ModelPredecessorsFeature,
 	provider.OwnPredecessorsFeature, provider.LinkedReleaseLinesFeature, provider.EnumColumnsFeature, provider.ScopeSelectionsFeature,

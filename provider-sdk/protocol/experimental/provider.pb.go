@@ -6340,8 +6340,50 @@ type QueryLexical struct {
 	// inside a backquoted name. Unset, a backslash in a quoted name is itself.
 	// Contract 26.4, under query.lexical-identifier-escapes.
 	IdentifierBackslashEscapes bool `protobuf:"varint,12,opt,name=identifier_backslash_escapes,json=identifierBackslashEscapes,proto3" json:"identifier_backslash_escapes,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// The fields below are contract 26.10, under query.lexical-text.
+	//
+	// The markers, beside --, that open a comment running to the end of the
+	// line, such as # and //. Each opens one wherever a token may begin,
+	// whatever follows it. A # that is not listed is an operator character, or
+	// begins a name under hash_names.
+	LineComments []string `protobuf:"bytes,13,rep,name=line_comments,json=lineComments,proto3" json:"line_comments,omitempty"`
+	// A line comment ends at a line feed alone, so a carriage return is part of
+	// it. Unset, a carriage return ends one too.
+	LineCommentsEndAtLineFeed bool `protobuf:"varint,14,opt,name=line_comments_end_at_line_feed,json=lineCommentsEndAtLineFeed,proto3" json:"line_comments_end_at_line_feed,omitempty"`
+	// q'[...]' and nq'[...]' are string literals that choose their own closing
+	// delimiter, as Oracle's are.
+	AlternativeQuoting bool `protobuf:"varint,15,opt,name=alternative_quoting,json=alternativeQuoting,proto3" json:"alternative_quoting,omitempty"`
+	// U+2018 opens a string literal that ends at the first U+2019, and U+201C a
+	// quoted name that ends at the first U+201D, with no escape inside either.
+	// Unset, the four are operator characters.
+	UnicodeQuotes bool `protobuf:"varint,16,opt,name=unicode_quotes,json=unicodeQuotes,proto3" json:"unicode_quotes,omitempty"`
+	// A backslash escape in a string literal reads as on ClickHouse: \a \b \e
+	// \f \n \r \t \v and \0 name control characters, \x and two hexadecimal
+	// digits one byte, and \N nothing; before a quote, a slash, an equals sign,
+	// a backslash or a control byte the backslash drops, and before any other
+	// character it stays. Needs backslash_escapes. Unset, backslash_escapes
+	// reads MySQL's C-style escapes.
+	ControlAndHexEscapes bool `protobuf:"varint,17,opt,name=control_and_hex_escapes,json=controlAndHexEscapes,proto3" json:"control_and_hex_escapes,omitempty"`
+	// The characters outside ASCII that the server skips between tokens, each
+	// once, where that set is not the Unicode White_Space set. The ASCII white
+	// space is white space with or without them. Empty, the Unicode White_Space
+	// set.
+	Whitespace string `protobuf:"bytes,18,opt,name=whitespace,proto3" json:"whitespace,omitempty"`
+	// A dollar sign is a name character wherever it stands and opens no
+	// dollar-quoted string, so $$a and root@$ hold names, as on MySQL. Never set
+	// beside heredoc_dollar_tags or dollar_parameters, which read a dollar sign
+	// another way.
+	DollarNames bool `protobuf:"varint,19,opt,name=dollar_names,json=dollarNames,proto3" json:"dollar_names,omitempty"`
+	// A run of digits followed by a name character is one name, so 1other.t
+	// names a table of 1other, as on MySQL. A run followed by an exponent, such
+	// as 1e5, stays a number.
+	DigitLeadingNames bool `protobuf:"varint,20,opt,name=digit_leading_names,json=digitLeadingNames,proto3" json:"digit_leading_names,omitempty"`
+	// Every character outside ASCII is a name character, so none of them is
+	// white space, as on MySQL. Never set beside whitespace or unicode_quotes,
+	// which read some of them another way.
+	NonAsciiNames bool `protobuf:"varint,21,opt,name=non_ascii_names,json=nonAsciiNames,proto3" json:"non_ascii_names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *QueryLexical) Reset() {
@@ -6454,6 +6496,69 @@ func (x *QueryLexical) GetDollarParameters() bool {
 func (x *QueryLexical) GetIdentifierBackslashEscapes() bool {
 	if x != nil {
 		return x.IdentifierBackslashEscapes
+	}
+	return false
+}
+
+func (x *QueryLexical) GetLineComments() []string {
+	if x != nil {
+		return x.LineComments
+	}
+	return nil
+}
+
+func (x *QueryLexical) GetLineCommentsEndAtLineFeed() bool {
+	if x != nil {
+		return x.LineCommentsEndAtLineFeed
+	}
+	return false
+}
+
+func (x *QueryLexical) GetAlternativeQuoting() bool {
+	if x != nil {
+		return x.AlternativeQuoting
+	}
+	return false
+}
+
+func (x *QueryLexical) GetUnicodeQuotes() bool {
+	if x != nil {
+		return x.UnicodeQuotes
+	}
+	return false
+}
+
+func (x *QueryLexical) GetControlAndHexEscapes() bool {
+	if x != nil {
+		return x.ControlAndHexEscapes
+	}
+	return false
+}
+
+func (x *QueryLexical) GetWhitespace() string {
+	if x != nil {
+		return x.Whitespace
+	}
+	return ""
+}
+
+func (x *QueryLexical) GetDollarNames() bool {
+	if x != nil {
+		return x.DollarNames
+	}
+	return false
+}
+
+func (x *QueryLexical) GetDigitLeadingNames() bool {
+	if x != nil {
+		return x.DigitLeadingNames
+	}
+	return false
+}
+
+func (x *QueryLexical) GetNonAsciiNames() bool {
+	if x != nil {
+		return x.NonAsciiNames
 	}
 	return false
 }
@@ -38692,7 +38797,7 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\alexical\x18\x05 \x01(\v2(.ptah.provider.experimental.QueryLexicalR\alexical\x1aF\n" +
 	"\x18DefaultCapabilitiesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\xba\x04\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\xcc\a\n" +
 	"\fQueryLexical\x12+\n" +
 	"\x11backslash_escapes\x18\x01 \x01(\bR\x10backslashEscapes\x12%\n" +
 	"\x0eescape_strings\x18\x02 \x01(\bR\rescapeStrings\x12+\n" +
@@ -38707,7 +38812,18 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\x13heredoc_dollar_tags\x18\n" +
 	" \x01(\bR\x11heredocDollarTags\x12+\n" +
 	"\x11dollar_parameters\x18\v \x01(\bR\x10dollarParameters\x12@\n" +
-	"\x1cidentifier_backslash_escapes\x18\f \x01(\bR\x1aidentifierBackslashEscapes\"j\n" +
+	"\x1cidentifier_backslash_escapes\x18\f \x01(\bR\x1aidentifierBackslashEscapes\x12#\n" +
+	"\rline_comments\x18\r \x03(\tR\flineComments\x12A\n" +
+	"\x1eline_comments_end_at_line_feed\x18\x0e \x01(\bR\x19lineCommentsEndAtLineFeed\x12/\n" +
+	"\x13alternative_quoting\x18\x0f \x01(\bR\x12alternativeQuoting\x12%\n" +
+	"\x0eunicode_quotes\x18\x10 \x01(\bR\runicodeQuotes\x125\n" +
+	"\x17control_and_hex_escapes\x18\x11 \x01(\bR\x14controlAndHexEscapes\x12\x1e\n" +
+	"\n" +
+	"whitespace\x18\x12 \x01(\tR\n" +
+	"whitespace\x12!\n" +
+	"\fdollar_names\x18\x13 \x01(\bR\vdollarNames\x12.\n" +
+	"\x13digit_leading_names\x18\x14 \x01(\bR\x11digitLeadingNames\x12&\n" +
+	"\x0fnon_ascii_names\x18\x15 \x01(\bR\rnonAsciiNames\"j\n" +
 	"\fQueryQuoting\x12\x14\n" +
 	"\x05style\x18\x01 \x01(\tR\x05style\x12\x12\n" +
 	"\x04bare\x18\x02 \x01(\tR\x04bare\x12\x1a\n" +

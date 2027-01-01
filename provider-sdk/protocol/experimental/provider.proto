@@ -555,6 +555,48 @@ message QueryLexical {
   // inside a backquoted name. Unset, a backslash in a quoted name is itself.
   // Contract 26.4, under query.lexical-identifier-escapes.
   bool identifier_backslash_escapes = 12;
+  // The fields below are contract 26.10, under query.lexical-text.
+  //
+  // The markers, beside --, that open a comment running to the end of the
+  // line, such as # and //. Each opens one wherever a token may begin,
+  // whatever follows it. A # that is not listed is an operator character, or
+  // begins a name under hash_names.
+  repeated string line_comments = 13;
+  // A line comment ends at a line feed alone, so a carriage return is part of
+  // it. Unset, a carriage return ends one too.
+  bool line_comments_end_at_line_feed = 14;
+  // q'[...]' and nq'[...]' are string literals that choose their own closing
+  // delimiter, as Oracle's are.
+  bool alternative_quoting = 15;
+  // U+2018 opens a string literal that ends at the first U+2019, and U+201C a
+  // quoted name that ends at the first U+201D, with no escape inside either.
+  // Unset, the four are operator characters.
+  bool unicode_quotes = 16;
+  // A backslash escape in a string literal reads as on ClickHouse: \a \b \e
+  // \f \n \r \t \v and \0 name control characters, \x and two hexadecimal
+  // digits one byte, and \N nothing; before a quote, a slash, an equals sign,
+  // a backslash or a control byte the backslash drops, and before any other
+  // character it stays. Needs backslash_escapes. Unset, backslash_escapes
+  // reads MySQL's C-style escapes.
+  bool control_and_hex_escapes = 17;
+  // The characters outside ASCII that the server skips between tokens, each
+  // once, where that set is not the Unicode White_Space set. The ASCII white
+  // space is white space with or without them. Empty, the Unicode White_Space
+  // set.
+  string whitespace = 18;
+  // A dollar sign is a name character wherever it stands and opens no
+  // dollar-quoted string, so $$a and root@$ hold names, as on MySQL. Never set
+  // beside heredoc_dollar_tags or dollar_parameters, which read a dollar sign
+  // another way.
+  bool dollar_names = 19;
+  // A run of digits followed by a name character is one name, so 1other.t
+  // names a table of 1other, as on MySQL. A run followed by an exponent, such
+  // as 1e5, stays a number.
+  bool digit_leading_names = 20;
+  // Every character outside ASCII is a name character, so none of them is
+  // white space, as on MySQL. Never set beside whitespace or unicode_quotes,
+  // which read some of them another way.
+  bool non_ascii_names = 21;
 }
 // QueryQuoting is the descriptor's quoting section.
 message QueryQuoting {
