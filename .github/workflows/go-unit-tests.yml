@@ -167,11 +167,10 @@ jobs:
       #
       # The patch below is in the cache key: it changes the runtime, and so the
       # build ID of every package that links it. Restored from a stock-runtime
-      # cache, the job would rebuild the whole graph on every run. The key
-      # prefix names this job, so the other Windows job never competes for the
-      # same key. `go.sum` is the last part of the key and not of the
-      # restore key: the build cache is content-addressed, so the newest entry
-      # saved under the same patch is a good start after a dependency change.
+      # cache, the job would rebuild the whole graph on every run. `go.sum` is
+      # the last part of the key and not of the restore key: the build cache is
+      # content-addressed, so the newest entry saved under the same patch is a
+      # good start after a dependency change.
       - name: Set up Go
         id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7

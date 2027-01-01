@@ -66,6 +66,14 @@ const cases = [
     text: ["Safety: unknown", "Plan command: exit 3.", "error: no database"],
   },
   {
+    name: "a plan that fails after its safety report",
+    safety: clean,
+    codes: { PLAN: "3" },
+    verdict: { conclusion: "failure", title: "Ptah migration safety: safe" },
+    status: 3,
+    text: ["Plan command: exit 3.", "Safety command: exit 0."],
+  },
+  {
     name: "a failed generation",
     safety: clean,
     generate: "error: the directory is not writable",

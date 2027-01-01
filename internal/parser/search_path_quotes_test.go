@@ -18,6 +18,7 @@ func TestParse_SearchPathWithAnUnclosedQuote_FailurePath(t *testing.T) {
 	}{
 		{name: "single quote alone", sql: `SET search_path = '`, want: `.*unsupported SET search_path value.*`},
 		{name: "single quote before a name", sql: `SET search_path = 'app`, want: `.*unsupported SET search_path value.*`},
+		{name: "doubled quote at the end", sql: `SET search_path = 'app''`, want: `.*unsupported SET search_path value.*`},
 		{name: "double quote alone", sql: `SET search_path = "`, want: `.*unsupported SET search_path value.*`},
 		{name: "double quote before a name", sql: `SET search_path = app, "other`, want: `.*unsupported SET search_path value.*`},
 	}

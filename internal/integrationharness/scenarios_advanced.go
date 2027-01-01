@@ -83,7 +83,8 @@ func testSchemaDiff(ctx context.Context, conn *dbschema.DatabaseConnection, fixt
 }
 
 // expectSchemaDiff compares the live database with one version of the entities
-// and requires exactly the given table, column and index changes.
+// and requires exactly the given table, column and index changes, and no change
+// of any other kind.
 func expectSchemaDiff(ctx context.Context, conn *dbschema.DatabaseConnection, vem *VersionedEntityManager, versionDir string, want ...string) error {
 	if err := vem.LoadEntityVersion(versionDir); err != nil {
 		return fmt.Errorf("failed to load entity version %s: %w", versionDir, err)
@@ -106,7 +107,9 @@ func expectSchemaDiff(ctx context.Context, conn *dbschema.DatabaseConnection, ve
 	return nil
 }
 
-// schemaChanges lists the table, column and index changes of a diff, sorted.
+// schemaChanges lists the table, column and index changes of a diff, sorted. A
+// change of another kind, such as a constraint or a view, is one entry with the
+// whole rest of the diff.
 func schemaChanges(diff *difftypes.SchemaDiff) []string {
 	var changes []string
 	for _, table := range diff.TablesAdded {
@@ -131,6 +134,13 @@ func schemaChanges(diff *difftypes.SchemaDiff) []string {
 	}
 	for _, index := range diff.IndexRemovals() {
 		changes = append(changes, "index "+index.TableName+"."+index.Name+" removed")
+	}
+	rest := *diff
+	rest.TablesAdded, rest.TablesRemoved, rest.TablesModified = nil, nil, nil
+	rest.SetIndexAdditions(nil)
+	rest.SetIndexRemovals(nil)
+	if rest.HasChanges() {
+		changes = append(changes, fmt.Sprintf("other changes: %+v", rest))
 	}
 	slices.Sort(changes)
 	return changes

@@ -11,6 +11,7 @@ package schemacensus
 // after a group shared them.
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -77,7 +78,11 @@ func TestEveryCell_GroupedLinesAnswerAsEachLineDoes(t *testing.T) {
 		{name: "render", surface: renderSurface(t.Context(), runtime)},
 		{name: "plan", surface: planSurface(t.Context(), runtime)},
 	}
-	fixture := Fixtures()[0]
+	// PostgreSQL names a NOT NULL constraint from release 18 on, so the lines of
+	// one dialect render and plan this fixture in different ways.
+	at := slices.IndexFunc(Fixtures(), func(fixture Fixture) bool { return fixture.Name == "column-notnull-name" })
+	c.Assert(at >= 0, qt.IsTrue)
+	fixture := Fixtures()[at]
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
