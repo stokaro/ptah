@@ -26,7 +26,7 @@ func documentedCommands(c *qt.C) map[string]string {
 		} `json:"commands"`
 	}
 	c.Assert(json.Unmarshal(raw, &list), qt.IsNil)
-	statuses := map[string]string{}
+	statuses := make(map[string]string, len(list.Commands))
 	for name, command := range list.Commands {
 		statuses[name] = command.Status
 	}
