@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/providerhost"
 	"ptah.run/provider-sdk/provider"
+	transport "ptah.run/provider-sdk/runtime"
 )
 
 // The scope-selections fixture declares a queue, named in a schema, which a
@@ -226,22 +227,17 @@ func TestProviderScopeSelectionsOfTwoEngines(t *testing.T) {
 
 // A scope reads a kind one way whichever engine holds it, so engines that
 // select it differently, or read its names by other rules, are refused, and
-// so is a grant object type two kinds claim.
+// so is a grant object type two kinds claim. The SDK refuses such a provider in
+// its own process, before it serves anything, and the host reports a failed
+// start. TestScopeSelectionsOfTwoEngines_FailurePath of internal/providerhost
+// holds the host to the same rule.
 func TestProviderScopeSelectionsOfTwoEngines_FailurePath(t *testing.T) {
-	refusals := []struct {
-		second string
-		want   string
-	}{
-		{second: "selector", want: `.*invalid scope selections: engines declare the scope selection of example.org/fixture/queue differently`},
-		{second: "rules", want: `.*invalid scope selections: engines declare the scope selection of example.org/fixture/queue differently`},
-		{second: "grant", want: `.*invalid scope selections: grant object type TOPIC names example.org/fixture/queue and example.org/fixture/stream`},
-	}
-	for _, test := range refusals {
-		t.Run(test.second, func(t *testing.T) {
+	for _, second := range []string{"selector", "rules", "grant"} {
+		t.Run(second, func(t *testing.T) {
 			c := qt.New(t)
-			host, err := startSelections(c, test.second)
-			c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
-			c.Assert(err, qt.ErrorMatches, test.want)
+			host, err := startSelections(c, second)
+			c.Assert(err, qt.ErrorIs, transport.ErrStartup)
+			c.Assert(err, qt.ErrorMatches, `.*a provider that refuses its own description prints the reason and exits`)
 			c.Assert(host, qt.IsNil)
 		})
 	}
