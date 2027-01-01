@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"ptah.run/provider-sdk/internal/sqlreading"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -327,7 +328,7 @@ func validateSQLTables(identifiers *protocol.ComparisonIdentifiers, result *prot
 // views, sequences, roles and grants by the rules of a declaration. A view
 // shares the table namespace of the rules, so it cannot take a table's name. A
 // role may list a group again, as a document with two GRANT statements states
-// it; see WithoutRepeatedMemberships.
+// it.
 func validateSQLObjects(identifiers *protocol.ComparisonIdentifiers, result *protocol.SQLSchema) error {
 	if err := validateNamespaceDeclarations(result.GetNamespaces()); err != nil {
 		return err
@@ -343,38 +344,7 @@ func validateSQLObjects(identifiers *protocol.ComparisonIdentifiers, result *pro
 	for _, table := range result.GetTables() {
 		relations.add(qualified(table.GetSchema(), table.GetName()))
 	}
-	return validateCommonDeclarations(identifiers, relations, WithoutRepeatedMemberships(result))
-}
-
-// WithoutRepeatedMemberships returns a SQL reading whose roles list each group
-// once, at its first place, and result itself when no role repeats one. A
-// document may grant one group to a role twice, which states one membership.
-// A reading may say so, and the declaration a host sends back may not, so the
-// SDK's client and server pass each reading through this function. result is
-// never changed.
-func WithoutRepeatedMemberships(result *protocol.SQLSchema) *protocol.SQLSchema {
-	repeats := func(role *protocol.SQLRole) bool {
-		return len(distinctGroups(role.GetMemberOf())) != len(role.GetMemberOf())
-	}
-	if !slices.ContainsFunc(result.GetRoles(), repeats) {
-		return result
-	}
-	result = proto.CloneOf(result)
-	for _, role := range result.GetRoles() {
-		role.MemberOf = distinctGroups(role.GetMemberOf())
-	}
-	return result
-}
-
-// distinctGroups is groups without the later copies of a name.
-func distinctGroups(groups []string) []string {
-	var distinct []string
-	for _, group := range groups {
-		if !slices.Contains(distinct, group) {
-			distinct = append(distinct, group)
-		}
-	}
-	return distinct
+	return validateCommonDeclarations(identifiers, relations, sqlreading.WithoutRepeatedMemberships(result))
 }
 
 // validateSQLCommonAdditions refuses the fields contract 25.3 adds to a role

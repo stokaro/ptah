@@ -253,11 +253,12 @@ returns to 0.
   must now carry, a validator that refuses what an older peer sends, or
   another outcome for the same reply. It raises the major. Making
   `Execution.applied_count` count something else would be one; so would
-  refusing a reply that contract 25.0 accepts.
-- A check that starts to refuse what was never valid corrects the SDK and keeps
-  the version, such as one that refuses a grant on an object without a name.
-  The release notes name each such check, because a provider that sends such a
-  reply stops working with a newer host.
+  refusing a reply that the README of an earlier release allows.
+- A check keeps the version when it starts to refuse what that README already
+  excluded, such as a grant on an object without a name, or a read that cannot
+  be told from an endless one, such as an unfinished page that repeats the token
+  of its request. The release notes name each such check, because a provider
+  that sends such a reply stops working with a newer host.
 - A release that changes only Go API keeps the contract version.
 
 **Additions are negotiated in both directions.** A minor adds vocabulary; it

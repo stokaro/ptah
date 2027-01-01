@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"ptah.run/provider-sdk/internal/sqlreading"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -21,7 +22,7 @@ func (c *Client) ReadSQLSchema(ctx context.Context, request *protocol.ReadSQLSch
 	if err != nil {
 		return nil, err
 	}
-	return provider.WithoutRepeatedMemberships(result), nil
+	return sqlreading.WithoutRepeatedMemberships(result), nil
 }
 
 func (s *serverAdapter) ReadSQLSchema(ctx context.Context, request *protocol.ReadSQLSchemaRequest) (*protocol.SQLSchema, error) {
@@ -32,5 +33,5 @@ func (s *serverAdapter) ReadSQLSchema(ctx context.Context, request *protocol.Rea
 	if err != nil {
 		return nil, err
 	}
-	return provider.WithoutRepeatedMemberships(result), nil
+	return sqlreading.WithoutRepeatedMemberships(result), nil
 }

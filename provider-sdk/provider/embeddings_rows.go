@@ -400,7 +400,7 @@ func ValidateEmbeddingVerificationPageReply(request *protocol.ReadEmbeddingVerif
 		return fmt.Errorf("%w: verification page completion disagrees with its next page token", ErrProtocol)
 	}
 	if !result.GetComplete() && result.GetNextPageToken() == request.GetPageToken() {
-		return fmt.Errorf("%w: unfinished verification page repeats the page token of its request, so the walk makes no progress", ErrProtocol)
+		return fmt.Errorf("%w: unfinished verification page repeats the page token of its request", ErrProtocol)
 	}
 	finished := make(map[string]bool)
 	previous := ""

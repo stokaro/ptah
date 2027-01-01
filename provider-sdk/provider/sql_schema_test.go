@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/protobuf/proto"
 
+	"ptah.run/provider-sdk/internal/sqlreading"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -363,12 +364,12 @@ func TestSQLSchemaKeepsARepeatedMembershipOnce(t *testing.T) {
 	result.Traces = append(result.Traces, sqlTrace("one", protocol.SQLObjectTrace_ROLES, 1))
 	c.Assert(provider.ValidateSQLSchema(description, request, result), qt.IsNil)
 
-	merged := provider.WithoutRepeatedMemberships(result)
+	merged := sqlreading.WithoutRepeatedMemberships(result)
 
 	c.Assert(merged.Roles[0].MemberOf, qt.DeepEquals, []string{"g", "h"})
 	c.Assert(merged.Roles[1].MemberOf, qt.DeepEquals, []string{"g"})
 	c.Assert(result.Roles[0].MemberOf, qt.DeepEquals, []string{"g", "h", "g"})
-	c.Assert(provider.WithoutRepeatedMemberships(merged), qt.Equals, merged)
+	c.Assert(sqlreading.WithoutRepeatedMemberships(merged), qt.Equals, merged)
 	declaration := prepareRequest()
 	declaration.Identifiers = request.Identifiers
 	declaration.Declared = &protocol.DeclaredCommonObjects{Roles: merged.Roles}
