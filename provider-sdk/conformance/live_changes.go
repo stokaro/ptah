@@ -145,6 +145,8 @@ func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Sess
 		// A changed read is evidence that the prefix ran even if the
 		// provider denies it. Revert it and report both failures, if any.
 		failures = append(failures, "NOT_APPLIED left the database changed")
+	case refused == nil:
+		failures = append(failures, unexpectedTables(after, change.Tables)...)
 	}
 	return append(failures, r.revertChange(cleanup, c, session, before, change, revertID)...)
 }

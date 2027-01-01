@@ -41,7 +41,7 @@ func (r *run) migrationFormats(ctx context.Context) {
 // emptyMigration encodes a file of no units and splits it back.
 func (r *run) emptyMigration(ctx context.Context, request *protocol.EncodeMigrationRequest) []string {
 	where := fmt.Sprintf("the empty %s file of %s, format %s", request.GetDirection(), request.GetEngine(), request.GetFormat())
-	if failures := r.answered(ctx, offlineRPCFor(request), request, false, r.all, r.second); len(failures) != 0 {
+	if failures := r.answered(ctx, offlineRPCFor(request), request, false, r.all, r.second, nil); len(failures) != 0 {
 		return prefixed(where, failures)
 	}
 	encoded, err := invoke(ctx, r, r.all, "EncodeMigration", r.all.client.EncodeMigration, request)
@@ -141,7 +141,7 @@ func (r *run) fileCall(ctx context.Context, engine *protocol.Engine, render *pro
 	request := proto.CloneOf(render)
 	request.Form = protocol.RenderRequest_FILE
 	entry := offlineRPCFor(request)
-	failures := r.answered(ctx, entry, request, false, r.all, r.second)
+	failures := r.answered(ctx, entry, request, false, r.all, r.second, nil)
 	if r.none != nil {
 		failures = append(failures, r.narrowed(ctx, entry, request, false, r.none)...)
 	}

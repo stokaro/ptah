@@ -202,3 +202,11 @@ through the validators.
   SDK refuses, as a host that leaves out one feature may.
   [ADR 0114](0114-a-host-that-lists-no-two-way-feature-is-the-narrowest-host.md)
   decides it.
+- The author may state the reply of an offline call and the tables after a
+  change, and the suite compares them. An expectation is engine knowledge that
+  comes from the author, as the request beside it does, so the decision that
+  the suite holds no fixtures of its own stands.
+- The report names each offered service and feature that the run left out. An
+  empty request proves that a service answers and nothing about what it does.
+- A call during which the process of an executable target ends is a failure,
+  also where the check expects a refusal.

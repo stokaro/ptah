@@ -118,7 +118,7 @@ func (s *serverAdapter) BeginTransaction(ctx context.Context, request *protocol.
 		_, _ = s.server.Transactions.FinishTransaction(cleanup, &protocol.FinishTransactionRequest{
 			SessionId: request.GetSessionId(), TransactionId: request.GetTransactionId(), Action: protocol.FinishTransactionRequest_ROLLBACK,
 		})
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, invalidReply(err)
 	}
 	return proto.CloneOf(result), nil
 }
@@ -139,10 +139,10 @@ func (s *serverAdapter) FinishTransaction(ctx context.Context, request *protocol
 		return nil, err
 	}
 	if err := provider.ValidateTransactionResult(result); err != nil {
-		return nil, status.Error(codes.Internal, "provider returned an invalid transaction outcome")
+		return nil, invalidReply(err)
 	}
 	if err := provider.ValidateTransactionAbort(s.negotiated(), request, result); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, invalidReply(err)
 	}
 	return proto.CloneOf(negotiatedTransaction(s.negotiated(), request.GetAction(), result)), nil
 }

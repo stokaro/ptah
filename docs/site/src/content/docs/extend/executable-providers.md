@@ -895,7 +895,10 @@ readable only by you. Then it writes the install record
 `ptah/providers/<provider-id>/installed-<os>_<arch>.json`, which names that
 version and holds the executable's SHA-256. The command never runs the
 executable and never edits a manifest. Installing the release the record already
-names downloads no archive. Runs that install one provider at the same time,
+names downloads no archive, unless the stored executable is missing, was changed
+or lost its execute permission. The command then replaces it.
+
+Runs that install one provider at the same time,
 in one process or in several, take turns on the lock file
 `ptah/providers/<provider-id>/.install.lock`, so parallel runs of one release
 download it once. An interrupted or parallel run leaves no executable that is
@@ -1025,6 +1028,10 @@ entry then trusts whichever executable is at that path when Ptah launches it.
 A file replaced after review starts without a checksum error. Keep a digest
 on shared machines and in CI. A present value must be a 64-digit hexadecimal
 SHA-256 digest. `ptah providers install` always records and verifies a digest.
+
+`provider_id` is the identity the executable describes, a path with a domain
+first, such as `example.org/fixture`. Ptah refuses an identity without one
+before it starts the executable.
 
 Only environment entries explicitly listed as `NAME=value` reach the provider.
 Database credentials belong in the database address, which travels in the session
@@ -1823,7 +1830,7 @@ preserve these fields in `provider_diagnostic`. Installation checks use `diagnos
 | `provider_version_invalid` | Pass a semantic version such as `0.2.0`. |
 | `provider_download_failed` | Check the network, the proxy and `--download-base-url`, then run `providers install` again. When the GitHub API limit is reached, pass `--version`. |
 | `provider_archive_invalid` | The archive is not a valid provider archive or lacks the executable. Nothing was installed. |
-| `provider_store_failed` | Check the user cache directory and its permissions. |
+| `provider_store_failed` | Check the user cache directory, its permissions and its free space. |
 | `provider_store_invalid` | The install record cannot be used. Run `ptah providers install <engine>` to replace it. |
 | `provider_unknown_engine` | Name an engine from `ptah providers list`. |
 | `provider_disabled` | Enable the intended installation explicitly. |

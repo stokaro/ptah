@@ -108,6 +108,7 @@ func conforming() map[string]conformance.Status {
 		"live.changes.notes":           conformance.Passed,
 		"live.refused":                 conformance.Passed,
 		"live.calls":                   conformance.NotApplicable,
+		"services.exercised":           conformance.NotApplicable,
 		"reasons.negotiated":           conformance.Passed,
 		"reasons.redacted":             conformance.Passed,
 	}

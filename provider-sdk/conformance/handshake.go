@@ -55,7 +55,7 @@ func (r *run) describeOnce(ctx context.Context, request *protocol.DescribeReques
 func (r *run) refusedDescribe(ctx context.Context, id string, request *protocol.DescribeRequest) {
 	reply, err := r.describeOnce(ctx, request)
 	switch {
-	case errors.Is(err, errNotStarted):
+	case unanswered(err):
 		r.add(id, Failed, err.Error())
 	case err == nil:
 		r.add(id, Failed, fmt.Sprintf("Describe answered with the description of %s", reply.GetProviderId()))
@@ -77,7 +77,7 @@ func (r *run) hostFeatures(ctx context.Context) {
 		request := listedAll().request(r.config.RequiredFeatures)
 		request.HostFeatures = listed
 		switch _, err := r.describeOnce(ctx, request); {
-		case errors.Is(err, errNotStarted):
+		case unanswered(err):
 			failures = append(failures, err.Error())
 		case err == nil:
 			failures = append(failures, fmt.Sprintf("Describe accepted the host features %q", listed))
@@ -103,7 +103,7 @@ func (r *run) firstMinorHost(ctx context.Context) {
 	refuses := provider.CheckContract(provider.HostContract(request), provider.MinimumContract(r.full)) != nil
 	consistent := narrowsValidly(r.full, r.config.RequiredFeatures, nil)
 	switch {
-	case errors.Is(err, errNotStarted):
+	case unanswered(err):
 		r.add(checkFirstMinorHost, Failed, err.Error())
 	case refuses && err == nil:
 		r.add(checkFirstMinorHost, Failed, "Describe answered a contract 26.0 host although the provider's minimum is "+provider.ContractString(provider.MinimumContract(r.full)))
@@ -214,6 +214,8 @@ func (r *run) withoutFeature(ctx context.Context, feature string) string {
 	defer opened.close()
 	reply, err := r.describe(ctx, opened, p.request(r.config.RequiredFeatures))
 	switch {
+	case unanswered(err):
+		return fmt.Sprintf("under %s: %v", p.name, err)
 	case err != nil && consistent:
 		return fmt.Sprintf("Describe refused %s: %s", p.name, errorText(err))
 	case err != nil:

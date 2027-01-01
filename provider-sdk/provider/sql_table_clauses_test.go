@@ -91,6 +91,20 @@ func TestSQLTableClauses_HappyPath(t *testing.T) {
 		c.Assert(provider.ValidateSourceRequest(d, request), qt.IsNil)
 		c.Assert(provider.ValidateDecodedSource(d, request, result), qt.IsNil)
 	})
+	t.Run("comments may stand between the words", func(t *testing.T) {
+		c := qt.New(t)
+		d, request, _ := tableClauseExchange()
+		claim := d.Engines[0].SqlSchema.TableClauses[0]
+		claim.Words = []string{"ROW", "TTL"}
+		fragment := request.Documents[0].Fragments[0]
+		fragment.SqlTableClause = proto.CloneOf(claim)
+		const sql = "ROW /* 30 days */ TTL 2 MINUTES"
+		fragment.Content = &protocol.SourceFragment_Sql{Sql: sql}
+		fragment.Span = &protocol.SourceSpan{Start: &protocol.SourcePosition{Line: 1, Column: 1},
+			End: &protocol.SourcePosition{ByteOffset: uint64(len(sql)), Line: 1, Column: uint32(len(sql) + 1)}}
+		c.Assert(provider.ValidateSourceRequest(d, request), qt.IsNil)
+		c.Assert(provider.SQLTableClauseClaim(d.Engines[0], sql), qt.Equals, claim)
+	})
 	t.Run("a host that does not list the feature negotiates the claims away", func(t *testing.T) {
 		c := qt.New(t)
 		d, _, _ := tableClauseExchange()

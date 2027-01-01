@@ -134,10 +134,22 @@ const (
 	statementEffectForm
 )
 
+// Commit commits the transaction. database/sql counts a transaction as
+// finished whatever Commit answers, and its Rollback then reaches no driver.
+// So a commit that was refused before it was sent is rolled back here, which
+// frees the provider's transaction and its locks. A commit that was sent
+// keeps its outcome, an unknown one included.
 func (t statementTx) Commit() error {
 	tx := t.conn.tx
 	t.conn.tx = nil
-	return tx.Commit()
+	err := tx.Commit()
+	if err == nil || tx.commitSent() {
+		return err
+	}
+	if rollback := tx.Rollback(); rollback != nil {
+		return errors.Join(err, rollback)
+	}
+	return err
 }
 
 func (t statementTx) Rollback() error {

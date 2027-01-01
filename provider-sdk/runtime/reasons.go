@@ -45,6 +45,21 @@ func ErrorWithReason(code codes.Code, reason string) error {
 	return reasoned.Err()
 }
 
+// uncleanedFailure is the error of a call that failed with err and whose
+// cleanup failed too. It keeps err's code and details, which hold the reason
+// the provider gave, because they say why the call failed and the two can
+// share one cause. cleanup joins the status message, which no host shows.
+func uncleanedFailure(err error, cleanup string) error {
+	failed, isStatus := status.FromError(err)
+	if !isStatus {
+		// As the gRPC server does, so a deadline keeps its code.
+		failed = status.FromContextError(err)
+	}
+	reported := proto.CloneOf(failed.Proto())
+	reported.Message += "; " + cleanup
+	return status.FromProto(reported).Err()
+}
+
 // remoteError turns a failed call into the host's error. A cancellation and
 // a deadline become the context's errors. Any other code reads "provider
 // <operation> failed (<code>)", followed by the provider's reason when the

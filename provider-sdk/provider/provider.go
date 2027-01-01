@@ -121,6 +121,9 @@ func ValidateDescription(value *protocol.Description, required []string) error {
 	if len(names) == 0 {
 		return fmt.Errorf("%w: provider declares no engines", ErrProtocol)
 	}
+	if err := validateSharedClaims(value); err != nil {
+		return err
+	}
 	for _, feature := range required {
 		if !slices.Contains(value.GetFeatures(), feature) {
 			return fmt.Errorf("%w: required feature %q is unavailable", ErrProtocol, feature)

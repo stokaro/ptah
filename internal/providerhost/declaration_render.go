@@ -180,7 +180,7 @@ type authoredCreation struct {
 
 func (t *target) authoredCreationContext(request renderer.SchemaRequest) (authoredCreation, error) {
 	source := request.Schema
-	namespaces, err := t.declaredNamespaceCreations(source)
+	namespaces, err := t.declaredNamespaceCreations(source, request.Identifiers)
 	if err != nil {
 		return authoredCreation{}, err
 	}

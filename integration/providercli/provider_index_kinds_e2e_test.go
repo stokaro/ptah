@@ -3,6 +3,7 @@
 package providercli_test
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/goschema"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlschema"
 	"ptah.run/engine"
@@ -75,6 +77,69 @@ func TestProviderIndexKindsGo_HappyPath(t *testing.T) {
 	sets, common := treeSets(c, runtime, db)
 	c.Assert(sets, qt.DeepEquals, []string{wantTreeSet})
 	c.Assert(common, qt.DeepEquals, []string{"by_body"})
+}
+
+// typesOnly makes the fixture engine claim its index types and no Go
+// directive, and the header kind "tree".
+const typesOnly = "FIXTURE_TREE_GO=types"
+
+// An engine whose index types are all it reads of a Go source takes part in
+// one as an engine with a directive does: it reads the indexes of its types.
+func TestProviderIndexTypesWithoutADirective_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	runtime := indexKindsProvider(c, typesOnly)
+
+	db, err := goschema.ParseSource(runtime.Annotations(), "docs.go", strings.Replace(indexKindsGoSource, ` fanout="4"`, "", 1))
+
+	c.Assert(err, qt.IsNil)
+	sets, common := treeSets(c, runtime, db)
+	c.Assert(sets, qt.DeepEquals, []string{strings.Replace(wantTreeSet, `,"fanout":4`, "", 1)})
+	c.Assert(common, qt.DeepEquals, []string{"by_body"})
+}
+
+// The same engine receives the header kinds it claims, so a file that does
+// not describe its tree indexes makes no claim about them.
+func TestProviderIndexTypesReceiveTheHeader(t *testing.T) {
+	for _, test := range []struct {
+		name, header string
+		want         schemaext.KnowledgeState
+	}{
+		{name: "a file without a header", want: schemaext.Complete},
+		{name: "a file whose header names the kind", header: "//ptah:schema:notdescribed kind=\"tree\"\ntype _ struct{}\n", want: schemaext.Uninspected},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := indexKindsProvider(c, typesOnly)
+
+			db, err := goschema.ParseSource(runtime.Annotations(), "limits.go", "package models\n\n"+test.header)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.FeatureCoverage.KindRecords(), qt.HasLen, 1)
+			c.Assert(db.FeatureCoverage.KindRecords()[0].Model.Kind, qt.Equals, schemaext.Kind("example.org/fixture/tree-indexes"))
+			c.Assert(db.FeatureCoverage.KindRecords()[0].Knowledge.Unscoped().State, qt.Equals, test.want)
+		})
+	}
+}
+
+// introspect writes the Go source of a database whose engine claims only
+// index types.
+func TestProviderIntrospectOfIndexTypesWithoutADirective(t *testing.T) {
+	c := qt.New(t)
+	f := newProviderCLI(c, fixtureSpec(c, "index-kinds", typesOnly))
+	database, err := sql.Open("sqlite", f.databasePath)
+	c.Assert(err, qt.IsNil)
+	_, err = database.ExecContext(c.Context(), `CREATE TABLE "items" ("id" INTEGER NOT NULL PRIMARY KEY)`)
+	c.Assert(err, qt.IsNil)
+	c.Assert(database.Close(), qt.IsNil)
+	out := c.TempDir()
+
+	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
+		"--db-url", f.address, "--out", out, "--single-file"})
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(written), qt.Contains, `//ptah:schema:table name="items"`)
 }
 
 // indexKindsYAMLSource declares the same table in YAML, the second tree index

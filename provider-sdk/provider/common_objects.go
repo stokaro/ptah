@@ -127,28 +127,52 @@ func (k commonKinds) commentCarried(comment string) error {
 // validateDeclaredCommonObjects checks a declaration against the kinds an
 // engine carries and the identifier rules that make two names one.
 func validateDeclaredCommonObjects(identifiers *protocol.ComparisonIdentifiers, kinds commonKinds, declared *protocol.DeclaredCommonObjects) error {
-	rules := identifiers.GetRules()
-	qualified := func(schema, name string) (string, string) {
-		if schema == "" {
-			schema = identifiers.GetDefaultSchema()
-		}
-		return sqlFold(rules.GetTableNames(), schema), sqlFold(rules.GetTableNames(), name)
-	}
-	relations := make(sqlNames)
 	for _, view := range declared.GetViews() {
-		if err := kinds.require(viewKinds[declaredViewKind(view)]); err != nil {
+		if err := kinds.carriesView(view); err != nil {
 			return err
 		}
+	}
+	for _, sequence := range declared.GetSequences() {
+		if err := kinds.carriesSequence(sequence); err != nil {
+			return err
+		}
+	}
+	for _, role := range declared.GetRoles() {
+		if err := kinds.carriesRole(role); err != nil {
+			return err
+		}
+	}
+	if len(declared.GetGrants()) != 0 {
+		if err := kinds.require(protocol.CommonObjectSupport_GRANT); err != nil {
+			return err
+		}
+	}
+	return validateCommonDeclarations(identifiers, make(sqlNames), declared)
+}
+
+// commonDeclarations are the collections a declaration and a SQL reading
+// share.
+type commonDeclarations interface {
+	GetViews() []*protocol.SQLView
+	GetSequences() []*protocol.SQLSequence
+	GetRoles() []*protocol.SQLRole
+	GetGrants() []*protocol.SQLGrant
+}
+
+// validateCommonDeclarations checks each object by itself and refuses two
+// objects of a kind that the identifier rules make one. relations holds the
+// names a view cannot take. It asks nothing about the kinds an engine
+// carries, because a SQL reading needs no negotiated common-object wire.
+func validateCommonDeclarations(identifiers *protocol.ComparisonIdentifiers, relations sqlNames, declared commonDeclarations) error {
+	qualified := foldedQualifiedName(identifiers)
+	for _, view := range declared.GetViews() {
 		if strings.TrimSpace(view.GetName()) == "" || strings.TrimSpace(view.GetBody()) == "" || !relations.add(qualified(view.GetSchema(), view.GetName())) {
 			return commonObjectError("a view needs a unique name and a body")
-		}
-		if err := kinds.commentCarried(view.GetComment()); err != nil {
-			return err
 		}
 	}
 	sequences := make(sqlNames)
 	for _, sequence := range declared.GetSequences() {
-		if err := validateDeclaredSequence(kinds, sequence); err != nil {
+		if err := validateSequence(sequence); err != nil {
 			return err
 		}
 		if !sequences.add(qualified(sequence.GetSchema(), sequence.GetName())) {
@@ -157,7 +181,7 @@ func validateDeclaredCommonObjects(identifiers *protocol.ComparisonIdentifiers, 
 	}
 	roles := make(map[string]bool)
 	for _, role := range declared.GetRoles() {
-		if err := validateDeclaredRole(kinds, role); err != nil {
+		if err := validateRole(role); err != nil {
 			return err
 		}
 		if roles[role.GetName()] {
@@ -166,40 +190,79 @@ func validateDeclaredCommonObjects(identifiers *protocol.ComparisonIdentifiers, 
 		roles[role.GetName()] = true
 	}
 	for _, grant := range declared.GetGrants() {
-		if err := validateDeclaredGrant(kinds, grant); err != nil {
+		if err := validateGrant(grant); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateDeclaredSequence(kinds commonKinds, sequence *protocol.SQLSequence) error {
-	if err := kinds.require(protocol.CommonObjectSupport_SEQUENCE); err != nil {
-		return err
+// foldedQualifiedName returns how identifiers compare the schema and the name
+// of a relation, a sequence or an enum: by the rule for table names, with the
+// default schema in place of an empty one.
+func foldedQualifiedName(identifiers *protocol.ComparisonIdentifiers) func(schema, name string) (string, string) {
+	comparison := identifiers.GetRules().GetTableNames()
+	return func(schema, name string) (string, string) {
+		if schema == "" {
+			schema = identifiers.GetDefaultSchema()
+		}
+		return sqlFold(comparison, schema), sqlFold(comparison, name)
 	}
-	if strings.TrimSpace(sequence.GetName()) == "" || (sequence.Increment != nil && sequence.GetIncrement() == 0) {
-		return commonObjectError("a sequence needs a name and a nonzero increment")
-	}
-	return kinds.commentCarried(sequence.GetComment())
 }
 
-func validateDeclaredRole(kinds commonKinds, role *protocol.SQLRole) error {
-	if err := kinds.require(protocol.CommonObjectSupport_ROLE); err != nil {
+func (k commonKinds) carriesView(view *protocol.SQLView) error {
+	if err := k.require(viewKinds[declaredViewKind(view)]); err != nil {
 		return err
 	}
-	if strings.TrimSpace(role.GetName()) == "" {
-		return commonObjectError("a role needs a name")
+	return k.commentCarried(view.GetComment())
+}
+
+func (k commonKinds) carriesSequence(sequence *protocol.SQLSequence) error {
+	if err := k.require(protocol.CommonObjectSupport_SEQUENCE); err != nil {
+		return err
 	}
-	// A password reaches a host only in a SQL reading (SQLRolePasswordsFeature);
-	// a role a host sends carries none, and a role change carries its password
-	// in RoleCreation or RoleAlteration.
+	return k.commentCarried(sequence.GetComment())
+}
+
+// carriesRole also refuses a password. It reaches a host only in a SQL
+// reading (SQLRolePasswordsFeature); a role a host sends carries none, and a
+// role change carries its password in RoleCreation or RoleAlteration.
+func (k commonKinds) carriesRole(role *protocol.SQLRole) error {
+	if err := k.require(protocol.CommonObjectSupport_ROLE); err != nil {
+		return err
+	}
 	if role.GetPassword() != "" {
 		return commonObjectError("role " + role.GetName() + " carries a password, which travels only in a SQL reading")
 	}
-	if err := validateMemberships(role.GetName(), role.GetMemberOf()); err != nil {
+	return k.commentCarried(role.GetComment())
+}
+
+func validateDeclaredSequence(kinds commonKinds, sequence *protocol.SQLSequence) error {
+	if err := kinds.carriesSequence(sequence); err != nil {
 		return err
 	}
-	return kinds.commentCarried(role.GetComment())
+	return validateSequence(sequence)
+}
+
+func validateSequence(sequence *protocol.SQLSequence) error {
+	if strings.TrimSpace(sequence.GetName()) == "" || (sequence.Increment != nil && sequence.GetIncrement() == 0) {
+		return commonObjectError("a sequence needs a name and a nonzero increment")
+	}
+	return nil
+}
+
+func validateDeclaredRole(kinds commonKinds, role *protocol.SQLRole) error {
+	if err := kinds.carriesRole(role); err != nil {
+		return err
+	}
+	return validateRole(role)
+}
+
+func validateRole(role *protocol.SQLRole) error {
+	if strings.TrimSpace(role.GetName()) == "" {
+		return commonObjectError("a role needs a name")
+	}
+	return validateMemberships(role.GetName(), role.GetMemberOf())
 }
 
 // validateMemberships refuses an empty or repeated group name and a role that
@@ -217,6 +280,10 @@ func validateDeclaredGrant(kinds commonKinds, grant *protocol.SQLGrant) error {
 	if err := kinds.require(protocol.CommonObjectSupport_GRANT); err != nil {
 		return err
 	}
+	return validateGrant(grant)
+}
+
+func validateGrant(grant *protocol.SQLGrant) error {
 	if grant == nil || strings.TrimSpace(grant.GetRole()) == "" || len(grant.GetPrivileges()) == 0 ||
 		slices.ContainsFunc(grant.GetPrivileges(), func(privilege string) bool { return strings.TrimSpace(privilege) == "" }) {
 		return commonObjectError("a grant needs a role and privileges")

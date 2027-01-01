@@ -352,6 +352,91 @@ func TestSQLSchemaFoldsNamesByTheEngineRules(t *testing.T) {
 	c.Assert(provider.ValidateSQLSchema(description, request, result), qt.ErrorIs, provider.ErrProtocol)
 }
 
+// A reading and the declaration a host sends back hold the same objects, and
+// both transport boundaries refuse the same ones.
+func TestSQLSchemaChecksObjectsAsADeclaration_FailurePath(t *testing.T) {
+	table := func(name string) *protocol.Reference { return &protocol.Reference{Kind: "table", Name: name} }
+	for _, test := range []struct {
+		name     string
+		declared *protocol.DeclaredCommonObjects
+		want     string
+	}{
+		{"two sequences of one name", &protocol.DeclaredCommonObjects{Sequences: []*protocol.SQLSequence{{Name: "s"}, {Name: "S"}}}, "a repeated sequence"},
+		{"a sequence of the default schema, named and not", &protocol.DeclaredCommonObjects{Sequences: []*protocol.SQLSequence{{Name: "s"}, {Schema: "MAIN", Name: "s"}}},
+			"a repeated sequence"},
+		{"a sequence without a name", &protocol.DeclaredCommonObjects{Sequences: []*protocol.SQLSequence{{}}}, "a sequence needs a name and a nonzero increment"},
+		{"two views of one name", &protocol.DeclaredCommonObjects{Views: []*protocol.SQLView{{Name: "v", Body: "SELECT 1"}, {Name: "V", Body: "SELECT 1"}}},
+			"a view needs a unique name and a body"},
+		{"a role repeated", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r"}, {Name: "r"}}}, "a repeated role"},
+		{"a member of itself", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r", MemberOf: []string{"r"}}}},
+			"a role is a member of an empty, repeated or its own group"},
+		{"a group listed twice", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r", MemberOf: []string{"g", "g"}}}},
+			"a role is a member of an empty, repeated or its own group"},
+		{"an empty group", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r", MemberOf: []string{""}}}},
+			"a role is a member of an empty, repeated or its own group"},
+		{"a grant on a table without a name", &protocol.DeclaredCommonObjects{Grants: []*protocol.SQLGrant{{Role: "r", Privileges: []string{"SELECT"}, Target: table("")}}},
+			"a grant needs a target"},
+		{"a grant column listed twice", &protocol.DeclaredCommonObjects{Grants: []*protocol.SQLGrant{{Role: "r", Privileges: []string{"SELECT"}, Target: table("a"),
+			Columns: []string{"id", "id"}}}}, "an empty or repeated column"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			description, request, result := sqlSchemaExchange()
+			description = withCommonObjects(description)
+			request.Identifiers.Rules.TableNames = protocol.IdentifierRules_ASCII_CASE_INSENSITIVE
+			result.Views, result.Sequences, result.Roles, result.Grants = test.declared.Views, test.declared.Sequences, test.declared.Roles, test.declared.Grants
+			declaration := prepareRequest()
+			declaration.Identifiers = request.Identifiers
+			declaration.Declared = test.declared
+
+			reading := provider.ValidateSQLSchema(description, request, result)
+			sent := provider.ValidatePrepareCommonObjectsRequest(commonDescription(), declaration)
+
+			c.Assert(reading, qt.ErrorIs, provider.ErrProtocol)
+			c.Assert(reading, qt.ErrorMatches, ".*"+test.want)
+			c.Assert(sent, qt.ErrorMatches, ".*"+test.want)
+		})
+	}
+}
+
+// An enum name follows the identifier rules of a table name, as a sequence
+// name does.
+func TestSQLSchemaFoldsEnumNames(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		enum *protocol.DeclaredEnum
+	}{
+		{"another letter case", &protocol.DeclaredEnum{Name: "KIND"}},
+		{"the default schema, named", &protocol.DeclaredEnum{Schema: "main", Name: "kind"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			description, request, result := sqlSchemaExchange()
+			request.Identifiers.Rules.TableNames = protocol.IdentifierRules_ASCII_CASE_INSENSITIVE
+			result.Enums = append(result.Enums, test.enum)
+			result.Traces = append(result.Traces, sqlTrace("one", protocol.SQLObjectTrace_ENUMS, 1))
+			c.Assert(provider.ValidateSQLSchema(description, request, result), qt.ErrorMatches, ".*missing or duplicate enum")
+			result.Enums[1].Schema = "other"
+			c.Assert(provider.ValidateSQLSchema(description, request, result), qt.IsNil)
+		})
+	}
+}
+
+// An engine that compares names exactly keeps two spellings apart, and a
+// grant on the database names no object.
+func TestSQLSchemaKeepsDistinctObjects_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	description, request, result := sqlSchemaExchange()
+	request.Identifiers.Rules.TableNames = protocol.IdentifierRules_EXACT
+	result.Sequences = append(result.Sequences, &protocol.SQLSequence{Name: "S"})
+	result.Enums = append(result.Enums, &protocol.DeclaredEnum{Name: "KIND"})
+	result.Grants = append(result.Grants, &protocol.SQLGrant{Role: "reader", Privileges: []string{"CONNECT"}, Target: &protocol.Reference{Kind: "database"}})
+	result.Traces = append(result.Traces, sqlTrace("one", protocol.SQLObjectTrace_SEQUENCES, 1), sqlTrace("one", protocol.SQLObjectTrace_ENUMS, 1),
+		sqlTrace("two", protocol.SQLObjectTrace_GRANTS, 1))
+
+	c.Assert(provider.ValidateSQLSchema(description, request, result), qt.IsNil)
+}
+
 func TestFragmentTraceRefusesAWholeDocumentSpan(t *testing.T) {
 	c := qt.New(t)
 	description, request, result := sourceExchange()

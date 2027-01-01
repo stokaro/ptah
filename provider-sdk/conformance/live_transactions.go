@@ -148,6 +148,8 @@ func (r *run) closedTransaction(ctx context.Context, c *conn, session *protocol.
 	failures = append(failures, r.expectBeginRefused(ctx, c, session, "t6", "a closed session")...)
 	if result, err := r.finish(ctx, c, session, "t5", protocol.FinishTransactionRequest_COMMIT); err == nil && result.GetOutcome() == protocol.TransactionResult_COMMITTED {
 		failures = append(failures, "a transaction of a closed session committed")
+	} else if unanswered(err) {
+		failures = append(failures, "committing a transaction of a closed session: "+err.Error())
 	}
 	return failures
 }

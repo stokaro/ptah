@@ -37,7 +37,8 @@ func Check(ctx context.Context, config Config) (*Report, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
-	r := &run{done: ctx.Done(), config: config, timeout: config.CallTimeout, sensitive: sensitiveTexts(config), users: sensitiveUsers(config)}
+	r := &run{done: ctx.Done(), config: config, timeout: config.CallTimeout, sensitive: sensitiveTexts(config), users: sensitiveUsers(config),
+		methods: make(map[string]bool), features: make(map[string]bool)}
 	if r.timeout == 0 {
 		r.timeout = defaultCallTimeout
 	}
@@ -99,9 +100,28 @@ func validateConfig(config Config) error {
 		if call.Request == nil || offlineRPCFor(call.Request) == nil {
 			return fmt.Errorf("%w: call %s does not send a request of an offline service", ErrConfig, call.Name)
 		}
+		if err := validateExpectedReply(call); err != nil {
+			return err
+		}
 	}
 	return validateLiveConfig(config)
 }
+
+// validateExpectedReply refuses an expectation no reply of the call can meet.
+func validateExpectedReply(call Call) error {
+	entry := offlineRPCFor(call.Request)
+	switch {
+	case call.Reply == nil:
+		return nil
+	case call.Refused:
+		return fmt.Errorf("%w: call %s expects both a refusal and a reply", ErrConfig, call.Name)
+	case call.Reply.ProtoReflect().Descriptor().FullName() != entry.reply:
+		return fmt.Errorf("%w: call %s expects a %s, and %s answers with a %s", ErrConfig, call.Name,
+			call.Reply.ProtoReflect().Descriptor().Name(), entry.method, entry.reply.Name())
+	}
+	return nil
+}
+
 func validateLiveConfig(config Config) error {
 	live := config.Live
 	if live == nil {
@@ -120,6 +140,9 @@ func validateLiveConfig(config Config) error {
 		}
 		if err := validName(names, "change", change.Name); err != nil {
 			return err
+		}
+		if slices.ContainsFunc(change.Tables, func(table *protocol.Table) bool { return table.GetIdentity().GetName() == "" }) {
+			return fmt.Errorf("%w: change %s expects a table without a name", ErrConfig, change.Name)
 		}
 	}
 	names = make(map[string]bool)
@@ -175,6 +198,8 @@ type run struct {
 	noted map[string][]string
 	// reading serializes the reads of those hosts.
 	reading sync.Mutex
+	// methods and features are what the run put to use; see [run.used].
+	methods, features map[string]bool
 }
 
 // profile is what a host announces in Describe.
@@ -247,6 +272,9 @@ func (r *run) connect(ctx context.Context, p profile) (*conn, error) {
 	c := &conn{link: opened, profile: p}
 	r.track(c)
 	reply, err := r.describe(ctx, opened, p.request(r.config.RequiredFeatures))
+	if unanswered(err) {
+		return nil, fmt.Errorf("under %s: %w", p.name, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w under %s: %s", errDescribeRefused, p.name, errorText(err))
 	}
@@ -293,25 +321,39 @@ func (r *run) describe(ctx context.Context, opened *link, request *protocol.Desc
 	reply, err := opened.client.Describe(bounded, request)
 	if err != nil {
 		r.observeError(nil, "Describe", err)
-		return nil, err
+		return nil, opened.failure(err)
 	}
 	return reply, nil
 }
 
-// invoke makes one call on c within the suite's bound, observes a refusal,
+// invoke is send for a call that puts its service to use.
+func invoke[Q, R proto.Message](ctx context.Context, r *run, c *conn, method string, call func(context.Context, Q, ...grpc.CallOption) (R, error), request Q) (R, error) {
+	reply, err := send(ctx, r, c, method, call, request)
+	if err != nil {
+		r.used(method, request)
+		return reply, err
+	}
+	r.used(method, request, reply)
+	return reply, nil
+}
+
+// send makes one call on c within the suite's bound, observes a refusal,
 // and resolves the model references and shared coverage of a reply as the
 // SDK's client does.
-func invoke[Q, R proto.Message](ctx context.Context, r *run, c *conn, method string, call func(context.Context, Q, ...grpc.CallOption) (R, error), request Q) (R, error) {
+func send[Q, R proto.Message](ctx context.Context, r *run, c *conn, method string, call func(context.Context, Q, ...grpc.CallOption) (R, error), request Q) (R, error) {
 	var zero R
 	if err := ctx.Err(); err != nil {
 		return zero, err
+	}
+	if c.ended() {
+		return zero, errAlreadyEnded
 	}
 	bounded, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	reply, err := call(bounded, request)
 	if err != nil {
 		r.observeError(c, method, err)
-		return zero, err
+		return zero, c.failure(err)
 	}
 	if err := resolveReply(c.description, reply); err != nil {
 		return zero, fmt.Errorf("the reply of %s does not resolve: %w", method, err)
@@ -370,6 +412,9 @@ func (r *run) observeError(c *conn, method string, err error) {
 	for _, diagnostic := range found {
 		r.observeText("the reason of the refusal of "+where, diagnostic.GetReason())
 	}
+	if len(found) != 0 && c.reasons() {
+		r.usedFeature(provider.ErrorReasonsFeature)
+	}
 }
 
 // observeResultReason records a result's diagnostic the connection did not
@@ -384,6 +429,7 @@ func (r *run) observeResultReason(c *conn, method string, diagnostic *protocol.P
 	} else if provider.ValidateDiagnostic(diagnostic) != nil {
 		r.violate(&r.reasons, fmt.Sprintf("the result of %s carries a reason of an invalid shape", where))
 	}
+	r.usedFeature(provider.ErrorReasonsFeature)
 	r.observeText("the reason of the result of "+where, diagnostic.GetReason())
 }
 
@@ -434,6 +480,9 @@ func (r *run) checkAll(ctx context.Context) {
 			return
 		}
 		check(ctx)
+	}
+	if ctx.Err() == nil {
+		r.unexercised()
 	}
 	r.mu.Lock()
 	reasons, redaction := unique(r.reasons), unique(r.redaction)

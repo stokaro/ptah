@@ -20,12 +20,12 @@ type goEncoder struct{ host *Host }
 
 // goEncodingEngine is the engine whose provider writes a source's values: the
 // one the source is written for, or, without a target, the only engine that
-// encodes and claims Go directives.
+// encodes and takes part in a Go source.
 func (g goEncoder) goEncodingEngine(written string) (*target, error) {
 	var encoding []*target
 	for _, engine := range g.host.description.GetEngines() {
 		selected := g.host.targets[engine.GetId()]
-		if !selected.encodes() || len(engine.GetGoSourceDirectives()) == 0 {
+		if !selected.encodes() || !readsGoSource(engine) {
 			continue
 		}
 		if written != "" && (engine.GetId() == written || slices.Contains(engine.GetAliases(), written)) {

@@ -58,6 +58,35 @@ func TestProviderCheckReportsStructuredMissingInstallation(t *testing.T) {
 	}
 }
 
+// A provider identity that the other commands cannot register is refused by
+// the check as well, and before the executable starts.
+func TestProviderCheckRefusesAnIdentityWithoutANamespace(t *testing.T) {
+	for _, id := range []string{"fixture", "acme/fixture"} {
+		t.Run(id, func(t *testing.T) {
+			c := qt.New(t)
+			root := c.TempDir()
+			executable := filepath.Join(root, "provider")
+			c.Assert(os.WriteFile(executable, []byte("no program"), 0o600), qt.IsNil)
+			entry, err := json.Marshal(map[string]any{"provider_id": id, "executable": executable, "engines": []map[string]any{{"id": "custom"}}})
+			c.Assert(err, qt.IsNil)
+			manifest := filepath.Join(root, "providers.json")
+			c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[`+string(entry)+`]}`), 0o600), qt.IsNil)
+			command := providers.NewCommand()
+			var out, stderr bytes.Buffer
+			command.SetOut(&out)
+			command.SetErr(&stderr)
+			command.SetArgs([]string{"check", "--provider-config", manifest, "--provider-engine", "custom", "--json"})
+
+			c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
+
+			var report struct{ Diagnostic providerdiagnostic.Diagnostic }
+			c.Assert(json.Unmarshal(out.Bytes(), &report), qt.IsNil)
+			c.Assert(report.Diagnostic.Code, qt.Equals, "provider_incompatible")
+			c.Assert(report.Diagnostic.Message, qt.Contains, "provider identity "+strconv.Quote(id)+" is not a namespaced path such as example.com/provider")
+		})
+	}
+}
+
 // Each case is refused before any request, so the shipped command needs no
 // release server.
 func TestProviderInstallRefusesBeforeDownloading(t *testing.T) {

@@ -62,6 +62,12 @@ type Call struct {
 	// Refused says the provider must refuse the request. A call without it
 	// must succeed under a host that lists every two-way feature.
 	Refused bool
+	// Reply, when set, is the reply the provider must give under a host that
+	// lists every two-way feature, compared field by field. It is the message
+	// the RPC answers with, its model references and shared coverage resolved.
+	// Without it, the suite checks that the reply is valid and the same each
+	// time, and not that it is right. A refused call takes none.
+	Reply proto.Message
 }
 
 // Live describes a database the suite may change, and what the provider
@@ -117,6 +123,12 @@ type Change struct {
 	Name   string
 	Apply  Step
 	Revert Step
+	// Tables are tables the read after Apply must hold, compared field by
+	// field under a host that lists every two-way feature, without the
+	// database and the display name of any identity. A table the read holds
+	// beside them is not compared. Without them, the suite checks that the
+	// change is visible and not that the read describes it.
+	Tables []*protocol.Table
 }
 
 // Step is what the suite runs for one half of a change: the units Render

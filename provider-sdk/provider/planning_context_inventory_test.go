@@ -66,6 +66,9 @@ func TestPlanningContextInventory_FailurePath(t *testing.T) {
 			s.PlanningContext.Objects[0] = proto.CloneOf(s.NativeObjects[0])
 			s.PlanningContext.Coverage.Subjects = []*protocol.ModelSubjectCoverage{observedSubject(s.NativeObjects[0])}
 		}},
+		{"an object inside the scope under another spelling", func(_ *protocol.Description, _ *protocol.InspectRequest, s *protocol.Schema) {
+			s.PlanningContext.Coverage.Subjects[0].NormalizedSubject = proto.CloneOf(s.NativeObjects[0].Owner)
+		}},
 		{"an object without coverage", func(_ *protocol.Description, _ *protocol.InspectRequest, s *protocol.Schema) {
 			s.PlanningContext.Coverage.Subjects = nil
 		}},
@@ -86,6 +89,21 @@ func TestPlanningContextInventory_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 		})
 	}
+}
+
+// The scope holds normalized names, so a spelling that only looks like one of
+// the scope does not place the object there.
+func TestPlanningContextInventoryPlacesByTheNormalizedSubject_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	d, r, s := contextInspection()
+	object, record := s.PlanningContext.Objects[0], s.PlanningContext.Coverage.Subjects[0]
+	record.NormalizedSubject = proto.CloneOf(object.Owner)
+	object.Owner = proto.CloneOf(s.NativeObjects[0].Owner)
+	record.Subject = proto.CloneOf(object.Owner)
+
+	_, err := provider.InspectionValues(d, r, s)
+
+	c.Assert(err, qt.IsNil)
 }
 
 // contextPlanning is a planning exchange whose request carries one object of

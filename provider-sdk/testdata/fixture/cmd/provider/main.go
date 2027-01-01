@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"example.com/ptah-fixture-provider/backend"
 
+	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 	"ptah.run/provider-sdk/runtime"
 )
@@ -29,9 +31,23 @@ func main() {
 	description.SemanticIdentity = "fixture-schema-locks-1"
 	description.Features = append(description.Features, provider.LocksFeature)
 	description.Engines[0].Features = append(description.Engines[0].Features, provider.LocksFeature)
-	err := runtime.Serve(runtime.Server{Description: description, Locks: owner, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner, SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner})
+	err := runtime.Serve(runtime.Server{Description: description, Locks: owner, Sessions: owner, Inspector: owner, Renderer: crashingRenderer{owner},
+		Executor: owner, SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// crashingRenderer ends the process where the fixture refuses a rendering,
+// when FIXTURE_CRASH_ON_REFUSAL is "render", as a nil pointer on an unusual
+// change does.
+type crashingRenderer struct{ *backend.Provider }
+
+func (c crashingRenderer) Render(ctx context.Context, request *protocol.RenderRequest) (*protocol.RenderResult, error) {
+	result, err := c.Provider.Render(ctx, request)
+	if err != nil && os.Getenv("FIXTURE_CRASH_ON_REFUSAL") == "render" {
+		panic(err)
+	}
+	return result, err
 }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -96,6 +97,31 @@ func TestProviderNamespacesOfACreatedTable(t *testing.T) {
 	c.Assert(tables(c, f.databasePath), qt.DeepEquals, []string{"app.t"})
 	c.Assert(heldSchemas(c, f.databasePath), qt.DeepEquals, []string{"app"})
 	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+// The fixture engine ignores ASCII case, so two spellings of a name are one
+// schema. A render creates it once, and never the default schema main.
+func TestProviderNamespacesRenderEachSchemaOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		want        []string
+	}{
+		{name: "a declared schema and a table in it", input: "CREATE SCHEMA app;\nCREATE TABLE App.t (id INTEGER NOT NULL PRIMARY KEY);\n",
+			want: []string{`FIXTURE CREATE SCHEMA "app";`}},
+		{name: "the default schema", input: "CREATE SCHEMA Main;\nCREATE TABLE p (id INTEGER NOT NULL PRIMARY KEY);\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := namespacesFixture(c, "")
+			f.declare(c, tc.input)
+
+			out, diagnostics, code := executeProviderCLI(c.Context(), []string{"schema", "render", "--provider-config", f.manifestPath,
+				"--dialect", "fixture", "--schema-file", f.schemaPath})
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			c.Assert(regexp.MustCompile(`FIXTURE CREATE SCHEMA .*`).FindAllString(out, -1), qt.DeepEquals, tc.want)
+		})
+	}
 }
 
 // A schema the database holds and the declaration no longer names stays, as

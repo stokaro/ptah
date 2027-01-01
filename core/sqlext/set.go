@@ -179,10 +179,6 @@ func (s Set) Limits(target string, known schemaext.Coverage) ([]coverage.Object,
 	return limits, nil
 }
 
-// containsKind compares kinds as a header spells them, ignoring case and
-// surrounding space. It lowers both rather than fold them: [strings.EqualFold]
-// also matches U+017F to "s", which would read a kind no owner records as one
-// of its own and drop it.
 // claimsFor reports whether extension's claim holds for a document of
 // target. A document that names no target reads only untargeted patterns, so
 // it makes the claim of an extension that reads it through patterns alone,
@@ -205,6 +201,10 @@ func claimsFor(extension Extension, target string) bool {
 	return true
 }
 
+// containsKind compares kinds as a header spells them, ignoring case and
+// surrounding space. It lowers both rather than fold them: [strings.EqualFold]
+// also matches U+017F to "s", which would read a kind no owner records as one
+// of its own and drop it.
 func containsKind(kinds []coverage.Kind, kind coverage.Kind) bool {
 	want := strings.ToLower(strings.TrimSpace(string(kind)))
 	return slices.ContainsFunc(kinds, func(candidate coverage.Kind) bool {

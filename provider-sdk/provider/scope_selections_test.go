@@ -27,7 +27,7 @@ func selectionModel(kind string, representation protocol.ValueInput_Representati
 // the pool it requires.
 func selectionDescription() *protocol.Description {
 	d := description()
-	d.Features = append(d.Features, provider.ScopeSelectionsFeature)
+	d.Features = append(d.Features, provider.NormalizeValuesFeature, provider.ScopeSelectionsFeature)
 	engine := d.Engines[0]
 	engine.Features = []string{provider.ScopeSelectionsFeature}
 	for _, kind := range []string{topicKind, poolKind, classifierKind} {
@@ -137,7 +137,7 @@ func TestScopeSelectionsAreTwoWay(t *testing.T) {
 	offered := selectionDescription()
 	before := proto.CloneOf(offered)
 	old := provider.NegotiatedDescription(offered, nil)
-	c.Assert(old.Features, qt.DeepEquals, []string{provider.InspectFeature})
+	c.Assert(old.Features, qt.DeepEquals, []string{provider.InspectFeature, provider.NormalizeValuesFeature})
 	c.Assert(old.Engines[0].Features, qt.HasLen, 0)
 	c.Assert(old.Engines[0].ScopeSelections, qt.HasLen, 0)
 	c.Assert(provider.ValidateDescription(old, nil), qt.IsNil)
