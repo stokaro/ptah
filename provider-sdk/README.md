@@ -652,6 +652,9 @@ Both transport boundaries enforce the negotiation and the shape, each alone:
 - The client shows a reason only under the negotiated feature, and writes the
   same sentence for a malformed one. A result it finds malformed in another
   way is an unknown outcome and has no reason.
+- When a failed `TryLock`, `OpenMetadataRead` or `ReadMetadataPage` cannot be
+  cleaned up either, the SDK server keeps the code and the reason of the failed
+  operation. The outcome is unknown.
 
 A cancellation and a deadline stay the context's errors. Without the feature on
 both sides, the host's error is the operation and the code.
