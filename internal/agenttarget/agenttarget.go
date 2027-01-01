@@ -61,7 +61,8 @@ type Target struct {
 
 // ErrMoved reports a reference that names another database than it named when
 // the process started.
-var ErrMoved = errors.New("the address no longer names the database this process was started with; restart it to use another one")
+var ErrMoved = agentdiag.Sentinel(agentdiag.CodeInvalidDatabaseURL,
+	"the address no longer names the database this process was started with; restart it to use another one")
 
 // Config describes one target as the operator gave it.
 type Config struct {

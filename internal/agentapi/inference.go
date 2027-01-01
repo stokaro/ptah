@@ -191,7 +191,7 @@ func (s *Session) openInference(
 func openInferenceDatabase(ctx context.Context, target *agenttarget.Target) (embedbackend.Backend, error) {
 	address, err := target.URL()
 	if err != nil {
-		return nil, agentdiag.Errorf(agentdiag.CodeConnectionFailed, "connect: %w", err)
+		return nil, agentdiag.Errorf(agentdiag.CodeInvalidDatabaseURL, "connect: %w", err)
 	}
 	if err := embedconnect.RefuseAnotherEngine(ctx, address); err != nil {
 		return nil, agentdiag.Errorf(agentdiag.CodeInvalidRequest, "target %s: %w", target.Name(), err)

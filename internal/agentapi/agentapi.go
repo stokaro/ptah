@@ -637,7 +637,7 @@ func readDatabase(
 ) (*ReadDatabaseResponse, error) {
 	address, err := target.URL()
 	if err != nil {
-		return nil, agentdiag.Errorf(agentdiag.CodeConnectionFailed, "connect: %w", err)
+		return nil, agentdiag.Errorf(agentdiag.CodeInvalidDatabaseURL, "connect: %w", err)
 	}
 	conn, err := dbschema.ConnectToDatabase(ctx, address)
 	if err != nil {
