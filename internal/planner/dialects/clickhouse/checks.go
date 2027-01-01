@@ -180,8 +180,9 @@ func (p *Planner) hiddenRowGuards(builder objectidentity.Builder, additions []ad
 // both sides of it, twice. An INSERT between two counts raises the later one
 // and a merge that removes rows lowers it, so either alone leaves a comparison
 // that does not hold. Measured with six sessions writing, on 24.10 and 26.12:
-// none of 3067 runs over a MergeTree and a ReplacingMergeTree table stopped,
-// and comparing one read count with one stored count stopped up to half.
+// none of 3134 runs over a MergeTree and a ReplacingMergeTree table stopped,
+// where one read count compared with one stored count stopped 324 of 729 runs on
+// 24.10.
 //
 // Only an engine of the MergeTree family counts its stored rows exactly. For
 // any other table the sum is NULL and the condition false.
