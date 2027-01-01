@@ -176,6 +176,19 @@ func nullValue() *protocol.DataValue {
 	return &protocol.DataValue{Value: &protocol.DataValue_Null{Null: &protocol.Empty{}}}
 }
 
+// pagePosition reads a page token, which counts the empty pages and the rows
+// before the page.
+func pagePosition(token string) (uint64, error) {
+	if token == "" {
+		return 0, nil
+	}
+	position, err := strconv.ParseUint(token, 10, 63)
+	if err != nil {
+		return 0, fmt.Errorf("invalid fixture page token")
+	}
+	return position, nil
+}
+
 // ReadRows reads one page in key order, resuming at the offset the page
 // token holds. A table the database does not hold is a complete page that
 // says so.
@@ -184,12 +197,12 @@ func (p *Provider) ReadRows(ctx context.Context, request *protocol.ReadRowsReque
 	if err != nil {
 		return nil, err
 	}
-	offset := uint64(0)
-	if token := request.GetPageToken(); token != "" {
-		if offset, err = strconv.ParseUint(token, 10, 63); err != nil {
-			return nil, fmt.Errorf("invalid fixture page token")
-		}
+	// The pages without rows come first, each token counting them.
+	position, err := pagePosition(request.GetPageToken())
+	if err != nil {
+		return nil, err
 	}
+	empty, offset := position < p.EmptyPages, position-min(position, p.EmptyPages)
 	page := &protocol.RowPage{Table: request.GetTable()}
 	err = p.WithSession(ctx, request.GetSessionId(), request.GetTransactionId(), func(access backend.Access) error {
 		types, exists, err := columnTypes(ctx, access.Querier, name)
@@ -211,6 +224,10 @@ func (p *Provider) ReadRows(ctx context.Context, request *protocol.ReadRowsReque
 			page.Columns = append(page.Columns, &protocol.DataColumn{Name: column, Type: strings.ToUpper(columnType), Kind: kind})
 			quoted[i] = quote(column)
 		}
+		if empty {
+			page.NextPageToken = strconv.FormatUint(position+1, 10)
+			return nil
+		}
 		keys := make([]string, len(request.GetKeyColumns()))
 		for i, key := range request.GetKeyColumns() {
 			keys[i] = quote(key)
@@ -223,7 +240,7 @@ func (p *Provider) ReadRows(ctx context.Context, request *protocol.ReadRowsReque
 		defer rows.Close()
 		for rows.Next() {
 			if len(page.Rows) == int(request.GetMaxRows()) {
-				page.NextPageToken = strconv.FormatUint(offset+uint64(request.GetMaxRows()), 10)
+				page.NextPageToken = strconv.FormatUint(position+uint64(request.GetMaxRows()), 10)
 				return rows.Err()
 			}
 			row, err := scanRow(rows, page.Columns)

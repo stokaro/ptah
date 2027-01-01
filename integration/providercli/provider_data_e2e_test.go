@@ -308,6 +308,37 @@ func TestProviderReadsDeclaredRowsPageByPage(t *testing.T) {
 	c.Assert(f.planRows(c), qt.Contains, `"outcome": "no-changes"`)
 }
 
+// A provider may answer a range whose rows are deleted with a page that holds
+// no row and a fresh token. Ptah reads on, so the stored rows are found and
+// nothing is planned.
+func TestProviderReadsDeclaredRowsPastEmptyPages(t *testing.T) {
+	c := qt.New(t)
+	f := newDataCLI(c, fixtureSpec(c, "data", "FIXTURE_EMPTY_PAGES=3"))
+	f.declare(c, "- code: NO\n  name: Norway\n  rank: 2\n")
+	f.planRows(c)
+	out, diagnostics, code := f.applyPlan(c)
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", out, diagnostics))
+	c.Assert(f.stored(c), qt.DeepEquals, map[string]string{"NO": "Norway/2"})
+
+	c.Assert(f.planRows(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+// Fresh tokens alone never end a read, so one that answers empty pages without
+// an end is stopped, and nothing is planned from it.
+func TestProviderReadsDeclaredRowsPastEmptyPages_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	endless := fixtureSpec(c, "data", "FIXTURE_EMPTY_PAGES="+strconv.Itoa(1<<30))
+	f := newDataCLI(c, dataSpec(c))
+	f.createRegions(c)
+	f.declare(c, "- code: NO\n  name: Norway\n  rank: 2\n")
+	f.selectProvider(c, endless)
+
+	_, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath)
+
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(diagnostics, qt.Contains, "the provider returned more than 1000 row pages in a row without a row")
+}
+
 // Rows are written as statement text, so a provider that renders a write only
 // as a native operation is refused rather than sent the host's own text.
 func TestProviderRefusesNativeRowWrites(t *testing.T) {
