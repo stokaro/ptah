@@ -806,17 +806,14 @@ func runEphemeralCase(
 	// The drop runs on a context the run's cancellation does not reach. On
 	// the canceled context it cannot connect, and the database the case
 	// created would stay on the server. A drop that fails anyway leaves the
-	// database there, and the report says so: the case's verdict stands,
-	// and the operator learns what to remove by hand.
+	// database there, and a warning of the case says so, in the report or in the
+	// error of the run: the case's verdict stands, and the operator learns what
+	// to remove by hand.
 	defer func() {
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
 		defer cancel()
-		dropErr := scratch.Close(dropCtx)
-		switch {
-		case dropErr == nil:
-		case err != nil:
-			err = errors.Join(err, dropErr)
-		default:
+		if dropErr := scratch.Close(dropCtx); dropErr != nil {
+			result.Name = c.Name
 			result.Warnings = append(result.Warnings, dropErr.Error())
 		}
 	}()

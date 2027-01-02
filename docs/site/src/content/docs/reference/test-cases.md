@@ -349,7 +349,7 @@ and `DROP TABLE orders` could reach another table. The error names the steps tha
 not run, and you clean up by hand. The other steps run.
 
 Without `--db-url`, and for a case in a database of its own, nothing stays behind: the
-run drops the whole database.
+run drops the whole database. If that fails, the error names it.
 
 ## Profiling
 
