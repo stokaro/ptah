@@ -97,7 +97,7 @@ func TestColumnReadObservesAColumnKeptOutOfTheSecondaryEngine(t *testing.T) {
 		}}, nil
 	})
 
-	columns, err := NewMySQLReader(db.SQL, "app").readColumnsByTable(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
+	columns, err := NewMySQLReader(db.SQL).readColumnsByTable(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(columns["orders"], qt.HasLen, 2)
