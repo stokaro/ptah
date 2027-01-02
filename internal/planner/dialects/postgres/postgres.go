@@ -1813,6 +1813,19 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	return refuseUsedTypeRebuilds(diff)
 }
 
+// diffOfEarlyForeignKeys is diff as the foreign keys planned ahead of the table
+// changes read it. Where waiting holds the constraints that wait for a column
+// removal, the table changes are left out, because they are not planned yet.
+func diffOfEarlyForeignKeys(diff, waiting *difftypes.SchemaDiff) *difftypes.SchemaDiff {
+	if waiting == nil {
+		return diff
+	}
+	withoutTableChanges := *diff
+	withoutTableChanges.TablesModified = nil
+	withoutTableChanges.TablesAdded = nil
+	return &withoutTableChanges
+}
+
 func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.Runtime, diff *difftypes.SchemaDiff, windows *featurehost.Windows) ([]ast.Node, error) {
 	if err := p.refuseUnplannedChanges(diff); err != nil {
 		return nil, err
@@ -1867,13 +1880,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	enumReaders := planEnumReleases(diff, generatedRebuilds, semantics)
 	earlyConstraints, lateConstraints := p.constraintsAroundColumnRemoval(diff, semantics)
-	earlyForeignKeys := diff
-	if lateConstraints != nil {
-		withoutTableChanges := *diff
-		withoutTableChanges.TablesModified = nil
-		withoutTableChanges.TablesAdded = nil
-		earlyForeignKeys = &withoutTableChanges
-	}
+	earlyForeignKeys := diffOfEarlyForeignKeys(diff, lateConstraints)
 
 	// A row that holds a value an enum loses stops the plan ahead of every
 	// change.

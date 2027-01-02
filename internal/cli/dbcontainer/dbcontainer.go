@@ -67,7 +67,8 @@ mounted init script can create.`,
 // A container whose URL could not be written is removed, because the caller did
 // not get its password.
 func StartAndPrint(cmd *cobra.Command, rawURL, name string) error {
-	defer failWritesToAClosedPipe()()
+	restore := failWritesToAClosedPipe()
+	defer restore()
 	started, err := dbcontainer.Start(cmd.Context(), rawURL, name)
 	if err != nil {
 		return err
