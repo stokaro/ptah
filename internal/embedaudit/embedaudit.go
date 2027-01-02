@@ -13,6 +13,7 @@
 package embedaudit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -32,8 +33,9 @@ type Backend struct {
 	store *store
 }
 
-// Wrap returns backend with an audit trail. actor is recorded for an operation
-// that names nobody, and report receives each sentence about a missing event.
+// Wrap returns backend with an audit trail. A cutover and a retirement record who
+// approved them. actor is recorded for every operation that names nobody, and
+// report receives each sentence about a missing event.
 func Wrap(backend embedbackend.Backend, actor string, report func(sentence string)) *Backend {
 	return &Backend{Backend: backend, store: &store{Store: backend.Store(), actor: actor, report: report}}
 }
@@ -82,8 +84,9 @@ func (b *Backend) RetireGeneration(
 	expectedRows int, destruction embedbackend.RetirementDestruction,
 ) (embedbackend.Retirement, error) {
 	retirement, err := b.Backend.RetireGeneration(ctx, identity, expectedPointer, expectedRows, destruction)
+	actor := cmp.Or(destruction.ApprovedBy, b.store.actor)
 	for _, change := range retirement.Runs {
-		event := embedrun.NewTransitionEvent(change, embedrun.EventRetired, b.store.actor,
+		event := embedrun.NewTransitionEvent(change, embedrun.EventRetired, actor,
 			"generation "+identity+" was retired")
 		event.At = retirement.RetiredAt
 		b.store.record(ctx, event)
@@ -255,10 +258,7 @@ func (s *store) recordMove(
 	ctx context.Context, pointer embedstore.Pointer, move embedstore.CutoverMove,
 	kind embedrun.EventKind, detail, other string,
 ) {
-	actor := pointer.CutOverBy
-	if actor == "" {
-		actor = s.actor
-	}
+	actor := cmp.Or(pointer.CutOverBy, s.actor)
 	changes := move.Runs
 	if other != "" {
 		runs, err := s.Store.RunsForGeneration(context.WithoutCancel(ctx), other)

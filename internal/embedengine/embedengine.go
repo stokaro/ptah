@@ -103,7 +103,6 @@ type Engine struct {
 	Worker string
 }
 
-// now answers the current time.
 // claimLease is how long a claim is good for.
 //
 // The lease says who SHOULD be working; the fencing token the claim issues says

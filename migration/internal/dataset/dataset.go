@@ -359,6 +359,9 @@ type TableRecord struct {
 	// File and FileSHA256 identify a CSV file, as the manifest names it.
 	File       string
 	FileSHA256 string
+	// SkippedColumns lists the columns of a file in a directory that the table
+	// does not have.
+	SkippedColumns []string
 	// RowsRead counts the rows of the file, or the rows generated.
 	RowsRead int
 	// RowsWithoutParent counts the file rows left out because a foreign key

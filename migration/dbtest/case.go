@@ -218,10 +218,11 @@ type Step struct {
 	// ProfileLimits fail the case when the step exceeds them. They mark the
 	// step as Profile does, and they hold on every run: a run without
 	// [Options.Profile] measures the steps that carry a non-nil value, under
-	// the rules [ProfileOptions] states for a profiled run. An empty value
-	// sets no limit and still has the step measured. A limit here and the same
-	// one in [ProfileOptions.Limits] both apply, so the lower of the two
-	// decides.
+	// the rules [ProfileOptions] states for a profiled run. A case with such a
+	// step then runs in a database of its own, and the other cases run where
+	// they do without it. An empty value sets no limit and still has the step
+	// measured. A limit here and the same one in [ProfileOptions.Limits] both
+	// apply, so the lower of the two decides.
 	ProfileLimits *ProfileLimits `yaml:"profile_limits"`
 	// Workload runs beside a migrate_to or exec step and reports how its
 	// statements fared; see [Workload]. Every other step refuses one, and so

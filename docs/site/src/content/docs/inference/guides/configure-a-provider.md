@@ -161,6 +161,11 @@ When the endpoint refuses a request, the error shows the message from its JSON
 answer, whatever the layout of that JSON. An answer that is not JSON is shown on
 one line, cut to 200 bytes. The credential is replaced by `[redacted]` in both.
 
+An endpoint often quotes the text it refuses, and the error is also stored on the run
+and in its audit trail. Ptah replaces the text of your rows in it by `[input]`, also
+when the endpoint cut it short or escaped it. A word of the endpoint's own that is an
+input too, such as an input `first`, is replaced with it.
+
 An endpoint decides how long its answer is, so Ptah stops reading at a limit.
 The limit follows from the number of inputs and the declared dimension and is
 several times the size of a correct answer. A longer answer fails the request:

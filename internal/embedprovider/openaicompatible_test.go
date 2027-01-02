@@ -400,7 +400,7 @@ func TestOpenAICompatible_ARefusalIsReadWhateverItsLayout(t *testing.T) {
 					_, _ = w.Write([]byte(test.body))
 				})
 
-				_, err := provider.Embed(c.Context(), []string{"first"})
+				_, err := provider.Embed(c.Context(), []string{"a row"})
 
 				c.Assert(err, qt.ErrorMatches, `embed.*: 127\.0\.0\.1:\d+ answered \d+: `+test.want)
 			})

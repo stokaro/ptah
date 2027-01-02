@@ -14,7 +14,7 @@ import (
 )
 
 // Definition is a dataset another file format declares, where a manifest would
-// name the same tables. Exactly one of Directory and Tables is set.
+// name the same tables. Exactly one of OpenDirectory and Tables is set.
 //
 // A definition asks for less than a manifest writes out. Its directory can hold
 // files and columns the database does not have, and its generated tables name
@@ -29,9 +29,13 @@ type Definition struct {
 	// Seed drives every generated value.
 	Seed int64
 
-	// Directory holds CSV files at any depth, each named <table>.csv,
-	// <schema>.<table>.csv or <database>.<schema>.<table>.csv. `\N` is NULL, and
-	// so is an empty field of a column that cannot hold an empty string.
+	// OpenDirectory opens a directory that holds CSV files at any depth, each
+	// named <table>.csv, <schema>.<table>.csv or <database>.<schema>.<table>.csv.
+	// `\N` is NULL, and so is an empty field of a column that cannot hold an
+	// empty string. The format that declares the dataset decides which directories
+	// it opens. Every load opens it again.
+	OpenDirectory func() (*os.Root, error)
+	// Directory names it in messages.
 	Directory string
 	// Include and Exclude are patterns a table is selected by, matched against
 	// <table> and <schema>.<table>. No Include selects every table.
@@ -97,7 +101,7 @@ func (d *Definition) open() (*Dataset, error) {
 	declared := manifest{Seed: d.Seed}
 	sum := sha256.Sum256(d.Source)
 	digest := hex.EncodeToString(sum[:])
-	if d.Directory == "" {
+	if d.OpenDirectory == nil {
 		for _, table := range d.Tables {
 			columns := make([]columnSpec, 0, len(table.Columns))
 			for i := range table.Columns {
@@ -109,7 +113,7 @@ func (d *Definition) open() (*Dataset, error) {
 		}
 		return declared.open(d.Name, digest, nil)
 	}
-	root, err := os.OpenRoot(d.Directory)
+	root, err := d.OpenDirectory()
 	if err != nil {
 		return nil, fmt.Errorf("%s: open the directory: %w", d.Name, err)
 	}
@@ -194,13 +198,18 @@ func identifier(name string) string {
 
 // fitted returns the source as a partial dataset loads it into shape: without the
 // columns the table does not have or computes itself, and with NULL for an empty
-// field the column's type does not hold.
+// field the column's type does not hold. A column the table does not have is also
+// how a misspelled one looks, so the source names it in skipped.
 func (t *sourceTable) fitted(shape Table) (*sourceTable, error) {
 	var keep []int
 	var columns []Column
+	var skipped []string
 	for index, name := range t.header {
 		at := slices.IndexFunc(shape.Columns, func(column Column) bool { return column.Name == name })
-		if at >= 0 && !shape.Columns[at].Computed {
+		switch {
+		case at < 0:
+			skipped = append(skipped, name)
+		case !shape.Columns[at].Computed:
 			keep = append(keep, index)
 			columns = append(columns, shape.Columns[at])
 		}
@@ -209,6 +218,7 @@ func (t *sourceTable) fitted(shape Table) (*sourceTable, error) {
 		return nil, refusef("%s holds no column of the table", t.spec.CSV)
 	}
 	fitted := *t
+	fitted.skipped = skipped
 	fitted.header = make([]string, 0, len(keep))
 	for _, column := range columns {
 		fitted.header = append(fitted.header, column.Name)

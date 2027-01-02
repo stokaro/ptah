@@ -74,7 +74,7 @@ Each file contains `cases`. A case takes these keys:
 | --- | --- |
 | `name` | Required, and unique across the files of a run |
 | `steps` | Required list of steps, run in order until one fails |
-| `cleanup` | Steps that run after the case, in reverse order, whatever its result |
+| `cleanup` | Steps that run after the case, in reverse order, whatever its result, also when you interrupt the run |
 | `skip` | `true` skips the case |
 | `parallel` | `true` lets the case run beside other parallel cases, each in its own database |
 
@@ -127,7 +127,13 @@ A step can carry limits of its own in `profile_limits`:
 They mean what the [profiling flags](#profiling-flags) of the same name mean.
 Ptah checks them on every run, with or without `--profile`, so the run needs a
 server that can be profiled. Where a flag sets the same limit, the lower one
-decides.
+decides. A case with such a step runs in a [database of its own](#isolation), so it
+has to prepare its tables itself.
+
+Beside a [workload](#run-application-queries-beside-a-step), `max_blocking` counts
+the locks of the step and not those of the workload, which the report marks.
+`max_growth_bytes` includes the traffic: a server does not say which session wrote
+a byte, so leave room for the rows the workload writes while the step runs.
 
 ### Run application queries beside a step
 
@@ -158,7 +164,7 @@ cases:
 | Key | Value |
 | --- | --- |
 | `connections` | Required, 1 to 100 |
-| `rate` | Required, statements a second over all connections together, above 0 and up to 10,000. A connection that waits for an answer sends nothing |
+| `rate` | Required, statements a second over all connections together, 0.001 to 10,000. A connection that waits for an answer sends nothing |
 | `statements` | Required list, sent in turn. Repeat an entry to send it more often |
 | `before`, `after` | How long the workload runs before the step and after it; default `500ms` each |
 | `limits.max_errors` | The step fails when more statements than this fail |
@@ -174,10 +180,15 @@ total and for the time before, during and after it. In JSON they are in the
 step blocked counts as `during`, also when it was sent before the step.
 
 An entry can hold several SQL statements, such as a transaction, and counts as one.
-Ptah sends each without a prepared statement, and rolls back a transaction the
-entry leaves open. It replaces a connection the server closes. After the workload
-it waits up to 10 seconds for the last answers, and counts a statement without one
-as an error.
+Ptah sends each with its comments, so an optimizer hint reaches the server, and
+without a prepared statement. It rolls back a transaction the entry leaves open.
+A connection the server closes is one error, and another connection takes its
+place.
+
+After the workload Ptah waits up to 10 seconds for the last answers. A statement
+without one counts as an error, and Ptah ends it on the server, so it holds no lock
+while the next step runs. It does the same when you interrupt the run. A statement
+that it cannot end is a warning, which names the session on the server.
 
 A workload runs on PostgreSQL and MySQL. Ptah refuses the run on any other engine
 before the first case, and names the engine.
@@ -255,7 +266,10 @@ measured: with `--profile` it is recorded as preparation.
 ## Isolation
 
 Without `--db-url`, every case gets a separate ephemeral SQLite database.
-Parallel cases and profiling runs also use isolated databases. In a step,
+Parallel cases and the cases of a run with `--profile` also use isolated databases.
+So does a case with a step that has `profile_limits`, or in HCL `profile = true` or
+an `expect "profile"` block. The cases beside it keep sharing the database that
+`--db-url` names, and neither side sees the tables of the other. In a step,
 `self.dev_url` names the database provisioned for that case, including in
 cleanup steps. Other native runs with `--db-url` share the explicit
 caller-owned database and the caller

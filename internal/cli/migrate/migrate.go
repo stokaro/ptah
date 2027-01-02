@@ -57,6 +57,7 @@ import (
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
+	"ptah.run/migration/importer"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
@@ -325,6 +326,23 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	return preview(conn)
 }
 
+// planDirFormat is the format a plan replays a directory in. A project can name
+// the format of another tool. A plan writes no file, so it can read a directory of
+// golang-migrate, whose files hold one direction each and are told apart by their
+// names. The files of the other tools hold both directions, or names that Ptah does
+// not read, so a replay would build the wrong state.
+func planDirFormat(format string, flag bool) (migrationfile.DirFormat, error) {
+	tool, err := importer.ParserByName(format)
+	switch {
+	case flag || err != nil:
+		return migrationfile.ParseDirFormat(format)
+	case tool.Name() == "golang-migrate":
+		return migrationfile.DirFormatAuto, nil
+	}
+	return "", fmt.Errorf("--replay does not read the %s directory of the project: convert it with ptah migrations import, "+
+		"and give the new directory with --migrations-dir and --dir-format ptah", tool.Name())
+}
+
 func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Config, devURL string) (generateReplayOptions, func(), error) {
 	var replay generateReplayOptions
 	variables, err := resolveGenerateVariables(cmd)
@@ -347,7 +365,7 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 	if err != nil {
 		return replay, nil, err
 	}
-	replay.dirFormat, err = migrationfile.ParseDirFormat(target.DirFormat)
+	replay.dirFormat, err = planDirFormat(target.DirFormat, cmd.Flags().Changed(generateDirFormatFlag))
 	if err != nil {
 		return replay, nil, err
 	}

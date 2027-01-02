@@ -129,9 +129,53 @@ test "schema" "billing" {
 	c.Assert(report.Cases[0].Steps[1].Detail, qt.Matches, `dataset failed, no row loaded: .*generated row 1: .*tenants_slug_check.*`)
 }
 
+// The server stores the number the file holds, and rounds nothing else than the
+// expression asks for.
+func TestAtlasDataset_KeepsEveryDigitOfANumber(t *testing.T) {
+	c := qt.New(t)
+	report := runAtlasCases(c, "", `
+dataset "synthetic" "numbers" {
+  table "numbers" {
+    rows = 2
+    column "wide" {
+      value = 123456789012345678901234567890 + row.index
+    }
+    column "exact" {
+      value = -0.12345678901234567891234567891
+    }
+    column "scaled" {
+      value = 1.005
+    }
+    column "whole" {
+      value = 9007199254740993
+    }
+    column "computed" {
+      value = (row.index + 0.1) * 30
+    }
+    column "exponent" {
+      value = 25e-7
+    }
+  }
+}
+test "schema" "numbers" {
+  exec {
+    sql = "CREATE TABLE numbers (id integer PRIMARY KEY, wide numeric(40,0), exact numeric, scaled numeric(6,2), whole bigint, computed integer, exponent numeric)"
+  }
+  dataset {
+    use = dataset.synthetic.numbers
+  }
+  exec {
+    sql    = "SELECT wide, exact, scaled, whole, computed, exponent FROM numbers ORDER BY id OFFSET 1"
+    output = "123456789012345678901234567891,-0.12345678901234567891234567891,1.01,9007199254740993,33,0.0000025"
+  }
+}`)
+
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+}
+
 // A directory of fixtures is shared by tests of several versions. What the
-// database does not have is left out, and the report names a file that loaded
-// nowhere.
+// database does not have is left out, and the report names a file and a column
+// that loaded nowhere.
 func TestAtlasDataset_LoadsADirectoryOfCSVFiles(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
@@ -169,7 +213,11 @@ test "schema" "fixtures" {
 }`)
 
 	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
-	c.Assert(report.Cases[0].Steps[1].Detail, qt.Contains, "skipped billing.coupons.csv, which names no table of the database")
+	detail := report.Cases[0].Steps[1].Detail
+	c.Assert(detail, qt.Contains, "skipped billing.coupons.csv, which names no table of the database")
+	// The computed column doubled is in the file too, and is no mistake.
+	c.Assert(detail, qt.Contains, "skipped column(s) plan of billing.tenants.csv, which billing.tenants does not have")
+	c.Assert(detail, qt.Not(qt.Contains), "doubled")
 }
 
 // Two parallel cases load one dataset at the same time. An expression keeps

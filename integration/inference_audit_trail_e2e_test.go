@@ -95,6 +95,104 @@ func TestInferenceACutoverStandsWhenItsAuditEventIsLostE2E(t *testing.T) {
 	c.Assert(active, qt.Equals, generationFromSpec(c, spec))
 }
 
+// TestInferenceStatusReportsATrailItCannotReadE2E takes the trail's table away
+// from a run that is ready. The state and the readiness are what a rollout waits
+// for, so they are printed and the gate opens.
+func TestInferenceStatusReportsATrailItCannotReadE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, dbName := freshSnapshotDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_audit_unread")
+	seedCLIArticles(c, ctx, db)
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	defer endpoint.Close()
+	spec := writeCLISpec(c, endpoint.URL)
+	address := []string{"status", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID, "--require-ready"}
+	prepareAndBackfill(c, ctx, spec, dbName, cliRunID)
+	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID)
+	runInference(c, ctx, "verify", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID)
+	_, err := db.ExecContext(ctx, `ALTER TABLE ptah_embedding_event RENAME TO lost_events`)
+	c.Assert(err, qt.IsNil)
+
+	text := runInference(c, ctx, address...)
+	body := runInference(c, ctx, append(address, "--format", "json")...)
+
+	c.Assert(text, qt.Contains, "warning: the audit trail is not shown: ")
+	c.Assert(text, qt.Contains, `relation "ptah_embedding_event" does not exist`)
+	c.Assert(text, qt.Contains, "verified: true, cutover ready: true")
+	var document struct {
+		Readiness struct {
+			CutoverReady bool `json:"cutover_ready"`
+		} `json:"readiness"`
+		Events      []trailEntry `json:"events"`
+		EventsError string       `json:"events_error"`
+	}
+	c.Assert(json.Unmarshal([]byte(body), &document), qt.IsNil, qt.Commentf("%s", body))
+	c.Assert(document.Readiness.CutoverReady, qt.IsTrue)
+	c.Assert(document.Events, qt.IsNotNil)
+	c.Assert(document.Events, qt.HasLen, 0)
+	c.Assert(document.EventsError, qt.Contains, `relation "ptah_embedding_event" does not exist`)
+}
+
+// TestInferenceAProvidersRefusalKeepsNoRowTextE2E stops a backfill at an endpoint
+// that quotes the row it refuses. The reason is stored on the run and in its trail,
+// and the row is not.
+func TestInferenceAProvidersRefusalKeepsNoRowTextE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, dbName := freshSnapshotDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_audit_refusal")
+	seedCLIArticles(c, ctx, db)
+	_, err := db.ExecContext(ctx, `UPDATE articles SET body = 'Discharge letter for Jane Doe, "acute" appendicitis'`)
+	c.Assert(err, qt.IsNil)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input []string `json:"input"`
+		}
+		c.Check(json.NewDecoder(r.Body).Decode(&request), qt.IsNil)
+		w.WriteHeader(http.StatusBadRequest)
+		c.Check(json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": "moderation stopped " + request.Input[0]}}), qt.IsNil)
+	}))
+	defer endpoint.Close()
+	address := []string{"--spec", writeCLISpec(c, endpoint.URL), "--db-url", dbName, "--run-id", cliRunID}
+	runInference(c, ctx, append([]string{"prepare"}, address...)...)
+
+	output, err := runInferenceExpectingFailure(c, ctx, append([]string{"backfill"}, address...)...)
+
+	c.Assert(err, qt.ErrorMatches, `.* answered 400: moderation stopped \[input\]`)
+	c.Assert(output, qt.Not(qt.Contains), "Jane")
+	var onRun, inTrail string
+	c.Assert(db.QueryRowContext(ctx, `SELECT r.failure_detail, e.detail FROM ptah_embedding_run r
+		JOIN ptah_embedding_event e ON e.run_id = r.id AND e.kind = 'failed'`).Scan(&onRun, &inTrail), qt.IsNil)
+	c.Assert(onRun, qt.Matches, `.* answered 400: moderation stopped \[input\]`)
+	c.Assert(inTrail, qt.Equals, onRun)
+}
+
+// TestInferenceARetirementNamesItsApproverE2E destroys a generation that was never
+// active. The trail of its run names the person who approved that, as it does for a
+// cutover.
+func TestInferenceARetirementNamesItsApproverE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, dbName := freshSnapshotDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_audit_retire")
+	seedCLIArticles(c, ctx, db)
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	defer endpoint.Close()
+	spec := writeCLISpec(c, endpoint.URL)
+	prepareAndBackfill(c, ctx, spec, dbName, cliRunID)
+	generation := generationFromSpec(c, spec)
+	digest := retirementDigestOf(c, ctx, spec, dbName, generation)
+
+	runInference(c, ctx, "retire", "--spec", spec, "--db-url", dbName, "--generation", generation,
+		"--approve", digest, "--approver", "an operator")
+
+	var actor string
+	c.Assert(db.QueryRowContext(ctx, `SELECT actor FROM ptah_embedding_event WHERE run_id = $1 AND kind = 'retired'`, cliRunID).
+		Scan(&actor), qt.IsNil)
+	c.Assert(actor, qt.Equals, "an operator")
+}
+
 // runToCutover takes one generation from prepare to the active pointer.
 func runToCutover(c *qt.C, ctx context.Context, spec, dbURL, runID string, flags ...string) {
 	c.Helper()

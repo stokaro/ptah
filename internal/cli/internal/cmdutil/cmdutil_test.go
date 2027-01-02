@@ -452,6 +452,34 @@ func TestNormalizeCommandError_ACanceledCommandReportsTheCancellation(t *testing
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 }
 
+// left stands for what canceled work could not remove from a server.
+type left string
+
+func (l left) Error() string { return "warning: " + string(l) }
+
+func (left) LeftOnServer() bool { return true }
+
+// The one word of a cancellation says nothing of what the command left on a
+// server, and only the operator can remove that, so it stays in the message.
+func TestNormalizeCommandError_ACancellationKeepsWhatIsLeftOnTheServer(t *testing.T) {
+	c := qt.New(t)
+
+	var stderr bytes.Buffer
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetErr(&stderr)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cmd.SetContext(ctx)
+
+	err := cmdutil.NormalizeCommandError(cmd, fmt.Errorf("run the tests: %w", errors.Join(
+		fmt.Errorf("run test case: %w", context.Canceled), left("database a still exists"), left("session 7 still runs"))), 2)
+
+	const want = "canceled\nwarning: database a still exists\nwarning: session 7 still runs"
+	c.Assert(err, qt.ErrorMatches, want)
+	c.Assert(stderr.String(), qt.Equals, "error: "+want+"\n")
+	c.Assert(err, qt.ErrorIs, cmdutil.ErrCanceled)
+}
+
 // TestNormalizeCommandError_ACancellationDoesNotMaskAnUnrelatedFailure is the
 // control that matters most.
 //

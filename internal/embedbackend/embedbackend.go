@@ -257,6 +257,9 @@ type RetirementDestruction struct {
 	DropColumns bool
 	// DropTable removes the relation Ptah created for the generation.
 	DropTable bool
+	// ApprovedBy names who approved it, and is empty where the policy asks for
+	// no approval. The audit trail records it, and no engine reads it.
+	ApprovedBy string
 }
 
 // MissingColumns says which recorded columns of a generation are not where the

@@ -169,6 +169,9 @@ type sourceTable struct {
 	rows   []row
 	line   []int
 	sha256 string
+	// skipped are the columns of the file that the table does not have, for a
+	// source that [sourceTable.fitted] returned.
+	skipped []string
 	// size is the number of bytes read from the file.
 	size  int64
 	masks []datamask.Mask

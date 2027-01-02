@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedcutover"
@@ -246,7 +247,8 @@ read of the target.
 
 The audit trail comes last: who took the run, each phase it reached, a worker
 that was refused, and every move of the pointer queries read. --events bounds it,
-because a backfill writes one event per batch.
+because a backfill writes one event per batch. A trail that cannot be read is a
+warning: the rest of the report and the exit status do not depend on it.
 
 Cutover readiness excludes the approval. An approval nobody has given yet is not
 a defect in the state, and a rollout gate waiting for one would wait forever
@@ -258,7 +260,7 @@ gates on: exit 1 until both conditions hold, so an init container that keeps
 failing is the whole of the gate.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runStatus(cmd.Context(), cmd.OutOrStdout(), options)
+			return runStatus(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), options)
 		},
 	}
 	addCommonFlags(cmd, &options.commonOptions)
@@ -296,10 +298,16 @@ type statusDocument struct {
 	// Events are the newest events of the run's audit trail, oldest first. The
 	// sequence of the last one is the length of the trail.
 	Events []embedreport.Event `json:"events"`
+	// EventsError says why the trail could not be read. Events is then empty.
+	EventsError string `json:"events_error,omitempty"`
 }
 
 // runStatus prints one run.
-func runStatus(ctx context.Context, out io.Writer, options statusOptions) error {
+//
+// The audit trail describes the run and decides nothing about it, and the writes
+// to it are allowed to fail. So is the read: a gate that failed on a trail nobody
+// can read would hold a deployment whose generation is ready.
+func runStatus(ctx context.Context, out, notices io.Writer, options statusOptions) error {
 	if options.runID == "" {
 		return fmt.Errorf("--run-id is required")
 	}
@@ -335,11 +343,17 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 	}
 	document := statusDocument{Run: status, Readiness: readiness, Events: make([]embedreport.Event, 0)}
 	if options.events > 0 {
-		if document.Events, err = embedreport.ReadEvents(ctx, opened.store, options.runID, options.events); err != nil {
+		events, err := embedreport.ReadEvents(ctx, opened.store, options.runID, options.events)
+		switch {
+		case err != nil && ctx.Err() != nil:
 			return err
+		case err != nil:
+			document.EventsError = dburldisplay.RedactRecordedText(ctx, err.Error())
+		default:
+			document.Events = events
 		}
 	}
-	if err := reportStatus(out, options.format, document); err != nil {
+	if err := reportStatus(out, notices, options.format, document); err != nil {
 		return err
 	}
 	if !options.requireReady {
@@ -348,8 +362,10 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 	return gateOnReadiness(readiness)
 }
 
-// reportStatus writes the answer in whichever form was asked for.
-func reportStatus(out io.Writer, format string, document statusDocument) error {
+// reportStatus writes the answer in whichever form was asked for. The document of
+// --format json carries its warning, because a container's log holds both streams
+// and a second line would make it unreadable as JSON.
+func reportStatus(out, notices io.Writer, format string, document statusDocument) error {
 	if format == "json" {
 		return writeJSON(out, document)
 	}
@@ -358,6 +374,9 @@ func reportStatus(out io.Writer, format string, document statusDocument) error {
 	}
 	if err := printReadiness(out, document.Readiness); err != nil {
 		return err
+	}
+	if document.EventsError != "" {
+		return writeLines(notices, "warning: the audit trail is not shown: "+document.EventsError)
 	}
 	return printEvents(out, document.Events)
 }

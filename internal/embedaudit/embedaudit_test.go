@@ -179,8 +179,12 @@ func TestBackend_RecordsAnIndexAndARetirement(t *testing.T) {
 	_, err = backend.RetireGeneration(c.Context(), "new", embedstore.Pointer{}, 0, embedbackend.RetirementDestruction{})
 	c.Assert(err, qt.ErrorIs, failure)
 
+	_, err = backend.RetireGeneration(c.Context(), "new", embedstore.Pointer{}, 0,
+		embedbackend.RetirementDestruction{ApprovedBy: "jane"})
+	c.Assert(err, qt.ErrorIs, failure)
+
 	c.Assert(trail(c, memory, "run-new"), qt.DeepEquals, []string{
-		"phase caught_up>indexed operator", "retired caught_up>indexed operator",
+		"phase caught_up>indexed operator", "retired caught_up>indexed operator", "retired caught_up>indexed jane",
 	})
 }
 

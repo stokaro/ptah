@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -413,8 +414,9 @@ func runReplay(c *qt.C, format, command string, flags ...string) (string, error)
 
 // A plan reads the migration directory the way the generation does: in the
 // format the project gives it. A format that Ptah does not read is refused,
-// because the files of another tool read as something else. The flag replaces
-// the format of the project.
+// because the files of another tool read as something else. Those of
+// golang-migrate read the same, and a plan writes nothing beside them. The flag
+// replaces the format of the project.
 func TestReplayReadsTheDirectoryFormatOfTheProject_HappyPath(t *testing.T) {
 	for _, command := range [][]string{{"plan"}, {"generate", "--name", "named"}} {
 		for _, test := range []struct {
@@ -433,15 +435,34 @@ func TestReplayReadsTheDirectoryFormatOfTheProject_HappyPath(t *testing.T) {
 	}
 }
 
+func TestPlanReplaysADirectoryOfGolangMigrate(t *testing.T) {
+	c := qt.New(t)
+	out, err := runReplay(c, "golang-migrate", "plan")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "ADD COLUMN")
+	c.Assert(out, qt.Not(qt.Contains), "CREATE TABLE")
+}
+
 func TestReplayReadsTheDirectoryFormatOfTheProject_FailurePath(t *testing.T) {
-	for _, command := range [][]string{{"plan"}, {"generate", "--name", "named"}} {
-		for _, format := range []string{"goose", "golang-migrate"} {
-			t.Run(command[0]+"/"+format, func(t *testing.T) {
-				c := qt.New(t)
-				_, err := runReplay(c, format, command[0], command[1:]...)
-				c.Assert(err, qt.ErrorMatches, `unknown migration directory format "`+format+`": expected auto, ptah, or atlas`)
-			})
-		}
+	const unknown = `unknown migration directory format "%s": expected auto, ptah, or atlas`
+	tests := []struct {
+		name, format, command, want string
+		flags                       []string
+	}{
+		{"plan, goose", "goose", "plan", "--replay does not read the goose directory of the project: convert it with " +
+			"ptah migrations import, and give the new directory with --migrations-dir and --dir-format ptah", nil},
+		{"plan, dbmate", "dbmate", "plan", "--replay does not read the dbmate directory of the project: .*", nil},
+		{"plan, no format", "goos", "plan", fmt.Sprintf(unknown, "goos"), nil},
+		{"plan, the flag", "ptah", "plan", fmt.Sprintf(unknown, "golang-migrate"), []string{"--dir-format", "golang-migrate"}},
+		{"generate, goose", "goose", "generate", fmt.Sprintf(unknown, "goose"), []string{"--name", "named"}},
+		{"generate, golang-migrate", "golang-migrate", "generate", fmt.Sprintf(unknown, "golang-migrate"), []string{"--name", "named"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runReplay(c, tt.format, tt.command, tt.flags...)
+			c.Assert(err, qt.ErrorMatches, tt.want)
+		})
 	}
 }
 

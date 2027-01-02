@@ -34,7 +34,9 @@ type Options struct {
 	Connections int
 	// Rate is how many statements are due in a second, over all sessions
 	// together. A session that still waits for an answer sends nothing, so
-	// fewer are sent while something blocks them.
+	// fewer are sent while something blocks them. The caller keeps
+	// Connections/Rate seconds, the time between two statements of a session,
+	// within a [time.Duration].
 	Rate float64
 	// Statements are sent in turn, each by the next session that is due.
 	Statements []string

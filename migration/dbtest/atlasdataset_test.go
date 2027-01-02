@@ -3,6 +3,7 @@ package dbtest_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -74,7 +75,7 @@ func TestParseAtlasTestCases_Dataset_FailurePath(t *testing.T) {
 		{"a top-level sampler", `sampler "head" "s" { rows = 1 }`, "", `.*unsupported block "sampler".*`},
 		{"an object store", `dataset "csv" "d" { src = "s3://bucket/dir" }`, "", `.*src must be a local directory`},
 		{"no source", `dataset "csv" "d" {}`, "", `.*requires src`},
-		{"no directory to read from", `dataset "csv" "d" { src = "f" }`, "", `.*this reader was given no directory to read from`},
+		{"no directory to read from", `dataset "csv" "d" { src = "f" }`, "", `.*this reader was given no directory to read from.*`},
 		{"no table", `dataset "synthetic" "d" {}`, "", `.*a synthetic dataset needs at least one .table. block`},
 		{"a source on generated rows", "dataset \"synthetic\" \"d\" {\n src = \"f\"\n}", "", `.*.dataset. does not take \[src\].*`},
 		{"a production size", table("rows = 1\n total = 100"), "", `.*does not scale it to .total. rows; remove the attribute, and set the limits for the rows you load`},
@@ -104,6 +105,53 @@ func TestParseAtlasTestCases_Dataset_FailurePath(t *testing.T) {
 			c.Assert(cases, qt.IsNil)
 		})
 	}
+}
+
+// The src of a csv dataset is held to the rule of file(): it names a directory
+// inside the one that holds the test file.
+func TestParseAtlasTestCases_DatasetSource_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	c.Assert(os.MkdirAll(filepath.Join(dir, "data", "v1"), 0o700), qt.IsNil)
+	for _, source := range []string{".", "data", "./data/v1", "data/../data/v1", "file://data", "FILE://data/v1"} {
+		t.Run(source, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := dbtest.ParseAtlasTestCases([]byte(csvDataset(source)), "m.test.hcl", dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDir(dir))
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+func TestParseAtlasTestCases_DatasetSource_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	parent := c.TempDir()
+	dir := filepath.Join(parent, "tests")
+	for _, name := range []string{dir, filepath.Join(parent, "outside"), filepath.Join(dir, "data")} {
+		c.Assert(os.MkdirAll(name, 0o700), qt.IsNil)
+	}
+	c.Assert(os.Symlink(filepath.Join("..", "outside"), filepath.Join(dir, "linked")), qt.IsNil)
+	tests := []struct{ name, source, want string }{
+		{"a parent", "../outside", `m.test.hcl:2: src: .*escapes from parent.*; a test file reads only inside the directory that holds it`},
+		{"a parent behind a directory", "data/../../outside", `.*escapes from parent.*`},
+		{"an absolute path", filepath.ToSlash(filepath.Join(parent, "outside")), `.*escapes from parent.*`},
+		{"an absolute path inside the directory", filepath.ToSlash(filepath.Join(dir, "data")), `.*escapes from parent.*`},
+		{"a file URL with an absolute path", "file:///outside", `.*escapes from parent.*`},
+		{"a link that leaves the directory", "linked", `.*escapes from parent.*`},
+		{"a directory that is not there", "gone", `m.test.hcl:2: src: .*gone.*; a test file reads only inside the directory that holds it`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			cases, err := dbtest.ParseAtlasTestCases([]byte(csvDataset(tt.source)), "m.test.hcl", dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDir(dir))
+			c.Assert(err, qt.ErrorMatches, tt.want)
+			c.Assert(cases, qt.IsNil)
+		})
+	}
+}
+
+// csvDataset is a test file with a csv dataset that reads source.
+func csvDataset(source string) string {
+	return "dataset \"csv\" \"d\" {\n src = " + strconv.Quote(source) + "\n}\ntest \"migrate\" \"case\" {\n log {\n message = \"m\"\n }\n}\n"
 }
 
 // A dataset loads into PostgreSQL. Another test database refuses the run before

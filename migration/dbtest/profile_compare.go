@@ -83,7 +83,7 @@ func compareProfiles(baseline, current *CaseProfile) (*ProfileComparison, error)
 func blockingBound(profile LockProfile) int64 {
 	var longest int64
 	for _, lock := range profile.Locks {
-		if lock.Preexisting && lock.BlocksWrites {
+		if lock.blocksApplication() {
 			longest = max(longest, lock.AtLeastNS)
 		}
 	}

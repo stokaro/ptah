@@ -24,6 +24,10 @@ const (
 	DefaultWorkloadMargin = 500 * time.Millisecond
 	// MaxWorkloadConnections is the most connections one workload can open.
 	MaxWorkloadConnections = 100
+	// MinWorkloadRate is the fewest statements a workload can send in a second,
+	// which is one in about 17 minutes. The time between two statements has to
+	// stay a [time.Duration].
+	MinWorkloadRate = 0.001
 	// MaxWorkloadRate is the most statements a workload can send in a second.
 	MaxWorkloadRate = 10_000
 )
@@ -45,8 +49,8 @@ type Workload struct {
 	// [MaxWorkloadConnections].
 	Connections int `yaml:"connections"`
 	// Rate is how many statements are sent in a second over all connections
-	// together, above 0 and up to [MaxWorkloadRate]. A connection that waits
-	// for an answer sends nothing in the meantime.
+	// together, from [MinWorkloadRate] to [MaxWorkloadRate]. A connection that
+	// waits for an answer sends nothing in the meantime.
 	Rate float64 `yaml:"rate"`
 	// Before and After are how long the workload runs before the step begins
 	// and after it ended. Nil selects [DefaultWorkloadMargin], and zero leaves
@@ -116,8 +120,8 @@ func (w *Workload) validate() error {
 		return fmt.Errorf("connections must be between 1 and %d, got %d", MaxWorkloadConnections, w.Connections)
 	}
 	// Written so that a NaN is refused too.
-	if !(w.Rate > 0 && w.Rate <= MaxWorkloadRate) {
-		return fmt.Errorf("rate must be above 0 and at most %d statements a second, got %v", MaxWorkloadRate, w.Rate)
+	if !(w.Rate >= MinWorkloadRate && w.Rate <= MaxWorkloadRate) {
+		return fmt.Errorf("rate must be between %v and %d statements a second, got %v", MinWorkloadRate, MaxWorkloadRate, w.Rate)
 	}
 	for name, margin := range map[string]*time.Duration{"before": w.Before, "after": w.After} {
 		if margin != nil && *margin < 0 {
@@ -173,8 +177,8 @@ func refuseUnservedWorkload(ctx context.Context, dbURL string, cases []Case) err
 	}
 	if sessions.Serves(dialect) {
 		var pool *sessions.Pool
-		if pool, err = sessions.Connect(ctx, dbURL); err == nil {
-			return pool.Close()
+		if pool, err = sessions.Connect(ctx, dbURL, stepStatements); err == nil {
+			return pool.Close(ctx)
 		}
 		unserved, isUnserved := errors.AsType[*sessions.UnservedError](err)
 		if !isUnserved {
@@ -205,14 +209,15 @@ func firstWorkload(cases []Case) (place string, found bool) {
 // the two functions it is given around the change itself, so what a profile reads
 // before and after the change is not counted to the step.
 //
-// Every connection is closed and every sender has ended when it returns, also
-// when the step fails or the run is canceled.
+// Every connection is closed, every statement without an answer is ended on the
+// server and every sender has ended when it returns, also when the step fails or
+// the run is canceled. What could not be ended becomes a warning of the case.
 func (r *runner) runWorkload(
 	ctx context.Context,
 	spec *Workload,
 	perform func(started, ended func()) (bool, string),
 ) (passed bool, detail string, measured *WorkloadResult) {
-	pool, err := sessions.Connect(ctx, r.url, spec.Statements...)
+	pool, err := sessions.Connect(ctx, r.url, stepStatements, spec.Statements...)
 	if err != nil {
 		return false, fmt.Sprintf("workload failed, and the step did not run: %v", err), nil
 	}
@@ -221,8 +226,12 @@ func (r *runner) runWorkload(
 		Drain: workloadDrain, Open: pool.Open,
 	})
 	if err != nil {
-		err = errors.Join(err, pool.Close())
+		err = errors.Join(err, pool.Close(ctx))
 		return false, fmt.Sprintf("workload failed, and the step did not run: %v", err), nil
+	}
+	if r.profiler != nil {
+		r.profiler.traffic = pool.Opened
+		defer func() { r.profiler.traffic = nil }()
 	}
 	// A panic in the step must not leave the senders behind.
 	defer func() { _, _ = run.Stop() }()
@@ -233,7 +242,7 @@ func (r *runner) runWorkload(
 		pause(ctx, margin(spec.After))
 	}
 	result, closeErr := run.Stop()
-	if closeErr = errors.Join(closeErr, pool.Close()); closeErr != nil {
+	if closeErr = errors.Join(closeErr, pool.Close(ctx)); closeErr != nil {
 		r.warnings = append(r.warnings, closeErr.Error())
 	}
 	measured = spec.report(result)
