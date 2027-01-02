@@ -106,8 +106,9 @@ const (
 	exemptRoleSelection = "removing the selection either changes nothing, on a target the role is selected for, or puts " +
 		"on the converted side a role the declaration does not name, and the comparison never removes such a role " +
 		"(compare.TestRolesComparison)"
-	exemptPassword    = "a catalog holds no readable password, so a declaration converted back from one has none"
-	exemptWholeServer = "a MySQL-family schema is a database, and only a whole-server comparison compares databases " +
+	exemptPassword       = "a catalog holds no readable password, so a declaration converted back from one has none"
+	exemptDatabaseEngine = "no plan changes the engine or the comment of a ClickHouse database: the comparison reports that the database has another"
+	exemptWholeServer    = "a MySQL-family schema is a database, and only a whole-server comparison compares databases " +
 		"(stokaro/ptah#3789); this comparison reads one database"
 	exemptVirtualTable = "the comparison refuses any change of a SQLite virtual table, because rebuilding it destroys " +
 		"the module's storage (stokaro/ptah#1028); the refusal names the table, which is the comparison reading it"
@@ -430,6 +431,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "schemaext.TableMode.Period", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
 	{Field: "schemamodel.Table.Mode", Dialects: []string{"sqlserver"}, Reason: "changing the storage mode or system period requires a rebuild or an explicit migration"},
 	{Field: "pgobjects.Definition.Class", Dialects: []string{"postgres"}, Reason: "the object class determines its required fields, so changing only the class leaves an invalid declaration"},
+	{Field: "schemamodel.Table.AssumptionsStated", Reason: "only an empty declaration distinguishes omission from removal, and the catalog records ASSUME constraints without the declaration's intent"},
 	{Field: "schemamodel.Table.ProjectionsStated", Reason: "only an empty declaration distinguishes omission from removal, and the catalog records projections without the declaration's intent"},
 	{Field: "schemamodel.Grant.GrantOptionRevoked",
 		Dialects: []string{"cockroachdb", "mariadb", "mysql", "postgres", "sqlserver", "yugabytedb"}, Reason: exemptGrantOptionRevoked},
@@ -515,6 +517,8 @@ var roundTripExemptions = []Unreached{
 	},
 	{Field: "schemamodel.Schema.Charset", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: exemptWholeServer},
 	{Field: "schemamodel.Schema.Collate", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: exemptWholeServer},
+	{Field: "schemamodel.Schema.Comment", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptDatabaseEngine},
+	{Field: "schemamodel.Schema.Engine", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptDatabaseEngine},
 	{
 		Field:      "schemamodel.Sequence.IfNotExists",
 		Dialects:   []string{"cockroachdb", "mariadb", "oracle", "postgres", "sqlserver", "yugabytedb"},

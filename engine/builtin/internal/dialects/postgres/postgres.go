@@ -164,6 +164,7 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 	// a declared one reaches the output nowhere here.
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CharsetProperty, node.Charset)
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CollateProperty, node.Collate)
+	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.DatabaseEngineProperty, node.Engine)
 	guard := ""
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"

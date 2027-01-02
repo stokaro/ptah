@@ -34,6 +34,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
@@ -145,21 +146,23 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 	// a declared one reaches the output nowhere here.
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CharsetProperty, node.Charset)
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CollateProperty, node.Collate)
-	guard := ""
-	if node.IfNotExists {
-		guard = " IF NOT EXISTS"
-	}
-	r.w.WriteLinef("CREATE DATABASE%s %s;", guard, quoteName(node.Name))
-	return nil
+	return r.renderCreateDatabase(&ast.CreateDatabaseNode{Name: node.Name, IfNotExists: node.IfNotExists, Engine: node.Engine, Comment: node.Comment})
 }
 
-// renderCreateDatabase renders a CREATE DATABASE statement.
+// renderCreateDatabase writes CREATE DATABASE with the engine and the comment
+// declared for it. Without an engine the server takes its default, Atomic.
 func (r *Renderer) renderCreateDatabase(node *ast.CreateDatabaseNode) error {
-	guard := ""
+	guard, clauses := "", ""
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"
 	}
-	r.w.WriteLinef("CREATE DATABASE%s %s;", guard, quoteName(node.Name))
+	if node.Engine != "" {
+		clauses = " ENGINE = " + node.Engine
+	}
+	if node.Comment != "" {
+		clauses += " COMMENT " + chcolumn.StringLiteral(node.Comment)
+	}
+	r.w.WriteLinef("CREATE DATABASE%s %s%s;", guard, quoteName(node.Name), clauses)
 	return nil
 }
 
@@ -541,6 +544,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		guard = " IF NOT EXISTS"
 	}
 
+	if node.StructureFrom != "" {
+		return r.renderTableCopy(node, guard)
+	}
 	if len(node.Columns) == 0 && len(node.Constraints) == 0 && node.SelectBody != "" {
 		spec, err := r.resolveAndValidateTableEngine(node)
 		if err != nil {
@@ -607,6 +613,27 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		r.w.Write(" AS ")
 		r.w.Write(strings.TrimSpace(node.SelectBody))
 	}
+	r.w.WriteLine(";")
+	r.w.WriteLine("")
+	return r.renderOwnedRowPolicies(node)
+}
+
+// renderTableCopy writes `CREATE TABLE a AS b` with the clauses the statement
+// states. Only a parsed statement holds the form: a declared table states the
+// columns it took.
+func (r *Renderer) renderTableCopy(node *ast.CreateTableNode, guard string) error {
+	r.w.Writef("CREATE TABLE%s %s AS %s", guard, quoteTable(node.Name), quoteTable(node.StructureFrom))
+	if node.Options["ENGINE"] != "" {
+		spec, err := r.resolveAndValidateTableEngine(node)
+		if err != nil {
+			return err
+		}
+		r.writeEngineSpec(spec)
+	}
+	if node.CommentStated {
+		r.w.Writef(" COMMENT %s", chcolumn.StringLiteral(node.Comment))
+	}
+	ddlparts.CustomSQL(r.w, node)
 	r.w.WriteLine(";")
 	r.w.WriteLine("")
 	return r.renderOwnedRowPolicies(node)
@@ -786,6 +813,13 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		if err := r.refuseUnrepresentableConstraint(c); err != nil {
 			return nil, err
 		}
+		if c.Type == ast.AssumeConstraint {
+			if err := r.refuseAssumption(node.Name, c); err != nil {
+				return nil, err
+			}
+			lines = append(lines, "  "+assumptionLine(c))
+			continue
+		}
 		if c.Type != ast.CheckConstraint || c.Expression == "" {
 			continue
 		}
@@ -806,6 +840,27 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		lines = append(lines, "PROJECTION "+quoteName(projection.Name)+" "+projection.Definition)
 	}
 	return lines, nil
+}
+
+// refuseAssumption refuses an ASSUME constraint the server cannot hold as
+// declared, for the reasons a CHECK is refused for.
+func (r *Renderer) refuseAssumption(table string, constraint *ast.ConstraintNode) error {
+	assumption := schemaext.TableAssumption{Name: constraint.Name, Expression: constraint.Expression}
+	if err := assumption.Validate(); err != nil {
+		return fmt.Errorf("table %q: %w", table, err)
+	}
+	subject := fmt.Sprintf("the ASSUME constraint %q of table %q", assumption.Name, table)
+	if err := chkey.RefuseQuotedNot(r.caps, subject, assumption.Expression); err != nil {
+		return err
+	}
+	return chkey.RefuseNullSafeComparison(r.caps, subject, assumption.Expression)
+}
+
+// assumptionLine is an ASSUME constraint as CREATE TABLE and ALTER TABLE ADD
+// take it. The server stores the condition without the parentheses, as it does
+// a CHECK's.
+func assumptionLine(constraint *ast.ConstraintNode) string {
+	return fmt.Sprintf("CONSTRAINT %s ASSUME %s", quoteName(constraint.Name), parenList(constraint.Expression))
 }
 
 // refuseUnrepresentableConstraint refuses a declared table constraint this
@@ -893,7 +948,7 @@ func (r *Renderer) writeEngineSpec(spec tableEngineSpec) {
 //
 // ClickHouse supports ADD/DROP/MODIFY COLUMN against MergeTree tables,
 // though MODIFY COLUMN has restrictions on type changes that affect the
-// sort key. Constraints translate to ADD/DROP CONSTRAINT (CHECK only);
+// sort key. Constraints translate to ADD/DROP CONSTRAINT (CHECK and ASSUME);
 // foreign keys, primary keys and unique constraints have no equivalent.
 func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	table := quoteTable(node.Name)
@@ -922,27 +977,9 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return err
 			}
 		case *ast.AddConstraintOperation:
-			if op.Constraint.Type != ast.CheckConstraint {
-				r.notSupported(fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT (non-CHECK)", node.Name), op.Constraint.Name)
-				continue
-			}
-			if op.Constraint.Name == "" {
-				// Planning names every CHECK it adds, so an unnamed one is a
-				// caller's mistake; written as a comment it would vanish from
-				// the plan with nothing saying so.
-				return fmt.Errorf("%w: %s: ALTER TABLE %s ADD CONSTRAINT needs a name for its CHECK (%s); ClickHouse refuses a constraint without one",
-					ptaherr.ErrUnsupportedFeature, DialectName, node.Name, op.Constraint.Expression)
-			}
-			subject := fmt.Sprintf("the CHECK %q of table %q", op.Constraint.Name, node.Name)
-			if err := chkey.RefuseQuotedNot(r.caps, subject, op.Constraint.Expression); err != nil {
+			if err := r.renderAddConstraint(node.Name, op.Constraint); err != nil {
 				return err
 			}
-			if err := chkey.RefuseNullSafeComparison(r.caps, subject, op.Constraint.Expression); err != nil {
-				return err
-			}
-			// The statement checks only the rows written after it; the planner
-			// scans for the held rows it refuses around it.
-			r.w.WriteLinef("ALTER TABLE %s ADD CONSTRAINT %s CHECK %s;", table, quoteName(op.Constraint.Name), parenList(op.Constraint.Expression))
 		case *ast.DropConstraintOperation:
 			r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s;", table, quoteName(op.ConstraintName))
 		case *ast.RenameColumnOperation:
@@ -964,6 +1001,40 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			return fmt.Errorf("%w: %s: this renderer has no ALTER TABLE spelling for %T", ptaherr.ErrUnsupportedFeature, DialectName, op)
 		}
 	}
+	return nil
+}
+
+// renderAddConstraint writes ALTER TABLE ... ADD CONSTRAINT for a CHECK or an
+// ASSUME. ClickHouse has no other kind.
+func (r *Renderer) renderAddConstraint(table string, constraint *ast.ConstraintNode) error {
+	if constraint.Type == ast.AssumeConstraint {
+		if err := r.refuseAssumption(table, constraint); err != nil {
+			return err
+		}
+		r.w.WriteLinef("ALTER TABLE %s ADD %s;", quoteTable(table), assumptionLine(constraint))
+		return nil
+	}
+	if constraint.Type != ast.CheckConstraint {
+		r.notSupported(fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT (non-CHECK)", table), constraint.Name)
+		return nil
+	}
+	if constraint.Name == "" {
+		// Planning names every CHECK it adds, so an unnamed one is a caller's
+		// mistake; written as a comment it would vanish from the plan with
+		// nothing saying so.
+		return fmt.Errorf("%w: %s: ALTER TABLE %s ADD CONSTRAINT needs a name for its CHECK (%s); ClickHouse refuses a constraint without one",
+			ptaherr.ErrUnsupportedFeature, DialectName, table, constraint.Expression)
+	}
+	subject := fmt.Sprintf("the CHECK %q of table %q", constraint.Name, table)
+	if err := chkey.RefuseQuotedNot(r.caps, subject, constraint.Expression); err != nil {
+		return err
+	}
+	if err := chkey.RefuseNullSafeComparison(r.caps, subject, constraint.Expression); err != nil {
+		return err
+	}
+	// The statement checks only the rows written after it; the planner scans
+	// for the held rows it refuses around it.
+	r.w.WriteLinef("ALTER TABLE %s ADD CONSTRAINT %s CHECK %s;", quoteTable(table), quoteName(constraint.Name), parenList(constraint.Expression))
 	return nil
 }
 

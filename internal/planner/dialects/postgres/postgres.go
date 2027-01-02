@@ -4351,6 +4351,9 @@ func (p *Planner) refuseForeignDialectChanges(diff *difftypes.SchemaDiff) error 
 		if len(table.ProjectionsAdded)+len(table.ProjectionsRemoved) > 0 {
 			return fmt.Errorf("%s cannot plan ClickHouse projection changes on %q", p.targetDialect(), table.TableName)
 		}
+		if len(table.AssumptionsAdded)+len(table.AssumptionsRemoved) > 0 {
+			return fmt.Errorf("%s cannot plan ClickHouse ASSUME constraint changes on %q", p.targetDialect(), table.TableName)
+		}
 	}
 	return nil
 }

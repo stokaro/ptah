@@ -83,6 +83,8 @@ func corpus() []Fixture {
 		{Name: "table-clickhouse-settings", Schema: tableClickHouseSettingsFixture()},
 		{Name: "clickhouse-dictionary", Schema: dictionaryFixture()},
 		{Name: "clickhouse-projection", Schema: projectionFixture()},
+		{Name: "clickhouse-assumption", Schema: assumptionFixture()},
+		{Name: "clickhouse-database", Schema: databaseEngineFixture()},
 		{Name: "schema", Schema: schemaFixture()},
 		{Name: "column-core", Schema: columnCoreFixture()},
 		{Name: "column-default", Schema: columnDefaultFixture()},

@@ -23,6 +23,7 @@ func TestConstraintType_EveryKindHasItsKeyword(t *testing.T) {
 		{name: "unique", kind: ast.UniqueConstraint, want: "UNIQUE"},
 		{name: "foreign key", kind: ast.ForeignKeyConstraint, want: "FOREIGN KEY"},
 		{name: "check", kind: ast.CheckConstraint, want: "CHECK"},
+		{name: "assume", kind: ast.AssumeConstraint, want: "ASSUME"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -43,7 +44,7 @@ func TestConstraintType_EveryKindHasItsKeyword(t *testing.T) {
 func TestConstraintType_AnAdditionalKindWouldBeUnspelled(t *testing.T) {
 	c := qt.New(t)
 
-	beyond := ast.ConstraintType(int(ast.CheckConstraint) + 1)
+	beyond := ast.ConstraintType(int(ast.AssumeConstraint) + 1)
 
 	c.Assert(beyond.String(), qt.Equals, "UNKNOWN",
 		qt.Commentf("a constraint kind was added; give it a row above and check every switch "+

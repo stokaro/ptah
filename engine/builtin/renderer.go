@@ -1852,6 +1852,9 @@ func validateDeclaredKeysAndConstraints(
 	if err := validateDeclaredConstraintTypes(database); err != nil {
 		return err
 	}
+	if err := validateDeclaredAssumptions(dialect, database); err != nil {
+		return err
+	}
 	if err := validateDeclaredConstraintIncludes(dialect, database); err != nil {
 		return err
 	}
@@ -1892,6 +1895,31 @@ func validateDeclaredConstraintTypes(database *schemamodel.Database) error {
 		}
 	}
 	return nil
+}
+
+// validateDeclaredAssumptions refuses an ASSUME constraint on a target whose
+// tables have none. Such a target compares no ASSUME constraints, so without
+// the refusal a declared one is left out of a plan that says nothing of it.
+func validateDeclaredAssumptions(dialect string, database *schemamodel.Database) error {
+	for _, table := range database.Tables {
+		for _, assumption := range table.Assumptions {
+			if err := refuseAssumption(dialect, assumption.Name, fmt.Sprintf("on table %q", table.QualifiedName())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseAssumption refuses the ASSUME constraint name, which stands where owner
+// says, on a dialect whose descriptor has no such constraint.
+func refuseAssumption(dialect, name, owner string) error {
+	described, _ := platform.Lookup(dialect)
+	if described.Grammar.Constraints.Assume {
+		return nil
+	}
+	return fmt.Errorf("%w: %s: constraint %q %s is an ASSUME constraint, which only ClickHouse has; declare a CHECK, which every row is checked against",
+		ptaherr.ErrUnsupportedFeature, platform.NormalizeDialect(dialect), name, owner)
 }
 
 // validateDeclaredRoleNames refuses a role whose name or attributes the

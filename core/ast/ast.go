@@ -161,6 +161,10 @@ const (
 	ForeignKeyConstraint
 	// CheckConstraint represents a CHECK constraint
 	CheckConstraint
+	// AssumeConstraint represents a ClickHouse ASSUME constraint: a condition,
+	// the constraint's Expression, that the query optimizer takes as true and
+	// no row is checked against
+	AssumeConstraint
 )
 
 // String returns the SQL representation of the constraint type.
@@ -177,6 +181,8 @@ func (ct ConstraintType) String() string {
 		return "FOREIGN KEY"
 	case CheckConstraint:
 		return "CHECK"
+	case AssumeConstraint:
+		return "ASSUME"
 	default:
 		return "UNKNOWN"
 	}

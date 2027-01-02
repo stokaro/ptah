@@ -443,7 +443,7 @@
           "additionalProperties": false,
           "properties": {
             "check": {
-              "description": "Expression for a CHECK constraint.",
+              "description": "Expression for a CHECK or ASSUME constraint.",
               "type": "string"
             },
             "columns": {
@@ -513,7 +513,7 @@
               "type": "string"
             },
             "type": {
-              "description": "Constraint type: CHECK, UNIQUE, PRIMARY KEY, or FOREIGN KEY.",
+              "description": "Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, or ASSUME (ClickHouse).",
               "type": "string"
             },
             "using": {
@@ -2601,6 +2601,10 @@
           "properties": {
             "comment": {
               "description": "Schema comment.",
+              "type": "string"
+            },
+            "engine": {
+              "description": "Database engine with its arguments and settings (ClickHouse).",
               "type": "string"
             },
             "name": {

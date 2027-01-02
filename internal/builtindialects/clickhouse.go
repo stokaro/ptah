@@ -393,7 +393,7 @@ func clickHouse() descriptor.Dialect {
 		Grammar: descriptor.Grammar{Routines: descriptor.RoutineGrammar{Lambda: true},
 			AlterTableIfExists: true,
 			TrailingTableComma: true,
-			Constraints:        descriptor.ConstraintGrammar{BareCheck: true},
+			Constraints:        descriptor.ConstraintGrammar{BareCheck: true, Assume: true},
 			// ClickHouse 26.12 takes LIKE as a column name, in CREATE TABLE
 			// and in ADD COLUMN.
 			Columns: descriptor.ColumnGrammar{
@@ -420,7 +420,7 @@ func clickHouse() descriptor.Dialect {
 			// creates other.t, and a database is the model's schema.
 			// ClickHouse 26.11 takes CREATE VIEW IF NOT EXISTS, and skips it
 			// over a table or a materialized view.
-			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true, ViewIfNotExists: true, RoleIfNotExists: true},
+			Statements: descriptor.StatementGrammar{EngineArguments: true, DatabaseEngine: true, TableStructureCopy: true, UseSelectsDatabase: true, ViewIfNotExists: true, RoleIfNotExists: true},
 			Forms:      clickHouseStatementForms(),
 		},
 

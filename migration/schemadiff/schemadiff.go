@@ -924,6 +924,7 @@ func compareSchemaContainers(
 	default:
 		compare.CurrentDatabase(diff, desired, database, opts.Dialect, semantics)
 	}
+	compare.DatabaseEngines(diff, desired, database, opts.Dialect, semantics)
 	if comparisons.Get(opts.Dialect).DeclaredSchemas {
 		compare.DeclaredSchemas(diff, desired, database.Schemas, cov, semantics)
 		return

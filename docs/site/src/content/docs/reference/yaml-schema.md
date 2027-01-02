@@ -486,9 +486,9 @@ A constraint sits under `tables.<table>.constraints`, or under the top-level
 | --- | --- |
 | `name` | Constraint name. Defaults to the map key. |
 | `table` | Target table. Required for a top-level constraint. A table declared without a schema is also named by its spelling in the default schema, such as `public.items` on PostgreSQL or `dbo.items` on SQL Server. |
-| `type` | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` or `CHECK`. Required. |
+| `type` | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, or `ASSUME` on ClickHouse. Required. |
 | `columns` | Local columns. Required for a key. |
-| `check` | The condition of a `CHECK`. |
+| `check` | The condition of a `CHECK` or an `ASSUME`. |
 | `using` | Access method of a MySQL-family `PRIMARY KEY`. |
 | `foreign_table` | Referenced table of a foreign key. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_column` | One referenced column, for a foreign key of one column; with more `columns` it is refused. |

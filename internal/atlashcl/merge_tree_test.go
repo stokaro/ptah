@@ -6,6 +6,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/builtintest"
@@ -60,17 +62,26 @@ func TestMergeTreeAtlasRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, source string }{
 		{"workload", `workload "job" {}`},
 		{"resource", `resource "cpu" {}`},
-		{"assume", `table "t" {
- check "positive" {
+		{"a name", `table "t" {
+ check {
  expr="n>0"
  assume=true
  }
+ }`},
+		{"assume and enforced", `table "t" {
+ check "positive" {
+ expr="n>0"
+ assume=true
+ enforced=false
+ }
+ }`},
+		{"assumptions = ", `table "t" {
+ assumptions = ["positive"]
  }`},
 		{"definer", `view "v" {
  as="SELECT 1"
  definer="someone"
  }`},
-		{"engine", `schema "main" {engine=Atomic}`},
 		{"granularity", `table "t" {
  index "i" {
  columns=[column.id]
@@ -87,4 +98,59 @@ func TestMergeTreeAtlasRefusals(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, "(?s).*"+tc.name+".*")
 		})
 	}
+}
+
+// A check block with assume = true declares an ASSUME constraint of the table
+// and no CHECK, and `assumptions = []` states that the table has none.
+func TestMergeTreeAssumptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, dialect, source string
+		want                  []schemaext.TableAssumption
+		wantStated            bool
+	}{
+		{
+			name: "a declared one", dialect: "clickhouse",
+			source: `table "t" {
+  check "positive" {
+    expr   = "n > 0"
+    assume = true
+  }
+}`,
+			want: []schemaext.TableAssumption{{Name: "positive", Expression: "n > 0"}},
+		},
+		{
+			name: "a document for no target",
+			source: `table "t" {
+  check "positive" {
+    expr   = "n > 0"
+    assume = true
+  }
+}`,
+			want: []schemaext.TableAssumption{{Name: "positive", Expression: "n > 0"}},
+		},
+		{name: "a stated empty set", dialect: "clickhouse", source: `table "t" { assumptions = [] }`, wantStated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := atlashcl.ParseWithOptions(c.Context(), []byte(tc.source), "schema.hcl", atlashcl.Options{Dialect: tc.dialect, HCL: builtintest.Runtime().HCL()})
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Tables, qt.HasLen, 1)
+			c.Assert(db.Tables[0].Assumptions, qt.DeepEquals, tc.want)
+			c.Assert(db.Tables[0].AssumptionsStated, qt.Equals, tc.wantStated)
+			c.Assert(db.Constraints, qt.HasLen, 0)
+		})
+	}
+}
+
+// A schema block of a ClickHouse document keeps its engine, written as the bare
+// name or as SQL.
+func TestMergeTreeDatabaseEngine(t *testing.T) {
+	c := qt.New(t)
+	source := `schema "a" { engine = Atomic }
+schema "b" { engine = sql("Lazy(60)") }
+schema "c" {}
+`
+	db, err := atlashcl.ParseWithOptions(c.Context(), []byte(source), "schema.hcl", atlashcl.Options{Dialect: "clickhouse", HCL: builtintest.Runtime().HCL()})
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Schemas, qt.DeepEquals, []schemamodel.Schema{{Name: "a", Engine: "Atomic"}, {Name: "b", Engine: "Lazy(60)"}, {Name: "c"}})
 }

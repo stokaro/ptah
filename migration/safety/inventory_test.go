@@ -156,7 +156,7 @@ func TestInventory_NilDiff(t *testing.T) {
 // inventoryKinds are the category stems the inventory reports. Each counts a
 // kind of object the comparison pairs one by one.
 var inventoryKinds = []string{
-	"columns", "constraints", "defined_types", "denies", "dictionaries", "enum_values", "enums", "fulltext_catalogs", "fulltext_indexes", "functions", "grants", "indexes",
+	"assumptions", "columns", "constraints", "defined_types", "denies", "dictionaries", "enum_values", "enums", "fulltext_catalogs", "fulltext_indexes", "functions", "grants", "indexes",
 	"materialized_views", "projections", "rls_enabled_tables", "rls_policies", "role_memberships", "roles",
 	"schemas", "sequences", "tables", "triggers", "views",
 }

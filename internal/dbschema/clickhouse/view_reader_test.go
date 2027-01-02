@@ -110,6 +110,8 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{Columns: []string{
 			"short_name", "table", "select_filter", "is_restrictive", "apply_to_all", "apply_to_list", "apply_to_except",
 		}}, nil
+	case strings.Contains(query, "FROM system.databases"):
+		return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 	default:
 		return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 	}
@@ -147,9 +149,10 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	// The catalog reads include checking system.grants for wildcard
 	// support and system.tables for objects missing from the first read.
-	// The reader lists SQL functions from system.functions.
+	// The reader lists SQL functions from system.functions, and reads the
+	// engine of the database from system.databases.
 	// Both views state column types and need a DESCRIBE.
-	c.Assert(db.QueryCount(), qt.Equals, 16)
+	c.Assert(db.QueryCount(), qt.Equals, 17)
 	types, err := schemaext.NewFacets(&chschema.ObservedViewStorage{StoredColumns: "`id` UInt64, `name` String"})
 	c.Assert(err, qt.IsNil)
 	types, err = types.WithTargetScope(chschema.ViewStorageKind, "clickhouse")

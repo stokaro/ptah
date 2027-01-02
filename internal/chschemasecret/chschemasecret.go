@@ -26,7 +26,7 @@ import (
 //
 // source is the canonical HCL of the schema, and checks its release checks. It
 // reads the text that would be published rather than the model, so a field that
-// a renderer adds is read too: the engine and the settings of a ClickHouse
+// a renderer adds is read too: the engine of a database, the engine and the settings of a ClickHouse
 // table, the query of a ClickHouse view, and the checks of a ClickHouse schema.
 //
 // The calls that carry the secret are ClickHouse's own, and another engine may
@@ -110,9 +110,11 @@ func quoted(labels []string) []string {
 
 // secretIn returns the first place in block that holds a secret, or "": in the
 // engine of a table, in what the table says for ClickHouse, or in the query of a
-// view, which search reads.
+// view or the engine of a database, which search reads.
 func secretIn(block *hclsyntax.Block, search func(sql string) string) string {
 	switch block.Type {
+	case "schema":
+		return search(textOf(block.Body.Attributes["engine"]))
 	case "table":
 		if place := chsecret.Find(textOf(block.Body.Attributes["engine"])); place != "" {
 			return place

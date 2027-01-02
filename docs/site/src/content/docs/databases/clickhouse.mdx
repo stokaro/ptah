@@ -207,6 +207,27 @@ also declares its database. The plan leaves undeclared databases and their
 tables alone. It orders views and materialized views after the objects
 they read across databases.
 
+A declared database may state its engine and a comment. SQL takes both as
+`SHOW CREATE DATABASE` prints them, HCL as `engine = Atomic` or
+`engine = sql("Lazy(60)")` in a `schema` block, and Go as
+`//ptah:schema:schema name="raw" engine="Lazy(60)"`. YAML declares no databases.
+
+```sql
+CREATE DATABASE raw ENGINE = Atomic COMMENT 'landing zone';
+```
+
+Ptah writes both into the `CREATE DATABASE` of a database it creates, and plans no
+change of either on a database that exists. Where the server holds another engine
+or comment, the comparison says so and the plan goes on:
+
+```text
+UNMANAGED: database raw: the engine Atomic is kept, and the schema declares Lazy; no plan changes the engine of a database
+```
+
+An inspection leaves out `Atomic`, the engine a database has when its statement
+names none. `CREATE DATABASE ... ON CLUSTER` is refused: which servers run a
+statement is set by [the cluster plan](#cluster-plans), not by the schema.
+
 For a URL naming one database, a document may leave a table unqualified,
 or name that database. A YAML
 table names its database in its `schema` key; a bare table key such as `app.t` is
@@ -1546,8 +1567,8 @@ table "events" {
 
 Both `sort` and `partition` take a `columns` list or ordered `on` blocks.
 A column can use `default_kind = MATERIALIZED` with `default = sql("...")`.
-HCL refuses an unsupported `assume`, view `definer`, materialized view
-`to`, schema `engine`, `resource` or `workload` by name on this target.
+HCL refuses an unsupported view `definer`, materialized view
+`to`, `resource` or `workload` by name on this target.
 
 A table with no projection declaration keeps its projections. The comparison
 reports them as unmanaged. Declaring at least one projection manages the set,
@@ -1556,6 +1577,40 @@ HCL to remove every projection. Ptah drops and adds a changed projection.
 On an existing table, each addition has a separate `MATERIALIZE PROJECTION`
 step. This mutation builds the projection on existing parts and can take
 time on large tables.
+
+### The structure of another table
+
+A SQL file may give a table the structure of one it declares earlier, which is the
+usual way to put a `Distributed` table over a local one:
+
+```sql
+CREATE TABLE events (id UInt64, day Date) ENGINE = MergeTree ORDER BY id;
+CREATE TABLE events_all AS events ENGINE = Distributed('main', currentDatabase(), 'events');
+```
+
+Ptah writes the columns out in the statement it plans, and takes what the server
+takes. Measured alike on 24.10 and 26.12:
+
+- Without an `ENGINE`, the new table has everything the other one has.
+- With an `ENGINE`, it has the columns with their defaults, codecs and comments,
+  the `CHECK` and `ASSUME` constraints, and the table comment unless the statement
+  writes its own.
+- An engine of the MergeTree family also takes the column TTLs, the data-skipping
+  indexes, the projections, and each of `PARTITION BY`, `PRIMARY KEY`, `ORDER BY`
+  and `SAMPLE BY` the statement does not write. The table `TTL` and the `SETTINGS`
+  are not taken.
+
+An `ALTER TABLE` between the two statements counts. Ptah refuses by name the forms
+whose columns a schema file does not state:
+
+- `AS` a view, or a table the file declares later or not at all;
+- `AS` a table function, such as `numbers(3)`;
+- `CLONE AS`, which copies rows;
+- an engine with no column list, such as `CREATE TABLE ts ENGINE = TimeSeries`;
+- `AS` a table with a clause such as `ORDER BY` and no `ENGINE`, which 24.10 and
+  26.12 read as different tables.
+
+### Replicated engines without coordinates
 
 A `Replicated*MergeTree` engine written without its Keeper path and replica
 name, such as `ENGINE = ReplicatedMergeTree` or
@@ -2151,7 +2206,8 @@ from the table during the copy would come back; the table's own merges can remov
 rows when its engine merges rows or it has a `TTL`, so that half is left out for
 such a table. Either way the table is as it was.
 
-The new table keeps every `ASSUME` constraint and takes the declared
+The new table takes the declared `ASSUME` constraints, and keeps the ones the
+table has where the schema declares none. It takes the declared
 projections. If you leave projections unmanaged, the copy keeps the
 projections of the source. A check compares the projections before copying
 rows. For a changed set, it checks both tables against the planned names.
@@ -2180,7 +2236,8 @@ something is refused before anything is created:
 
 - a column with `STATISTICS` or `SETTINGS`, which Ptah does not carry;
 - a projection that uses a column the declaration drops;
-- an `ASSUME` constraint that uses a column the declaration drops.
+- an `ASSUME` constraint the schema does not declare, over a column the
+  declaration drops.
 
 The columns follow the declaration:
 
@@ -2449,9 +2506,72 @@ constraints before its column changes and adds them after. `ADD COLUMN` has no
 `CHECK`, so a column added with a `check` takes its constraint from an
 `ADD CONSTRAINT` of its own.
 
-ClickHouse also has `ASSUME`, a constraint the query optimizer reads and no row is
-checked against. No schema source declares one. Ptah reads it, and a table rebuild
-carries it onto the new table; see [Creating a table again](#creating-a-table-again).
+## ASSUME constraints
+
+An `ASSUME` constraint is a condition the query optimizer takes as true. The server
+checks no row against it, so a query over rows that break the condition can answer
+wrongly. Every source but DBML declares one:
+
+<Tabs syncKey="schema-source">
+<TabItem label="SQL">
+
+```sql
+CREATE TABLE events (
+  id UInt64,
+  url String,
+  domain String,
+  CONSTRAINT domain_of_url ASSUME domain = domain(url)
+) ENGINE = MergeTree ORDER BY id;
+```
+
+</TabItem>
+<TabItem label="YAML">
+
+```yaml
+constraints:
+  domain_of_url:
+    table: events
+    type: ASSUME
+    check: domain = domain(url)
+```
+
+</TabItem>
+<TabItem label="HCL">
+
+```hcl
+check "domain_of_url" {
+  expr   = "domain = domain(url)"
+  assume = true
+}
+```
+
+</TabItem>
+<TabItem label="Go annotations">
+
+```go
+//ptah:schema:constraint name="domain_of_url" type="ASSUME" table="events" check="domain = domain(url)"
+```
+
+</TabItem>
+</Tabs>
+
+The constraint needs a name. A table has one name for its `CHECK` and `ASSUME`
+constraints together, so a schema that gives one name to both is refused. Every
+target but ClickHouse refuses an `ASSUME` constraint.
+
+A plan drops an `ASSUME` constraint before its column changes and adds one after
+them, as it does for a `CHECK`, and a changed condition is a drop and an addition.
+The plan scans no rows for it, and a comment above each addition says so:
+
+```sql
+-- CLICKHOUSE: no row of events is checked against the ASSUME constraint domain_of_url; the query optimizer takes it as true
+ALTER TABLE `events` ADD CONSTRAINT `domain_of_url` ASSUME (domain = domain(url));
+```
+
+A table that declares no `ASSUME` constraint keeps the ones it has, and the
+comparison reports each as unmanaged. Declaring at least one manages the set, so
+Ptah drops a constraint the set leaves out. Write `assumptions = []` in the HCL
+`table` block to remove every one.
 
 ## Data-skipping indexes
 

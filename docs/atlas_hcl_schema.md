@@ -73,6 +73,10 @@ current schema IR:
   `on`, a `ttl` expression, a `settings` object and named `projection`
   blocks. A table without a projection declaration leaves the set unmanaged.
   Write `projections = []` to remove every projection.
+- a ClickHouse `check` block with `assume = true` declares an `ASSUME`
+  constraint, which needs a name. A table without one leaves the set
+  unmanaged, and `assumptions = []` removes every one. A `schema` block takes
+  `engine`, the engine of a database Ptah creates
 - `index` blocks with `columns`, `on { column = ..., prefix = ... }`,
   `on { expr = "..." }`, `desc`, `unique`, `type`, `where`, and `comment`;
   an `on` block also accepts `nulls_first` or `nulls_last` (not both) for a key

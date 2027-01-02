@@ -649,8 +649,13 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	engine := ""
+	if p.readsMergeTree() {
+		engine = p.optionalString(block.Body.Attributes["engine"])
+	}
 	p.db.Schemas = append(p.db.Schemas, schemamodel.Schema{
 		Name:    name,
+		Engine:  engine,
 		Comment: p.optionalString(block.Body.Attributes["comment"]),
 		Charset: p.optionalString(block.Body.Attributes["charset"]),
 		Collate: firstNonEmpty(p.optionalString(block.Body.Attributes["collate"]), p.optionalString(block.Body.Attributes["collation"])),
@@ -2170,6 +2175,9 @@ func (p *parser) parseCheck(
 	if expr == "" {
 		return schemamodel.Constraint{}, p.blockError(block, "check requires expr")
 	}
+	if assumed, err := p.assumedCheck(block); err != nil || assumed {
+		return schemamodel.Constraint{StructName: structName, Name: blockLabel(block), Type: schemaext.AssumptionConstraint, Table: tableName, CheckExpression: expr}, err
+	}
 	disabled, err := p.optionalBool(block, "disabled", "check", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
@@ -2337,6 +2345,7 @@ func (p *parser) rejectUnsupportedSchemaBody(block *hclsyntax.Block) error {
 		"charset":   true,
 		"collate":   true,
 		"collation": true,
+		"engine":    p.readsMergeTree(),
 	}, "schema")
 }
 
@@ -2387,6 +2396,7 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 		allowed["ttl"] = true
 		allowed["settings"] = true
 		allowed["projections"] = true
+		allowed[assumptionsAttribute] = true
 	}
 	if p.transactSQL() {
 		allowed["graph"] = true
@@ -2597,13 +2607,17 @@ func (p *parser) rejectUnsupportedForeignKeyAttrs(block *hclsyntax.Block) error 
 }
 
 func (p *parser) rejectUnsupportedCheckAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	supported := map[string]bool{
 		"expr": true,
 		// A CHECK SQL Server keeps and does not check; see the same
 		// attribute on foreign_key.
 		"disabled": true,
 		"enforced": true,
-	}, "check")
+	}
+	if p.readsMergeTree() {
+		supported[assumeAttribute] = true
+	}
+	return p.rejectUnsupportedAttrs(block, supported, "check")
 }
 
 // rejectUnsupportedAttrs is the single gate every attribute allow-list in this

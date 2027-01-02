@@ -753,6 +753,7 @@ func (r *renderer) renderSchemas() {
 		r.stringAttr(1, "comment", schema.Comment)
 		r.stringAttr(1, "charset", schema.Charset)
 		r.stringAttr(1, "collate", schema.Collate)
+		r.stringAttr(1, "engine", schema.Engine)
 		r.line("}")
 		r.line("")
 	}
@@ -898,6 +899,20 @@ func (r *renderer) tableDefault(table schemamodel.Table, value string, of func(s
 	return false
 }
 
+// renderAssumptions writes the ASSUME constraints of a ClickHouse table, and the
+// empty list of a table that states it has none.
+func (r *renderer) renderAssumptions(table schemamodel.Table) {
+	if table.AssumptionsStated && len(table.Assumptions) == 0 {
+		r.rawAttr(1, "assumptions", "[]")
+	}
+	for _, assumption := range table.Assumptions {
+		r.linef("  check %s {", quote(assumption.Name))
+		r.stringAttr(2, "expr", assumption.Expression)
+		r.rawAttr(2, "assume", "true")
+		r.line("  }")
+	}
+}
+
 func (r *renderer) renderTable(
 	table schemamodel.Table,
 	fields []schemamodel.Field,
@@ -984,6 +999,7 @@ func (r *renderer) renderTable(
 	if table.ProjectionsStated && len(table.Projections) == 0 {
 		r.rawAttr(1, "projections", "[]")
 	}
+	r.renderAssumptions(table)
 	for _, projection := range table.Projections {
 		r.linef("  projection %s {", quote(projection.Name))
 		r.stringAttr(2, "as", strings.TrimSuffix(strings.TrimPrefix(projection.Definition, "("), ")"))

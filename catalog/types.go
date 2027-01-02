@@ -536,6 +536,15 @@ type Database struct {
 	CurrentCharset string `json:"-"`
 	CurrentCollate string `json:"-"`
 
+	// ConnectedSchema is the database the read is of, with its engine and its
+	// comment, where the read is of one database and its objects carry no
+	// schema, as a ClickHouse read of one database is. A comparison reports a
+	// declared engine or comment that differs from it. Nil from a read of a
+	// whole server, whose Schemas hold them, from a reader that does not record
+	// it, and from a description that did not come from a live read. Like
+	// CurrentAccount, it is never serialized.
+	ConnectedSchema *Schema `json:"-"`
+
 	// ConnectedRole is the role the reading connection ran as, spelled the way
 	// [RoleMembership] spells a role, which on the MySQL family leaves out the
 	// host that [Database.CurrentAccount] carries. A plan applied through the
@@ -767,6 +776,10 @@ type Schema struct {
 	Comment string           `json:"comment,omitempty"`
 	Charset string           `json:"charset,omitempty"`
 	Collate string           `json:"collate,omitempty"`
+	// Engine is the database's engine with its arguments, such as "Atomic" or
+	// "Lazy(60)", on an engine where a database has one, as ClickHouse's has.
+	// Empty for the default, Atomic, and from every other reader.
+	Engine string `json:"engine,omitempty"`
 }
 
 // Table represents a database table

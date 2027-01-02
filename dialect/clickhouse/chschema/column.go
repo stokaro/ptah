@@ -51,6 +51,17 @@ type ObservedColumn struct {
 	TTL   string `json:"ttl,omitempty"`
 }
 
+// WithoutSortedStorage is what the column keeps in a copy of its table whose
+// engine is not one of the MergeTree family: the codec. The server leaves the
+// TTL out of such a copy, measured alike on 24.10 and 26.12. It is nil where
+// nothing is left.
+func (v *DesiredColumn) WithoutSortedStorage() schemaext.Value {
+	if v == nil || v.Codec == "" {
+		return nil
+	}
+	return &DesiredColumn{Codec: v.Codec}
+}
+
 // Kind returns the owned column identity.
 func (*DesiredColumn) Kind() schemaext.Kind { return ColumnKind }
 

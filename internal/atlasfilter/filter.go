@@ -3041,6 +3041,7 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		CurrentDatabase: schema.CurrentDatabase,
 		CurrentCharset:  schema.CurrentCharset,
 		CurrentCollate:  schema.CurrentCollate,
+		ConnectedSchema: schema.ConnectedSchema,
 		// What each character set and alias names is a server fact too, and
 		// the comparison reads a declared utf8 through it.
 		CharsetDefaultCollations: maps.Clone(schema.CharsetDefaultCollations),

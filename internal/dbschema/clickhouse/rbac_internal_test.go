@@ -376,6 +376,8 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 		return dbtest.QueryResult{Columns: []string{"table", "name", "expr", "type_full", "granularity"}}, nil
 	case strings.Contains(query, "FROM system.tables"), strings.Contains(query, "FROM system.columns"):
 		return dbtest.QueryResult{}, nil
+	case strings.Contains(query, "FROM system.databases"):
+		return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 	default:
 		return dbtest.QueryResult{}, fmt.Errorf("unexpected statement: %s", query)
 	}

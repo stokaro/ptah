@@ -64,6 +64,7 @@ one it does not report, or when the two give a category different severities.
 
 | Kind | `_added` | `_removed` | `_modified` |
 | --- | --- | --- | --- |
+| `assumptions` | warning | destructive | |
 | `columns` | warning | destructive | warning |
 | `constraints` | warning | destructive | |
 | `defined_types` | safe | destructive | warning |

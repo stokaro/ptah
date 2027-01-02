@@ -145,8 +145,9 @@ func (p *Planner) initialDatabases(diff *difftypes.SchemaDiff) ([]ast.Node, erro
 //  2. CREATE TABLE for every newly-added table, with its CHECK constraints,
 //     after DROP for a view or materialized view that gives its name to one.
 //  3. ALTER TABLE for every per-table column add/modify/drop, after the CHECK
-//     drops and before the CHECK additions, with the SELECTs that scan each
-//     table for the held rows an added CHECK refuses; see [checkChanges].
+//     and ASSUME drops and before their additions, with the SELECTs that scan
+//     each table for the held rows an added CHECK refuses; see [checkChanges]
+//     and [planAssumptions].
 //  4. DROP TABLE for a removed table that gives its name to a view or
 //     materialized view. Create roles, create or drop plain and materialized
 //     views, and replace plain views. Revoke and grant privileges. Report
@@ -216,7 +217,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if err != nil {
 		return nil, err
 	}
-	columns = slices.Concat(checks.drops, columns, checks.additions)
+	assumptionDrops, assumptionAdds := planAssumptions(diff, rebuilds)
+	columns = slices.Concat(checks.drops, assumptionDrops, columns, checks.additions, assumptionAdds)
 	after, replacementDrops, err := planObjectsAfterTables(slices.Clone(handovers.beforeViews), diff, p.capabilities(), handovers)
 	if err != nil {
 		return nil, err

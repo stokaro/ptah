@@ -572,7 +572,7 @@ Declares a table constraint.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
-| `check` | No | CHECK expression. |
+| `check` | No | Condition of a CHECK or ASSUME constraint. |
 | `columns` | No | Comma-separated local columns. An empty item is refused. |
 | `comment` | No | Constraint comment. |
 | `foreign_column` | No | Single referenced column for FOREIGN KEY constraints. |
@@ -587,7 +587,7 @@ Declares a table constraint.
 | `on_update` | No | Foreign key ON UPDATE action. |
 | `period` | No | `true` applies `PERIOD` to the last column on each side of a FOREIGN KEY. Exactly `true` or `false`; bare form allowed. Needs two or more columns on each side, no action but `NO ACTION`, and a target with `temporal_keys`; see [Temporal keys](../../databases/postgresql/#temporal-keys). |
 | `table` | No | Explicit target table. |
-| `type` | No | Constraint type: CHECK, UNIQUE, PRIMARY KEY, or FOREIGN KEY. |
+| `type` | No | Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, or [ASSUME](../../databases/clickhouse/#assume-constraints) on ClickHouse. |
 | `using` | No | PRIMARY KEY access method on MySQL and MariaDB (`BTREE` or `HASH`). Refused on UNIQUE, CHECK and FOREIGN KEY. |
 | `without_overlaps` | No | `true` applies `WITHOUT OVERLAPS` to the last column of a UNIQUE or PRIMARY KEY constraint, a range or multirange. Exactly `true` or `false`; bare form allowed. Needs two or more columns and a target with `temporal_keys`; see [Temporal keys](../../databases/postgresql/#temporal-keys). |
 
@@ -764,6 +764,7 @@ anything is in it.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `comment` | No | Schema comment. |
+| `engine` | No | Engine of a [ClickHouse database](../../databases/clickhouse/#choosing-databases), with its arguments and settings. |
 | `name` | Yes | Schema name. |
 
 ### `//ptah:schema:extension`

@@ -362,7 +362,7 @@ seven of them as open capabilities regardless.
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
 | Capability profile of a live target (`ptah db capabilities`) | ✅ | ❔ | ❌ | Reports the dialect, resolved preset and how it was reached, the support level and every capability key for a connected server, as text or stable JSON. No source here names an Atlas equivalent. |
-| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
+| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, ASSUME constraints, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
 | ClickHouse table re-creation (`allow_recreate`) | ✅ | ❌ | ❔ | A change ClickHouse has no ALTER TABLE for is refused unless asked: `--allow-table-rebuild`, or `diff "clickhouse" { allow_recreate }` in `atlas.hcl`. Rows are kept; not atomic. |
 | Client certificates for MySQL and MariaDB (`ssl-cert`, `ssl-key`) | ✅ | ❌ | ❔ | The pair supplies a client identity for accounts that require X509. Ptah verifies the server against the system authorities or `ssl-ca`, unless `ssl-mode` asks for less. Strict mode refuses the pair. |
 | CockroachDB (cockroachdb, crdb) | ✅ | ❌ | ✅ | `CONCURRENTLY`, XML, advisory locks and DEFERRABLE are engine limits; 25.4 also refuses generic DROP CONSTRAINT, and 26.2 accepts it. Row-level TTL is fully managed. |

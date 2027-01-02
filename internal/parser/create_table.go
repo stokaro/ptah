@@ -78,26 +78,39 @@ func (p *Parser) parseCreateTableBeforeColumnList(table *ast.CreateTableNode) (b
 	if err := p.refuseLikeAsColumnName(); err != nil {
 		return false, err
 	}
-	if p.atTableQuery() {
-		if err := p.parseCreateTableSelectBody(table); err != nil {
-			return false, err
-		}
-		return true, nil
+	if done, err := p.parseTableSource(table); err != nil || done {
+		return done, err
 	}
-	if !p.current.MatchOperatorValue("(") && p.current.Type == lexer.TokenIdentifier {
-		if err := p.parseTableOptions(table); err != nil {
-			return false, err
-		}
-		p.skipWhitespace()
-		if p.atTableQuery() {
-			if err := p.parseCreateTableSelectBody(table); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
+	if p.current.MatchOperatorValue("(") || p.current.Type != lexer.TokenIdentifier {
+		return false, nil
 	}
-
+	if err := p.parseTableOptions(table); err != nil {
+		return false, err
+	}
+	p.skipWhitespace()
+	if done, err := p.parseTableSource(table); err != nil || done {
+		return done, err
+	}
+	if p.target.grammar.Statements.TableStructureCopy && p.endsStatement() {
+		return false, p.refuseNoColumns(table)
+	}
 	return false, nil
+}
+
+// parseTableSource reads what gives a table its columns in place of a column
+// list: another table, on a target that copies one, or a query. It reports
+// false where neither follows.
+func (p *Parser) parseTableSource(table *ast.CreateTableNode) (bool, error) {
+	if p.target.grammar.Statements.TableStructureCopy {
+		if done, err := p.parseTableStructureCopy(table); err != nil || done {
+			return done, err
+		}
+	}
+	if !p.atTableQuery() {
+		return false, nil
+	}
+	err := p.parseCreateTableSelectBody(table)
+	return err == nil, err
 }
 
 // atPartitionOf reports whether a table's name is followed by PARTITION OF, which
@@ -336,6 +349,12 @@ func (p *Parser) parseTablePartitionExpression(table *ast.CreateTableNode) error
 
 func (p *Parser) parseCreateTableSelectBody(table *ast.CreateTableNode) error {
 	p.skipWhitespace()
+	if p.target.grammar.Statements.TableStructureCopy {
+		if name := p.copiedTable(); name != "" {
+			return ptaherr.At(p.current.Start, fmt.Errorf("%w: CREATE TABLE %s states its columns, or the query or table it takes them from, before AS %s; "+
+				"ClickHouse takes the structure of another table in place of a column list", ptaherr.ErrUnsupportedFeature, table.Name, name))
+		}
+	}
 	start := p.current.Start
 	// MySQL's IGNORE or REPLACE says what a duplicate row of the query does,
 	// and stays part of the text kept.

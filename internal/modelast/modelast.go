@@ -477,6 +477,9 @@ func fromTableWithFieldConverter(
 	createTable.Facets = newTable.Facets
 	createTable.Mode = newTable.Mode
 	createTable.Projections = newTable.Projections
+	for _, assumption := range newTable.Assumptions {
+		createTable.AddConstraint(FromAssumption(assumption))
+	}
 	// Raw SQL the author asked to be appended to CREATE TABLE. It is carried
 	// verbatim; see [ptah.run/core/ast.CreateTableNode.CustomSQL] for why
 	// it is not an Options entry (stokaro/ptah#2590).
@@ -611,6 +614,13 @@ func FromConstraint(constraint schemamodel.Constraint) *ast.ConstraintNode {
 	// writes the clause only where a constraint is added to a table.
 	node.NotValid = constraint.NotValid && (node.Type == ast.CheckConstraint || node.Type == ast.ForeignKeyConstraint)
 	return node
+}
+
+// FromAssumption converts a declared ASSUME constraint to an AST table
+// constraint. Only a target whose renderer has the kind writes it; every other
+// one refuses it by name.
+func FromAssumption(assumption schemaext.TableAssumption) *ast.ConstraintNode {
+	return &ast.ConstraintNode{Type: ast.AssumeConstraint, Name: assumption.Name, Expression: assumption.Expression}
 }
 
 // fromConstraintByType builds the node one constraint type needs.
@@ -2374,6 +2384,7 @@ func appendSchemaStatements(visit func(ast.Node) error, schemas []schemamodel.Sc
 			Comment:     schema.Comment,
 			Charset:     schema.Charset,
 			Collate:     schema.Collate,
+			Engine:      schema.Engine,
 		}); err != nil {
 			return err
 		}

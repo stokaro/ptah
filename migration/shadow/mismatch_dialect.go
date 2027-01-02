@@ -21,6 +21,19 @@ func projectionMismatches(table difftypes.TableDiff) []Mismatch {
 	return orderedObjectMismatches(rows)
 }
 
+func assumptionMismatches(table difftypes.TableDiff) []Mismatch {
+	var rows []Mismatch
+	appendRows := func(values []schemaext.TableAssumption, direction string) {
+		for _, value := range values {
+			object := qualifiedObject(table.TableName, value.Name)
+			rows = append(rows, Mismatch{Kind: direction + "_assumption", Table: table.TableName, Object: object, Message: direction + " ASSUME constraint " + object})
+		}
+	}
+	appendRows(table.AssumptionsAdded, "missing")
+	appendRows(table.AssumptionsRemoved, "extra")
+	return orderedObjectMismatches(rows)
+}
+
 func fullTextMismatches(changes *difftypes.FullTextChanges) []Mismatch {
 	if changes == nil {
 		return nil

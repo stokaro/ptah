@@ -262,6 +262,7 @@ func SchemaEntries(schemas []schemamodel.Schema) []catalog.Schema {
 			Name:    schema.Name,
 			Comment: schema.Comment,
 			Charset: schema.Charset,
+			Engine:  schema.Engine,
 			Collate: schema.Collate,
 		})
 	}
@@ -287,10 +288,15 @@ func toDBTables(
 		for _, projection := range table.Projections {
 			projections = append(projections, catalog.Projection(projection))
 		}
+		var assumptions []catalog.Assumption
+		for _, assumption := range table.Assumptions {
+			assumptions = append(assumptions, catalog.Assumption(assumption))
+		}
 		out = append(out, catalog.Table{
 			Facets:      table.Facets,
 			Mode:        table.Mode,
 			Projections: projections,
+			Assumptions: assumptions,
 			Name:        table.Name,
 			Schema:      table.Schema,
 			Type:        "TABLE",

@@ -79,13 +79,13 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-698 fields are reachable from the desired schema, and each one carries
+703 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 561 | reaches rendered SQL on at least one target |
-| `comparison` | 45 | read when two schemas are compared, and written into no statement |
+| `ddl` | 565 | reaches rendered SQL on at least one target |
+| `comparison` | 46 | read when two schemas are compared, and written into no statement |
 | `planning` | 15 | read while a change set is assembled or ordered |
 | `derived` | 25 | computed from other fields rather than authored |
 | `source` | 26 | identifies the source text the declaration was read from |
@@ -164,7 +164,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-95 exemptions, each with the reason it is right.
+98 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -184,6 +184,7 @@ migration nobody asked for.
 | `schemaext.TableMode.Period` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
 | `schemamodel.Table.Mode` | `sqlserver` | both | changing the storage mode or system period requires a rebuild or an explicit migration |
 | `pgobjects.Definition.Class` | `postgres` | both | the object class determines its required fields, so changing only the class leaves an invalid declaration |
+| `schemamodel.Table.AssumptionsStated` | any | both | only an empty declaration distinguishes omission from removal, and the catalog records ASSUME constraints without the declaration's intent |
 | `schemamodel.Table.ProjectionsStated` | any | both | only an empty declaration distinguishes omission from removal, and the catalog records projections without the declaration's intent |
 | `schemamodel.Grant.GrantOptionRevoked` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | both | a declared REVOKE GRANT OPTION FOR says the schema takes an option, and no catalog records who took one: a privilege held without the option converts the same with the flag and without it, so the comparison it changes is with a database that holds the option, which compare.TestGrants_TakesAGrantOptionTheSchemaRevokes measures |
 | `pgtable.PartitionMember.Bound` | `postgres`, `yugabytedb` | both | a changed bound is compared once a connected server normalizes it; without one the owner leaves the change undecided |
@@ -257,6 +258,8 @@ migration nobody asked for.
 | `schemamodel.Role.Password` | `cockroachdb`, `postgres`, `yugabytedb` | from-catalog | a catalog holds no readable password, so a declaration converted back from one has none |
 | `schemamodel.Schema.Charset` | `mariadb`, `mysql` | both | a MySQL-family schema is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
 | `schemamodel.Schema.Collate` | `mariadb`, `mysql` | both | a MySQL-family schema is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
+| `schemamodel.Schema.Comment` | `clickhouse` | both | no plan changes the engine or the comment of a ClickHouse database: the comparison reports that the database has another |
+| `schemamodel.Schema.Engine` | `clickhouse` | both | no plan changes the engine or the comment of a ClickHouse database: the comparison reports that the database has another |
 | `schemamodel.Sequence.IfNotExists` | `cockroachdb`, `mariadb`, `oracle`, `postgres`, `sqlserver`, `yugabytedb` | both | IF NOT EXISTS says how a statement behaves when the object exists; no catalog records it |
 | `schemamodel.Table.CustomSQL` | `clickhouse`, `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | both | statements the author appends verbatim; no catalog describes them, so a comparison has nothing to hold them against |
 | `sqlitetable.DesiredVirtual.Virtual` | `sqlite` | both | the comparison refuses any change of a SQLite virtual table, because rebuilding it destroys the module's storage (stokaro/ptah#1028); the refusal names the table, which is the comparison reading it |
@@ -619,6 +622,8 @@ migration nobody asked for.
 | `schemaext.SystemPeriod.Start` | `ddl` | — |
 | `schemaext.SystemPeriod.Unit` | `ddl` | — |
 | `schemaext.SystemPeriod.Versioned` | `ddl` | — |
+| `schemaext.TableAssumption.Expression` | `ddl` | — |
+| `schemaext.TableAssumption.Name` | `ddl` | — |
 | `schemaext.TableMode.Graph` | `ddl` | — |
 | `schemaext.TableMode.MemoryOptimized` | `ddl` | — |
 | `schemaext.TableMode.Period` | `ddl` | — |
@@ -889,6 +894,7 @@ migration nobody asked for.
 | `schemamodel.Schema.Charset` | `ddl` | — |
 | `schemamodel.Schema.Collate` | `ddl` | — |
 | `schemamodel.Schema.Comment` | `ddl` | — |
+| `schemamodel.Schema.Engine` | `ddl` | — |
 | `schemamodel.Schema.Facets` | `ddl` | — |
 | `schemamodel.Schema.Name` | `ddl` | — |
 | `schemamodel.SelfReferencingFK.Deferrable` | `derived` | part of that derived record |
@@ -918,6 +924,8 @@ migration nobody asked for.
 | `schemamodel.Sequence.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
 | `schemamodel.Table.APIName` | `export` | the name an exported API document carries when it differs from the database name |
 | `schemamodel.Table.APINames` | `export` | the per-format names an exported API document carries, overriding the general one |
+| `schemamodel.Table.Assumptions` | `ddl` | — |
+| `schemamodel.Table.AssumptionsStated` | `comparison` | an explicit empty set requests removal of existing ASSUME constraints while an omitted set leaves them in place |
 | `schemamodel.Table.Checks` | `ddl` | — |
 | `schemamodel.Table.Collate` | `ddl` | — |
 | `schemamodel.Table.Comment` | `ddl` | — |

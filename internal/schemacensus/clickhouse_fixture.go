@@ -25,6 +25,18 @@ func projectionFixture() schemamodel.Database {
 	}, schemamodel.Field{StructName: "T", Name: "d", Type: "Date"})
 }
 
+func assumptionFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{Name: "t", AssumptionsStated: true,
+		Assumptions: []schemaext.TableAssumption{{Name: "positive", Expression: "n > 0"}},
+	}, schemamodel.Field{StructName: "T", Name: "n", Type: "Int32"})
+}
+
+func databaseEngineFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t", Schema: "app"}, schemamodel.Field{StructName: "T", Name: "n", Type: "Int32"})
+	db.Schemas = []schemamodel.Schema{{Name: "app", Engine: "Memory"}}
+	return db
+}
+
 func tableClickHouseSettingsFixture() schemamodel.Database {
 	settings := &chschema.DesiredTable{
 		Engine:      chschema.Setting{State: chschema.Explicit, Value: "ReplacingMergeTree(version)"},

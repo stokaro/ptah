@@ -229,6 +229,11 @@ func SurfaceDifferences() []SurfaceDifference {
 			Reason: "the collation half of the same decision, unreachable on this plan for the same reason",
 		},
 		{
+			Field: "schemamodel.Schema.Engine", RenderOnly: true,
+			Reason: "only the ClickHouse renderer writes ENGINE, and a plan creates a ClickHouse database " +
+				"only for a whole server, which this measurement does not plan, as it plans no MySQL server",
+		},
+		{
 			Field: "schemamodel.Grant.Comment", RenderOnly: true,
 			Reason: "the same leading `--` line, above GRANT",
 		},

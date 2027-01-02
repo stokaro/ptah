@@ -451,6 +451,7 @@ func (r *Renderer) renderCreateType(node *ast.CreateTypeNode) error {
 
 // renderCreateSchema renders a CREATE SCHEMA statement.
 func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
+	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.DatabaseEngineProperty, node.Engine)
 	guard := ""
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"

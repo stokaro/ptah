@@ -245,16 +245,19 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
+	connected, err := r.readDatabase(ctx, dbName)
+	if err != nil {
+		return nil, err
+	}
 	if chpolicy.From(ctx).Cluster != "" {
-		var engine string
-		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
-			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
+		if connected == nil {
+			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", sql.ErrNoRows)
 		}
 		names := []string{dbName}
 		if !r.qualified {
 			names = append(names, "")
 		}
-		chpolicy.RecordDatabase(ctx, engine, names...)
+		chpolicy.RecordDatabase(ctx, chengine.Name(connected.Engine), names...)
 	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
@@ -292,6 +295,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		MatViews:    matViews,
 	}, revisiontable.IsNative)
 	noteRedactedViews(schema)
+	schema.ConnectedSchema = connected
 	schema.UnreadTables = read.unread
 	schema.Dictionaries = read.dictionaries
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
@@ -327,6 +331,21 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		}
 	}
 	return schema, nil
+}
+
+// readDatabase reads the engine and the comment of database name, or nil where
+// the server does not show the database to the account.
+func (r *Reader) readDatabase(ctx context.Context, name string) (*catalog.Schema, error) {
+	database := &catalog.Schema{Name: name}
+	err := r.db.QueryRowContext(ctx, "SELECT engine_full, comment FROM system.databases WHERE name = ?", name).
+		Scan(&database.Engine, &database.Comment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: read the engine of database %q: %w", name, err)
+	}
+	return database, nil
 }
 
 func (r *Reader) readServerObjects(ctx context.Context, dbName string, schema *catalog.Database) error {
