@@ -1003,24 +1003,38 @@ func (DockerCLI) Build(ctx context.Context, image string, build Build) error {
 	return nil
 }
 
-// Label reads the label key of the container name. found is false for a
-// container that has no such label, and the error is [ErrNoContainer] when the
-// daemon has no container of that name.
-func (DockerCLI) Label(ctx context.Context, name, key string) (value string, found bool, err error) {
+// Container is what the daemon says about one container.
+type Container struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels"`
+}
+
+// containerFormat prints a [Container] as JSON.
+const containerFormat = `{"id":{{json .Id}},"name":{{json .Name}},"labels":{{json .Config.Labels}}}`
+
+// Inspect reads the container called name. The error is [ErrNoContainer] when
+// the daemon has none. The daemon also takes the first characters of an ID for a
+// name, and a container found by its ID is not the one called name.
+func (DockerCLI) Inspect(ctx context.Context, name string) (Container, error) {
 	// #nosec G204 -- docker is invoked with an argument list, never a shell.
-	out, err := exec.CommandContext(ctx, "docker", "container", "inspect", "--format", "{{json .Config.Labels}}", "--", name).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "docker", "container", "inspect", "--format", containerFormat, "--", name).CombinedOutput()
 	if err != nil {
 		if strings.Contains(strings.ToLower(string(out)), "no such container") {
-			return "", false, ErrNoContainer
+			return Container{}, ErrNoContainer
 		}
-		return "", false, fmt.Errorf("inspect container %s: %s: %w", name, trimDockerOutput(out), err)
+		return Container{}, fmt.Errorf("inspect container %s: %s: %w", name, trimDockerOutput(out), err)
 	}
-	labels := make(map[string]string)
-	if err := json.Unmarshal(out, &labels); err != nil {
-		return "", false, fmt.Errorf("read the labels of container %s: %w", name, err)
+	var container Container
+	if err := json.Unmarshal(out, &container); err != nil {
+		return Container{}, fmt.Errorf("read container %s: %w", name, err)
 	}
-	value, found = labels[key]
-	return value, found, nil
+	// The daemon writes the name as a path.
+	container.Name = strings.TrimPrefix(container.Name, "/")
+	if container.Name != name {
+		return Container{}, ErrNoContainer
+	}
+	return container, nil
 }
 
 // RemoveImage deletes the image tag and treats an absent one as success. A tag

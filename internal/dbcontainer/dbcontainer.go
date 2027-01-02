@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/devdocker"
@@ -18,10 +19,23 @@ import (
 )
 
 // Label is the key of the label on every container [Start] starts, and [Stop]
-// removes no container without it. Its value is drawn for each start. It is not
-// [devdocker.ContainerLabel], because the documented command that removes
-// leftover dev databases removes everything with that label.
+// removes no container without it. Its value is the name of the container and a
+// token drawn for the start, so a label copied to another container is not one of
+// Start's. It is not [devdocker.ContainerLabel], because the documented command
+// that removes leftover dev databases removes everything with that label.
 const Label = "ptah-database"
+
+// startToken is what [rand.Text] draws.
+var startToken = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
+func labelValue(name, token string) string { return name + "." + token }
+
+// started reports whether [Start] started container under the name it has.
+func started(container devdocker.Container) bool {
+	value := container.Labels[Label]
+	token := value[strings.LastIndex(value, ".")+1:]
+	return startToken.MatchString(token) && value == labelValue(container.Name, token)
+}
 
 // containerName is the rule of the docker daemon for a container name.
 var containerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`)
@@ -44,16 +58,16 @@ func Start(ctx context.Context, rawURL, name string) (string, error) {
 	if err := docker.Available(ctx); err != nil {
 		return "", err
 	}
-	switch _, _, err := docker.Label(ctx, name, Label); {
+	switch _, err := docker.Inspect(ctx, name); {
 	case err == nil:
 		return "", fmt.Errorf("a container named %s exists, and its database is left as it is; "+
 			"connect with the URL that its start printed, or remove the container first", name)
 	case !errors.Is(err, devdocker.ErrNoContainer):
 		return "", err
 	}
-	token := rand.Text()
+	label := labelValue(name, rand.Text())
 	instance, err := devdocker.Provision(ctx, rawURL, devdocker.Options{
-		Runner:         startedRunner{DockerCLI: devdocker.DockerCLI{Labels: []string{Label + "=" + token}}, token: token},
+		Runner:         startedRunner{DockerCLI: devdocker.DockerCLI{Labels: []string{Label + "=" + label}}, label: label},
 		Name:           name,
 		BeforeBaseline: refuseNotEmpty,
 	})
@@ -63,23 +77,24 @@ func Start(ctx context.Context, rawURL, name string) (string, error) {
 	return instance.URL(), nil
 }
 
-// Stop removes the container name and its data. It refuses a container that
-// [Start] did not start.
+// Stop removes the container called name and its data. It refuses a container
+// that [Start] did not start under that name.
 func Stop(ctx context.Context, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
 	docker := devdocker.DockerCLI{}
-	_, found, err := docker.Label(ctx, name, Label)
+	container, err := docker.Inspect(ctx, name)
 	switch {
 	case errors.Is(err, devdocker.ErrNoContainer):
 		return fmt.Errorf("no container is named %s", name)
 	case err != nil:
 		return err
-	case !found:
+	case !started(container):
 		return fmt.Errorf("container %s is not a database that Ptah started by name, and it is left as it is", name)
 	}
-	if err := docker.Remove(ctx, name); err != nil {
+	// By its ID: the name can go to another container after the check.
+	if err := docker.Remove(ctx, container.ID); err != nil {
 		return fmt.Errorf("remove container %s: %w", name, err)
 	}
 	return nil
@@ -100,18 +115,18 @@ func checkName(name string) error {
 // removes the container of that name.
 type startedRunner struct {
 	devdocker.DockerCLI
-	token string
+	label string
 }
 
 func (r startedRunner) Remove(ctx context.Context, name string) error {
-	token, _, err := r.Label(ctx, name, Label)
-	if err != nil && !errors.Is(err, devdocker.ErrNoContainer) {
-		return err
-	}
-	if token != r.token {
+	container, err := r.Inspect(ctx, name)
+	if errors.Is(err, devdocker.ErrNoContainer) || err == nil && container.Labels[Label] != r.label {
 		return nil
 	}
-	return r.DockerCLI.Remove(ctx, name)
+	if err != nil {
+		return err
+	}
+	return r.DockerCLI.Remove(ctx, container.ID)
 }
 
 // refuseNotEmpty refuses a database that the image or a mounted init script

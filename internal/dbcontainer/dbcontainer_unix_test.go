@@ -13,7 +13,8 @@ import (
 )
 
 // dockerClient is a docker client whose daemon holds the containers that are
-// files of $CONTAINERS, named by the container and holding its labels. A `run`
+// files of $CONTAINERS. A file has the word that finds the container, which is
+// its name or the start of its ID, and holds what an inspect prints. A `run`
 // fails, and where $TAKEN is set another process takes the name just before it.
 const dockerClient = `#!/bin/sh
 printf '%s\n' "$*" >> "$CALLS"
@@ -26,10 +27,10 @@ container)
   cat "$CONTAINERS/$name" ;;
 run)
   while [ "$1" != --name ]; do shift; done
-  [ -z "$TAKEN" ] || echo '{"ptah-database":"ANOTHER"}' > "$CONTAINERS/$2"
+  [ -z "$TAKEN" ] || echo "{\"id\":\"0ther\",\"name\":\"/$2\",\"labels\":{\"ptah-database\":\"$2.ANOTHERANOTHERANOTHERANOTHE\"}}" > "$CONTAINERS/$2"
   echo "docker: Error response from daemon: the start was refused" >&2
   exit 125 ;;
-rm) rm "$CONTAINERS/$name" ;;
+rm) rm "$(grep -l "\"id\":\"$name\"" "$CONTAINERS"/*)" ;;
 esac
 `
 
@@ -50,11 +51,18 @@ func daemon(c *qt.C) (containers, calls string) {
 	return containers, calls
 }
 
-func container(c *qt.C, containers, name, labels string) string {
+// container adds the container name with the given ID and labels, which word
+// finds, and returns its file.
+func container(c *qt.C, containers, word, id, name, labels string) string {
 	c.Helper()
-	path := filepath.Join(containers, name)
-	c.Assert(os.WriteFile(path, []byte(labels), 0o600), qt.IsNil)
+	path := filepath.Join(containers, word)
+	c.Assert(os.WriteFile(path, []byte(`{"id":"`+id+`","name":"/`+name+`","labels":`+labels+`}`), 0o600), qt.IsNil)
 	return path
+}
+
+// startLabels are the labels of a container that a start gave the name.
+func startLabels(name string) string {
+	return `{"ptah-database":"` + name + `.ABCDEFGHIJKLMNOPQRSTUVWXYZ"}`
 }
 
 // A name that is taken belongs to another database, whoever started it. No
@@ -64,14 +72,14 @@ func TestStart_RefusesATakenName(t *testing.T) {
 		name   string
 		labels string
 	}{
-		{name: "a database started by name", labels: `{"ptah-database":"TOKEN"}`},
+		{name: "a database started by name", labels: startLabels("my-db")},
 		{name: "a container of another tool", labels: `null`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			containers, calls := daemon(c)
-			path := container(c, containers, "my-db", test.labels)
+			path := container(c, containers, "my-db", "7f7a1436", "my-db", test.labels)
 
 			started, err := dbcontainer.Start(c.Context(), "docker://postgres/17/app", "my-db")
 
@@ -94,8 +102,23 @@ func TestStart_LeavesTheContainerThatTookTheName(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, "start dev database container from postgres:17: .*the start was refused.*")
 	c.Assert(filepath.Join(containers, "my-db"), qt.Satisfies, exists)
-	c.Assert(read(c, calls), qt.Contains, " --label ptah-database=")
+	c.Assert(read(c, calls), qt.Contains, " --label ptah-database=my-db.")
 	c.Assert(read(c, calls), qt.Not(qt.Contains), "rm ")
+}
+
+// The daemon finds a container by the start of its ID as well. That one has
+// another name, so the name is free.
+func TestStart_TakesANameThatStartsAnID(t *testing.T) {
+	c := qt.New(t)
+	containers, calls := daemon(c)
+	path := container(c, containers, "7f7a1436", "7f7a1436c0de", "web", "null")
+
+	_, err := dbcontainer.Start(c.Context(), "docker://postgres/17/app", "7f7a1436")
+
+	c.Assert(err, qt.ErrorMatches, "start dev database container from postgres:17: .*the start was refused.*")
+	c.Assert(read(c, calls), qt.Contains, "--name 7f7a1436 ")
+	c.Assert(read(c, calls), qt.Not(qt.Contains), "rm ")
+	c.Assert(path, qt.Satisfies, exists)
 }
 
 // The checks that need no daemon come first.
@@ -124,11 +147,12 @@ func TestStart_FailurePath(t *testing.T) {
 
 func TestStop_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	containers, _ := daemon(c)
-	path := container(c, containers, "my-db", `{"ptah-database":"TOKEN"}`)
+	containers, calls := daemon(c)
+	path := container(c, containers, "my.db", "7f7a1436c0de", "my.db", startLabels("my.db"))
 
-	c.Assert(dbcontainer.Stop(c.Context(), "my-db"), qt.IsNil)
+	c.Assert(dbcontainer.Stop(c.Context(), "my.db"), qt.IsNil)
 	c.Assert(path, qt.Not(qt.Satisfies), exists)
+	c.Assert(read(c, calls), qt.Contains, "rm --force --volumes 7f7a1436c0de\n")
 }
 
 func TestStop_FailurePath(t *testing.T) {
@@ -137,6 +161,9 @@ func TestStop_FailurePath(t *testing.T) {
 	}{
 		{name: "a container of another tool", container: "web", want: "container web is not a database that Ptah started by name, .*"},
 		{name: "a dev database of a run", container: "ptah-dev-1", want: "container ptah-dev-1 is not a database .*"},
+		{name: "a label written by hand", container: "labeled", want: "container labeled is not a database .*"},
+		{name: "a label copied from another container", container: "copied", want: "container copied is not a database .*"},
+		{name: "the start of an ID", container: "7f7a1436", want: "no container is named 7f7a1436"},
 		{name: "no such container", container: "my-db", want: "no container is named my-db"},
 		{name: "no name", want: "--name is required.*"},
 	}
@@ -144,8 +171,11 @@ func TestStop_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			containers, calls := daemon(c)
-			container(c, containers, "web", `{"app":"web"}`)
-			container(c, containers, "ptah-dev-1", `{"ptah-dev":"RUN"}`)
+			container(c, containers, "web", "1", "web", `{"app":"web"}`)
+			container(c, containers, "ptah-dev-1", "2", "ptah-dev-1", `{"ptah-dev":"RUN"}`)
+			container(c, containers, "labeled", "3", "labeled", `{"ptah-database":"1"}`)
+			container(c, containers, "copied", "4", "copied", startLabels("another"))
+			container(c, containers, "7f7a1436", "7f7a1436c0de", "another", startLabels("another"))
 
 			c.Assert(dbcontainer.Stop(c.Context(), test.container), qt.ErrorMatches, test.want)
 			c.Assert(read(c, calls), qt.Not(qt.Contains), "rm ")
