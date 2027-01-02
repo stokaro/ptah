@@ -74,6 +74,9 @@ func step(node *ast.AlterTableNode) string {
 	}
 }
 
+// unread stands for the key of a dropped table that the diff does not describe.
+const unread = "?"
+
 // diffOf is the diff behind the renames: each one's addition and removal, the
 // removals, and the dropped tables, each with one key.
 func diffOf(semantics identifier.Semantics, nodes []ast.Node, removed []difftypes.ConstraintRemovalInfo, tables map[string]string) *difftypes.SchemaDiff {
@@ -94,6 +97,10 @@ func diffOf(semantics identifier.Semantics, nodes []ast.Node, removed []difftype
 	}
 	diff.ConstraintsRemoved = append(diff.ConstraintsRemoved, removed...)
 	for name, key := range tables {
+		if key == unread {
+			diff.TablesRemoved = append(diff.TablesRemoved, difftypes.TableRemoval{Name: name})
+			continue
+		}
 		diff.TablesRemoved = append(diff.TablesRemoved, difftypes.TableRemoval{Name: name, Current: schemacapture.TableObservation{
 			Table: catalog.Table{Name: name}, Constraints: []catalog.Constraint{{Name: key, TableName: name, Type: "PRIMARY KEY"}},
 		}})
@@ -189,6 +196,28 @@ func TestPlace_PutsARenameWhereItsNameIsFree(t *testing.T) {
 			want:  []string{"k1->k2", "drop constraint k2"},
 		},
 		{
+			name: "after the CHECK of its own table on PostgreSQL", dialect: "postgres", namespace: keyrename.Relations,
+			removed: []difftypes.ConstraintRemovalInfo{{TableName: "a", Name: "k2", Type: "CHECK"}},
+			nodes:   []ast.Node{rename("a", "k1", "k2"), dropConstraint("a", "k2")},
+			want:    []string{"drop constraint k2", "k1->k2"},
+		},
+		{
+			name: "after the foreign key of its own table on CockroachDB", dialect: "cockroachdb", namespace: keyrename.TableIndexes,
+			removed: []difftypes.ConstraintRemovalInfo{{TableName: "a", Name: "k2", Type: "FOREIGN KEY"}},
+			nodes:   []ast.Node{rename("a", "k1", "k2"), dropConstraint("a", "k2")},
+			want:    []string{"drop constraint k2", "k1->k2"},
+		},
+		{
+			name: "after a dropped table the diff does not describe", dialect: "postgres", namespace: keyrename.Relations,
+			nodes: []ast.Node{rename("a", "k1", "k2"), ast.NewDropTable("b"), ast.NewDropTable("c")}, dropped: map[string]string{"b": unread, "c": "k9"},
+			want: []string{"drop b", "k1->k2", "drop c"},
+		},
+		{
+			name: "before the table that takes the name, whatever an undescribed one holds", dialect: "postgres", namespace: keyrename.Relations,
+			nodes: []ast.Node{createTable("c", "k1"), rename("a", "k1", "k2"), ast.NewDropTable("b")}, dropped: map[string]string{"b": unread},
+			want: []string{"k1->k2", "create c", "drop b"},
+		},
+		{
 			name: "after the column that takes the constraint along", dialect: "postgres", namespace: keyrename.Relations, removed: unique,
 			nodes: []ast.Node{rename("a", "k1", "k2"), dropColumn("b", "v"), dropColumn("b", "u")},
 			want:  []string{"drop column v", "drop column u", "k1->k2"},
@@ -248,6 +277,12 @@ func TestPlace_RefusesARenameWithNoPlace(t *testing.T) {
 			nodes:   []ast.Node{rename("a", "k1", "k2"), addKey("b", "k1"), dropConstraint("b", "k2")},
 			removed: []difftypes.ConstraintRemovalInfo{{TableName: "b", Name: "k2", Type: "UNIQUE"}},
 			want:    `.*drops constraint "k2" of table "b" and the name "k2" is free, and the plan adds constraint "k1" to table "b" before that, which needs the name "k1".*`,
+		},
+		{
+			name:    "a CHECK of the table that leaves after an index takes the key's name",
+			nodes:   []ast.Node{ast.NewIndex("k1", "a", "v"), rename("a", "k1", "k2"), dropConstraint("a", "k2")},
+			removed: []difftypes.ConstraintRemovalInfo{{TableName: "a", Name: "k2", Type: "CHECK"}},
+			want:    `.*drops constraint "k2" of table "a" and the name "k2" is free, and the plan creates index "k1" before that, which needs the name "k1".*`,
 		},
 		{
 			name:  "a chain whose ends meet",

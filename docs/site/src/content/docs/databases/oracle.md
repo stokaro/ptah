@@ -900,7 +900,9 @@ that frees the name: the rename of another key, a dropped constraint, or the
 `DROP TABLE` of the table that holds it. It goes ahead of a statement that takes the
 old name, such as the `CREATE TABLE` of a rollback. Oracle names the index of a key
 after the key and leaves it at a rename. Where the plan needs the old name for
-another index, it renames the key's index too, if the index has that name.
+another index, it renames the key's index too, if the index has that name. A
+later migration that gives the old name to another key or index meets the index
+with `ORA-00955`: put `ALTER INDEX pk1 RENAME TO pk2` in front of it.
 
 Ptah refuses a rename before a statement runs when no order works: two keys that
 trade names, a name that another constraint of the account keeps, also one of a

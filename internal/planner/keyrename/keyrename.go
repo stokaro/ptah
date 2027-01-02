@@ -44,10 +44,12 @@ const (
 	ConstraintsAndTheirIndexes
 	// Relations is the namespace of tables, views, sequences and indexes, which
 	// holds a key through its index, as on PostgreSQL and YugabyteDB. A CHECK and
-	// a foreign key have no index, and share names within their table alone.
+	// a foreign key have no index, and share names with the other constraints of
+	// their table alone.
 	Relations
 	// TableIndexes is the namespace of the indexes of one table, the ones behind
-	// its keys included, as on CockroachDB.
+	// its keys included, as on CockroachDB. A constraint shares names with the
+	// other constraints of its table, whatever their types.
 	TableIndexes
 )
 
@@ -92,6 +94,10 @@ type plan struct {
 	renames   []*rename
 	// dropped holds the names a dropped table held, by its identity key.
 	dropped map[string][]string
+	// unread marks, by the same key, a dropped table whose names the plan does not
+	// know. The rollback of a created table has one where the projection of the
+	// table stopped.
+	unread map[string]bool
 }
 
 func newPlan(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics, namespace Namespace) *plan {
@@ -122,7 +128,12 @@ func newPlan(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.
 			from: p.constraint(alter.Name, operation.From, "PRIMARY KEY"), to: p.constraint(alter.Name, operation.To, "PRIMARY KEY"),
 		})
 	}
-	p.dropped = p.droppedTableNames()
+	p.dropped, p.unread = p.droppedTableNames(), make(map[string]bool)
+	for _, removal := range diff.TablesRemoved {
+		if removal.Current.Table.Name == "" {
+			p.unread[semantics.QualifiedTableIdentityKey(removal.Name)] = true
+		}
+	}
 	return p
 }
 
@@ -163,6 +174,9 @@ func (p *plan) constraint(table, name, constraintType string) []string {
 	}
 	if indexed && (p.namespace == Constraints || p.namespace == TableIndexes) {
 		keys = append(keys, p.inTable(table, name))
+	}
+	if p.namespace == Relations || p.namespace == TableIndexes {
+		keys = append(keys, p.amongConstraints(table, name))
 	}
 	return keys
 }
@@ -206,6 +220,12 @@ func (p *plan) inTable(table, name string) string {
 	return "table\x00" + p.semantics.QualifiedTableIdentityKey(table) + "\x00" + p.semantics.IndexIdentityKey(name)
 }
 
+// amongConstraints is name among the constraints of table, as the target compares
+// it.
+func (p *plan) amongConstraints(table, name string) string {
+	return "constraint\x00" + p.semantics.QualifiedTableIdentityKey(table) + "\x00" + p.semantics.IndexIdentityKey(name)
+}
+
 // shared reports whether two sets of keys have one in common.
 func shared(a, b []string) bool {
 	return slices.ContainsFunc(a, func(key string) bool { return slices.Contains(b, key) })
@@ -237,7 +257,27 @@ func (p *plan) bound() error {
 			return p.refusal(rename)
 		}
 	}
+	p.waitForUnreadTables()
 	return nil
+}
+
+// waitForUnreadTables puts each rename after the last dropped table in front of its
+// other bound whose names the plan does not know, because that table can hold the
+// name the key takes.
+func (p *plan) waitForUnreadTables() {
+	for at, node := range p.nodes {
+		drop, ok := node.(*ast.DropTableNode)
+		if !ok || !slices.ContainsFunc(drop.TableNames(), func(table string) bool {
+			return p.unread[p.semantics.QualifiedTableIdentityKey(table)]
+		}) {
+			continue
+		}
+		for _, rename := range p.renames {
+			if at < rename.before {
+				rename.after = max(rename.after, at)
+			}
+		}
+	}
 }
 
 // boundChains holds each rename to the bounds of the others of its chain. A rename

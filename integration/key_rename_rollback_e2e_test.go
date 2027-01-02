@@ -21,7 +21,7 @@ WHERE n.nspname = 'public' AND k.contype IN ('p', 'u', 'c', 'f') ORDER BY 1`
 	sqlServerConstraints = `SELECT LOWER(OBJECT_NAME(parent_object_id) + ' ' + name + ' ' +
 CASE type WHEN 'PK' THEN 'p' WHEN 'UQ' THEN 'u' WHEN 'C' THEN 'c' ELSE 'f' END)
 FROM sys.objects WHERE type IN ('PK', 'UQ', 'C', 'F') ORDER BY 1`
-	oracleConstraints = `SELECT LOWER(table_name || ' ' || constraint_name || ' ' || constraint_type) FROM user_constraints
+	oracleConstraints = `SELECT LOWER(table_name || ' ' || constraint_name || ' ' || DECODE(constraint_type, 'R', 'F', constraint_type)) FROM user_constraints
 WHERE generated = 'USER NAME' ORDER BY 1`
 )
 
@@ -80,6 +80,13 @@ func keyRenamesOverDroppedTables() []keyRename {
 			declared: "CREATE TABLE a (id INT NOT NULL, CONSTRAINT k1 PRIMARY KEY (id));\nCREATE TABLE b (id INT NOT NULL, CONSTRAINT k2 PRIMARY KEY (id));\n" +
 				"CREATE TABLE c (id INT NOT NULL, CONSTRAINT k3 PRIMARY KEY (id));\n",
 			before: []string{"a k2 p", "b k3 p"}, after: []string{"a k1 p", "b k2 p", "c k3 p"},
+		},
+		{
+			name: "a created table with a UNIQUE and a foreign key takes the name the key gives up",
+			held: "CREATE TABLE b (id INT NOT NULL, CONSTRAINT k1 PRIMARY KEY (id));\n",
+			declared: "CREATE TABLE b (id INT NOT NULL, CONSTRAINT k2 PRIMARY KEY (id));\n" +
+				"CREATE TABLE a (id INT NOT NULL, u INT, v INT, CONSTRAINT k1 PRIMARY KEY (id), CONSTRAINT q1 UNIQUE (u), CONSTRAINT f1 FOREIGN KEY (v) REFERENCES b (id));\n",
+			before: []string{"b k1 p"}, after: []string{"a f1 f", "a k1 p", "a q1 u", "b k2 p"},
 		},
 	}
 }
@@ -171,7 +178,7 @@ func TestOracleKeyRenameOverAFreedNameRollsBackE2E(t *testing.T) {
 		held: "CREATE TABLE a (id INT NOT NULL, CONSTRAINT k1 PRIMARY KEY (id));\nCREATE TABLE b (u INT, CONSTRAINT q1 UNIQUE (u));\n" +
 			"CREATE TABLE c (u INT, CONSTRAINT c1 FOREIGN KEY (u) REFERENCES b (u));\n",
 		declared: "CREATE TABLE a (id INT NOT NULL, CONSTRAINT q1 PRIMARY KEY (id));\nCREATE TABLE b (u INT);\nCREATE TABLE c (u INT);\n",
-		before:   []string{"a k1 p", "b q1 u", "c c1 r"}, after: []string{"a q1 p"},
+		before:   []string{"a k1 p", "b q1 u", "c c1 f"}, after: []string{"a q1 p"},
 	})
 	for _, rename := range renames {
 		t.Run(rename.name, func(t *testing.T) {
@@ -190,6 +197,30 @@ func TestOracleKeyRenameOverAFreedNameRollsBackE2E(t *testing.T) {
 // CHECK of its own.
 func oracleNumbers(document string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(document, " INT NOT NULL", " INT"), " INT", " NUMBER(10)")
+}
+
+// A CHECK shares names with the key of its table on the PostgreSQL family. It leaves
+// after the index that takes the key's old name is built, so the rename has no
+// place, and nothing of the plan runs.
+func TestKeyRenameOverACheckOfItsTableIsRefusedE2E(t *testing.T) {
+	for _, server := range []identityServer{{name: "PostgreSQL", engine: dbtarget.PostgreSQL}, {name: "CockroachDB", engine: dbtarget.CockroachDB}} {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbURL := dbtarget.Scratch(c, server.engine)
+			conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+			_, err = conn.ExecContext(c.Context(), "CREATE TABLE a (id INT NOT NULL, v INT, CONSTRAINT k1 PRIMARY KEY (id), CONSTRAINT k2 CHECK (v > 0))")
+			c.Assert(err, qt.IsNil)
+
+			refused := runPtahIn(c, "schema", "apply", "--db-url", dbURL, "--auto-approve", "--schema-file", writeDeclaredSchema(c,
+				"CREATE TABLE a (id INT NOT NULL, v INT, CONSTRAINT k2 PRIMARY KEY (id));\nCREATE INDEX k1 ON a (v);\n"))
+
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, "make the change in two migrations")
+			c.Assert(renamedConstraints(c, conn, postgresFamilyConstraints), qt.DeepEquals, []string{"a k1 p", "a k2 c"})
+		})
+	}
 }
 
 // Two keys that trade names have no order on YugabyteDB, where a key's name is taken
