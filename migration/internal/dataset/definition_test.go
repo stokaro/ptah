@@ -2,6 +2,8 @@ package dataset_test
 
 import (
 	"database/sql"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,6 +30,65 @@ func loadDefinition(c *qt.C, definition *dataset.Definition, shapes map[string]d
 	}
 	record, err := planned.Load(c.Context(), nil, engine)
 	return engine, record, err
+}
+
+// number is the value of a number in an HCL file: a decimal at 512 bits.
+func number(c *qt.C, text string) *big.Float {
+	c.Helper()
+	value, _, err := big.ParseFloat(text, 10, 512, big.ToNearestEven)
+	c.Assert(err, qt.IsNil)
+	return value
+}
+
+// A number keeps its digits, far beyond the ones a float64 holds.
+func TestFormatNumber(t *testing.T) {
+	free := dataset.Column{Kind: dataset.KindNumeric}
+	scaled := func(precision, scale int) dataset.Column {
+		return dataset.Column{Kind: dataset.KindNumeric, Bounded: true, Precision: precision, Scale: scale}
+	}
+	tests := []struct {
+		name, number string
+		column       dataset.Column
+		want         string
+	}{
+		{"zero", "0", free, "0"},
+		{"an integer of 30 digits", "123456789012345678901234567890", free, "123456789012345678901234567890"},
+		{"the first integer a float64 does not hold", "9007199254740993", scaled(30, 0), "9007199254740993"},
+		{"a negative integer", "-9007199254740993", scaled(30, 2), "-9007199254740993.00"},
+		{"a power of two", "1152921504606846976", free, "1152921504606846976"},
+		{"a decimal", "0.1", free, "0.1"},
+		{"a decimal of 30 digits", "-1234567890.12345678901234567891", free, "-1234567890.12345678901234567891"},
+		{"a decimal of 30 digits in its scale", "1234567890.12345678901234567891", scaled(40, 20), "1234567890.12345678901234567891"},
+		{"an exponent", "1.5e20", free, "150000000000000000000"},
+		{"a negative exponent", "25e-7", scaled(10, 6), "0.000003"},
+		{"a large exponent", "1e300", free, "1e+300"},
+		{"half a unit", "0.125", scaled(6, 2), "0.13"},
+		{"half a unit that no binary number holds", "1.005", scaled(6, 2), "1.01"},
+		{"half a unit below zero", "-1.005", scaled(6, 2), "-1.01"},
+		{"less than half a unit", "1.00499999999999999999", scaled(6, 2), "1.00"},
+		{"a scale before the decimal point", "-12350", scaled(3, -2), "-12400"},
+		{"a real column", "0.1234567891234", dataset.Column{Kind: dataset.KindNumeric, Float32: true}, "0.12345679"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(dataset.FormatNumber(number(c, tt.number), tt.column), qt.Equals, tt.want)
+		})
+	}
+}
+
+// A computed number ends where its decimal does, and a drawn one reads as the
+// float64 it is.
+func TestFormatNumber_OfAComputedNumber(t *testing.T) {
+	c := qt.New(t)
+	free := dataset.Column{Kind: dataset.KindNumeric}
+	product := new(big.Float).Mul(number(c, "0.1"), number(c, "3"))
+
+	c.Assert(dataset.FormatNumber(product, free), qt.Equals, "0.3")
+	c.Assert(dataset.FormatNumber(big.NewFloat(0.1), free), qt.Equals, "0.1")
+	c.Assert(dataset.FormatNumber(big.NewFloat(1<<60), free), qt.Equals, "1152921504606846976")
+	c.Assert(dataset.FormatNumber(big.NewFloat(math.Inf(-1)), free), qt.Equals, "-Inf")
+	c.Assert(dataset.FormatNumber(new(big.Float).SetInt64(math.MaxInt64), free), qt.Equals, "9223372036854775807")
 }
 
 // storeShapes is a small schema with a shape for each way a column gets its

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -196,9 +197,45 @@ func normalValue(value float64, column Column) (string, error) {
 	return text, nil
 }
 
-// FormatNumber writes a number the way a generated numeric column stores it, so
-// the server has nothing to round.
-func FormatNumber(value float64, column Column) string { return formatNumeric(value, column) }
+// exactDigits is how many significant digits [FormatNumber] keeps of a number that
+// was computed with more precision than a machine number. The 512 bits of a number
+// in an HCL file hold 154, and the last of them carry the error of reading a
+// decimal fraction as a binary one.
+const exactDigits = 150
+
+// maxExponent bounds the numbers [FormatNumber] rounds itself. It is far above
+// what a numeric column with a precision holds, and the server refuses the rest.
+const maxExponent = 1 << 13
+
+// FormatNumber writes a number the way a numeric column stores it. Its digits are
+// those of the number, and not of the nearest float64. A column that sets a scale
+// gets the value rounded to it as the server rounds, halves away from zero.
+func FormatNumber(value *big.Float, column Column) string {
+	if column.Float32 {
+		single, _ := value.Float32()
+		return strconv.FormatFloat(float64(single), 'g', -1, 32)
+	}
+	digits := exactDigits
+	if value.Prec() <= 64 && !value.IsInt() {
+		// A drawn number. Its shortest form names it, and its exact one spells
+		// out the binary fraction.
+		digits = -1
+	}
+	text := value.Text('g', digits)
+	if exponent := value.MantExp(nil); !column.Bounded || value.IsInf() || exponent > maxExponent || exponent < -maxExponent {
+		return text
+	}
+	exact, ok := new(big.Rat).SetString(text)
+	if !ok {
+		return text
+	}
+	if column.Scale >= 0 {
+		return exact.FloatString(column.Scale)
+	}
+	// A negative scale counts the digits before the decimal point that are zero.
+	unit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-column.Scale)), nil)
+	return exact.Quo(exact, new(big.Rat).SetInt(unit)).FloatString(0) + strings.Repeat("0", -column.Scale)
+}
 
 // RandomUUID is a version 4 UUID drawn from stream.
 func RandomUUID(stream *rand.Rand) string { return uuidValue(stream) }

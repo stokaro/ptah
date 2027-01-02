@@ -366,6 +366,9 @@ values from the `seed`, so two runs give the same rows:
 | `random::bool()` | `true` or `false` |
 | `random::element(list)` | One element of the list |
 
+A number that an expression writes keeps up to 150 digits. In a column with a scale
+it is rounded to that scale as the server rounds it.
+
 A `csv` dataset loads every `*.csv` file under `src`, a local directory relative
 to the test file. A file is named `<table>.csv`, `<schema>.<table>.csv` or
 `<database>.<schema>.<table>.csv`, and the database part is not used. `include` and

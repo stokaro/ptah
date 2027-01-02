@@ -293,9 +293,8 @@ func columnText(value cty.Value, column dataset.Column) (sql.NullString, error) 
 	if value.IsNull() {
 		return sql.NullString{}, nil
 	}
-	if value.Type() == cty.Number && column.Kind == dataset.KindNumeric {
-		number, _ := value.AsBigFloat().Float64()
-		return sql.NullString{String: dataset.FormatNumber(number, column), Valid: true}, nil
+	if value.Type() == cty.Number && (column.Kind == dataset.KindNumeric || column.Kind == dataset.KindInteger) {
+		return sql.NullString{String: dataset.FormatNumber(value.AsBigFloat(), column), Valid: true}, nil
 	}
 	text, err := convert.Convert(value, cty.String)
 	if err != nil {
