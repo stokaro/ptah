@@ -3,7 +3,6 @@ package compare
 import (
 	"cmp"
 	"slices"
-	"sort"
 	"strings"
 
 	"ptah.run/catalog"
@@ -118,19 +117,23 @@ func ConstraintsWithRules(
 			slices.Compare(a.ForeignColumns, b.ForeignColumns),
 		)
 	})
-	sort.Slice(diff.ConstraintsRemoved, func(i, j int) bool {
-		a, b := diff.ConstraintsRemoved[i], diff.ConstraintsRemoved[j]
-		if a.TableName != b.TableName {
-			return a.TableName < b.TableName
-		}
-		return a.Name < b.Name
+	// MySQL holds constraints of several types under one name of a table.
+	slices.SortFunc(diff.ConstraintsRemoved, func(a, b difftypes.ConstraintRemovalInfo) int {
+		return cmp.Or(
+			strings.Compare(a.TableName, b.TableName),
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.Type, b.Type),
+			strings.Compare(a.CheckExpression, b.CheckExpression),
+			slices.Compare(a.Columns, b.Columns),
+			strings.Compare(a.ForeignTable, b.ForeignTable),
+		)
 	})
-	sort.Slice(diff.ForeignKeysRemovedWithTables, func(i, j int) bool {
-		a, b := diff.ForeignKeysRemovedWithTables[i], diff.ForeignKeysRemovedWithTables[j]
-		if a.TableName != b.TableName {
-			return a.TableName < b.TableName
-		}
-		return a.Name < b.Name
+	slices.SortFunc(diff.ForeignKeysRemovedWithTables, func(a, b difftypes.ForeignKeyRemovalInfo) int {
+		return cmp.Or(
+			strings.Compare(a.TableName, b.TableName),
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.ForeignTable, b.ForeignTable),
+		)
 	})
 }
 
