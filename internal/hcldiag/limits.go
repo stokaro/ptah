@@ -6,6 +6,9 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/docrefusal"
 )
 
 const (
@@ -27,10 +30,16 @@ func CheckNesting(data []byte, filename string) error {
 			depth = max(0, depth-1)
 		}
 		if depth > maxDepth {
-			return fmt.Errorf("%s: HCL nesting exceeds limit of %d levels", token.Range, maxDepth)
+			reason := fmt.Errorf("HCL nesting exceeds limit of %d levels", maxDepth)
+			return docrefusal.At(parseErrorAt(token.Range, reason), fmt.Sprintf("%s: %v", token.Range, reason))
 		}
 	}
 	return nil
+}
+
+// parseErrorAt is reason at the start of source.
+func parseErrorAt(source hcl.Range, reason error) ptaherr.ParseError {
+	return ptaherr.ParseError{File: source.Filename, Line: source.Start.Line, Column: source.Start.Column, Offset: source.Start.Byte, Err: reason}
 }
 
 // LocalsBudget accounts for retained values across all locals blocks in one document.
@@ -42,8 +51,11 @@ type LocalsBudget int
 type LimitError struct{ source hcl.Range }
 
 func (e *LimitError) Error() string {
-	return fmt.Sprintf("%s: HCL locals exceed the size limit of %d bytes", e.source, maxLocals)
+	return fmt.Sprintf("%s: %v", e.source, ErrLocalsLimit)
 }
+
+// ErrLocalsLimit is the reason of a [LimitError].
+var ErrLocalsLimit = fmt.Errorf("HCL locals exceed the size limit of %d bytes", maxLocals)
 
 // Add charges a local before it can feed another evaluation.
 func (b *LocalsBudget) Add(value cty.Value, position hcl.Range) error {

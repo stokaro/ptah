@@ -12,7 +12,23 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/docrefusal"
 )
+
+// Refuse returns the refusal of a document at node, which reads as the
+// formatted text. [docrefusal.Position] finds the line and column in it.
+func Refuse(node *yaml.Node, format string, args ...any) error {
+	reason := fmt.Errorf(format, args...)
+	return docrefusal.At(ptaherr.ParseError{Line: node.Line, Column: node.Column, Err: reason}, reason.Error())
+}
+
+// refuseLine is [Refuse] for a text that opens with the line.
+func refuseLine(node *yaml.Node, format string, args ...any) error {
+	reason := fmt.Errorf(format, args...)
+	return docrefusal.At(ptaherr.ParseError{Line: node.Line, Column: node.Column, Err: reason}, fmt.Sprintf("line %d: %v", node.Line, reason))
+}
 
 // Scalar is a scalar read as its text, whatever its YAML type: `10`, `true`
 // and `PT1H` all read as written. A null reads as the empty string.
@@ -21,7 +37,7 @@ type Scalar string
 // UnmarshalYAML reads a scalar node, and refuses any other.
 func (s *Scalar) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind != yaml.ScalarNode {
-		return fmt.Errorf("expected scalar, got %s", value.ShortTag())
+		return Refuse(value, "expected scalar, got %s", value.ShortTag())
 	}
 	if value.Tag == "!!null" {
 		*s = ""
@@ -55,7 +71,7 @@ func (s *List) UnmarshalYAML(value *yaml.Node) error {
 		}
 		*s = strings.Split(value.Value, ",")
 	default:
-		return fmt.Errorf("expected scalar or sequence, got %s", value.ShortTag())
+		return Refuse(value, "expected scalar or sequence, got %s", value.ShortTag())
 	}
 	return nil
 }
@@ -79,7 +95,7 @@ func (m *OrderedMap[V]) UnmarshalYAML(value *yaml.Node) error {
 		return nil
 	}
 	if value.Kind != yaml.MappingNode {
-		return fmt.Errorf("expected mapping, got %s", value.ShortTag())
+		return Refuse(value, "expected mapping, got %s", value.ShortTag())
 	}
 
 	pairs, err := entriesOf(value)
@@ -136,7 +152,7 @@ func checkFields(node *yaml.Node, t reflect.Type) error {
 	}
 	for _, item := range pairs {
 		if !known[item.key.Value] {
-			return fmt.Errorf("line %d: field %s not found in type %s", item.key.Line, item.key.Value, t)
+			return refuseLine(item.key, "field %s not found in type %s", item.key.Value, t)
 		}
 	}
 	return nil
@@ -167,7 +183,7 @@ func (m *mappingReader) read(node *yaml.Node) error {
 	}
 	if done, seen := m.visited[node]; seen {
 		if !done {
-			return fmt.Errorf("line %d: recursive YAML merge", node.Line)
+			return refuseLine(node, "recursive YAML merge")
 		}
 		return nil
 	}
@@ -184,7 +200,7 @@ func (m *mappingReader) read(node *yaml.Node) error {
 			return err
 		}
 	default:
-		return fmt.Errorf("line %d: expected mapping for YAML merge", node.Line)
+		return refuseLine(node, "expected mapping for YAML merge")
 	}
 	m.visited[node] = true
 	return nil
@@ -195,7 +211,7 @@ func (m *mappingReader) mapping(node *yaml.Node) error {
 	for i := 0; i < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
 		if keys[key.Value] {
-			return fmt.Errorf("duplicate key %q", key.Value)
+			return Refuse(key, "duplicate key %q", key.Value)
 		}
 		keys[key.Value] = true
 		if key.ShortTag() == "!!merge" {

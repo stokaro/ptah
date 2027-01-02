@@ -1,14 +1,13 @@
 package atlashcl
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
-
-	"ptah.run/internal/hcldiag"
 )
 
 // dynamicBlockType is the block a schema file writes to generate repeated
@@ -107,7 +106,8 @@ func (p *parser) dynamicIteratorName(block *hclsyntax.Block, desired string) (st
 	}
 	traversal, diags := hcl.AbsTraversalForExpr(attr.Expr)
 	if diags.HasErrors() || len(traversal) != 1 {
-		return "", fmt.Errorf("dynamic iterator at %s must be a bare name", attr.SrcRange.String())
+		return "", refusalReading(attr.SrcRange, errors.New("dynamic iterator must be a bare name"),
+			fmt.Sprintf("dynamic iterator at %s must be a bare name", attr.SrcRange))
 	}
 	return traversal.RootName(), nil
 }
@@ -126,20 +126,26 @@ func (p *parser) dynamicLabels(block, content *hclsyntax.Block) ([]string, error
 	}
 	value, diags := attr.Expr.Value(p.ctx)
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("evaluate dynamic labels at %s: %s", attr.SrcRange.String(), hcldiag.Stable(diags).Error())
+		return nil, diagnosed(fmt.Sprintf("evaluate dynamic labels at %s: ", attr.SrcRange), "evaluate dynamic labels: ", diags)
 	}
 	if value.IsNull() || !value.IsKnown() || (!value.Type().IsTupleType() && !value.Type().IsListType()) {
-		return nil, fmt.Errorf("dynamic labels at %s must be a known list of strings", attr.SrcRange.String())
+		return nil, unknownDynamicLabels(attr)
 	}
 	labels := make([]string, 0, value.LengthInt())
 	for iterator := value.ElementIterator(); iterator.Next(); {
 		_, element := iterator.Element()
 		if element.Type() != cty.String || element.IsNull() {
-			return nil, fmt.Errorf("dynamic labels at %s must be a known list of strings", attr.SrcRange.String())
+			return nil, unknownDynamicLabels(attr)
 		}
 		labels = append(labels, textOf(element))
 	}
 	return labels, nil
+}
+
+// unknownDynamicLabels refuses a `labels` attribute that is no list of strings.
+func unknownDynamicLabels(attr *hclsyntax.Attribute) error {
+	return refusalReading(attr.SrcRange, errors.New("dynamic labels must be a known list of strings"),
+		fmt.Sprintf("dynamic labels at %s must be a known list of strings", attr.SrcRange))
 }
 
 // dynamicGeneratedType reads the one label naming the block type to generate.
@@ -185,15 +191,17 @@ func (p *parser) dynamicForEach(block *hclsyntax.Block) ([]dynamicElement, error
 	}
 	value, diags := attr.Expr.Value(p.ctx)
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("evaluate dynamic for_each at %s: %s", attr.SrcRange.String(), hcldiag.Stable(diags).Error())
+		return nil, diagnosed(fmt.Sprintf("evaluate dynamic for_each at %s: ", attr.SrcRange), "evaluate dynamic for_each: ", diags)
 	}
 	if value.IsNull() || !value.IsKnown() {
-		return nil, fmt.Errorf("dynamic for_each at %s is not a known collection", attr.SrcRange.String())
+		return nil, refusalReading(attr.SrcRange, errors.New("dynamic for_each is not a known collection"),
+			fmt.Sprintf("dynamic for_each at %s is not a known collection", attr.SrcRange))
 	}
 	valueType := value.Type()
 	if !valueType.IsTupleType() && !valueType.IsListType() && !valueType.IsSetType() &&
 		!valueType.IsMapType() && !valueType.IsObjectType() {
-		return nil, fmt.Errorf("dynamic for_each at %s must be a list, set, map or object", attr.SrcRange.String())
+		return nil, refusalReading(attr.SrcRange, errors.New("dynamic for_each must be a list, set, map or object"),
+			fmt.Sprintf("dynamic for_each at %s must be a list, set, map or object", attr.SrcRange))
 	}
 
 	elements := make([]dynamicElement, 0, value.LengthInt())

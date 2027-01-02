@@ -1,7 +1,6 @@
 package atlashcl
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/hashicorp/hcl/v2"
@@ -79,10 +78,7 @@ func (p *parser) appendUnresolvedExpr(name string, attr *hclsyntax.Attribute, ou
 		rng := attr.Expr.Range()
 		return append(out, unresolvedExpr{
 			start: rng.Start.Byte,
-			err: fmt.Errorf(
-				"parse HCL schema at %s: a variable reference is not supported in a type",
-				rng.String(),
-			),
+			err:   refusalAt(rng, "a variable reference is not supported in a type"),
 		})
 	}
 	if !p.mustEvaluate(target) && !p.dynamicTextTraversal(name, target) {
@@ -174,10 +170,7 @@ func (p *parser) declaresSchemaRoot(name string) bool {
 // closed dropped-body scope takes, and the one that costs a message rather than
 // a wrong schema.
 func (p *parser) schemaReferenceNotAValueError(name string, rng hcl.Range) error {
-	return fmt.Errorf(
-		"parse HCL schema at %s: schema reference %q has no value to pass to a function call: only var. and local. references are evaluated here",
-		rng.String(), name,
-	)
+	return refusalAt(rng, "schema reference %q has no value to pass to a function call: only var. and local. references are evaluated here", name)
 }
 
 // sqlCallArgument unwraps `sql(X)` to X, reporting whether it unwrapped

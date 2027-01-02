@@ -74,9 +74,11 @@ var (
 	ErrInvalidSchemaDiff = errors.New("invalid schema diff")
 )
 
-// ParseError reports a Go annotation or source parsing failure. The
-// core/goschema parser returns it, and errors.As(err, &parseErr) retrieves
-// it. Err usually wraps one of the annotation sentinels --
+// ParseError reports a schema document a reader refuses: Go annotations, SQL,
+// YAML or HCL. errors.As(err, &parseErr) retrieves it.
+//
+// The core/goschema parser returns it for a Go annotation or source parsing
+// failure. Err then usually wraps one of the annotation sentinels --
 // [ErrUnknownDirective], [ErrUnknownAttribute], [ErrMissingRequiredAttribute],
 // [ErrInvalidAttributeValue] or [ErrRetiredAttribute] -- so errors.Is on the
 // same error tells the refusals apart. Source that does not parse as Go at
@@ -91,6 +93,13 @@ var (
 // set. File is set where the reader knows the document's file, and errors.Is
 // reaches the refusal's own cause through Err, such as
 // [ErrUnsupportedFeature].
+//
+// The readers of YAML and HCL documents, core/yamlschema and
+// atlascompat.ParseAtlasHCL, return an error that holds a ParseError. That
+// error's text is the reader's own sentence, which can name the position in the
+// middle, and the ParseError's text is the reason behind the position. Line is
+// set where the reader knows it, and so is Column, with Offset. A YAML refusal
+// that knows only the key of an object leaves them zero.
 type ParseError struct {
 	// File names the source file being parsed. For in-memory parsing it is
 	// the name the caller supplied for diagnostics.

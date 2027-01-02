@@ -3,7 +3,6 @@ package atlashcl
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"maps"
 	"math/big"
 	"slices"
@@ -1795,7 +1794,7 @@ type TableSetting struct {
 	Schema, Table string
 	Value         schemaext.Value
 	Block         string
-	Position      string
+	Position      hcl.Range
 	Dialect       string
 }
 
@@ -1865,7 +1864,7 @@ func matchSchemas(tables []schemamodel.Table, matches []int) []string {
 }
 
 func settingError(setting TableSetting, format string, args ...any) error {
-	return fmt.Errorf("parse HCL schema at %s: %w", setting.Position, fmt.Errorf(format, args...))
+	return refusalAt(setting.Position, format, args...)
 }
 
 // qualifyHypertableName folds the schema back into the table name for a

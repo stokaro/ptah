@@ -81,7 +81,7 @@ func (d document) addOwnerDocuments(ctx context.Context, db *schemamodel.Databas
 // Validation does not coerce numeric scalars to machine-sized Go values.
 func (c *ownerCapture) fragment(path []string, table int, node *yaml.Node) (yamlext.Fragment, error) {
 	if err := validateOwnerSyntax(node); err != nil {
-		return yamlext.Fragment{}, fmt.Errorf("parse YAML schema: %w", err)
+		return yamlext.Fragment{}, undecodable("parse YAML schema", err)
 	}
 	captured, err := c.node(node)
 	if err != nil {
@@ -151,7 +151,7 @@ func ownerPlatformGroups(owners yamlext.Set, data []byte) (map[string]map[string
 	}))
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(wrapper.Interface()); err != nil {
-		return nil, fmt.Errorf("parse YAML schema: %w", err)
+		return nil, undecodable("parse YAML schema", err)
 	}
 	groups := make(map[string]map[string]yaml.Node)
 	tables := wrapper.Elem().Field(0)
@@ -180,7 +180,7 @@ func (d document) ownerEntryFragments(owners yamlext.Set, data []byte, tables ya
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse YAML schema: %w", err)
+		return nil, undecodable("parse YAML schema", err)
 	}
 	entries := entryCapture{owners: owners, root: &root, capture: capture}
 	for index, table := range tables {

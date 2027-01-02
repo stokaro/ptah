@@ -39,6 +39,11 @@ const AtlasSumFileName = "atlas.sum"
 // It uses variable defaults and refuses required variables. To supply values,
 // use [ParseAtlasHCLWithOptions].
 //
+// errors.As finds a [ptah.run/core/ptaherr.ParseError] in the refusal of a
+// document, with File when filename is not empty, and with Line, Column and
+// Offset where the refusal names a position. A canceled context and a variable
+// without a usable value are errors of the caller and hold none.
+//
 // A document carrying a top-level env block is an atlas.hcl project file, not a
 // schema file, and is refused with an error naming the block and its position.
 // Parsing one as a schema would yield an empty IR, which a caller diffing

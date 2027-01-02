@@ -10,9 +10,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlext"
+	"ptah.run/internal/docrefusal"
 	"ptah.run/internal/yamlvalue"
 )
 
@@ -54,24 +56,24 @@ func checkOwnedKeys(owners yamlext.Set, data []byte, owned map[string]yaml.Node)
 	for _, key := range owners.SectionKeys() {
 		if slices.Contains(ownKeys(), key) {
 			owner, _ := owners.Section(key)
-			return fmt.Errorf("parse YAML schema: YAML key %q of %s takes the name of one of the frontend's own", key, owner)
+			return &docrefusal.CallerError{Err: fmt.Errorf("parse YAML schema: YAML key %q of %s takes the name of one of the frontend's own", key, owner)}
 		}
 	}
 	for entry, own := range entryKeys() {
 		for _, key := range owners.EntryKeys(entry) {
 			if slices.Contains(own, key) {
-				return fmt.Errorf("parse YAML schema: key %q an owner adds to %s takes the name of one of the frontend's own", key, entry)
+				return &docrefusal.CallerError{Err: fmt.Errorf("parse YAML schema: key %q an owner adds to %s takes the name of one of the frontend's own", key, entry)}
 			}
 			for _, read := range owners.EntryReads(entry, key) {
 				if !slices.Contains(own, read) {
-					return fmt.Errorf("parse YAML schema: the owner of key %q of %s reads %q with it, which is not a key of the frontend's own", key, entry, read)
+					return &docrefusal.CallerError{Err: fmt.Errorf("parse YAML schema: the owner of key %q of %s reads %q with it, which is not a key of the frontend's own", key, entry, read)}
 				}
 			}
 		}
 	}
 	for _, key := range sortedKeys(owned) {
 		if _, read := owners.Section(key); !read {
-			return fmt.Errorf("parse YAML schema: line %d: unknown key %q", keyLine(data, key), key)
+			return refuseAt(keyNode(data, key), "unknown key %q", key)
 		}
 	}
 	return nil
@@ -89,13 +91,14 @@ func ownedKeys(owners yamlext.Set, entry, origin string, owned map[string]yaml.N
 		found, scalar := owners.EntryKey(entry, key)
 		switch {
 		case !found:
-			return nil, nil, fmt.Errorf("parse YAML schema: line %d: unknown key %q of %s", node.Line, key, origin)
+			return nil, nil, refuseAt(&node, "unknown key %q of %s", key, origin)
 		case !scalar:
 			sections = append(sections, key)
 		default:
 			var value yamlvalue.Scalar
 			if err := node.Decode(&value); err != nil {
-				return nil, nil, fmt.Errorf("%s: line %d: key %q: %w", origin, node.Line, key, err)
+				return nil, nil, docrefusal.At(ptaherr.ParseError{Line: node.Line, Column: node.Column, Err: fmt.Errorf("%s: key %q: %w", origin, key, err)},
+					fmt.Sprintf("%s: line %d: key %q: %v", origin, node.Line, key, err))
 			}
 			scalars[key] = string(value)
 		}
@@ -134,7 +137,7 @@ func addTableSections(db *schemamodel.Database, owners yamlext.Set, data []byte,
 func decodeTableSection(data []byte, tableKey, key string, target any) error {
 	value := reflect.ValueOf(target)
 	if value.Kind() != reflect.Pointer || value.IsNil() {
-		return fmt.Errorf("decode key %q of table %q: the target is not a non-nil pointer", key, tableKey)
+		return &docrefusal.CallerError{Err: fmt.Errorf("decode key %q of table %q: the target is not a non-nil pointer", key, tableKey)}
 	}
 	rest := reflect.StructField{Name: "Rest", Type: reflect.TypeFor[map[string]yaml.Node](), Tag: `yaml:",inline"`}
 	entry := reflect.StructOf([]reflect.StructField{
@@ -146,7 +149,7 @@ func decodeTableSection(data []byte, tableKey, key string, target any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(wrapper.Interface()); err != nil {
-		return fmt.Errorf("parse YAML schema: %w", err)
+		return undecodable("parse YAML schema", err)
 	}
 	found := wrapper.Elem().Field(0).MapIndex(reflect.ValueOf(tableKey))
 	if !found.IsValid() {
@@ -156,20 +159,20 @@ func decodeTableSection(data []byte, tableKey, key string, target any) error {
 	return nil
 }
 
-// keyLine returns the line a top-level key is written on, or 0 when the
-// document does not parse as a mapping.
-func keyLine(data []byte, key string) int {
+// keyNode returns the node of a top-level key, or one without a position when
+// the document does not parse as a mapping.
+func keyNode(data []byte, key string) *yaml.Node {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 {
-		return 0
+		return &yaml.Node{}
 	}
 	mapping := root.Content[0]
 	for index := 0; index+1 < len(mapping.Content); index += 2 {
 		if mapping.Content[index].Value == key {
-			return mapping.Content[index].Line
+			return mapping.Content[index]
 		}
 	}
-	return 0
+	return &yaml.Node{}
 }
 
 // decodeSection unmarshals the value of the top-level key in data into
@@ -178,7 +181,7 @@ func keyLine(data []byte, key string) int {
 func decodeSection(data []byte, key string, target any) error {
 	value := reflect.ValueOf(target)
 	if value.Kind() != reflect.Pointer || value.IsNil() {
-		return fmt.Errorf("decode YAML key %q: the target is not a non-nil pointer", key)
+		return &docrefusal.CallerError{Err: fmt.Errorf("decode YAML key %q: the target is not a non-nil pointer", key)}
 	}
 	wrapper := reflect.New(reflect.StructOf([]reflect.StructField{
 		{Name: "Section", Type: value.Type().Elem(), Tag: reflect.StructTag(fmt.Sprintf("yaml:%q", key))},
@@ -187,7 +190,7 @@ func decodeSection(data []byte, key string, target any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(wrapper.Interface()); err != nil {
-		return fmt.Errorf("parse YAML schema: %w", err)
+		return undecodable("parse YAML schema", err)
 	}
 	value.Elem().Set(wrapper.Elem().Field(0))
 	return nil

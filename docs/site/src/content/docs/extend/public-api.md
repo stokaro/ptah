@@ -1127,6 +1127,12 @@ the error:
   stopped carries `Line`, `Column` and `Offset`: lines and columns count from 1,
   columns count characters with a tab as one, and `Offset` is the byte offset in
   the text as written;
+- a refusal of a YAML document by `core/yamlschema` and of an HCL document by
+  `atlascompat` holds a `*ptaherr.ParseError` too, with `File` when the caller
+  named one and a position where the reader knows it. A YAML refusal that knows
+  only the key of an object leaves the position zero. An unselected owner set, a
+  canceled context and a variable without a usable value are errors of the
+  caller and hold none;
 - `core/goschema` and `core/schemamodel` return what they find and write nothing
   to the process logger. Functions that call one another are no error:
   `schemamodel.Database.FunctionCycles` names them, and the caller decides what
