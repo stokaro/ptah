@@ -1121,18 +1121,23 @@ const cleanupGrace = 30 * time.Second
 // A canceled run still cleans up, against a context detached from the
 // cancellation and bounded by [cleanupGrace]. Running teardown on the canceled
 // context instead would make every statement fail instantly, which reports as a
-// cleanup that ran and failed rather than as one that never had a chance.
+// cleanup that ran and failed rather than as one that never had a chance. Such a
+// run returns an error and no report, so a step that fails becomes a warning.
 func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult) {
 	if len(c.Cleanup) == 0 {
 		return
 	}
-	if ctx.Err() != nil {
+	canceled := ctx.Err() != nil
+	if canceled {
 		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
 		defer cancel()
 		ctx = detached
+		if err := r.replaceLostSession(ctx); err != nil {
+			r.warnings = append(r.warnings, err.Error())
+		}
 	}
 
-	for _, step := range slices.Backward(c.Cleanup) {
+	for index, step := range slices.Backward(c.Cleanup) {
 		passed, detail := r.execStep(ctx, step)
 		result.Steps = append(result.Steps, StepResult{
 			Name:   step.Name,
@@ -1143,8 +1148,23 @@ func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult)
 		if !passed {
 			result.Passed = false
 			result.CleanupFailed = true
+			if canceled {
+				r.warnings = append(r.warnings, fmt.Sprintf("cleanup step %d of the canceled case: %s", index+1, detail))
+			}
 		}
 	}
+}
+
+// replaceLostSession lets the next SQL step of the case open another session when
+// a canceled statement took down the one the case had. A driver closes the
+// connection under such a statement. A session that still answers is kept, with the
+// transaction and the temporary tables it holds.
+func (r *runner) replaceLostSession(ctx context.Context) error {
+	session, ok := r.operator.(*sql.Conn)
+	if !ok || session.PingContext(ctx) == nil {
+		return nil
+	}
+	return r.releaseStatements()
 }
 
 func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail string) {

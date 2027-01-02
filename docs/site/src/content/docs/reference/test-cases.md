@@ -74,7 +74,7 @@ Each file contains `cases`. A case takes these keys:
 | --- | --- |
 | `name` | Required, and unique across the files of a run |
 | `steps` | Required list of steps, run in order until one fails |
-| `cleanup` | Steps that run after the case, in reverse order, whatever its result |
+| `cleanup` | Steps that run after the case, in reverse order, whatever its result, also when you interrupt the run |
 | `skip` | `true` skips the case |
 | `parallel` | `true` lets the case run beside other parallel cases, each in its own database |
 
