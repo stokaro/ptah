@@ -1,7 +1,6 @@
 package outputformat_test
 
 import (
-	"bytes"
 	"io"
 	"testing"
 
@@ -73,22 +72,4 @@ func TestRegisterReadsNoVariable(t *testing.T) {
 func TestRequestedWithoutTheFlag(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(outputformat.Requested(pflag.NewFlagSet("run", pflag.ContinueOnError)), qt.IsFalse)
-}
-
-func TestReportIgnoredVariables(t *testing.T) {
-	t.Run("none is set", func(t *testing.T) {
-		c := qt.New(t)
-		var out bytes.Buffer
-		outputformat.ReportIgnoredVariables(&out)
-		c.Assert(out.String(), qt.Equals, "")
-	})
-	t.Run("two are set, one of them empty", func(t *testing.T) {
-		c := qt.New(t)
-		t.Setenv("PTAH_REPORT", "json")
-		t.Setenv("PTAH_FORMAT", "")
-		var out bytes.Buffer
-		outputformat.ReportIgnoredVariables(&out)
-		c.Assert(out.String(), qt.Equals,
-			"note: ignored PTAH_FORMAT, PTAH_REPORT: no environment variable chooses an output format; use --format.\n")
-	})
 }

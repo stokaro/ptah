@@ -2,6 +2,7 @@ package root_test
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"regexp"
 	"strings"
@@ -67,6 +68,37 @@ func TestNativeRunsReportAnIgnoredFormatVariable(t *testing.T) {
 			c.Assert(stdout, qt.Equals, want)
 			c.Assert(stderr, qt.Equals, "note: ignored "+test.variable+
 				": no environment variable chooses an output format; use --format.\n"+wantErr)
+		})
+	}
+}
+
+// The same holds for the variables named after another spelling of a flag.
+func TestNativeRunsReportAVariableThatSetsNoFlag(t *testing.T) {
+	const output = "the variable of --output is PTAH_OUTPUT"
+	migrationTest := []string{"migrations", "test", "--dir", "tests", "--migrations-dir", "migrations", "--db-url", "sqlite://:memory:"}
+	for _, test := range []struct {
+		name     string
+		args     []string
+		variable string
+		instead  string
+	}{
+		{"a file", []string{"schema", "annotations"}, "PTAH_OUT", output},
+		{"a directory", []string{"schema", "inspect", "--db-url", "sqlite://t.db"}, "PTAH_OUT_DIR", output},
+		{"the seeds of a test", migrationTest, "PTAH_SEED_DIR", "the variable of --seeds-dir is PTAH_SEEDS_DIR"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			inFixtureProject(c)
+			_, wantErr, want := runRoot(c, test.args...)
+			c.Assert(os.RemoveAll("t.db"), qt.IsNil)
+			c.Setenv(test.variable, "elsewhere")
+
+			_, stderr, code := runRoot(c, test.args...)
+
+			c.Assert(code, qt.Equals, want)
+			c.Assert(stderr, qt.Equals, "note: ignored "+test.variable+": "+test.instead+".\n"+wantErr)
+			_, err := os.Stat("elsewhere")
+			c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
 		})
 	}
 }

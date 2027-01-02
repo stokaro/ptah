@@ -205,6 +205,23 @@ func TestCompatCommand_TestVerbsRefuseADatabaseSeedDirectory(t *testing.T) {
 	}
 }
 
+// The test verbs have the seed directory of the native commands, with its
+// variable, and name one that looks like it.
+func TestCompatCommand_TestVerbsReportAVariableThatSetsNoFlag(t *testing.T) {
+	for name, argv := range map[string]func(testVerbWorkspace) []string{"migrate test": migrateTestArgs, "schema test": schemaTestArgs} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			workspace := writeTestVerbWorkspace(c, "")
+			c.Setenv("PTAH_SEED_DIR", workspace.seedsDir)
+
+			_, stderr, err := atlastest.RunCompatStreams(c, argv(workspace)...)
+
+			c.Assert(err, qt.ErrorMatches, ".*seed requires a dir or a run-level seed directory")
+			c.Assert(stderr, qt.Matches, `(?s)note: ignored PTAH_SEED_DIR: the variable of --seeds-dir is PTAH_SEEDS_DIR\.\nError: .*`)
+		})
+	}
+}
+
 // testVerbReport is the machine-readable report shape both native runners
 // write. Only the fields this test reads are declared.
 type testVerbReport struct {

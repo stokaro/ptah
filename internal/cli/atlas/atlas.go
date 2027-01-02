@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/ignoredvars"
 	"ptah.run/internal/cli/internal/licensetext"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/outputformat"
@@ -193,6 +194,7 @@ expect commands such as migrate apply or schema inspect. Commands that have an
 existing Ptah equivalent forward to that native command.`, policy)
 	if !policy.IsStrictCE() {
 		cmdflags.InstallEnvBinding("PTAH", cmd)
+		ignoredvars.Install(cmd, ignoredvars.SeedsDir)
 		// The banner is an extension this surface has and the pinned community
 		// binary does not, so it is outside the strict CE profile entirely --
 		// the profile the conformance measurement runs under, where anything

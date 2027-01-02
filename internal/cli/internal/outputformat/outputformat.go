@@ -4,16 +4,11 @@
 //
 // The flag reads no environment variable. An exported one reaches every command
 // of a job, so a value meant for a linter would change what an inspect prints
-// and fail a command whose formats are other words. [ReportIgnoredVariables]
-// says so to a run that finds such a variable.
+// and fail a command whose formats are other words. Package ignoredvars says so
+// to a run that finds such a variable.
 package outputformat
 
 import (
-	"fmt"
-	"io"
-	"os"
-	"strings"
-
 	"github.com/spf13/pflag"
 
 	"ptah.run/internal/envbinding"
@@ -28,12 +23,6 @@ const (
 	Text = "text"
 	JSON = "json"
 )
-
-// Variables are the variables whose names promise an output format. Nothing but
-// the notice of [ReportIgnoredVariables] reads them on the native command line.
-var Variables = []string{
-	"PTAH_FORMAT", "PTAH_JSON", "PTAH_REPORT", "PTAH_VISUALIZATION_FORMAT", "PTAH_ANNOTATION_FORMAT",
-}
 
 // JSONSpelling is how a message names the request for a JSON document.
 const JSONSpelling = "--" + FlagName + " " + JSON
@@ -65,21 +54,6 @@ func TestReport(flag, value string) (string, error) {
 func Requested(flags *pflag.FlagSet) bool {
 	flag := flags.Lookup(FlagName)
 	return flag != nil && flagvalue.Is(flag.Value.String(), JSON)
-}
-
-// ReportIgnoredVariables writes one line to out when the environment sets a
-// variable that looks as if it chose the output format.
-func ReportIgnoredVariables(out io.Writer) {
-	var set []string
-	for _, name := range Variables {
-		if _, found := os.LookupEnv(name); found {
-			set = append(set, name)
-		}
-	}
-	if len(set) > 0 {
-		_, _ = fmt.Fprintf(out, "note: ignored %s: no environment variable chooses an output format; use --%s.\n",
-			strings.Join(set, ", "), FlagName)
-	}
 }
 
 // documentFormat is the value of --format where it has two words. It is true

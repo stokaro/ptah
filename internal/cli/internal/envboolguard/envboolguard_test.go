@@ -98,6 +98,9 @@ var nonBooleanPtahVars = []string{
 	"PTAH_OCI_SOURCE",           // repository recorded on a published artifact
 	"PTAH_OCI_TOKEN",            // registry identity token, used on its own
 	"PTAH_OCI_USERNAME",         // registry username
+	"PTAH_OUT",                  // no command reads it; a run names it as without effect
+	"PTAH_OUT_DIR",              // no command reads it; a run names it as without effect
+	"PTAH_OUTPUT",               // path of a result, named in the note of a variable without effect
 	"PTAH_PLAN",                 // path to a saved schema plan
 	"PTAH_PROVIDER_CONFIG",      // provider manifest path read by the compatibility surface only
 	"PTAH_PROVIDER_",            // reserved bootstrap namespace checked against explicit environment entries
@@ -105,6 +108,8 @@ var nonBooleanPtahVars = []string{
 	"PTAH_PROVIDER_PARENT_PID",  // parent process identity for provider lifetime monitoring
 	"PTAH_REPORT",               // report format of the ptah-compat test verbs; a native run names it as without effect
 	"PTAH_RUNNER",               // runner name, the twin of --runner
+	"PTAH_SEEDS_DIR",            // seed directory, named in the note of a variable without effect
+	"PTAH_SEED_DIR",             // no command reads it; a run names it as without effect
 	"PTAH_SQLSERVER_TEST_URL",   // SQL Server address for the live test contour
 	"PTAH_TARGET_VERSION",       // migration version, passed to preflight hooks
 	"PTAH_TARGET_VERSION_KEY",   // migration version key, passed to preflight hooks

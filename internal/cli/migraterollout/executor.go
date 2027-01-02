@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/cli/internal/ignoredvars"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/errorkind"
@@ -157,7 +157,7 @@ func (e *processExecutor) run(ctx context.Context, target migrationrollout.Targe
 // The variables that choose no output format go too: the rollout has reported
 // them, and each run would report them again.
 func childEnvironment(environ []string, plan migrationrollout.Plan) []string {
-	dropped := append([]string{envbinding.Name(envPrefix, "db-url")}, outputformat.Variables...)
+	dropped := append([]string{envbinding.Name(envPrefix, "db-url")}, ignoredvars.Names(ignoredvars.Format)...)
 	for _, stage := range plan.Stages {
 		for _, target := range stage.Targets {
 			if target.URLEnv != "" {

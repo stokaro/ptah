@@ -66,8 +66,8 @@ a different value on another command.
 
 Some flags do **not** bind to a `PTAH_*` variable. They have to be typed, or
 written into a command line somebody wrote. Setting a variable for one has no
-effect. Only the variables of an output format get a message, as
-[Output formats](#output-formats) describes:
+effect, and a message only where
+[its name is that of another flag](#variables-that-set-no-flag):
 
 | Decision | Flags without a variable |
 | --- | --- |
@@ -114,16 +114,24 @@ It reads no variable. An exported value reaches every command of a job, so
 `PTAH_FORMAT=json`, meant for `ptah migrations lint`, would turn the HCL of
 `ptah schema inspect` into JSON. A caller that parses a document passes the flag.
 
-A command that has `--format` and finds `PTAH_FORMAT`, `PTAH_JSON`, `PTAH_REPORT`,
-`PTAH_VISUALIZATION_FORMAT` or `PTAH_ANNOTATION_FORMAT` set says so once on
-standard error, and its output stays as it is:
+`ptah-compat` reads `PTAH_FORMAT` for the Go template of a report, and
+`PTAH_REPORT` for the `--report` flag of its test commands.
+
+### Variables that set no flag
+
+Some names look like the variable of a flag and are not one. A command that has the
+flag and finds such a variable says so once on standard error, and runs as if it were
+not set:
 
 ```text
 note: ignored PTAH_JSON: no environment variable chooses an output format; use --format.
 ```
 
-`ptah-compat` reads `PTAH_FORMAT` for the Go template of a report, and
-`PTAH_REPORT` for the `--report` flag of its test commands.
+| Flag of the command | Variables without effect |
+| --- | --- |
+| `--format` | `PTAH_FORMAT`, `PTAH_JSON`, `PTAH_REPORT`, `PTAH_VISUALIZATION_FORMAT`, `PTAH_ANNOTATION_FORMAT` |
+| `--output` | `PTAH_OUT`, `PTAH_OUT_DIR`; the variable is `PTAH_OUTPUT` |
+| `--seeds-dir` | `PTAH_SEED_DIR`; the variable is `PTAH_SEEDS_DIR` |
 
 A registry credential, the TLS files and the provenance of a push have variables
 and no flag at all. [OCI registry variables](../oci-variables/) lists them.

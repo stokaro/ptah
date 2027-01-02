@@ -28,20 +28,15 @@ func (w *reportWriter) Write(p []byte) (int, error) {
 // Install only on native verbs. Cobra rejects invalid command lines before
 // RunE, when there is no run to report. Some failures already carry a full
 // report, such as a vulnerability assessment with an unavailable target.
-//
-// The same runs name the variables that look as if they chose the format. The
-// compatibility surface reads PTAH_FORMAT, so the notice belongs here and not in
-// the verbs it shares.
-func installOutputFormat(cmd *cobra.Command) {
+func installJSONFailures(cmd *cobra.Command) {
 	for _, child := range cmd.Commands() {
-		installOutputFormat(child)
+		installJSONFailures(child)
 	}
 	run := cmd.RunE
 	if run == nil || cmd.Flags().Lookup(outputformat.FlagName) == nil {
 		return
 	}
 	cmd.RunE = func(verb *cobra.Command, args []string) error {
-		outputformat.ReportIgnoredVariables(verb.ErrOrStderr())
 		if !outputformat.Requested(verb.Flags()) {
 			return run(verb, args)
 		}
