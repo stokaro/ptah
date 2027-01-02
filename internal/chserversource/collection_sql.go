@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/clickhouse/chcollection"
 	"ptah.run/internal/chddl"
+	"ptah.run/internal/chnamedcollection"
 	"ptah.run/internal/rolepassword"
 )
 
@@ -146,17 +147,23 @@ func readValue(r *chddl.Reader, key string) (chcollection.Item, error) {
 	if err != nil {
 		return chcollection.Item{}, err
 	}
-	return declareItem(key, storedText(literal))
+	text := storedText(literal)
+	if variable, meant := chnamedcollection.MeantReference(text); meant {
+		return chcollection.Item{}, fmt.Errorf("%w: the key %q would store the text %s as its value; write $%s without quotes",
+			ptaherr.ErrInvalidAttributeValue, key, text, strings.ToUpper(variable))
+	}
+	return declareItem(key, text)
 }
 
 // declareItem is the item of a declaration that gives key a value. A reference
-// whose prefix is not in upper case is refused: it would store its own text.
+// in braces, or whose prefix is not in upper case, is refused: it would store its
+// own text.
 func declareItem(key, value string) (chcollection.Item, error) {
 	text := strings.TrimSpace(value)
-	if _, reference := rolepassword.ReferenceVariable(text); reference {
+	if variable, meant := chnamedcollection.MeantReference(text); meant {
 		if _, named := rolepassword.Named(text); !named {
-			return chcollection.Item{}, fmt.Errorf("%w: the key %q refers to the variable %s; a reference is $PTAH_SECRET_ in upper case and a name",
-				ptaherr.ErrInvalidAttributeValue, key, text)
+			return chcollection.Item{}, fmt.Errorf("%w: the key %q refers to the variable %s; a reference is $PTAH_SECRET_ in upper case and a name, without braces, such as $%s",
+				ptaherr.ErrInvalidAttributeValue, key, text, strings.ToUpper(variable))
 		}
 	}
 	return chcollection.NewItem(key, value), nil

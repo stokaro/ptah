@@ -144,6 +144,14 @@ func quotedReference(token lexer.Token) (variable string, ok bool) {
 	if !ok {
 		return "", false
 	}
+	return MeantReference(text)
+}
+
+// MeantReference returns the variable text means to refer to when a reference is
+// all it holds, in braces or not and in any case. [rolepassword.Named] says
+// whether it is one. A value of another spelling would store its own text, so a
+// statement and every schema source refuse it.
+func MeantReference(text string) (variable string, ok bool) {
 	text = strings.TrimSpace(text)
 	if name, braced := strings.CutPrefix(text, "${"); braced {
 		text = "$" + strings.TrimSuffix(name, "}")
